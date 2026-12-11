@@ -256,6 +256,11 @@ Use a key that needs no passphrase, or a credential helper. To check as the serv
 It must print a line and ask nothing. This approximates the service's view and shows read access only. For
 the task's branch to be put on the remote, the same must hold with permission to write.
 
+On a machine that is not signed in to GitHub as you (a server, a virtual machine), a deploy key with write
+access gives the host this for that one repository and nothing else. An organization can turn deploy keys
+off for its repositories; GitHub then refuses the key with "Deploy keys are disabled for this repository",
+and an owner of the organization has to allow them before one can be added.
+
 A checkout you add to one of the host's folders after it started is found within a minute.
 
 In the channel the app was invited to:
