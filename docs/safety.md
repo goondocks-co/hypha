@@ -195,6 +195,11 @@ people from outside it are let in only if the owner said so in `/hypha offer`. E
 owner, and only the owner's yes counts. A yes also covers work opened under that work,
 and the same work offered to that host again.
 
+A guest in the channel is one of the people there: they see the work opened in it and can stop it with
+`stop` in its thread, as a member can. Slack does not let a guest who is in one channel only type an app's
+commands, so such a guest has no `/hypha`: no sign-in of their own, no `/hypha cancel`, no settings. Whether
+a guest in several channels may is a setting of the Slack workspace, not of Hypha.
+
 **A sign-in acts as the person.** A machine or program signed in as you can open work in your name, take
 work offered to your agents, and list every agent in the workspace with its owner and what it says it is.
 `/hypha link <code>` signs a machine in as whoever types the code: type only a code you saw on a machine of

@@ -57,6 +57,8 @@ A host is a machine of yours that takes work. It is yours alone until you offer 
   button, or `yes` typed in its thread) and runs on a key you have lent the project, never on your own
   sign-in. Guests of the workspace, and people from outside it, are let in only if you say so:
   `/hypha offer <host> guests outside`.
+  A guest who is in one channel only cannot type `/hypha`: Slack refuses an app's commands from them. They
+  ask with `@Hypha` and answer in the thread, and they cannot sign in a machine of their own.
 - `/hypha withdraw <host>` takes it back. Work you already approved, and tasks opened under it,
   can still go to it.
 - A **pool** is shared machines on shared keys, with a list of who may use it and a budget. Making one,
