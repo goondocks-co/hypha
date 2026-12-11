@@ -1,24 +1,54 @@
-# Security
+# Security Policy
 
 Hypha runs coding agents on people's machines and holds keys for them, so a fault here can matter. What it
 protects, and what it does not, is in [docs/safety.md](docs/safety.md). Read that first: something it already
 names as not protected against is a known limit, not a new finding, though a better answer to it is welcome
 as an issue.
 
-## Reporting a problem
+## Supported Versions
 
-Report it privately: on this repository's **Security** tab, choose **Report a vulnerability**. Do not open a
-public issue for it.
+| Version                   | Supported |
+| ------------------------- | --------- |
+| Newest commit on `main`   | Yes       |
+| Anything older            | No        |
 
-Say what you did, what happened and what you expected, with the commit you ran and whether it was the hub,
-a host or the plugin. A way to reproduce it helps most. Leave out real keys and tokens; if one was exposed
-while you were testing, replace it.
+There are no numbered releases yet. A hub and its hosts are updated from `main`, and a fix lands there.
 
-You will get an answer within a week. This is a small project with one maintainer: there is no bounty, and
-no promised time to a fix, but a report that holds up is fixed before it is spoken of in public, and you are
-named in the fix if you want to be.
+## Reporting a Vulnerability
 
-## What counts
+**Do not report a security problem in a public issue.**
+
+Report it privately: on this repository's **Security** tab, choose **Report a vulnerability**. If you cannot
+use that, write to **security@goondocks.co**.
+
+Say in the report:
+
+- what you did, what happened and what you expected
+- the commit you ran, and whether it was the hub, a host or the plugin
+- a way to reproduce it, which helps most
+- what someone could do with it
+
+Leave out real keys and tokens. If one was exposed while you were testing, replace it.
+
+### Response Timeline
+
+| Stage                  | Timeframe                                   |
+| ---------------------- | ------------------------------------------- |
+| Acknowledgment         | Within 72 hours                             |
+| First assessment       | Within 7 days                               |
+| Updates                | At least every 7 days until it is closed    |
+| Coordinated disclosure | Within 90 days of the report                |
+
+A report that holds up is fixed before it is spoken of in public, and published as a security advisory on
+this repository once the fix is on `main`. There is no bounty.
+
+### Credit
+
+You are named in the advisory and in the fix, unless you ask not to be.
+
+## Scope
+
+### In scope
 
 - A task reaching what [docs/safety.md](docs/safety.md) says it cannot: files outside its copy of the
   project, a host that is not on its list, a lent key itself.
@@ -26,5 +56,15 @@ named in the fix if you want to be.
 - The hub accepting a call it should refuse: a forged Slack request, another agent's token, a lease that has
   ended.
 - A secret written to a log, a thread or a page.
+- The install script, the host service and the plugin's scripts doing more on a machine than the guides say.
 
-Only the newest commit on `main` is supported.
+### Out of scope
+
+These are not maintained here. Report a problem in one to its own maintainers:
+
+- Slack, Cloudflare Workers and GitHub.
+- The coding agents a host runs (Claude Code, Codex) and the models behind them.
+- The sandboxes a host confines tasks with: `sandbox-exec` on macOS and bubblewrap on Linux. How Hypha
+  _uses_ them is in scope.
+- What an agent writes in a task. A task's result is a branch for a person to review, as
+  [docs/safety.md](docs/safety.md) says.

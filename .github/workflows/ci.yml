@@ -1,13 +1,23 @@
 name: ci
+
+# Every pull request and push to main runs all of it. It also runs once a week, so a fault that arrives
+# without a change here (an advisory against a locked package, a new runner image) still shows.
 on:
   push: { branches: [main] }
   pull_request:
+  schedule:
+    - cron: "23 7 * * 1"
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # The branch rules on main name this job's two legs and `lint`: renaming one means changing them too.
   test:
     strategy:
       fail-fast: false
@@ -27,6 +37,39 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bun install --frozen-lockfile
       - run: bun run check
-      - run: bun run format:check
-        if: runner.os == 'Linux'
       - run: bun run test
+      - name: The install script runs from a clean checkout
+        env:
+          HYPHA_BIN: ${{ runner.temp }}/bin
+        run: |
+          ./install
+          "$HYPHA_BIN/hypha-host" --help
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version-file: package.json }
+      - run: bun install --frozen-lockfile
+      - run: bun run format:check
+      - name: The install script is clean shell
+        run: shellcheck -S style install
+      - name: The hub builds as it deploys
+        working-directory: packages/hub
+        run: bunx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/hub"
+      - name: Nothing generated is left uncommitted
+        run: test -z "$(git status --porcelain)" || { git status --porcelain; exit 1; }
+
+  # Not one of the checks a pull request must pass: an advisory published against an unchanged lockfile
+  # should show red here without holding up unrelated work.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version-file: package.json }
+      - run: bun install --frozen-lockfile
+      - run: bun audit --audit-level=high

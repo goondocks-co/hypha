@@ -1,0 +1,79 @@
+name: Bug Report
+description: Something isn't working as the guides say it should.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A security problem is reported privately, not here: see SECURITY.md.
+        Leave out real keys, tokens and anything private from a Slack thread or a log.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Slack (commands, mentions, threads, approvals)
+        - Hub (the Cloudflare Worker)
+        - Host (hypha-host, the settings page, running a task)
+        - Sandbox (what a task can reach)
+        - Plugin (Claude Code or Codex in Hypha)
+        - Installation / setup
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. In a channel with a project, write `@Hypha ...`
+        2. Approve the card
+        3. The thread says ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What the thread, the page or the command said, word for word where you can.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output
+      description: From the host's log (`~/.local/state/hypha/host.log`) or the task's thread.
+      render: text
+
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: "`git rev-parse --short HEAD` in the checkout the hub was deployed from, and the host's if it differs."
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Host OS
+      placeholder: macOS 15 / Ubuntu 24.04
+
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and version
+      placeholder: Claude Code 2.x / Codex 0.x
