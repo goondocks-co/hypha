@@ -13,9 +13,10 @@ import { run } from "./runner";
 import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
 import { stepFailure, unit } from "./service";
+import { other } from "./single";
 
 const log = (text: string) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${text}`);
-const [cmd = "run", ...rest] = process.argv.slice(2);
+const [cmd, ...rest] = process.argv.slice(2);
 const usage = `hypha-host <command>
 
   link [hub address] [--replace]   sign this machine in as you; the address may be left out once it is signed in
@@ -23,7 +24,7 @@ const usage = `hypha-host <command>
   uninstall                        stop it and remove its start-up file; settings and the sign-in stay
   run                              run the host here, in the foreground (what install starts)
   wake <agent> [--off]             give Hypha the address that starts a cloud agent of yours, or take it away`;
-if (cmd === "-h" || cmd === "--help") {
+if (!cmd || cmd === "-h" || cmd === "--help") {
   console.log(usage);
   process.exit(0);
 }
@@ -233,6 +234,12 @@ if (cmd === "run") {
   const cfg = load(),
     signedIn = token();
   if (!cfg.hub || !signedIn) await giveUp("This machine is not signed in. Run: hypha-host link <hub address>");
+  mkdirSync(state(), { recursive: true, mode: 0o700 });
+  const running = other(state());
+  if (running)
+    await giveUp(
+      `A host is already running here (process ${running}). One runs at a time: a second would end the first one's tasks.\nTo stop it: hypha-host uninstall. To run another beside it, give it folders of its own: HYPHA_HOME and HYPHA_STATE.`,
+    );
   const hubUrl = `${cfg.hub}/mcp`,
     hub = await connect(hubUrl, signedIn!.token, `host ${cfg.name}`).catch((e) =>
       giveUp(`The hub at ${cfg.hub} could not be reached: ${String(e).slice(0, 160)}`),

@@ -16,8 +16,8 @@ function command(config: string, ...args: string[]) {
   );
 }
 
-it.each(["-h", "--help"])("%s works before loading settings", async (flag) => {
-  const [code, out] = await command("{}", flag);
+it.each(["", "-h", "--help"])("'%s' lists the commands before loading settings, and starts nothing", async (flag) => {
+  const [code, out] = await command("{}", ...(flag ? [flag] : []));
   expect(code).toBe(0);
   // Every command is named with what it does, and the options a person needs are there.
   for (const line of ["link [hub address] [--replace]", "install", "uninstall", "run", "wake <agent> [--off]"])

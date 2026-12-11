@@ -511,7 +511,7 @@ home folder):
 | Variable | Used by | Default |
 |---|---|---|
 | `HYPHA_HOME` | host, plugin | `~/.config/hypha`: settings, sign-in, secrets. For a second host also set `HYPHA_STATE` and `port` |
-| `HYPHA_STATE` | host | `~/.local/state/hypha`: the log and task folders |
+| `HYPHA_STATE` | host | `~/.local/state/hypha`: the log and task folders. One host runs per folder: a second `hypha-host run` there is refused |
 | `HYPHA_BIN` | `./install` | `~/.local/bin`: where the `hypha-host` command is written |
 | `HYPHA_AGENT` | plugin | The name a session is listed by. Default: the project and your user name; one another session started is `<its name>-w-<id>` |
 | `HYPHA_MODE` | plugin | `reachable`, `listed` or `off` for one session, over what `/hypha:join` chose |
