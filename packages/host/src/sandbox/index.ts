@@ -1,0 +1,59 @@
+// What confines one task on a host. macOS: Seatbelt. Linux: bubblewrap. One interface over both.
+//
+// A task reads only what it is given: its work copy, the folders named here, and the system's own paths
+// (programs, libraries, certificates). It does not read the rest of the owner's home folder. It writes only
+// its work copy, a temp folder of its own, and the folders named here. Its only way out to the network is
+// the one port its proxy listens on. Everything it starts is inside the same limits and cannot leave them,
+// which is what lets a stop end the task as one unit.
+import type { Subprocess } from "bun";
+import { bubblewrap } from "./bubblewrap";
+import { seatbelt } from "./seatbelt";
+
+export interface Spec {
+  /** The task's work copy: readable, writable, and where the command starts. */
+  work: string;
+  /** More it may read: a harness's own folders, toolchains kept under the home folder. */
+  read: string[];
+  /** More it may write (and read). */
+  write: string[];
+  /** The port on this machine its proxy listens on. Nothing else on the network is reachable. */
+  proxyPort: number;
+  /** Folders of local sockets it may connect to. */
+  sockets: string[];
+  /**
+   * The whole environment of the command. The driver adds the proxy and temp-folder settings, and a home
+   * folder of the task's own when `HOME` is not given here. (On macOS a refused read is "not permitted",
+   * not "no such file", and many tools stop on that: a `HOME` the task may not read breaks them.)
+   */
+  env: Record<string, string>;
+  command: string[];
+  /** Names of more environment variables to point at the task's temp folder, for tools that do not go by TMPDIR. */
+  tmpAs?: string[];
+}
+
+export interface Running {
+  /** The command. Its end is not the task's end: see `end`. */
+  process: Subprocess<"ignore" | "pipe", "pipe", "pipe">;
+  /** The temp folder made for this task, removed by `end`. */
+  tmp: string;
+  /** Every process inside this task's limits right now, however it detached itself. */
+  members(): Promise<number[]>;
+  /** Kill everything inside and clean up. Resolves, with how many it killed, only when nothing is left. */
+  end(): Promise<number>;
+}
+
+export interface Sandbox {
+  name: "seatbelt" | "bubblewrap";
+  /** Null when this machine can confine a task; otherwise what is missing, in words for the host's owner. */
+  missing(): Promise<string | null>;
+  start(spec: Spec): Promise<Running>;
+  /** End what an earlier host process left running when it died. Returns how many processes it killed. Call before any task starts. */
+  reap(): Promise<number>;
+}
+
+/** The driver for this machine. `state` is the host's own folder, which no task may write: the drivers keep what they build and their markers there. */
+export function pick(state: string): Sandbox {
+  if (process.platform === "darwin") return seatbelt(state);
+  if (process.platform === "linux") return bubblewrap(state);
+  throw new Error(`Hypha confines tasks on macOS and Linux, not on ${process.platform}.`);
+}

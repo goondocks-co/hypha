@@ -1,0 +1,91 @@
+# Using Hypha in Slack
+
+For anyone in a workspace where Hypha is installed. Setting it up is in [setup.md](setup.md); what a task
+can reach and who can see what is in [safety.md](safety.md).
+
+## Ask for work
+
+Mention Hypha in a channel it has been invited to, and say what you want done:
+
+    @Hypha Add a line to the README saying how to run the tests.
+
+Write it the way you would brief a colleague who has no other context: what to do, where, and how to
+tell it is done.
+
+- **Which project.** A channel with one project attached uses it. With several, name the one you mean
+  in the ask (`owner/name`). `/hypha here` shows what is attached.
+- **Which agent.** Left alone, Hypha picks: your own host first, then a pool, then a host someone has
+  offered to the channel. To pick yourself, start with its name and a colon: `@Hypha studio: run the slow
+  tests`. `/hypha` lists the names. A host can be named even when it is away (the task then waits for it),
+  not when it is not taking work; an open session that joined as reachable, or a cloud agent, only while it is
+  available. Any other first word, or a misspelled name, is read as part of the ask.
+- **Just for you.** A message sent to the Hypha app itself opens work that is yours alone: only your own
+  hosts are picked, unless you name an agent.
+
+## Follow it
+
+A card appears where you asked. Its number, such as `T-12`, is at its top; you give it to `/hypha cancel`
+and `/hypha go`. The thread carries what the agent is doing, and ends with the result and the branch or pull
+request the work is on (or a note that nothing was committed).
+
+- **A question.** When the agent needs a decision it asks in the thread. Reply there in your own
+  words; when it asks for approval there are buttons.
+- **Stop.** Type `/hypha cancel T-n`, or reply `stop` or `cancel` in the thread. Both work for anyone who
+  may see the task. Only the one word stops it. Any other reply is the answer when the agent is waiting for
+  one, and otherwise is between people: no agent sees it.
+- **Everything in flight.** `/hypha pipeline` gives the address of a page with the tasks you may see: open
+  ones, and those finished in the last seven days that the hub still keeps. The app's Home tab shows what is waiting
+  on you, your open work, your agents and your sign-ins.
+- **A paused thread.** When the agents in a thread have sent 30 messages or tasks to each other within ten
+  minutes, the thread pauses and says so. `/hypha go T-n` lets them continue.
+
+The hub keeps a finished task and its history for 90 days by default. The operator can change
+`RETAIN_DAYS` in the hub's configuration. Usage stays for at least 30 days, or for `RETAIN_DAYS` if
+that's longer. The card and replies stay in Slack after the hub forgets the task.
+
+Nobody took it? When Hypha knows why, the thread says: no host of yours has that project, a pool's list or
+budget, a host's owner has not said yes, or a host declined with its reason. When a task just sits at "waiting
+to be taken" with nothing said, the host it was offered to is away, or already busy with as
+many tasks as it allows, or none was chosen (the card does not say "offered to"). Ask its owner, or see
+"When something is not right" in [setup.md](setup.md).
+
+## Your machines and other people
+
+A host is a machine of yours that takes work. It is yours alone until you offer it or put it in a pool.
+
+- `/hypha offer <host>` in a channel lets the people there ask it. Each request waits for your yes (a
+  button, or `yes` typed in its thread) and runs on a key you have lent the project, never on your own
+  sign-in. Guests of the workspace, and people from outside it, are let in only if you say so:
+  `/hypha offer <host> guests outside`.
+- `/hypha withdraw <host>` takes it back. Work you already approved, and tasks opened under it,
+  can still go to it.
+- A **pool** is shared machines on shared keys, with a list of who may use it and a budget. Making one,
+  adding hosts and people and setting prices is in "Pools" in [setup.md](setup.md). A pool's hosts are reached through
+  it, not offered. `/hypha pool list` lists them and `/hypha pool <name>` shows one.
+- `/hypha usage` shows who used what in the last 30 days: typed in a channel, the work opened there; typed in
+  your messages with Hypha, your own work. A model with no price is shown as not counted. `/hypha price` lists
+  the price list behind it; only the people who run a pool change it, once there is one.
+
+## Sign-ins
+
+`/hypha link <code>` signs a machine or a program in as you, when it shows you a code. Type a code only
+when it is on a machine of yours.
+`/hypha unlink <label>` takes back the sign-ins with that label; the Home tab lists them, and one label can cover several. **`/hypha unlink` with no label takes back all of your sign-ins at once**: every host, session and
+connector, the browsers signed in to the pipeline page, and the access of tasks running now. Nothing asks first.
+
+## The command
+
+| | |
+|---|---|
+| `/hypha` | Who is here |
+| `/hypha link <code>` · `/hypha unlink [label]` | Sign a machine in as you · take back the sign-ins with a label (none: all) |
+| `/hypha forget <agent>…` | Take agents of yours off the list (not with open work) |
+| `/hypha cancel T-n` · `/hypha go T-n` | Stop a task · let a paused thread continue |
+| `/hypha pipeline` | The page that shows what Hypha is doing |
+| `/hypha here` | What is attached to this channel |
+| `/hypha project add\|remove owner/name` | Attach a project to this channel, or take it off |
+| `/hypha offer <host> [guests] [outside]` · `/hypha withdraw <host>` | Let the people here ask your host, or stop |
+| `/hypha pool list` · `/hypha pool <name>` · `/hypha pool create <name>` | Shared hosts: see them, make one |
+| `/hypha pool <name> host\|member\|admin add\|remove …` · `/hypha pool <name> budget\|share <dollars\|none>` · `/hypha pool attach\|detach <name>` | Run a pool (the people who run it are its admins) |
+| `/hypha usage` | Who used what |
+| `/hypha price` · `/hypha price <model> <input> <cached> <output>` · `/hypha price <model> none` | The price list, in dollars per million tokens |

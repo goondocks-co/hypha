@@ -1,0 +1,74 @@
+// How a host drives a harness as a task's lead. One process per turn, continued by session id: the one way
+// every harness supports with documented commands. A driver only describes: what to put on disk, the command
+// for a turn, and how to read the harness's output. The runner starts the command (inside the task's sandbox
+// when there is one), so a driver never starts or stops anything itself.
+import { claude } from "./claude";
+import { codex } from "./codex";
+
+export interface Setup {
+  /** The task's work copy. */
+  cwd: string;
+  /** A folder of this task's own, for what the driver writes: instructions, tool configuration. */
+  dir: string;
+  /** Standing instructions for the lead, beside whatever the harness and the project already say. */
+  instructions: string;
+  /** Left out: the harness's own default. */
+  model?: string;
+  /** Stop the lead when its own estimate of what it has spent passes this, where the harness can. */
+  budgetUsd?: number;
+  /** Hypha's tools: the hub's MCP address, and the environment variable that holds the task's own token. */
+  hub: { url: string; tokenEnv: string };
+}
+
+export interface Usage {
+  input: number;
+  cached: number;
+  written: number;
+  output: number;
+}
+
+/** What is known of a turn so far. `status` is set when the harness says the turn is over. */
+export interface Turn {
+  session?: string;
+  /** The lead's last message. */
+  text: string;
+  status?: "ok" | "error";
+  error?: string;
+  usage?: Usage;
+  /** Only from a harness that reports cost. The harness's own estimate, not a bill. */
+  costUsd?: number;
+}
+
+/** Something worth showing while a turn runs. */
+export type Step = { kind: "tools"; missing: string[] };
+
+export interface Driver {
+  name: string;
+  /** The command the harness is started with, looked up on PATH. */
+  bin: string;
+  /** What this harness cannot do is said, not papered over. */
+  reports: {
+    cost: boolean;
+    /** True when each turn's figures are totals for the session so far; false when they are that turn's alone. */
+    running: boolean;
+  };
+  /** The harness's own folders under a home folder: its sign-in, settings and sessions. A confined lead needs them. */
+  folders(home: string): { read: string[]; write: string[] };
+  /** The places this harness must reach to work at all: its model, its sign-in. */
+  reach: string[];
+  /** Running on a key instead of a person's sign-in: the secret a host keeps for it, where it is used, and the variable the harness reads it from. */
+  key: { secret: string; host: string; env: string };
+  /** Environment variables this harness keeps its temp files by, beside the usual one. */
+  tmpEnv: string[];
+  /** Write what a turn needs under `dir`. Returns environment the harness must be started with. */
+  prepare(s: Setup): Record<string, string>;
+  /** The command for one turn: the first, or another in the session given. */
+  turn(s: Setup, prompt: string, session?: string): string[];
+  /** Read one line of the harness's output into `turn`. */
+  read(line: string, turn: Turn): Step[];
+}
+
+const DRIVERS: Record<string, Driver> = { claude, codex };
+
+/** The harnesses this machine can lead with: a driver exists and its command is installed. */
+export const installed = (): Driver[] => Object.values(DRIVERS).filter((d) => Bun.which(d.bin) !== null);

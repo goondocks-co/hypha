@@ -1,0 +1,414 @@
+// One of these per Slack workspace. It holds the workspace's tasks and everything decided about them.
+import { DurableObject } from "cloudflare:workers";
+import { IDLE_CLOSE_MS, MAX_WAIT_MS, type Result } from "@hypha/protocol";
+import * as api from "./api";
+import * as channels from "./channels";
+import type { Read } from "./channels";
+import { first, migrate, type Ctx } from "./db";
+import * as people from "./people";
+import * as pipeline from "./pipeline";
+import * as retention from "./retention";
+import * as routing from "./routing";
+import * as slack from "./slack";
+import * as tasks from "./tasks";
+import * as wake from "./wake";
+
+type SlackEvent = Parameters<typeof slack.onEvent>[1] & { team_id?: string };
+type SlackAction = Parameters<typeof slack.onAction>[1] & {
+  response_url?: string;
+  message?: { text?: string; blocks?: { type?: string }[] };
+};
+type SlackInput = { event: SlackEvent } | { action: SlackAction };
+const INGRESS_RETRY_MS = 30_000;
+const HOUR_MS = 3_600_000;
+
+function duration(configured: string | undefined, unit: number, fallback: number): number {
+  const count = Number(configured);
+  return Number.isFinite(count) && count > 0 ? Math.min(720, Math.max(1, count)) * unit : fallback;
+}
+
+export class Hub extends DurableObject<Env> {
+  private c: Ctx;
+  /** Calls that are waiting for something to change, by what they wait for. */
+  private waiting = new Map<string, Set<() => void>>();
+  /** How long a task may wait to be taken, answered or approved: a day, or what this deployment sets (an hour to 30 days). */
+  private get idleMs(): number {
+    return duration(this.env.CLOSE_AFTER_HOURS, HOUR_MS, IDLE_CLOSE_MS);
+  }
+  private get retainMs(): number {
+    return duration(this.env.RETAIN_DAYS, retention.DAY_MS, 90 * retention.DAY_MS);
+  }
+
+  /** Where Slack's Web API is. Slack's own, unless this deployment names another (a stand-in, when trying things out). */
+  private get slackApi(): string {
+    return (this.env.SLACK_API || "https://slack.com/api").replace(/\/+$/, "");
+  }
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.c = {
+      sql: ctx.storage.sql,
+      now: () => Date.now(),
+      notify: (key) => {
+        const set = this.waiting.get(key);
+        this.waiting.delete(key);
+        set?.forEach((wake) => wake());
+      },
+    };
+    ctx.blockConcurrencyWhile(async () => {
+      migrate(ctx.storage);
+      const due = retention.nextDue(this.c),
+        alarm = await ctx.storage.getAlarm();
+      if (alarm === null || due < alarm) await ctx.storage.setAlarm(Math.max(due, this.c.now()));
+    });
+  }
+
+  /** After anything that may have changed something: set the alarm for what time will next do, and show Slack. */
+  private async finish<T>(r: T): Promise<T> {
+    this.ctx.waitUntil(this.show());
+    this.ctx.waitUntil(this.knock());
+    await this.schedule();
+    return r;
+  }
+
+  private async schedule(projectionFailed = false): Promise<void> {
+    const task = tasks.nextDue(this.c, this.idleMs),
+      nextWake = wake.nextDue(this.c);
+    const call = this.knocking && nextWake !== null ? Math.max(nextWake, Date.now() + wake.WAKE_GAP_MS) : nextWake;
+    const pending = first(this.c, "SELECT MIN(retry_at) AS at FROM slack_inbox WHERE input IS NOT NULL")?.at as
+      number | null;
+    const input =
+      pending !== null && this.drainingSlack && pending <= this.c.now() ? this.c.now() + INGRESS_RETRY_MS : pending;
+    const output = slack.nextDue(this.c);
+    // Leave an alarm even if this object stops while an outbound call is in flight.
+    const show =
+      output !== null && (this.showing || projectionFailed) && output <= this.c.now() ? this.c.now() + 30_000 : output;
+    const at = Math.min(
+      task ?? Infinity,
+      call ?? Infinity,
+      input ?? Infinity,
+      show ?? Infinity,
+      retention.nextDue(this.c),
+    );
+    await this.ctx.storage.setAlarm(Math.max(at, this.c.now()));
+  }
+
+  private knocking = false;
+  /** Start the agents that run only when called, for what has arrived for them. */
+  private async knock(): Promise<void> {
+    const due = wake.nextDue(this.c);
+    if (this.knocking || due === null || due > this.c.now()) return;
+    this.knocking = true;
+    try {
+      await wake.knock(
+        this.c,
+        async (url, key, body) =>
+          (
+            await fetch(url, {
+              method: "POST",
+              headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(8_000),
+            })
+          ).status,
+      );
+    } catch (e) {
+      console.error("wake", String(e));
+    } finally {
+      this.knocking = false;
+      await this.schedule();
+    }
+  }
+
+  private showing: Promise<void> | null = null;
+  private projectingThread: string | null = null;
+  private more = false;
+  /** One at a time, so the thread stays in order. */
+  private show(): Promise<void> {
+    // Asked for while one is under way: that one may already be past the place where it would have seen what
+    // has just happened (it ends by drawing people's Homes), so it goes round once more before it stops.
+    if (this.showing) {
+      this.more = true;
+      return this.showing;
+    }
+    return (this.showing = (async () => {
+      let failed = false;
+      try {
+        do {
+          this.more = false;
+          await slack.project(this.c, this.send, (context) => {
+            this.projectingThread = context;
+          });
+        } while (this.more);
+      } catch (e) {
+        failed = true;
+        console.error("slack", String(e));
+      } finally {
+        this.showing = null;
+        await this.schedule(failed);
+      }
+    })());
+  }
+
+  private send: slack.Send = async (method, body) => {
+    if (!this.env.SLACK_BOT_TOKEN) return { ok: true, ts: `0.${Date.now()}` }; // not connected to Slack: nothing to show
+    const url = new URL(`${this.slackApi}/${method}`),
+      headers = { authorization: `Bearer ${this.env.SLACK_BOT_TOKEN}` };
+    const signal = AbortSignal.timeout(15_000);
+    if (method === "conversations.history" || method === "conversations.replies") {
+      for (const [name, value] of Object.entries(body)) url.searchParams.set(name, String(value));
+    }
+    const res = await fetch(
+      url,
+      method.startsWith("conversations.")
+        ? { headers, signal }
+        : {
+            method: "POST",
+            headers: { ...headers, "content-type": "application/json; charset=utf-8" },
+            body: slack.renamed(JSON.stringify(body), this.env.SLASH_COMMAND),
+            signal,
+          },
+    );
+    const after = res.headers.get("Retry-After") ?? "0";
+    const seconds = Number(after);
+    const wait = Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : Date.parse(after) - this.c.now();
+    const retryAfterMs = Number.isFinite(wait) ? Math.max(0, wait) : 0;
+    if (res.status === 429) return { ok: false, error: "ratelimited", retryAfterMs };
+    if (res.status >= 500) throw new slack.FailedCall(method, `HTTP ${res.status}`, retryAfterMs);
+    const reply = (await res.json()) as Awaited<ReturnType<slack.Send>>;
+    if (typeof reply.ok !== "boolean") throw new Error(`${method}: no Slack response`);
+    return { ...reply, retryAfterMs };
+  };
+
+  /** Ask Slack something: who is in a channel, what kind of person someone is. Not connected: nothing is learned. */
+  private read: Read = (method, params) => this.readSlack(method, params, AbortSignal.timeout(15_000));
+
+  private async readSlack(method: string, params: Record<string, string>, signal: AbortSignal) {
+    if (!this.env.SLACK_BOT_TOKEN) return { ok: false, error: "not_connected" };
+    signal.throwIfAborted();
+    const res = await fetch(`${this.slackApi}/${method}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        authorization: `Bearer ${this.env.SLACK_BOT_TOKEN}`,
+      },
+      body: new URLSearchParams(params).toString(),
+      signal,
+    });
+    return (await res.json()) as Record<string, any>;
+  }
+
+  async alarm(): Promise<void> {
+    tasks.tick(this.c, routing.reoffer, this.idleMs);
+    this.ctx.storage.transactionSync(() => retention.sweep(this.c, this.retainMs, this.projectingThread));
+    this.ctx.waitUntil(this.drainSlack());
+    await this.finish(undefined);
+  }
+
+  /** Resolve when `key` changes or the time is up, whichever is first. */
+  private wait(key: string, ms: number): Promise<void> {
+    return new Promise((done) => {
+      const set = this.waiting.get(key) ?? new Set();
+      this.waiting.set(key, set);
+      const wake = () => {
+        clearTimeout(timer);
+        set.delete(wake);
+        done();
+      };
+      const timer = setTimeout(wake, ms);
+      set.add(wake);
+    });
+  }
+
+  /** A tool call from a signed-in caller. `token` is the part of the bearer after the workspace. */
+  async call(token: string, tool: string, args: unknown, version?: number): Promise<Result<Record<string, unknown>>> {
+    let who = await people.whoIs(this.c, token);
+    if (!who) return { ok: false, error: "signed_out", message: "This sign-in is not valid here. Sign in again." };
+    let r = await api.call(this.c, who, tool, args, version, this.read);
+    // The two tools that wait: for something in an inbox, or for a task to end or need a person.
+    const a = (args ?? {}) as { wait_s?: number; agent?: string; task_id?: string };
+    const ms = Math.min(MAX_WAIT_MS, Math.max(0, (a.wait_s ?? 0) * 1000));
+    if (
+      r.ok &&
+      ms > 0 &&
+      ((tool === "inbox" && (r.items as unknown[]).length === 0) || (tool === "wait_task" && !r.done))
+    ) {
+      await this.wait(tool === "inbox" ? `agent:${String(a.agent).toLowerCase()}` : `task:${a.task_id}`, ms);
+      who = await people.whoIs(this.c, token);
+      if (!who) return { ok: false, error: "signed_out", message: "This sign-in is not valid here. Sign in again." };
+      r = await api.call(this.c, who, tool, tool === "inbox" ? { ...a, ack: [] } : args, version, this.read);
+    }
+    // Saying what an agent is, or naming a lead, changes the list on that person's Home.
+    if (r.ok && (tool === "declare" || tool === "task_token")) slack.stale(this.c, who.person);
+    return this.finish(r);
+  }
+
+  /** Where an agent is called to start it, set from a machine signed in as its person. Not a tool: the key must not pass through a model. */
+  async setWake(token: string, agent: string, url: string | null, key: string | null) {
+    const who = await people.whoIs(this.c, token);
+    if (!who)
+      return {
+        ok: false as const,
+        error: "signed_out" as const,
+        message: "This sign-in is not valid here. Sign in again.",
+      };
+    if (who.taskId)
+      return {
+        ok: false as const,
+        error: "not_yours" as const,
+        message: "A task's own token cannot set a wake address. Use your person's sign-in.",
+      };
+    return this.finish(wake.set(this.c, who.person, agent, url, key));
+  }
+
+  // What the Worker's own routes and the Slack side use. None of these is reachable with a token alone.
+  async issue(person: string, label: string) {
+    const token = await people.issue(this.c, person, label);
+    slack.stale(this.c, person);
+    return this.finish(token);
+  }
+  sawPerson(id: string, name?: string) {
+    people.sawPerson(this.c, id, name);
+  }
+  // For signing in through a browser (oauth.ts).
+  /** Has this workspace ever been heard from in Slack? A browser sign-in is not taken for one that has not. */
+  known() {
+    return !!first(this.c, "SELECT 1 FROM people LIMIT 1");
+  }
+  async signedIn(token: string) {
+    return (await people.whoIs(this.c, token)) !== null;
+  }
+  async browserSignIn(person: string, name: string | undefined, label: string) {
+    people.sawPerson(this.c, person, name);
+    const token = await people.issue(this.c, person, label, undefined, true);
+    slack.stale(this.c, person);
+    return this.finish(token);
+  }
+  keepBrowser(person: string, hashes: string[]) {
+    const n = people.keepBrowser(this.c, person, hashes);
+    if (n) slack.stale(this.c, person);
+    return this.finish(n);
+  }
+  signIns(person: string) {
+    return people.signIns(this.c, person);
+  }
+  revoke(person: string, label?: string) {
+    const n = people.revoke(this.c, person, label);
+    slack.stale(this.c, person);
+    return this.finish(n);
+  }
+
+  // The pipeline page. A browser's secret reads it and does nothing else.
+  webSignIn(person: string, name?: string) {
+    return pipeline.signIn(this.c, person, name);
+  }
+  webSignOut(secret: string) {
+    return pipeline.signOut(this.c, secret);
+  }
+  /** The page for whoever this browser is, or null when it is not signed in. `workspace` is this object's own name. */
+  async pipeline(workspace: string, secret: string, project: string | null): Promise<string | null> {
+    const person = await pipeline.whoIs(this.c, secret);
+    if (!person) return null;
+    // Who is in the channels this work was opened in, as Slack says now. Kept briefly; not learned counts as not in.
+    for (const ch of pipeline.channelsInView(this.c).slice(0, 20))
+      await channels.learn(this.c, this.read, workspace, ch, person).catch(() => {});
+    return pipeline.render(pipeline.board(this.c, person, workspace), project);
+  }
+  createTask(a: tasks.NewTask) {
+    return this.finish(routing.open(this.c, a));
+  }
+
+  // From Slack, after the Worker has checked the signature.
+  async slackEvent(envelope: SlackEvent, wait = true) {
+    if (!envelope.event_id) return;
+    await this.acceptSlack(`event:${envelope.event_id}`, { event: envelope });
+    const work = this.drainSlack();
+    if (wait) await work;
+    else this.ctx.waitUntil(work);
+  }
+
+  async slackAction(payload: SlackAction, delivery: string) {
+    await this.acceptSlack(`action:${delivery}`, { action: payload });
+    this.ctx.waitUntil(this.drainSlack());
+  }
+
+  async slackCommand(user: string, text: string, channel = "") {
+    // Commands return a result in the original response. Leave time for the trip back to Slack.
+    const signal = AbortSignal.timeout(1250);
+    await slack.beforeCommand(this.c, (method, params) => this.readSlack(method, params, signal), user, text);
+    return this.finish(slack.onCommand(this.c, user, text, channel));
+  }
+
+  private async acceptSlack(id: string, input: SlackInput): Promise<void> {
+    const at = this.c.now();
+    this.c.sql.exec("DELETE FROM slack_inbox WHERE id = ? AND input IS NULL AND at < ?", id, at - retention.DAY_MS);
+    this.c.sql.exec(
+      "INSERT OR IGNORE INTO slack_inbox (id, input, at, retry_at) VALUES (?, ?, ?, ?)",
+      id,
+      JSON.stringify(input),
+      at,
+      at,
+    );
+    await this.schedule();
+  }
+
+  private drainingSlack: Promise<void> | null = null;
+  private drainSlack(): Promise<void> {
+    if (this.drainingSlack) return this.drainingSlack;
+    return (this.drainingSlack = (async () => {
+      try {
+        for (;;) {
+          const row = first(
+            this.c,
+            "SELECT id, input FROM slack_inbox WHERE input IS NOT NULL AND retry_at <= ? ORDER BY rowid LIMIT 1",
+            this.c.now(),
+          );
+          if (!row) break;
+          await this.applySlack(row.id as string, row.input as string).catch((e) =>
+            console.error("slack inbox", String(e)),
+          );
+        }
+      } finally {
+        // Let the caller install the running promise even when the inbox was already empty.
+        await Promise.resolve();
+        this.drainingSlack = null;
+        await this.schedule();
+      }
+    })());
+  }
+
+  private async applySlack(id: string, payload: string): Promise<void> {
+    this.c.sql.exec("UPDATE slack_inbox SET retry_at = ? WHERE id = ?", this.c.now() + INGRESS_RETRY_MS, id);
+    await this.schedule();
+    const input = JSON.parse(payload) as SlackInput;
+    if ("event" in input) {
+      const signal = AbortSignal.timeout(15_000);
+      await slack
+        .before(this.c, (method, params) => this.readSlack(method, params, signal), input.event)
+        .catch((e) => console.error("slack read", String(e))); // not learned: counts as no
+    }
+    const settled = this.ctx.storage.transactionSync(() => {
+      if ("event" in input) slack.onEvent(this.c, input.event);
+      const settled = "action" in input && slack.onAction(this.c, input.action);
+      this.c.sql.exec("UPDATE slack_inbox SET input = NULL, at = ? WHERE id = ?", this.c.now(), id);
+      return settled;
+    });
+    // The buttons are cosmetic once the question has been settled.
+    const action = "action" in input ? input.action : undefined;
+    if (settled && action?.response_url?.startsWith("https://hooks.slack.com/") && action.message?.blocks) {
+      this.ctx.waitUntil(
+        fetch(action.response_url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            replace_original: true,
+            text: action.message.text ?? "",
+            blocks: action.message.blocks.filter((b) => b.type !== "actions"),
+          }),
+          signal: AbortSignal.timeout(15_000),
+        }).catch((e) => console.error("buttons", String(e))),
+      );
+    }
+    return this.finish(undefined);
+  }
+}

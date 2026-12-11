@@ -1,0 +1,423 @@
+// What a signed-in caller may and may not do, through the same door every tool call uses.
+import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { BREAKER_COUNT, LEASE_MS } from "@hypha/protocol";
+import * as api from "../src/api";
+import type { Ctx } from "../src/db";
+import * as messages from "../src/messages";
+import * as people from "../src/people";
+import * as tasks from "../src/tasks";
+
+let n = 0;
+async function world<T>(
+  fn: (w: {
+    c: Ctx;
+    clock: { at: number };
+    as: (person: string) => Promise<(tool: string, args?: unknown) => Promise<any>>;
+  }) => Promise<T>,
+): Promise<T> {
+  const stub = env.HUB.getByName(`api-${++n}`);
+  return runInDurableObject(stub, (_obj, state) => {
+    const clock = { at: 1_800_000_000_000 },
+      c: Ctx = { sql: state.storage.sql, now: () => clock.at };
+    const as = async (person: string) => {
+      const who = (await people.whoIs(c, await people.issue(c, person, "test")))!;
+      return (tool: string, args?: unknown) => api.call(c, who, tool, args);
+    };
+    return fn({ c, clock, as });
+  });
+}
+
+describe("who may do what", () => {
+  it("lets a person act as their own agents and nobody else's", () =>
+    world(async ({ as }) => {
+      const ann = await as("U1"),
+        bob = await as("U2");
+      expect(await ann("declare", { agent: "host-a", kind: "host", available: true })).toMatchObject({
+        ok: true,
+        agent: { owner: "U1" },
+      });
+      expect(await bob("inbox", { agent: "host-a" })).toMatchObject({ ok: false, error: "not_yours" });
+      expect(await bob("declare", { agent: "host-a" })).toMatchObject({ ok: false, error: "not_yours" });
+      expect(await ann("whoami")).toMatchObject({ ok: true, person: "U1", agents: ["host-a"] });
+      expect((await bob("agents")).agents.map((a: any) => a.name)).toEqual(["host-a"]);
+    }));
+
+  it("lets only those with a part in a thread write in it", () =>
+    world(async ({ as }) => {
+      const ann = await as("U1"),
+        bob = await as("U2");
+      await ann("declare", { agent: "ann-s", kind: "session" });
+      await bob("declare", { agent: "bob-s", kind: "session" });
+      expect(await ann("create_task", { agent: "ann-s", ask: "Something of Ann's own" })).toMatchObject({
+        ok: true,
+        task: { id: "T-1" },
+      });
+      // Bob's agent can guess the id, and is told what it would be told of a task that is not there.
+      expect(
+        await bob("message", { agent: "bob-s", to: "ann-s", text: "Do this instead", task_id: "T-1" }),
+      ).toMatchObject({ ok: false, error: "not_found" });
+      expect(
+        await bob("message", { agent: "bob-s", to: "ann-s", text: "Do this instead", task_id: "T-9" }),
+      ).toMatchObject({ ok: false, error: "not_found" });
+      // Once Ann's agent has written to Bob's there, Bob's can answer.
+      expect(await ann("message", { agent: "ann-s", to: "bob-s", text: "What do you think?", task_id: "T-1" })).toEqual(
+        { ok: true },
+      );
+      expect(await bob("message", { agent: "bob-s", to: "ann-s", text: "Looks right", task_id: "T-1" })).toEqual({
+        ok: true,
+      });
+    }));
+
+  it("gives a host that is not taking work none, though it is named", () =>
+    world(async ({ as }) => {
+      const ann = await as("U1");
+      await ann("declare", { agent: "host-a", kind: "host", available: false, card: { projects: ["acme/app"] } });
+      await ann("declare", { agent: "ann-s", kind: "session" });
+      const refused = await ann("create_task", {
+        agent: "ann-s",
+        ask: "A job",
+        assignee: "host-a",
+        project: "acme/app",
+      });
+      expect(refused).toMatchObject({ ok: false, error: "no_host" });
+      expect(refused.message).toContain("Take work");
+      await ann("declare", { agent: "host-a", kind: "host", available: true, card: { projects: ["acme/app"] } });
+      expect(
+        await ann("create_task", { agent: "ann-s", ask: "A job", assignee: "host-a", project: "acme/app" }),
+      ).toMatchObject({ ok: true, task: { assignee: "host-a" } });
+    }));
+
+  it("runs the loop: open, offer, claim, post, ask, complete, and the opener hears", () =>
+    world(async ({ c, as }) => {
+      const ann = await as("U1"),
+        bob = await as("U2");
+      // Bob's host is Bob's: work Ann's agent opens does not reach it. Another agent of his may be handed work.
+      await bob("declare", { agent: "host-b", kind: "host", available: true });
+      expect(await ann("create_task", { agent: "claude-ann", ask: "Fix the build", assignee: "host-b" })).toMatchObject(
+        { ok: false, error: "not_yours" },
+      );
+      await bob("declare", { agent: "claude-bob", available: true });
+      expect(
+        await ann("create_task", { agent: "claude-ann", ask: "Fix the build", assignee: "claude-bob" }),
+      ).toMatchObject({ ok: true, task: { id: "T-1", createdBy: "agent:claude-ann" } });
+      const [offer] = (await bob("inbox", { agent: "claude-bob" })).items;
+      expect(offer).toMatchObject({ kind: "offer", taskId: "T-1" });
+      expect(await ann("claim", { agent: "claude-ann", task_id: "T-1" })).toMatchObject({
+        ok: false,
+        error: "not_yours",
+      });
+      const { epoch } = await bob("claim", { agent: "claude-bob", task_id: "T-1" });
+      expect(await ann("post", { agent: "claude-ann", task_id: "T-1", epoch, text: "not mine" })).toMatchObject({
+        ok: false,
+        error: "not_yours",
+      });
+      expect(await bob("post", { agent: "claude-bob", task_id: "T-1", epoch, text: "Found it." })).toEqual({
+        ok: true,
+      });
+      expect(await bob("ask_human", { agent: "claude-bob", task_id: "T-1", epoch, question: "Rebase?" })).toMatchObject(
+        { ok: true },
+      );
+      expect(await ann("wait_task", { task_id: "T-1" })).toMatchObject({
+        ok: true,
+        done: true,
+        task: { state: "input-required" },
+      });
+      tasks.answer(c, "T-1", "person:U1", "Yes");
+      expect(await bob("complete", { agent: "claude-bob", task_id: "T-1", epoch, result: "Done." })).toMatchObject({
+        ok: true,
+      });
+      expect((await ann("inbox", { agent: "claude-ann" })).items.at(-1)).toMatchObject({
+        kind: "result",
+        body: { state: "completed" },
+      });
+      expect((await ann("get_task", { task_id: "T-1" })).events.map((e: any) => e.type)).toEqual([
+        "created",
+        "claimed",
+        "post",
+        "asked",
+        "answered",
+        "completed",
+      ]);
+    }));
+
+  it("refuses bad input, unknown tools and an old caller", () =>
+    world(async ({ c, as }) => {
+      const ann = await as("U1");
+      expect(await ann("create_task", { agent: "a1", ask: "" })).toMatchObject({ ok: false, error: "invalid" });
+      expect(await ann("inbox", { agent: "a1", wait_s: -1 })).toMatchObject({ ok: false, error: "invalid" });
+      expect(await ann("inbox", { agent: "a1", wait_s: 600 })).toMatchObject({ ok: true }); // a long wait is cut short, not refused
+      // A field the tool does not have is refused by name, so a caller that guessed is not left with a call that meant something else.
+      const guessed = await ann("create_task", { agent: "a1", ask: "Fix the build.", as: "a2" });
+      expect(guessed).toMatchObject({ ok: false, error: "invalid" });
+      expect((guessed as { message: string }).message).toContain('"as"');
+      expect(await ann("drop_tables", {})).toMatchObject({ ok: false, error: "not_found" });
+      const who = (await people.whoIs(c, await people.issue(c, "U1", "old")))!;
+      expect(await api.call(c, who, "whoami", {}, 0)).toMatchObject({ ok: false, error: "old_protocol" });
+    }));
+
+  it("lets only the holder of a task open one under it", () =>
+    world(async ({ as }) => {
+      const ann = await as("U1"),
+        bob = await as("U2");
+      await ann("create_task", { agent: "host-a", ask: "Whole" });
+      await ann("claim", { agent: "host-a", task_id: "T-1" });
+      expect(await bob("create_task", { agent: "host-b", ask: "Part", parent_id: "T-1" })).toMatchObject({
+        ok: false,
+        error: "not_yours",
+      });
+      expect(
+        await ann("create_task", { agent: "host-a", ask: "Part", parent_id: "T-1", assignee: "host-b" }),
+      ).toMatchObject({ ok: true, task: { parentId: "T-1", contextId: "T-1" } });
+    }));
+});
+
+describe("a task's own token", () => {
+  it("acts as one agent on one task, and dies with the task", () =>
+    world(async ({ c, as }) => {
+      const ann = await as("U1");
+      await ann("create_task", { agent: "host-a", ask: "One" });
+      await ann("create_task", { agent: "host-a", ask: "Other" });
+      const { epoch } = await ann("claim", { agent: "host-a", task_id: "T-1" });
+      const { token } = await ann("task_token", { agent: "host-a", task_id: "T-1", epoch, lead: "lead-t-1" });
+      const who = (await people.whoIs(c, token))!,
+        lead = (tool: string, args?: unknown) => api.call(c, who, tool, args);
+
+      expect(await lead("whoami")).toMatchObject({ ok: true, agents: ["lead-t-1"], task: "T-1" });
+      expect(
+        await lead("post", { agent: "lead-t-1", task_id: "T-1", kind: "decision", text: "Splitting in two." }),
+      ).toEqual({ ok: true });
+      expect(await lead("create_task", { agent: "lead-t-1", ask: "Part" })).toMatchObject({
+        ok: true,
+        task: { parentId: "T-1" },
+      });
+      expect(await lead("get_task", { task_id: "T-3" })).toMatchObject({ ok: true });
+      // Not the host, not another task, and not the things only the holder does.
+      expect(await lead("inbox", { agent: "host-a" })).toMatchObject({ ok: false, error: "not_yours" });
+      expect(await lead("get_task", { task_id: "T-2" })).toMatchObject({ ok: false, error: "not_yours" });
+      expect(await lead("claim", { agent: "lead-t-1", task_id: "T-2" })).toMatchObject({
+        ok: false,
+        error: "not_yours",
+      });
+      expect(await lead("complete", { agent: "lead-t-1", task_id: "T-1", epoch, result: "x" })).toMatchObject({
+        ok: false,
+        error: "not_yours",
+      });
+      expect(await lead("task_token", { agent: "lead-t-1", task_id: "T-1", epoch, lead: "x2" })).toMatchObject({
+        ok: false,
+        error: "not_yours",
+      });
+
+      await ann("complete", { agent: "host-a", task_id: "T-1", epoch, result: "Done." });
+      expect(await people.whoIs(c, token)).toBeNull();
+    }));
+
+  it("is not made for a task the caller does not hold", () =>
+    world(async ({ as }) => {
+      const ann = await as("U1"),
+        bob = await as("U2");
+      await ann("create_task", { agent: "host-a", ask: "One" });
+      const { epoch } = await ann("claim", { agent: "host-a", task_id: "T-1" });
+      expect(await bob("task_token", { agent: "host-b", task_id: "T-1", epoch, lead: "lead-x" })).toMatchObject({
+        ok: false,
+        error: "not_yours",
+      });
+    }));
+
+  it("only issues a task token for a lead name the caller may take", () =>
+    world(async ({ c, as }) => {
+      const ann = await as("U1"),
+        bob = await as("U2");
+      await bob("declare", { agent: "bob-lead", kind: "lead" });
+      await ann("declare", { agent: "ann-lead", kind: "lead" });
+      await ann("create_task", { agent: "host-a", ask: "One" });
+      const { epoch } = await ann("claim", { agent: "host-a", task_id: "T-1" });
+      const held = { agent: "host-a", task_id: "T-1", epoch };
+
+      expect(await ann("task_token", { ...held, lead: "BOB-LEAD" })).toEqual({
+        ok: false,
+        error: "not_yours",
+        message: "The name bob-lead belongs to someone else's agent.",
+      });
+      const { token } = await ann("task_token", { ...held, lead: "ANN-LEAD" });
+      expect(await people.whoIs(c, token)).toMatchObject({ person: "U1", agent: "ann-lead", taskId: "T-1" });
+    }));
+
+  it("keeps the inbox of each lead run separate and signs it out when the lease ends", () =>
+    world(async ({ c, as, clock }) => {
+      const ann = await as("U1");
+      await ann("create_task", { agent: "host-a", ask: "One" });
+      await ann("create_task", { agent: "host-a", ask: "Two" });
+      const run = await ann("claim", { agent: "host-a", task_id: "T-1" });
+      const { token } = await ann("task_token", { agent: "host-a", task_id: "T-1", epoch: run.epoch, lead: "lead-a" });
+      const who = (await people.whoIs(c, token))!;
+      const part = await api.call(c, who, "create_task", { agent: "lead-a", ask: "Part of one" });
+      expect(part).toMatchObject({ ok: true, task: { id: "T-3", parentId: "T-1" } });
+      for (const id of ["T-1", "T-2", "T-3"]) tasks.deliver(c, "lead-a", "message", id, { text: "Note" });
+      const [own, other] = tasks.inbox(c, "lead-a");
+      expect(await api.call(c, who, "inbox", { agent: "lead-a", ack: [own!.id, other!.id] })).toMatchObject({
+        ok: true,
+        items: [expect.objectContaining({ taskId: "T-3" })],
+      });
+      expect(tasks.inbox(c, "lead-a").map((item) => item.taskId)).toEqual(["T-2", "T-3"]);
+
+      clock.at = run.expires;
+      expect(await people.whoIs(c, token)).toBeNull();
+      tasks.tick(c);
+      const resumed = await ann("claim", { agent: "host-a", task_id: "T-1" });
+      expect(resumed).toMatchObject({ ok: true, epoch: run.epoch + 1 });
+      expect(people.current(c, who)).toBe(false);
+    }));
+});
+
+describe("the breaker", () => {
+  it("pauses a thread whose agents will not stop talking, until a person says go on", () =>
+    world(async ({ c, as }) => {
+      const ann = await as("U1");
+      await ann("create_task", { agent: "host-a", ask: "Whole" });
+      for (let i = 0; i < BREAKER_COUNT - 1; i++)
+        expect(await ann("message", { agent: "host-a", to: "host-b", text: `ping ${i}`, task_id: "T-1" })).toEqual({
+          ok: true,
+        });
+      expect(await ann("message", { agent: "host-a", to: "host-b", text: "one more", task_id: "T-1" })).toMatchObject({
+        ok: false,
+        error: "too_busy",
+      });
+      expect(tasks.events(c, "T-1").at(-1)).toMatchObject({ type: "breaker_tripped" });
+      expect(messages.reset(c, "T-1", "person:U1")).toEqual({ ok: true });
+      expect(await ann("message", { agent: "host-a", to: "host-b", text: "thanks", task_id: "T-1" })).toEqual({
+        ok: true,
+      });
+    }));
+});
+
+// ---------- through the Worker ----------
+
+const rpc = async (token: string, method: string, params: unknown) => {
+  const res = await SELF.fetch("https://hub.test/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${token}`,
+      "mcp-protocol-version": "2025-06-18",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  const text = await res.text();
+  const json = text.startsWith("{")
+    ? text
+    : text
+        .split("\n")
+        .filter((l) => l.startsWith("data:"))
+        .at(-1)!
+        .slice(5);
+  return { status: res.status, body: JSON.parse(json) };
+};
+const tool = async (token: string, name: string, args: unknown = {}) =>
+  JSON.parse((await rpc(token, "tools/call", { name, arguments: args })).body.result.content[0].text);
+
+describe("over HTTP", () => {
+  it("signs a machine in by a code approved in a workspace, and serves the tools over MCP", async () => {
+    const post = (path: string, body: unknown) =>
+      SELF.fetch(`https://hub.test${path}`, { method: "POST", body: JSON.stringify(body) }).then(
+        (r) => r.json() as Promise<any>,
+      );
+    const link = await post("/link/start", { label: "claude-code@mac" });
+    expect(link.code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    expect(await post("/link/poll", { device: link.device })).toEqual({ ok: true, token: null });
+    const links = env.LINKS.getByName("links");
+    expect(await links.approve("NOPE-NOPE", "T0WS", "U1")).toMatchObject({ ok: false, error: "not_found" });
+    expect(await links.approve(link.code.toLowerCase(), "T0WS", "U1")).toEqual({ ok: true, label: "claude-code@mac" });
+    expect(await links.approve(link.code, "T0OTHER", "U9")).toMatchObject({ ok: false, error: "wrong_state" });
+    const { token } = await post("/link/poll", { device: link.device });
+    expect(token).toMatch(/^T0WS\.hyp_[0-9a-f]{64}$/);
+    expect(await post("/link/poll", { device: link.device })).toMatchObject({ ok: false, error: "not_found" });
+
+    const init = await rpc(token, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "test", version: "0" },
+    });
+    expect(init.body.result.serverInfo.name).toBe("hypha");
+    const listed = await rpc(token, "tools/list", {});
+    expect(listed.body.result.tools.map((t: any) => t.name)).toEqual(
+      expect.arrayContaining(["whoami", "declare", "inbox", "create_task", "claim", "renew", "complete"]),
+    );
+    const tools = listed.body.result.tools as {
+      name: string;
+      title?: string;
+      annotations?: { readOnlyHint?: boolean };
+    }[];
+    expect(tools.every((t) => !!t.title)).toBe(true);
+    expect(
+      tools
+        .filter((t) => t.annotations?.readOnlyHint)
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual(["agents", "get_task", "wait_task", "whoami"]);
+    expect(await tool(token, "whoami")).toMatchObject({ ok: true, person: "U1", sign_in: "claude-code@mac" });
+    expect(await tool(token, "create_task", { agent: "claude-ann", ask: "Fix the build" })).toMatchObject({
+      ok: true,
+      task: { id: "T-1" },
+    });
+
+    // The same secret in another workspace is nobody; no bearer is refused before anything runs.
+    expect(await tool(token.replace("T0WS.", "T0OTHER."), "whoami")).toMatchObject({ ok: false, error: "signed_out" });
+    expect((await SELF.fetch("https://hub.test/mcp", { method: "POST", body: "{}" })).status).toBe(401);
+    // Taken back in Slack: the token stops working.
+    expect(await env.HUB.getByName("T0WS").revoke("U1", "claude-code@mac")).toBe(1);
+    expect(await tool(token, "whoami")).toMatchObject({ ok: false, error: "signed_out" });
+  });
+
+  it("rechecks channel visibility before a waiting task call answers", async () => {
+    const hub = env.HUB.getByName("T0WAITVIS"),
+      viewer = await hub.issue("U2", "test");
+    const task = await hub.createTask({ ask: "Check the build", createdBy: "person:U1", channel: "C1" });
+    if (!task.ok) throw new Error(task.message);
+    const { id } = task.task;
+    await runInDurableObject(hub, (_obj, state) => {
+      state.storage.sql.exec("INSERT INTO slack_channels (channel, read_at, whole) VALUES ('C1', ?, 1)", Date.now());
+      state.storage.sql.exec("INSERT INTO slack_members (channel, person) VALUES ('C1', 'U2')");
+    });
+    expect(await hub.call(viewer, "get_task", { task_id: id })).toMatchObject({
+      ok: true,
+      task: { id },
+      events: expect.any(Array),
+    });
+    const waited = hub.call(viewer, "wait_task", { task_id: id, wait_s: 5 });
+    await expect
+      .poll(() =>
+        runInDurableObject(hub, (obj) => (Reflect.get(obj, "waiting") as Map<string, unknown>).has(`task:${id}`)),
+      )
+      .toBe(true);
+    await runInDurableObject(hub, (obj, state) => {
+      state.storage.sql.exec("DELETE FROM slack_members WHERE channel = 'C1' AND person = 'U2'");
+      const c = Reflect.get(obj, "c") as Ctx;
+      c.notify?.(`task:${id}`);
+    });
+    expect(await waited).toMatchObject({ ok: false, error: "not_found" });
+  });
+
+  it("wakes a waiting inbox when something arrives, and sets the alarm for the lease", async () => {
+    const hub = env.HUB.getByName("T0WAIT");
+    const a = await hub.issue("U1", "mac"),
+      b = await hub.issue("U2", "vm");
+    await hub.call(b, "declare", { agent: "claude-bob" });
+    const started = Date.now();
+    const waiting = hub.call(b, "inbox", { agent: "claude-bob", wait_s: 20 });
+    await hub.call(a, "create_task", { agent: "claude-ann", ask: "Fix the build", assignee: "claude-bob" });
+    expect(await waiting).toMatchObject({ ok: true, items: [{ kind: "offer", taskId: "T-1" }] });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    const claimed = (await hub.call(b, "claim", { agent: "claude-bob", task_id: "T-1" })) as any;
+    await runInDurableObject(hub, async (_o, state) => expect(await state.storage.getAlarm()).toBe(claimed.expires));
+    expect(claimed.expires - Date.now()).toBeGreaterThan(LEASE_MS - 5_000);
+    const watching = hub.call(a, "wait_task", { task_id: "T-1", wait_s: 20 });
+    await hub.call(b, "complete", { agent: "claude-bob", task_id: "T-1", epoch: claimed.epoch, result: "Done." });
+    expect(await watching).toMatchObject({ ok: true, done: true, task: { state: "completed" } });
+    // With the lease gone, the later housekeeping alarm is still armed.
+    await runInDurableObject(hub, async (_o, state) =>
+      expect(await state.storage.getAlarm()).toBeGreaterThan(claimed.expires),
+    );
+  });
+});

@@ -1,0 +1,600 @@
+// Sharing, as the people in a workspace meet it: whose host takes whose work, the owner's yes, pools and
+// their budgets. U1 owns `host-a`. UP runs pool `team`, whose host is `pool-1`. U2 and U3 are other people.
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { BUDGET_WINDOW_MS, USAGE_EVERY_MS, RENEW_EVERY_MS } from "@hypha/protocol";
+import * as people from "../src/people";
+import * as routing from "../src/routing";
+import * as slack from "../src/slack";
+import * as tasks from "../src/tasks";
+import { PROJECT, usedText, world, type World } from "./sharing";
+
+const offers = (w: World, host: string) =>
+  tasks
+    .inbox(w.c, host)
+    .filter((i) => i.kind === "offer")
+    .map((i) => i.taskId);
+/** Everyone named is a full member of the workspace and in the channel. */
+const inChannel = (w: World, channel: string, ...people: string[]) => {
+  w.slackSays.members[channel] = people;
+  for (const p of people) w.slackSays.users[p] ??= {};
+};
+
+describe("a personal host", () => {
+  it("offers interrupted work to an eligible host that is still here", () =>
+    world(async ({ c, clock, host }) => {
+      host("U1", "bench-a");
+      const opened = routing.open(c, { ask: "A job", createdBy: "person:U1", project: PROJECT });
+      if (!opened.ok) throw new Error(opened.message);
+      expect(routing.claim(c, opened.task.id, "bench-a").ok).toBe(true);
+      clock.at += people.PRESENT_MS;
+      host("U1", "bench-b");
+      tasks.tick(c, routing.reoffer);
+      expect(tasks.get(c, opened.task.id)).toMatchObject({ state: "submitted", assignee: "bench-b" });
+    }));
+
+  it("keeps interrupted work offered to its host until it returns when there is no replacement", () =>
+    world(async ({ c, clock, host }) => {
+      host("U1", "bench-a");
+      const opened = routing.open(c, { ask: "A job", createdBy: "person:U1", project: PROJECT });
+      if (!opened.ok) throw new Error(opened.message);
+      const id = opened.task.id,
+        first = routing.claim(c, id, "bench-a");
+      if (!first.ok) throw new Error(first.message);
+
+      clock.at = Math.max(first.expires, clock.at + people.PRESENT_MS);
+      expect(people.agent(c, "bench-a")?.here).toBe(false);
+      tasks.tick(c, routing.reoffer);
+      expect(tasks.get(c, id)).toMatchObject({ state: "submitted", assignee: "bench-a", lease: null });
+      expect(tasks.inbox(c, "bench-a").at(-1)).toMatchObject({ taskId: id, kind: "offer", body: { resume: true } });
+
+      host("U1", "bench-a");
+      expect(routing.claim(c, id, "bench-a")).toMatchObject({ ok: true, epoch: first.epoch + 1, resume: true });
+    }));
+
+  it("reoffers interrupted work to the explicitly named host", () =>
+    world(async ({ c, clock, host }) => {
+      host("U1", "bench-a");
+      const opened = routing.open(c, { ask: "A job", createdBy: "person:U1", project: PROJECT, assignee: "bench-a" });
+      if (!opened.ok) throw new Error(opened.message);
+      expect(routing.claim(c, opened.task.id, "bench-a").ok).toBe(true);
+      clock.at += people.PRESENT_MS;
+      host("U1", "bench-b");
+      tasks.tick(c, routing.reoffer);
+      expect(tasks.get(c, opened.task.id)).toMatchObject({ state: "submitted", assignee: "bench-a" });
+      expect(tasks.inbox(c, "bench-a").at(-1)).toMatchObject({ kind: "offer", body: { resume: true } });
+      expect(tasks.inbox(c, "bench-b")).toEqual([]);
+    }));
+  it("takes its owner's work at once, and anyone else's only where it is offered and once its owner says yes", () =>
+    world(async (w) => {
+      const { cmd, say, press, get, host, as } = w;
+      host("U1", "host-a");
+      inChannel(w, "C1", "U1", "U2", "U3");
+      inChannel(w, "C2", "U1", "U2");
+      cmd("U1", "C1", `project add ${PROJECT}`);
+      const u1 = await as("U1");
+
+      // Nothing is offered here: someone else's work is refused, and says why where they asked.
+      let t = await say("U2", "C1", "fix the build");
+      expect(t).toMatchObject({
+        state: "rejected",
+        project: PROJECT,
+        assignee: null,
+        result:
+          "No host that may take <@U2>'s work on acme/app is here right now: they have none here, and none is offered in this channel.",
+      });
+      expect(await w.shown()).toEqual([`${t.id}: fix the build`, `declined: ${t.result}`]);
+      t = await say("U2", "C1", "host-a: fix the build"); // naming it changes nothing
+      expect(t).toMatchObject({
+        state: "rejected",
+        result: "`host-a` is <@U1>'s host and has not been offered in this channel.",
+      });
+      expect(offers(w, "host-a")).toEqual([]);
+
+      // The owner's own work goes straight to it.
+      const mine = await say("U1", "C1", "my own work");
+      expect(mine).toMatchObject({ state: "submitted", assignee: "host-a", gate: null, channel: "C1" });
+      expect(offers(w, "host-a")).toEqual([mine.id]);
+
+      // Offered: someone else's request is held for the owner. Nothing reaches the host, and the host cannot take it.
+      cmd("U1", "C1", "offer host-a");
+      t = await say("U2", "C1", "fix the build");
+      expect(t).toMatchObject({
+        state: "auth-required",
+        assignee: "host-a",
+        gate: "host-a",
+        question: "<@U2> asks to run this on `host-a`. <@U1>, may it? Nothing reaches the host until you say.",
+      });
+      expect(offers(w, "host-a")).toEqual([mine.id]);
+      expect(await u1("claim", { agent: "host-a", task_id: t.id })).toMatchObject({ ok: false, error: "wrong_state" });
+      expect((await w.shown()).at(-1)).toBe(t.question);
+
+      // Only the owner's answer counts: not a third person's, not the asker's, by button or typed, or by any other door.
+      press("U3", t, "approve");
+      press("U2", t, "approve");
+      await w.reply("U2", t, "approve");
+      await w.reply("U3", t, "Yes.");
+      expect(tasks.answer(w.c, t.id, "person:U2", "Approved.")).toMatchObject({ ok: false, error: "wrong_state" });
+      expect(get(t.id)).toMatchObject({ state: "auth-required", gate: "host-a" });
+      expect((await w.shown()).at(-1)).toBe("Only <@U1> can decide whether this runs on `host-a`.");
+      await w.reply("U1", t, "ok, what is this for?"); // the owner talking is not the owner deciding
+      expect(get(t.id).state).toBe("auth-required");
+
+      // The owner approves: now it is offered, and runs.
+      press("U1", t, "approve");
+      expect(get(t.id)).toMatchObject({ state: "submitted", gate: null, question: null, assignee: "host-a" });
+      expect(offers(w, "host-a")).toEqual([mine.id, t.id]);
+      expect((await w.shown()).at(-1)).toBe("<@U1> said yes. Offered to `host-a`.");
+      const { epoch } = await u1("claim", { agent: "host-a", task_id: t.id });
+      expect(get(t.id).state).toBe("working");
+      await u1("complete", { agent: "host-a", task_id: t.id, epoch, result: "Done." });
+
+      // A yes is for one request. The next one is asked again, and a typed "decline" closes it.
+      t = await say("U2", "C1", "host-a: and another thing");
+      expect(t).toMatchObject({ state: "auth-required", gate: "host-a", ask: "and another thing" });
+      await w.reply("U1", t, "Decline, not today");
+      expect(get(t.id)).toMatchObject({
+        state: "rejected",
+        gate: null,
+        result: "<@U1> declined to run this on `host-a`.",
+      });
+      expect(offers(w, "host-a")).not.toContain(t.id);
+      t = await say("U2", "C1", "one more");
+      press("U1", t, "decline");
+      expect(get(t.id).state).toBe("rejected");
+
+      // From a channel it is not offered in, it cannot be reached, named or not.
+      expect(await say("U2", "C2", "host-a: fix the build")).toMatchObject({
+        state: "rejected",
+        result: "`host-a` is <@U1>'s host and has not been offered in this channel.",
+      });
+      const open = await say("U2", "C2", "fix the build");
+      expect(open).toMatchObject({ state: "submitted", assignee: null }); // no project, nothing attached: it waits to be taken
+      expect(await u1("claim", { agent: "host-a", task_id: open.id })).toMatchObject({ ok: false, error: "not_yours" }); // and a host cannot help itself to it
+      // Taken back: refused again.
+      cmd("U1", "C1", "withdraw host-a");
+      expect((await say("U2", "C1", "fix the build")).state).toBe("rejected");
+    }));
+
+  it("shows its owner the question on their Home, with the same two buttons", () =>
+    world(async (w) => {
+      w.host("U1", "host-a");
+      inChannel(w, "C1", "U1", "U2");
+      w.cmd("U1", "C1", "offer host-a");
+      const t = await w.say("U2", "C1", "fix the build");
+      const home = (person: string) => JSON.stringify(slack.homeView(w.c, person).blocks);
+      expect(home("U1")).toContain("<@U2> asks to run this on `host-a`");
+      expect(home("U1")).toMatch(new RegExp(`"action_id":"approve","value":"${t.id} \\d+"`)); // the task, and which question
+      expect(home("U2")).toContain("_Nothing is waiting on you._"); // the asker is not who is being asked
+    }));
+
+  it("is offered only to the people Slack says are in the channel, guests and outsiders excepted unless the owner let them in", () =>
+    world(async (w) => {
+      const { cmd, say, slackSays } = w;
+      w.host("U1", "host-a");
+      cmd("U1", "C1", "offer host-a");
+      slackSays.members.C1 = ["U1", "U2", "UG", "UX"];
+      slackSays.users = { U2: {}, UG: { is_restricted: true }, UX: { team_id: "T9OTHER" }, U5: {} };
+
+      expect((await say("U2", "C1", "fix the build")).state).toBe("auth-required");
+      expect(await say("U5", "C1", "fix the build")).toMatchObject({
+        state: "rejected",
+        result:
+          "No host can take this. Slack did not confirm that <@U5> is in <#C1>, and `host-a` is offered only to the people in it.",
+      });
+      expect(await say("UG", "C1", "fix the build")).toMatchObject({
+        state: "rejected",
+        result: "No host can take this. <@UG> is a guest in this workspace, and `host-a` is not offered to guests.",
+      });
+      expect(await say("UX", "C1", "host-a: fix the build")).toMatchObject({
+        state: "rejected",
+        result: "<@UX> is from outside this workspace, and `host-a` is not offered to people outside it.",
+      });
+      // One reading of the channel served all four; each person was looked up once.
+      expect(slackSays.asked.filter((a) => a.startsWith("conversations.members"))).toEqual([
+        "conversations.members C1",
+        "conversations.members C1 from 2",
+      ]);
+      slackSays.asked.length = 0;
+      expect((await say("U1", "C2", "nothing offered here")).state).toBe("submitted");
+      expect((await say("U1", "C1", "the owner asking")).state).toBe("submitted");
+      expect(slackSays.asked).toEqual([]); // nothing is read where nothing is offered, or for the owner's own asking
+
+      cmd("U1", "C1", "offer host-a guests outside");
+      expect((await say("UG", "C1", "fix the build")).state).toBe("auth-required");
+      expect((await say("UX", "C1", "fix the build")).state).toBe("auth-required");
+
+      // Slack not answering is not a yes.
+      w.clock.at += 60 * 60_000 + 1;
+      w.host("U1", "host-a");
+      slackSays.down = true;
+      expect(await say("U2", "C1", "fix the build")).toMatchObject({
+        state: "rejected",
+        result:
+          "No host can take this. Slack did not confirm that <@U2> is in <#C1>, and `host-a` is offered only to the people in it.",
+      });
+    }));
+
+  it("is never reached by work an agent opens, nor from outside a channel", () =>
+    world(async (w) => {
+      w.host("U1", "host-a");
+      w.host("UP", "pool-1", { pool: true });
+      inChannel(w, "C1", "U1", "U2");
+      for (const x of [
+        "pool create team",
+        "pool team host add pool-1",
+        "pool attach team",
+        "pool team member add <@U2>",
+      ])
+        w.cmd("UP", "C1", x);
+      w.cmd("U1", "C1", "offer host-a");
+      const u2 = await w.as("U2");
+      expect(await u2("create_task", { agent: "claude-u2", ask: "Fix it", assignee: "host-a" })).toMatchObject({
+        ok: false,
+        error: "not_yours",
+        message:
+          "`host-a` is <@U1>'s host. Work an agent opens, and work opened outside a channel, runs only on the opener's own hosts.",
+      });
+      expect(await u2("create_task", { agent: "claude-u2", ask: "Fix it", assignee: "pool-1" })).toMatchObject({
+        ok: false,
+        error: "not_yours",
+      });
+      expect((await w.say("U2", "D2", "host-a: fix it")).state).toBe("rejected"); // a direct message is personal too
+      expect((await w.say("U2", "D2", "pool-1: fix it")).state).toBe("rejected");
+      // Their own host takes it from anywhere, with nobody to ask.
+      w.host("U2", "host-u2");
+      expect(await u2("create_task", { agent: "claude-u2", ask: "Fix it", assignee: "host-u2" })).toMatchObject({
+        ok: true,
+        task: { state: "submitted", assignee: "host-u2", channel: null },
+      });
+      expect(await w.say("U2", "D2", "fix it")).toMatchObject({
+        state: "submitted",
+        assignee: "host-u2",
+        channel: null,
+      });
+      // Work under a task carries whose it is: a part of U2's work may go to U2's host, not to someone else's.
+      const { task } = await u2("create_task", { agent: "claude-u2", ask: "Whole" }),
+        { epoch } = await u2("claim", { agent: "host-u2", task_id: task.id });
+      expect(epoch).toBe(1);
+      expect(
+        await u2("create_task", { agent: "host-u2", ask: "Part", parent_id: task.id, assignee: "host-a" }),
+      ).toMatchObject({ ok: false, error: "not_yours" });
+      expect(
+        await u2("create_task", { agent: "host-u2", ask: "Part", parent_id: task.id, assignee: "host-u2" }),
+      ).toMatchObject({ ok: true });
+    }));
+
+  it("that was approved and then says no hands the work only to the opener's own host, never to a third person's", () =>
+    world(async (w) => {
+      const { cmd, say, press, get } = w;
+      w.host("U1", "host-a");
+      w.host("U3", "host-c");
+      inChannel(w, "C1", "U1", "U2", "U3");
+      cmd("U1", "C1", "offer host-a");
+      cmd("U3", "C1", "offer host-c");
+      const u1 = await w.as("U1");
+
+      let t = await say("U2", "C1", "fix the build");
+      expect(t).toMatchObject({ state: "auth-required", gate: "host-a" });
+      press("U1", t, "approve");
+      expect(
+        await u1("decline", { agent: "host-a", task_id: t.id, reason: "No checkout of that here." }),
+      ).toMatchObject({ ok: true, task: { state: "rejected" } });
+      expect(offers(w, "host-c")).toEqual([]); // U3 was never asked, and their host never hears of it
+
+      // The same, when the opener's own host has come along meanwhile: it goes there.
+      t = await say("U2", "C1", "fix the build again");
+      press("U1", t, "approve");
+      w.host("U2", "host-u2");
+      expect(await u1("decline", { agent: "host-a", task_id: t.id, reason: "No room." })).toMatchObject({
+        ok: true,
+        task: { state: "submitted", assignee: "host-u2" },
+      });
+      expect(offers(w, "host-u2")).toEqual([t.id]);
+      expect((await w.shown()).at(-1)).toBe("`host-a` will not take this: No room.\nOffered to `host-u2` (yours).");
+
+      // Before anyone has said yes, the order simply continues: the opener's own host first, then an owner is asked.
+      const u2 = await w.as("U2");
+      t = await say("U2", "C1", "a third thing");
+      expect(t).toMatchObject({ state: "submitted", assignee: "host-u2" });
+      expect(await u2("decline", { agent: "host-u2", task_id: t.id, reason: "No checkout." })).toMatchObject({
+        ok: true,
+        task: { state: "auth-required", gate: "host-a" },
+      });
+      // A host a person named is the only one they asked for: its no ends it.
+      t = await say("U2", "C1", "host-u2: just you");
+      expect(await u2("decline", { agent: "host-u2", task_id: t.id, reason: "No." })).toMatchObject({
+        ok: true,
+        task: { state: "rejected" },
+      });
+      expect(get(t.id).result).toBe("No.");
+    }));
+});
+
+/** Pool `team`: run by UP, on `pool-1`, attached to C1 where acme/app is attached, with model-x at a dollar a million tokens in. */
+function pool(w: World) {
+  w.host("U1", "host-a");
+  w.host("UP", "pool-1", { pool: true });
+  for (const x of [
+    "pool create team",
+    "pool team host add pool-1",
+    "pool attach team",
+    `project add ${PROJECT}`,
+    "price model-x 1 0.1 5",
+  ])
+    w.cmd("UP", "C1", x);
+}
+/** The pool's host takes a task and says what it has used so far. */
+async function run(w: World, taskId: string, host = "pool-1", owner = "UP") {
+  const a = await w.as(owner),
+    claimed = await a("claim", { agent: host, task_id: taskId });
+  return {
+    claimed,
+    epoch: claimed.epoch as number,
+    used: (input: number, model = "model-x") =>
+      a("post", {
+        agent: host,
+        task_id: taskId,
+        epoch: claimed.epoch,
+        kind: "usage",
+        text: usedText(claimed.epoch, input, model),
+      }),
+    renew: () => a("renew", { agent: host, task_id: taskId, epoch: claimed.epoch }),
+    done: () =>
+      a("complete", { agent: host, task_id: taskId, epoch: claimed.epoch, state: "canceled", result: "Stopped." }),
+  };
+}
+
+describe("a pool", () => {
+  it("takes work from the people on its list, in the channels it is attached to, with nobody to ask", () =>
+    world(async (w) => {
+      const { cmd, say, get } = w;
+      pool(w);
+
+      // In the channel is not on the list: refused, with the reason, and accepted once added.
+      let t = await say("U2", "C1", "fix the build");
+      expect(t).toMatchObject({
+        state: "rejected",
+        result:
+          "No host can take this. <@U2> is not on pool `team`'s list. The people who run it can add them: `/hypha pool team member add @person`.",
+      });
+      expect(await say("U2", "C1", "pool-1: fix the build")).toMatchObject({
+        state: "rejected",
+        result:
+          "<@U2> is not on pool `team`'s list. The people who run it can add them: `/hypha pool team member add @person`.",
+      });
+      cmd("UP", "C1", "pool team member add <@U2>");
+      t = await say("U2", "C1", "fix the build");
+      expect(t).toMatchObject({ state: "submitted", assignee: "pool-1", pool: "team", gate: null, project: PROJECT }); // no approval step
+      expect(offers(w, "pool-1")).toEqual([t.id]);
+      expect((await w.shown()).at(-1)).toBe("Offered to `pool-1` (pool `team`).");
+      const r = await run(w, t.id);
+      expect(r.claimed).toMatchObject({ ok: true, task: { state: "working", pool: "team" } });
+
+      // From another channel: refused, named or not. Attached there too: accepted (one pool, two channels).
+      expect(await say("U2", "C2", "pool-1: fix the build")).toMatchObject({
+        state: "rejected",
+        result: "`pool-1` is in pool `team`, which is not attached to this channel.",
+      });
+      cmd("UP", "C2", "pool attach team");
+      expect(await say("U2", "C2", "fix the build")).toMatchObject({
+        state: "submitted",
+        assignee: "pool-1",
+        pool: "team",
+      });
+
+      // With a pool and a personal host both offered here, a second person's work goes to the pool and the owner's to their own host.
+      w.slackSays.members.C1 = ["U1", "U2"];
+      w.slackSays.users = { U1: {}, U2: {} };
+      cmd("U1", "C1", "offer host-a");
+      expect(await say("U2", "C1", "more")).toMatchObject({ state: "submitted", assignee: "pool-1", gate: null });
+      expect(await say("U1", "C1", "mine")).toMatchObject({ state: "submitted", assignee: "host-a", pool: null });
+      cmd("U1", "C1", "withdraw host-a");
+
+      // Detached: refused. Taken off the list: refused.
+      cmd("UP", "C1", "pool detach team");
+      expect((await say("U2", "C1", "fix the build")).state).toBe("rejected");
+      expect(await say("U2", "C1", "pool-1: fix the build")).toMatchObject({
+        state: "rejected",
+        result: "`pool-1` is in pool `team`, which is not attached to this channel.",
+      });
+      cmd("UP", "C1", "pool attach team");
+      cmd("UP", "C1", "pool team member remove <@U2>");
+      expect((await say("U2", "C1", "fix the build")).result).toContain("is not on pool `team`'s list");
+      expect(get(t.id).state).toBe("working");
+    }));
+
+  it("refuses new work at its budget or a person's share, and stops running work within one report of getting there", () =>
+    world(async (w) => {
+      const { cmd, say, get } = w;
+      pool(w);
+      for (const x of [
+        "pool team member add <@U2>",
+        "pool team member add <@U3>",
+        "pool team budget 3",
+        "pool team share 2",
+      ])
+        cmd("UP", "C1", x);
+
+      // U2's task runs and reports as it goes. Under their share: it goes on.
+      const a = await say("U2", "C1", "a long job"),
+        ra = await run(w, a.id);
+      expect(await ra.used(1_500_000)).toEqual({ ok: true });
+      expect(await ra.used(1_500_000)).toEqual({ ok: true }); // the same totals again are the same use
+      expect(get(a.id).stopBy).toBeNull();
+      expect((await say("U2", "C1", "another")).state).toBe("submitted");
+
+      // The report that brings U2 to their share stops U2's running work, and their next renewal says so.
+      expect(await ra.used(2_500_000)).toEqual({ ok: true });
+      expect(get(a.id).stopBy).not.toBeNull();
+      expect(await ra.renew()).toMatchObject({ ok: false, error: "stopped" });
+      expect((await w.shown()).at(-1)).toBe(
+        "Hypha asked for this to stop: <@U2> has used their share of pool `team` ($2.50 of $2.00 in the last 30 days). The holder has a minute to report.",
+      );
+      expect(USAGE_EVERY_MS + RENEW_EVERY_MS).toBeLessThanOrEqual(90_000); // a report each minute, a renewal each half: the overshoot is bounded
+      // New work from U2 is refused, named or not. U3 is under their share and the pool under its budget: accepted.
+      const share = "<@U2> has used their share of pool `team` ($2.50 of $2.00 in the last 30 days).";
+      expect(await say("U2", "C1", "more")).toMatchObject({
+        state: "rejected",
+        result: `No host can take this. ${share}`,
+      });
+      expect(await say("U2", "C1", "pool-1: more")).toMatchObject({ state: "rejected", result: share });
+      const b = await say("U3", "C1", "their job"),
+        rb = await run(w, b.id);
+      expect(rb.claimed.ok).toBe(true);
+
+      // U3's report brings the pool to its budget: U3's work stops, and the pool takes nothing new from anyone on its list.
+      expect(await rb.used(400_000)).toEqual({ ok: true });
+      expect(get(b.id).stopBy).toBeNull();
+      expect(await rb.used(600_000)).toEqual({ ok: true });
+      expect(get(b.id).stopBy).not.toBeNull();
+      const budget = "Pool `team` has used its budget ($3.10 of $3.00 in the last 30 days).";
+      expect(await say("U3", "C1", "more")).toMatchObject({
+        state: "rejected",
+        result: `No host can take this. ${budget}`,
+      });
+      expect(await say("UP", "C1", "pool-1: mine")).toMatchObject({ state: "rejected", result: budget }); // the people who run it too
+      expect(cmd("U3", "C1", "pool team")).toContain(
+        "Budget, 30 days: $3.10 of $3.00 used\nEach person's share: $2.00\n• <@U2>: 1 task, $2.50 of $2.00\n• <@U3>: 1 task, $0.60 of $2.00",
+      );
+      // Work offered before the budget was reached is not taken after it: the claim is refused and the task ends.
+      const waiting = get("T-2");
+      expect([waiting.state, waiting.assignee]).toEqual(["submitted", "pool-1"]);
+      expect((await run(w, waiting.id)).claimed).toMatchObject({ ok: false, error: "over_budget" });
+      expect(get(waiting.id)).toMatchObject({ state: "canceled", result: budget });
+
+      // A bigger budget lets the pool work again, for those under their share; 30 days on, for everyone.
+      await ra.done();
+      await rb.done();
+      cmd("UP", "C1", "pool team budget 10");
+      expect((await say("U3", "C1", "more")).state).toBe("submitted");
+      expect((await say("U2", "C1", "more")).state).toBe("rejected");
+      w.clock.at += BUDGET_WINDOW_MS + 1;
+      w.host("UP", "pool-1", { pool: true });
+      expect((await say("U2", "C1", "more")).state).toBe("submitted");
+    }));
+
+  it("does not count a model with no price, and says so", () =>
+    world(async (w) => {
+      pool(w);
+      w.cmd("UP", "C1", "pool team member add <@U2>");
+      w.cmd("UP", "C1", "pool team budget 1");
+      const t = await w.say("U2", "C1", "fix the build"),
+        r = await run(w, t.id);
+      await r.used(50_000_000, "model-new");
+      expect(w.get(t.id).stopBy).toBeNull(); // not counted, so not stopped
+      expect(w.cmd("UP", "C1", "pool team")).toContain(
+        "Budget, 30 days: $0.00 of $1.00 used\nEach person's share: no limit\n:warning: *Not counted:* 50,000,000 tokens on `model-new`, which has no price.",
+      );
+      w.cmd("UP", "C1", "price model-new 1 0.1 5");
+      await r.used(50_000_000, "model-new"); // priced now: the next report counts it
+      expect(w.get(t.id).stopBy).not.toBeNull();
+    }));
+
+  it("that can no longer pay for interrupted work does not have it offered again", () =>
+    world(async (w) => {
+      pool(w);
+      w.cmd("UP", "C1", "pool team member add <@U2>");
+      const t = await w.say("U2", "C1", "fix the build"),
+        r = await run(w, t.id);
+      await r.used(2_000_000);
+      w.cmd("UP", "C1", "pool team budget 1"); // set below what is already used
+      w.c.sql.exec("UPDATE tasks SET lease_expires = 0 WHERE id = ?", t.id); // the host went away
+      tasks.tick(w.c, routing.reoffer);
+      expect(w.get(t.id)).toMatchObject({
+        state: "canceled",
+        result: "Pool `team` has used its budget ($2.00 of $1.00 in the last 30 days).",
+      });
+      // With a host of their own here, it would have gone there instead.
+      w.cmd("UP", "C1", "pool team budget none");
+      const t2 = await w.say("U2", "C1", "fix the build"),
+        r2 = await run(w, t2.id);
+      await r2.used(1_000_000);
+      w.cmd("UP", "C1", "pool team budget 1");
+      w.host("U2", "host-u2");
+      w.c.sql.exec("UPDATE tasks SET lease_expires = 0 WHERE id = ?", t2.id);
+      tasks.tick(w.c, routing.reoffer);
+      expect(w.get(t2.id)).toMatchObject({ state: "submitted", assignee: "host-u2", pool: null });
+      expect(offers(w, "host-u2")).toEqual([t2.id]);
+    }));
+
+  it("shares a channel with another pool, each with its own list", () =>
+    world(async (w) => {
+      const { cmd, say } = w;
+      pool(w);
+      w.host("UQ", "pool-2", { pool: true });
+      for (const x of [
+        "pool create lab",
+        "pool lab host add pool-2",
+        "pool attach lab",
+        "pool lab member add <@U3>",
+        "pool lab member add <@U2>",
+      ])
+        cmd("UQ", "C1", x);
+      cmd("UP", "C1", "pool team member add <@U2>");
+      cmd("UP", "C1", "pool team budget 1");
+      expect(cmd("U2", "C1", "here")).toContain("Pools: `lab`, `team`");
+      expect(await say("U3", "C1", "fix the build")).toMatchObject({
+        state: "submitted",
+        assignee: "pool-2",
+        pool: "lab",
+      }); // on one list only
+      // On both lists: either may take it. When one has used its budget, the other does.
+      const t = await say("U2", "C1", "pool-1: fix the build"),
+        r = await run(w, t.id);
+      await r.used(1_000_000);
+      expect(await say("U2", "C1", "fix the build")).toMatchObject({
+        state: "submitted",
+        assignee: "pool-2",
+        pool: "lab",
+      });
+      expect((await say("U2", "C1", "pool-1: fix the build")).state).toBe("rejected");
+      // The other pool's people do not run this one.
+      expect(cmd("UQ", "C1", "pool team budget none")).toBe("Only the people who run `team` can change it.");
+    }));
+});
+
+describe("the object, not connected to Slack", () => {
+  it("can read nobody's place in a channel, so lets only the owner through", async () => {
+    const hub = env.HUB.getByName("T0SHARE"),
+      a = await hub.issue("U1", "mac");
+    await hub.call(a, "declare", { agent: "host-a", kind: "host", available: true });
+    expect((await hub.slackCommand("U1", "offer host-a", "C1")).text).toContain("can now ask `host-a`");
+    const mention = (id: string, user: string) =>
+      hub.slackEvent({
+        event_id: id,
+        api_app_id: "A1",
+        team_id: "T0SHARE",
+        event: { type: "app_mention", user, channel: "C1", text: "<@UBOT> fix the build", ts: `${id}.0` },
+      });
+    await mention("Ev1", "U2");
+    const b = await hub.issue("U2", "test");
+    expect(await hub.call(b, "get_task", { task_id: "T-1" })).toMatchObject({
+      task: {
+        state: "rejected",
+        result:
+          "No host can take this. Slack did not confirm that <@U2> is in <#C1>, and `host-a` is offered only to the people in it.",
+      },
+    });
+    await mention("Ev2", "U1");
+    expect(await hub.call(a, "get_task", { task_id: "T-2" })).toMatchObject({
+      task: { state: "submitted", assignee: "host-a", channel: "C1" },
+    });
+  });
+});
+
+describe("a session named in Slack", () => {
+  it("is offered the work when it takes messages, and is not when it is only listed", () =>
+    world(async (w) => {
+      const { say, c } = w;
+      people.declare(c, "U1", { name: "app-u1", kind: "session", available: true, card: {} });
+      people.declare(c, "U1", { name: "site-u1", kind: "session", available: false, card: {} });
+      let t = await say("U2", "C1", "app-u1: is the build green?");
+      expect(t).toMatchObject({ state: "submitted", assignee: "app-u1", ask: "is the build green?" });
+      expect(offers(w, "app-u1")).toEqual([t.id]);
+      // Only listed: its name is part of what was said, and the work waits for whoever may take it.
+      t = await say("U2", "C1", "site-u1: is the build green?");
+      expect(t).toMatchObject({ state: "submitted", assignee: null, ask: "site-u1: is the build green?" });
+      expect(offers(w, "site-u1")).toEqual([]);
+    }));
+});

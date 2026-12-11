@@ -1,0 +1,79 @@
+#!/bin/sh
+# Put the Hypha host on this machine: check what it needs, fetch what it is built from, and make `hypha-host`
+# a command. Run it again after `git pull` to update. It changes nothing outside this checkout except the one
+# command file it writes (in $HYPHA_BIN, or ~/.local/bin).
+set -eu
+missing=0
+need() { printf 'Missing: %s\n    %s\n' "$1" "$2" >&2; missing=1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+# A word as one argument for a shell, whatever is in it.
+quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+# What this script itself uses. A shell with a short PATH may lack one, and then nothing below can be trusted.
+for tool in uname mkdir mktemp chmod mv rm sed cat; do
+  have "$tool" || need "$tool, a basic tool of the system" "Add the folder it is in (usually /usr/bin and /bin) to PATH, then run this again."
+done
+[ "$missing" = 0 ] || exit 1
+
+case $0 in */*) dir=${0%/*} ;; *) dir=. ;; esac
+here=$(cd "$dir" && pwd) || exit 1
+bin=${HYPHA_BIN:-$HOME/.local/bin}
+os=$(uname -s) || exit 1
+
+have git || need "git" "Install git, then run this again."
+if have bun; then
+  # The lockfile is read by Bun 1.4.0 or newer; an older Bun does not know its format and cannot install from it.
+  v=$(bun --version) || v=
+  major=${v%%.*}; rest=${v#*.}; minor=${rest%%.*}
+  case "$major.$minor" in
+    *[!0-9.]*|.*|*.) need "Bun 1.4.0 or newer (this one says '$v')" "Run: bun upgrade" ;;
+    *) if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 4 ]; }; then need "Bun 1.4.0 or newer (this is $v)" "Run: bun upgrade"; fi ;;
+  esac
+else
+  need "Bun 1.4.0 or newer, which the host runs on" "See https://bun.sh for how to install it."
+fi
+case "$os" in
+  Darwin)
+    # Tasks are confined with the system's own sandbox. One small helper is built from source the first time,
+    # and `cc` is there only once Apple's developer tools are: without them it offers to install them.
+    /usr/bin/xcode-select -p >/dev/null 2>&1 || need "Apple's command line tools, to build the helper that ends a task's leftover processes" "Run: xcode-select --install"
+    ;;
+  Linux)
+    have bwrap || need "bubblewrap, which confines a task" "Debian or Ubuntu: sudo apt install bubblewrap. Fedora: sudo dnf install bubblewrap."
+    ;;
+  *)
+    echo "Hypha's host runs on macOS and Linux. It confines every task with the system's own sandbox, and has none for $os." >&2
+    exit 1
+    ;;
+esac
+[ "$missing" = 0 ] || exit 1
+
+(cd "$here" && bun install --frozen-lockfile >/dev/null) || { echo "Could not fetch what the host is built from. Run 'bun install --frozen-lockfile' in $here to see why." >&2; exit 1; }
+
+# The command is replaced whole or not at all: written beside the old one, then moved over it. It runs the Bun
+# found now, by its full path, so it needs nothing from the PATH of whoever calls it.
+mkdir -p "$bin" || { echo "Could not make $bin." >&2; exit 1; }
+tmp=$(mktemp "$bin/.hypha-host.XXXXXX") || { echo "Could not write in $bin." >&2; exit 1; }
+trap 'rm -f "$tmp"' EXIT
+if ! { printf '#!/bin/sh\n'; printf 'exec %s %s "$@"\n' "$(quote "$(command -v bun)")" "$(quote "$here/packages/host/src/main.ts")"; } > "$tmp" ||
+   ! chmod 755 "$tmp" || ! mv -f "$tmp" "$bin/hypha-host"; then
+  echo "Could not install $bin/hypha-host. Any earlier one is unchanged." >&2; exit 1
+fi
+
+have claude || have codex || echo "Note: neither Claude Code nor Codex was found. A host needs one of them, signed in, to lead a task."
+have openssl || echo "Note: openssl was not found. A host needs it to lend a secret (a model key, a token for pull requests) to a task; without it such a task fails."
+cmd=hypha-host
+case ":$PATH:" in
+  *":$bin:"*) ;;
+  *) cmd=$(quote "$bin/hypha-host"); echo "Note: $bin is not on your PATH. Add it, or call $cmd." ;;
+esac
+cat <<NEXT
+hypha-host is installed.
+
+    $cmd link <your hub's address>    sign this machine in as you (it tells you what to type in Slack)
+    $cmd install                      keep it running, now and whenever you sign in to this machine
+
+Then open the page it names to say what this machine takes. To update: git pull, and run ./install again,
+then $cmd install. That restarts the host, which interrupts a task running at that moment: update when
+none is, or see "Updating a host" in docs/setup.md.
+NEXT

@@ -1,0 +1,198 @@
+// What a signed-in caller may do. Every tool call comes through here, inside the workspace's object, so the
+// check and the change happen together.
+//
+// A person's sign-in acts as the agents that person owns. A task's own token acts as one agent on one task.
+import {
+  PROTOCOL_VERSION,
+  TOOLS,
+  isTerminal,
+  type ErrorCode,
+  type Result,
+  type ToolArgs,
+  type ToolName,
+} from "@hypha/protocol";
+import type { Read } from "./channels";
+import type { Ctx } from "./db";
+import * as messages from "./messages";
+import * as people from "./people";
+import * as pipeline from "./pipeline";
+import * as routing from "./routing";
+import * as tasks from "./tasks";
+
+const no = (error: ErrorCode, message: string) => ({ ok: false as const, error, message });
+
+/** The agent this call acts as, if the caller may. A person's first use of a free name takes it. */
+function actAs(c: Ctx, who: people.Who, name: string): Result<{ agent: string }> {
+  name = name.toLowerCase();
+  if (who.taskId)
+    return who.agent === name ? { ok: true, agent: name } : no("not_yours", `This token acts only as ${who.agent}.`);
+  if (!people.agent(c, name)) {
+    const made = people.declare(c, who.person, { name });
+    if (!made.ok) return made;
+  } else if (!people.mayActAs(c, who, name))
+    return no("not_yours", `The name ${name} belongs to someone else's agent.`);
+  people.touch(c, name);
+  return { ok: true, agent: name };
+}
+
+/** A task's own token sees only that task and what was opened under it. */
+function inScope(c: Ctx, who: people.Who, taskId: string): boolean {
+  if (!who.taskId) return true;
+  for (let t = tasks.get(c, taskId); t; t = t.parentId ? tasks.get(c, t.parentId) : undefined)
+    if (t.id === who.taskId) return true;
+  return false;
+}
+
+export async function call(
+  c: Ctx,
+  who: people.Who,
+  tool: string,
+  raw: unknown,
+  version = PROTOCOL_VERSION,
+  read?: Read,
+): Promise<Result<Record<string, unknown>>> {
+  if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
+  if (version < PROTOCOL_VERSION)
+    return no("old_protocol", `This hub speaks protocol ${PROTOCOL_VERSION}; the caller speaks ${version}. Update it.`);
+  if (!Object.hasOwn(TOOLS, tool)) return no("not_found", `There is no tool ${tool}.`);
+  const parsed = TOOLS[tool as ToolName].input.safeParse(raw ?? {});
+  if (!parsed.success)
+    return no("invalid", parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "));
+  const a = parsed.data;
+
+  let me = "";
+  if ("agent" in a && typeof a.agent === "string") {
+    const as = actAs(c, who, a.agent);
+    if (!as.ok) return as;
+    me = as.agent;
+  }
+  if ("task_id" in a && typeof a.task_id === "string" && !inScope(c, who, a.task_id))
+    return no("not_yours", `This token is for ${who.taskId} only.`);
+
+  switch (tool as ToolName) {
+    case "whoami":
+      return {
+        ok: true,
+        person: who.person,
+        sign_in: who.label,
+        agents: who.taskId ? [who.agent] : people.agentsOf(c, who.person),
+        task: who.taskId,
+      };
+    case "declare": {
+      const d = a as ToolArgs<"declare">;
+      return people.declare(c, who.person, {
+        name: me,
+        ...(d.kind && { kind: who.taskId ? "lead" : d.kind }),
+        ...(d.card && { card: d.card }),
+        ...(d.available !== undefined && { available: d.available }),
+      });
+    }
+    case "agents":
+      return { ok: true, agents: people.agents(c) };
+    case "inbox": {
+      const d = a as ToolArgs<"inbox">;
+      return { ok: true, items: tasks.inbox(c, me, d.ack, who.taskId ?? undefined) };
+    }
+    case "create_task": {
+      const d = a as ToolArgs<"create_task">;
+      if (who.taskId && !d.parent_id) d.parent_id = who.taskId;
+      if (d.parent_id) {
+        if (!inScope(c, who, d.parent_id)) return no("not_yours", `This token is for ${who.taskId} only.`);
+        const parent = tasks.get(c, d.parent_id);
+        if (!parent) return no("not_found", `There is no task ${d.parent_id}.`);
+        // A handoff is a child task, and only the one doing the parent may hand part of it on.
+        const mine = who.taskId || (parent.lease?.holder === me && tasks.leaseCurrent(c, parent));
+        if (!mine) return no("not_yours", `Only the holder of ${parent.id} may open a task under it.`);
+        const why = messages.tripped(c, parent.contextId);
+        if (why) return no("too_busy", why);
+      }
+      // Whose host may take whose work is settled as the task is opened (routing.ts).
+      return routing.open(c, {
+        ask: d.ask,
+        createdBy: `agent:${me}`,
+        assignee: d.assignee?.toLowerCase() ?? null,
+        parentId: d.parent_id ?? null,
+        project: d.project ?? null,
+      });
+    }
+    case "get_task":
+    case "wait_task": {
+      const { task_id } = a as ToolArgs<"get_task"> | ToolArgs<"wait_task">;
+      let task = tasks.get(c, task_id);
+      if (!who.taskId && task && read) {
+        await pipeline.learnVisibility(c, read, who.person, task);
+        task = tasks.get(c, task_id);
+      }
+      if (!task || (!who.taskId && !pipeline.sees(c, who.person, task)))
+        return no("not_found", `There is no task ${task_id}.`);
+      if (tool === "get_task") return { ok: true, task, events: tasks.events(c, task.id) };
+      return {
+        ok: true,
+        done: isTerminal(task.state) || task.state === "input-required" || task.state === "auth-required",
+        task,
+      };
+    }
+    case "claim":
+      if (who.taskId) return no("not_yours", "A task's own token cannot claim.");
+      return routing.claim(c, (a as ToolArgs<"claim">).task_id, me);
+    case "renew": {
+      const d = a as ToolArgs<"renew">;
+      return tasks.renew(c, d.task_id, me, d.epoch);
+    }
+    case "post": {
+      const d = a as ToolArgs<"post">;
+      // The holder posts with its epoch. A lead on the task's own token is not the holder, and posts as itself.
+      // What a holder says its run has used is counted, and may stop work a pool can no longer pay for.
+      if (d.epoch !== undefined)
+        return d.kind === "usage"
+          ? routing.used(c, d.task_id, me, d.epoch, d.text)
+          : tasks.post(c, d.task_id, me, d.epoch, d.kind ?? "progress", d.text);
+      if (!who.taskId) return no("invalid", "Pass the epoch from claim.");
+      const task = tasks.get(c, d.task_id);
+      if (!task) return no("not_found", `There is no task ${d.task_id}.`);
+      tasks.record(c, task, "post", `agent:${me}`, { kind: d.kind ?? "progress", text: d.text });
+      return { ok: true };
+    }
+    case "ask_human": {
+      const d = a as ToolArgs<"ask_human">;
+      return tasks.ask(c, d.task_id, me, d.epoch, d.question, d.approval ?? false);
+    }
+    case "complete": {
+      const d = a as ToolArgs<"complete">;
+      return tasks.complete(c, d.task_id, me, d.epoch, d.state ?? "completed", d.result);
+    }
+    case "decline": {
+      const d = a as ToolArgs<"decline">;
+      return routing.decline(c, d.task_id, me, d.reason);
+    }
+    case "message": {
+      const d = a as ToolArgs<"message">;
+      // A thread is written in by those with a part in it: who may see the task, and an agent already written to there.
+      const t = tasks.get(c, d.task_id);
+      if (!who.taskId && t && read) await pipeline.learnVisibility(c, read, who.person, t);
+      if (!t || (!who.taskId && !pipeline.sees(c, who.person, t) && !tasks.addressed(c, me, t.contextId)))
+        return no("not_found", `There is no task ${d.task_id}.`);
+      return messages.message(c, me, d.to.toLowerCase(), d.text, d.task_id);
+    }
+    case "task_token": {
+      const d = a as ToolArgs<"task_token">;
+      if (who.taskId) return no("not_yours", "A task's own token cannot make another.");
+      const held = tasks.renew(c, d.task_id, me, d.epoch);
+      if (!held.ok) return held;
+      const lead = d.lead.toLowerCase(),
+        taken = people.agent(c, lead);
+      if (taken && taken.owner !== who.person)
+        return no("not_yours", `The name ${lead} belongs to someone else's agent.`);
+      const made = people.declare(c, who.person, { name: lead, kind: "lead" });
+      if (!made.ok) return made;
+      return {
+        ok: true,
+        token: await people.issue(c, who.person, `lead of ${d.task_id}`, {
+          taskId: d.task_id,
+          agent: lead,
+          epoch: d.epoch,
+        }),
+      };
+    }
+  }
+}

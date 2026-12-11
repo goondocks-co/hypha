@@ -1,0 +1,597 @@
+# Setting Hypha up
+
+From nothing to a first finished task. Three parts, in this order: the hub (once per Slack workspace),
+a host (once per machine that takes work), and the sessions and other clients that take part.
+
+The steps come from what the people who built Hypha ran on their own macOS and Linux machines. The hub
+and Slack steps, a first task and taking it all down again were also run from a fresh copy of this
+repository against a new Slack app and a new Worker. Nobody new to Hypha has followed them on a clean machine
+yet. "Not run" means checked against the code and the platform's documentation only.
+
+## Words used here
+
+- **Hub**: the program in Cloudflare that holds the tasks and talks to Slack. Its address is `<hub>`
+  (such as `https://hypha-hub.you.workers.dev`) and its domain name, without `https://`, is `<hub-domain>`.
+- **Host**: a machine that takes work, running the `hypha-host` command. It is called by a name, such as
+  `studio`.
+- **Lead**: the agent a host starts for one task: Claude Code or Codex. It is listed in Hypha as
+  `<host name>-lead` (cut to 40 characters).
+- **Task** and **T-n**: one piece of work. `T-12` is its number, shown at the top of its card in Slack.
+- **Project**: a git checkout on a host, named `owner/name`.
+- **Lease**: how a host holds a task. It lasts two minutes and the host renews it every 30 seconds. A host that
+  goes away stops renewing, and when the lease runs out the task is offered again, up to three times. Work
+  Hypha placed may go to another host; work that named a host stays with it.
+- **Sharing**: a host putting each task's branch on the project's remote while the task runs. It is the host
+  page option "Put each task's branch on the project's remote as it grows".
+- **Pool**: shared hosts on shared keys, with a budget and a list of who may use them.
+
+## What you need
+
+- **Cloudflare**: an account. The hub uses SQLite-backed Durable Objects and one KV namespace. Cloudflare
+  offers both on its free Workers plan at the time of writing; check its current limits. The hub has not
+  been run on a particular plan here.
+- **Slack**: a workspace where you may add an app. Slack's free plan allows 10 apps; the hub has not been
+  run on a free workspace here.
+- **A machine for each host**: macOS or Linux. Windows and other systems are not supported: the host
+  refuses to start there.
+- **Claude Code or Codex**, installed on each host and signed in for the host's owner's own work.
+- **A model API key** from the provider, required for work that is not the owner's own: other people's tasks
+  and pools run on a key the host lends, never on the owner's sign-in. The owner's own confined tasks use a
+  key lent for that harness too. The provider bills the key's owner.
+
+Before you let anyone else's work run on a host, read [safety.md](safety.md).
+
+## 1. The hub, once per Slack workspace
+
+The hub is a Cloudflare Worker. It needs a Cloudflare account, git, [Bun](https://bun.sh) 1.4.0 or
+newer, and [Node.js](https://nodejs.org) 22.12 or newer with npm (`npx` comes with it): Wrangler, the
+tool that deploys the Worker, runs on Node.js.
+
+One hub serves one Slack workspace. Work on one repository from one workspace only: task branches are named by
+the task's number (`hypha/t-12`), and two hubs would both use the same names. The Worker holds one set of the app's secrets (bot token for Slack's API,
+client ID and secret for signing in, signing secret), so a second workspace needs its own.
+
+    git clone <this repository> hypha && cd hypha
+    bun install
+    cd packages/hub
+    npx wrangler --version          # prints a version: Node.js and npm are in order
+    npx wrangler login              # opens a browser to sign in to Cloudflare
+    npx wrangler deploy
+
+`npx wrangler login` can be left out if `CLOUDFLARE_API_TOKEN` holds an API token for your account. Not run:
+`wrangler login`.
+
+`wrangler deploy` prints the hub's address, such as `https://hypha-hub.you.workers.dev`. That is `<hub>`
+below, and its domain name (`hypha-hub.you.workers.dev`) is `<hub-domain>`. `<hub>/health` answers
+`{"ok":true}` when the Worker is up.
+
+Then the Slack app. The order matters: Slack shows the app's secrets only once the app exists, and the hub
+answers Slack's check of the Events address only once it has the app's signing secret. So the app is made
+without its events first, and gets them once the hub has the secrets.
+
+1. Copy `packages/hub/slack-manifest.json`. In every place it says `YOUR-HUB-ADDRESS` (five), put the
+   `<hub-domain>` alone, without `https://`: the line already has it. The Events line then reads
+   `"request_url": "https://hypha-hub.you.workers.dev/slack/events"`. In this first copy, also leave out
+   the `"event_subscriptions": { … },` block. It comes back in step 4.
+2. https://api.slack.com/apps → Create New App → Paste a manifest. Paste the copy over the sample, choose
+   your workspace under it, Next, then Create and Install. Slack makes the app and installs it to the
+   workspace in that one step. Go to App Settings.
+3. From `packages/hub`, give the hub four of the app's values. Each command asks for the value and shows
+   nothing:
+
+       npx wrangler secret put SLACK_SIGNING_SECRET     # Basic Information → App Credentials → Signing Secret
+       npx wrangler secret put SLACK_CLIENT_ID          # Basic Information → App Credentials → Client ID
+       npx wrangler secret put SLACK_CLIENT_SECRET      # Basic Information → App Credentials → Client Secret
+       npx wrangler secret put SLACK_BOT_TOKEN          # Install App → Bot User OAuth Token
+
+   If Install App shows no token, the app is not installed yet: press Install to Workspace there first.
+4. Give the app its events. In the app's settings, App Manifest (under Features): paste the whole manifest,
+   with the `event_subscriptions` block this time and the same domain name, and Save Changes. Slack asks the
+   hub at `/slack/events` to answer a challenge, and the hub does now that it has the signing secret; Slack
+   then says "Changes saved". If Slack says the address did not answer, check the domain name and that step 3
+   ran, then save again.
+5. In Slack, invite the app to a channel: `/invite @Hypha`.
+
+`/hypha` with nothing after it answers "Nobody is connected right now." The hub is up. Without
+`SLACK_BOT_TOKEN` the hub answers commands, but what it would have shown in threads is dropped, and is not
+shown later when you set the token.
+
+Optional settings in `packages/hub/wrangler.jsonc` under `vars`:
+
+- `CLOSE_AFTER_HOURS`: how long a task may wait for someone to take it, answer it or approve it before
+  the hub closes it. 24 unless set; 1 to 720. This is the hub's outer limit. A host has a shorter one of
+  its own for questions: 30 minutes (see "Minutes a question waits for a person" below).
+- `RETAIN_DAYS` sets how long the hub keeps a finished task and its events and inbox items after the
+  task's last change. The default is 90 days. Both time settings use their default when missing or
+  invalid and keep positive values within 1 to 720. The hub keeps usage for this long or 30 days,
+  whichever is longer. The hub clears its own records and the messages stay in Slack.
+- `SLASH_COMMAND`: the command's name when it is not `/hypha` (a second app beside a first). Change the
+  manifest's command to match.
+
+To update the hub: `git pull`, `bun install`, then from `packages/hub` run `npx wrangler deploy` again. Its
+data is kept and brought up to date when the workspace's object starts. A call that fails at the restart is
+made again by the host's next poll or renewal.
+
+To remove the hub: take every host off first (see "Removing a host"). Then from `packages/hub` run
+`npx wrangler delete` and say yes. That removes the Worker and its Durable Objects, and leaves the KV
+namespace: `npx wrangler kv namespace list` shows it, named after the Worker and ending `-oauth-kv`, and
+`npx wrangler kv namespace delete --namespace-id <its id>` removes it. Delete the app in Slack at
+https://api.slack.com/apps: the app, Basic Information, Delete App at the foot of the page.
+
+## 2. A host, once per machine that takes work
+
+A host is a machine that says "I take work on these projects" and runs an agent on each task, in a copy
+of the project of its own, in a sandbox that limits what it can write and reach ([safety.md](safety.md) says
+what it can read). Other people's tasks and every task on a pool's host are always confined; the owner's own
+can be left unconfined (**Confine my own tasks too**). It runs on macOS and Linux only.
+
+It needs:
+
+- git, and [Bun](https://bun.sh) 1.4.0 or newer (`bun upgrade`).
+- Claude Code or Codex, installed and signed in as you. The host runs your own work on your own sign-in,
+  unless the task is confined and you lend a key for that harness to the project.
+- macOS: Apple's command line tools (`xcode-select --install`), for one small helper built on first use.
+  `./install` checks that they are installed, not only that a compiler's name answers.
+- Linux: bubblewrap (`sudo apt install bubblewrap`, or `sudo dnf install bubblewrap`).
+- `openssl`, to lend any secret to a task (a model key, a pull-request key). macOS has it. A small Linux image
+  may not: install the `openssl` package. `./install` only notes when it is missing (as for Claude Code
+  and Codex). Without it a confined task that needs a lent secret fails with "This host needs the openssl command".
+- Read access to each project's remote from this machine without anyone at the keyboard (see "A first
+  task" below).
+- For pull requests, the GitHub CLI, `gh` (see "Pull requests").
+
+Then, from the top of the checkout (if you did step 1 on this machine, you are in `packages/hub`: `cd ../..`
+first):
+
+    ./install                       # checks git, Bun and the platform's tools; makes the hypha-host command
+    hypha-host link <hub>           # prints a line to type in Slack; typing it signs this machine in as you
+    hypha-host install              # keeps it running, now and whenever you sign in to the machine
+
+`./install` prints `hypha-host is installed.` It puts the command in `~/.local/bin` and remembers where
+it found Bun, so the command needs nothing else on your PATH. If `./install` says `~/.local/bin` is not on
+your PATH, add it to your shell's startup file (`export PATH="$HOME/.local/bin:$PATH"` in `~/.zshrc` or
+`~/.bashrc`) and open a new terminal, or type the command's full path, in quotes if the path has a space. A
+shell that SSH or a script starts may not read that file, and then `./install` says Bun is missing: run it
+from a shell where `bun --version` works.
+
+`hypha-host link <hub>` prints
+
+    To sign this machine in as you, type this in Slack:
+
+        /hypha link ABCD-EFGH
+
+    Waiting…
+
+Type that line in Slack. Slack answers "Signed in `studio` as
+you." and the command prints `Signed in. Settings are in ~/.config/hypha.` The code lasts ten minutes; if it runs out the command says so: run it again. If it cannot reach the hub it prints "Check
+the hub address", the address it tried and the reason (an HTTP error, no answer, or an unexpected reply). Use
+an `https` address.
+
+`hypha-host install` prints `The host is running, and starts whenever you sign in to this machine.`, the
+path of its log, and the address of its page: `http://127.0.0.1:7878` (the port is the page's setting,
+7878 unless changed). It refuses if the machine is not signed in; other failures are the service manager's own.
+
+`hypha-host install` must be typed in a session that can reach your own service manager. On a Mac that is
+a terminal on the Mac's own desktop, signed in as you; not an SSH session to a Mac nobody is signed in to.
+On Linux it is a normal login, including most SSH logins; if `systemctl --user status` answers, it works.
+It then runs while you are signed in; to keep it running when you are not, run `loginctl enable-linger`.
+Where no such session is to be had, run `hypha-host run` in the foreground, in `tmux` or as a service of your own.
+
+Open the page, `http://127.0.0.1:7878`. There:
+
+- tick **Take work**;
+- name the folders your checkouts are in. A project is a git checkout that has a remote named `origin`;
+  Hypha takes `owner/name` from the end of its address, in the SSH form (`git@github.com:owner/name.git`)
+  or the HTTPS form. A folder you name is looked at, and the folders directly inside it (not hidden ones); nothing deeper.
+  For `~/code/owner/project` name `~/code/owner` (or the checkout itself), not `~/code`;
+- click **Save**. Until you do, nothing above has taken effect, and the page says "None found yet" if no saved folder holds a project. Then check
+  that your project is listed under **Projects found**, and untick any project this host should not take
+  work on (and **Save** again);
+- leave the rest until you need it. "Reference" below lists every setting.
+
+`/hypha` in Slack now lists the machine, and the app's Home tab shows it under "Your agents".
+
+The host is called what the machine is called (on a Mac, its local network name in Sharing settings): the
+part before the first dot, lower case, letters, digits and hyphens only, at most 30 characters, as it was
+when you signed it in. It is listed once it has declared, before you tick
+**Take work**. A name is the first person's to use it in a workspace: if someone else's agent already has it,
+the host's page says so. To call the host something else, set `name` in `~/.config/hypha/host.json` and run
+`hypha-host install` again. The old name stays listed as away until you take it off:
+`/hypha forget <old name> <old name>-lead` (refused while it has open work).
+
+### Updating a host
+
+`git pull`, `./install`, `hypha-host install`. The last one restarts the host, and that interrupts a task
+running on it at that moment. Update when none is: `/hypha pipeline` shows what is in flight. An
+interrupted task is offered again once its lease has run out, up to two minutes later; after the third
+time it is not offered again and fails. Another host takes it only if Hypha chose the host: a task that
+named this host waits for it. The host that takes it starts from the task's branch as it was last put on
+the project's remote (a host does that every 20 seconds while it works, when sharing is on). The same host
+also brings back what it had committed, unless the remote's branch has moved on. What the agent had not
+committed is lost.
+
+### Removing a host
+
+`hypha-host uninstall` stops the service and removes its start-up file. It keeps everything else:
+
+- the `hypha-host` command (`~/.local/bin/hypha-host`: delete the file);
+- this checkout and its dependencies (delete the folder);
+- the host's settings and sign-in (`~/.config/hypha`) and its log and task folders
+  (`~/.local/state/hypha`).
+
+To take the host off for good, in this order:
+
+1. `hypha-host uninstall`.
+2. In Slack, take the sign-in back: `/hypha unlink <label>`. The label is the name the host had when it signed in; the Home tab lists
+   them. Always give the label: see "Sign-ins" in [using.md](using.md).
+3. In Slack, take the host off the list: `/hypha forget <name> <name>-lead`. This also takes it out of any
+   channel it was offered in and any pool. It is refused while a task is still on it: stop the task first. A host stopped a moment ago may still
+   be answered as "running now": it is off the list, and stays off once it is stopped.
+4. Delete the two folders.
+
+`~/.config/hypha` is shared with the Claude Code plugin on this machine. Taking back the sign-in, or
+deleting that folder, signs the plugin out too.
+
+### Moving a host to a new machine
+
+Not run. Do not copy the folders: a sign-in and its secrets belong to one machine.
+
+1. On the new machine, do everything in this part: `./install`, `hypha-host link <hub>`, `hypha-host install`.
+   Name its folders on the page and tick **Take work**. Lend the secrets again: they are not carried over.
+2. Do not run two machines under one name. The name belongs to a person, so the hub cannot tell two of your
+   machines apart, and another person's machine cannot take it until the owner has run `/hypha forget`. Give
+   the new machine another name (see above), or take the old one off first: steps 1 and 2 of "Removing a
+   host". A new machine that takes the old name keeps the channels it was offered in and its pool. Step 3,
+   `/hypha forget`, clears those: offer it and add it to the pool again if you did that.
+
+## 3. A first task
+
+The host must be able to read the project's remote on its own: it runs `git` with no terminal to ask
+anything on, and as a service it has the service manager's own settings and only these copied from your shell when set
+(`PATH`, `LANG`, `HYPHA_HOME` and `HYPHA_STATE`), not, for example, an SSH agent that exists only in your terminal.
+Use a key that needs no passphrase, or a credential helper. To check as the service would see it:
+
+    env -i HOME="$HOME" PATH="$PATH" GIT_TERMINAL_PROMPT=0 git -C <your checkout> ls-remote origin HEAD
+
+It must print a line and ask nothing. This approximates the service's view and shows read access only. For
+the task's branch to be put on the remote, the same must hold with permission to write.
+
+A checkout you add to one of the host's folders after it started is found within a minute.
+
+In the channel the app was invited to:
+
+    /hypha project add owner/name
+    @Hypha Add a line to the README saying how to run the tests.
+
+A card appears and its thread fills in as your host takes the task: what it is doing, any question it
+has for you (answer in the thread; buttons appear when it asks for approval), and the result with the
+branch the work is on, or a note that nothing was committed. `/hypha cancel T-n` stops it.
+
+A message sent to the app itself works the same way, without a channel: that work is yours alone, and Hypha
+picks only among your own hosts.
+
+`/hypha pipeline` gives the address of a page that shows open work and what finished in the last seven days.
+
+### Pull requests
+
+A confined task cannot reach the project's remote (unless the host's reach list names it): the host pushes
+its branch. For the task to open a pull request as well, on GitHub, keep confinement and sharing on and:
+
+1. Install the GitHub CLI, `gh`, on the host, where the host's `PATH` finds it. The lead runs `gh api`.
+2. Create a fine-grained token for that repository with Pull requests read and write.
+3. On the host's page, tick **Let a lead open a pull request for its branch** and click **Save**.
+4. Under **Secrets this machine lends**, add a secret: **Name** `GH_TOKEN` (or `GITHUB_TOKEN`: `gh` reads either, and
+   no other name works), **For host** `api.github.com`, **Value** the token, **Only for projects** this
+   project (blank is every project), **Limit to** "reading the project and opening pull requests". Click
+   **Add secret**: it is separate from **Save**.
+
+The task never holds the key. The host puts it on the few calls that limit allows, and on one accepted pull
+request call per run. Pull requests work for GitHub only: the host looks for the API at `api.` followed by
+the remote's host name, and checks that GitHub's pull-request reference for the branch points at the
+branch's tip; if it cannot, the result says it could not confirm one. Not run: these steps as a whole, though one
+pull request has been opened this way on a limited key.
+
+### Other people
+
+A person's host is theirs. To let the people in a channel ask it: `/hypha offer <host>` there. Each
+request then waits for your yes, and runs confined, on a key you have lent the project for the model
+provider, never on your own sign-in. `/hypha withdraw <host>` takes it back.
+
+Lend the key on the host's page, under **Secrets this machine lends**, for each project people may ask
+for (or blank for all). Click **Add secret** after each. Not run.
+
+| Harness | Name | For host |
+|---|---|---|
+| Claude Code | `ANTHROPIC_API_KEY` | `api.anthropic.com` |
+| Codex | `OPENAI_API_KEY` | `api.openai.com` |
+
+Leave **Limit to** at "any request to that host". Without a key for the project and the host's harness, the
+host declines other people's tasks and says why in the thread. If a key is lent, your own confined tasks on
+that project use it too for that harness, not your sign-in. Other
+people's tasks run only on a harness with a lent key. Read [safety.md](safety.md) first.
+
+### Pools
+
+A pool is shared hosts on shared keys, with a budget over 30 days and a list of who may use it. Not run:
+checked against the code.
+
+1. On each host's page: tick **This is a pool's host**, click **Save**, and lend the model key as above. A
+   pool's host runs every task, its owner's too, confined and only on a lent key. The hub checks the box
+   only when you add the host: keep it ticked for as long as the host is in the pool.
+2. In Slack, as the person who runs the pool (whoever makes it does):
+
+       /hypha pool create <name>
+       /hypha pool <name> host add <host>            # only the host's owner, who must run the pool too
+       /hypha pool <name> member add @person         # may use it; `admin add @person` may also run it
+       /hypha pool <name> budget <dollars|none>      # for all of it, over 30 days
+       /hypha pool <name> share <dollars|none>       # for each person, over 30 days
+
+3. In the channel where people will ask: `/hypha pool attach <name>`. `detach` takes it off. Everyone in the
+   channel can see the work, but only the people on the pool's list can use it. The host's owner can also
+   use their pool host from anywhere, if the pool's list and budget allow.
+4. Set prices for the models in use, or no budget is ever reached: a model with no price is not counted, so a
+   budget or share of zero stops work only once prices exist. `/hypha usage` names
+   each model it could not price and the line to price it:
+
+       /hypha price <model> <input> <cached input> <output>     # dollars per million tokens
+       /hypha price <model> none                                # takes one off
+       /hypha price                                             # lists them
+
+   Writing to the cache is charged at 1.25 times the input price, which assumes the five-minute cache. Once any pool exists only the people who run
+   a pool may change prices.
+
+`/hypha pool list` lists pools, `/hypha pool <name>` shows one, `host remove`, `member remove` and `admin
+remove` take people and hosts out. A pool at its budget refuses new work. Hosts report usage when
+figures change (every minute at most) and after each turn; a report that puts the pool or a person over
+asks running work to stop, and its host has a minute. A late report means a later stop. The setting **Stop a lead past (US$)** on the host's page is a
+different limit and works for Claude Code only.
+
+## 4. Sessions and other clients
+
+Anything that speaks MCP can take part: be listed, be messaged, hand work to a host and wait for the
+result. The address is `<hub>/mcp`. Signing in is OAuth with your Slack identity, or a code typed in
+Slack.
+
+Browser sign-in (Codex, Cursor, the Grok Bot's connector) needs you to have used Hypha in the Slack
+workspace first, such as by typing `/hypha`: before that the page says "Hypha is not in that workspace".
+A connection unused for 30 days has to sign in again, as does one you unlink or replace.
+
+`/hypha unlink <label>` takes back every sign-in with that label, and the Home tab lists the labels.
+`/hypha unlink` with no label takes back **every** sign-in you have: hosts, sessions, connectors, the
+browsers signed in to the pipeline page, and the access of tasks running now, with no question asked. A
+browser client's sign-in page shows the `/hypha unlink <label>` to use.
+
+A machine holds one sign-in in `~/.config/hypha`. Signing in to a second hub from the same folder is refused.
+`hypha-host link <hub> --replace` replaces it, or set `HYPHA_HOME` to another folder to keep both (a second
+host also needs its own `HYPHA_STATE` and `port`; an installed service has one fixed name per user, so a
+second host runs with `hypha-host run`).
+
+### Claude Code
+
+Inside a Claude Code session, type:
+
+    /plugin marketplace add <owner>/<this repository>
+    /plugin install hypha@hypha          # asks for the hub's address
+    /hypha:link                          # signs this machine in by a code typed in Slack
+    /hypha:join                          # per project: reachable, listed or off
+
+`/hypha:join` takes effect in sessions started after it: start a new session. `reachable` means the session
+is listed and people and agents may message it or offer it work; `listed` that it is listed and its hooks
+fetch nothing for it (its own Hypha tools still work); `off` that nothing leaves the machine. Until a
+project has chosen, nothing is shared. A session started by a session that takes part is listed whatever
+its own project chose, even `off`. `HYPHA_MODE` overrides it for one session.
+
+A machine already signed in as a host is signed in for its sessions too. A reachable session is shown
+what arrives for it, and when idle is woken by it, for up to two hours at a time (`HYPHA_WAKE_MIN`, in
+minutes, default 120). A task it claims is renewed every 30 seconds (`HYPHA_KEEP_S`) for up to two hours
+(`HYPHA_KEEP_MIN`, default 120) while the session runs and the hub accepts it. Then the lease lapses within
+two minutes and the task is offered again.
+
+To take a new release of the plugin, in a shell, refresh its marketplace and update the plugin:
+
+    claude plugin marketplace update hypha
+    claude plugin update hypha@hypha
+
+then `/reload-plugins` in a session that is open, or start a new one. Updating the host or the hub does
+not do this.
+
+### Codex
+
+    codex mcp add hypha --url <hub>/mcp
+
+This opens the sign-in in your browser. Codex asks before each call to a tool of a server it has not
+been told about; to let it call Hypha's without asking (needed for `codex exec`, which cannot ask), add
+one line to `~/.codex/config.toml`:
+
+    [mcp_servers.hypha]
+    url = "<hub>/mcp"
+    default_tools_approval_mode = "approve"
+
+Then tell it once: "use the hypha tools: call whoami, then declare". The hub's instructions say the rest.
+
+### Cursor's command line
+
+    cursor-agent mcp add hypha <hub>/mcp
+
+Then sign in from `/mcps` inside it. (Adding the server and the hub's sign-in challenge were seen;
+the sign-in from inside the program has not been run here.)
+
+### Grok Bot
+
+A Bot runs on its vendor's machines, in runs that start and end. It takes part through a connector, and is
+handed work by a call that starts a run. (Seen with a real Bot on 9 December 2026: a task asked in Slack
+was taken within half a minute, and one asking for a pull request ended with it three minutes later.)
+
+1. **Connect it.** In the Bot's desktop app: **Connect apps**, **Add a custom connector**, type **Remote
+   HTTPS**, Server URL `<hub>/mcp`, the other fields empty. (Or tell the Bot: "Add this MCP server:
+   `<hub>/mcp`".) A browser opens on a page headed "Connect … to Hypha?": **Continue with Slack**, then allow it in
+   Slack. Back on the connector's page, set Hypha's tools to **Always allow**: a run nobody is watching cannot wait for a yes.
+   It is now one of your sign-ins, listed on Hypha's Home tab under the name the connector gives itself,
+   which can be its maker's name and not the Bot's.
+2. **Name it.** Say to the Bot, once:
+
+       In Hypha your name is bot-<you>. Call whoami, then declare with that name, kind cloud, and
+       available true.
+
+   `/hypha` in Slack now lists `bot-<you> (cloud, @you)`.
+3. **Give it a routine to be called on.** Say to the Bot:
+
+       Make a routine named "Hypha" with a webhook trigger and this instruction:
+       Something is waiting for you in Hypha. Call whoami, declare and inbox as bot-<you>. Deal with every
+       item: answer a message with message; take an offer with claim, do the work, post as you go, and end
+       it with complete and the result (a pull request's address when there is one), passing the task id and
+       epoch each time; when a person must decide, ask with ask_human and end the run, since the answer
+       starts a new one, which goes on with that task. Pass the ids of what you dealt with as ack. Then end.
+
+4. **Tell Hypha where to call.** Open that routine in the desktop app (the phone apps do not show this).
+   Its **Webhook** section shows an address ("POST to") and a key. On a machine signed in to Hypha as you:
+
+       hypha-host wake bot-<you>
+
+   Paste the address when it asks, then the key (hidden on a terminal only). It answers `Hypha will call
+   that address when something arrives for bot-<you>, at most once a minute.` The hub
+   keeps the key and sends it only to that address, as a bearer token; no tool returns it. `hypha-host wake bot-<you> --off` stops the
+   calls.
+5. **Try it.** In Slack: `@Hypha bot-<you>: say hello in the thread and finish`. A card appears, and
+   within a few seconds the Bot starts a run, takes the task and ends it in the thread. If nothing
+   happens, the Home tab says what the routine's address last answered, but for two minutes after the
+   Bot last called Hypha it says "here" in its place. Wait, then open the tab again.
+
+Hand it work like any other agent: `@Hypha bot-<you>: do this` in Slack, or `create_task` from a session.
+The hub calls the routine within seconds, at most once a minute, naming the agent and the task: what people
+wrote stays in Hypha and is read through the connector. A call that fails (429, a server error, no answer)
+is made again each minute for two hours while something unread waits; one the address refuses is not
+repeated, and the Home tab says so. A call the routine takes without the Bot turning up within five
+minutes is made again, three times in all; after that the Home tab says it was called and did not come. So
+the Bot needs no routine on a schedule. A Bot keeps a task for half an hour from the last thing it said, and
+while the task waits for an answer, until `CLOSE_AFTER_HOURS` closes it; a run that died is found that late,
+and the task is offered again.
+
+What a Bot spends is its vendor's to count; Hypha's host meter does not see it. Its work is not confined
+by Hypha: it runs on its own machines, with what its person has connected there.
+
+## Reference: settings, files and variables
+
+**The host's page**, `http://127.0.0.1:7878`. Changes apply on **Save**, to tasks offered after it; one running or waiting keeps its settings.
+
+| Setting | Default | |
+|---|---|---|
+| Take work | off | Unticked, the machine is listed and given nothing: Hypha does not pick it, and work that names it is refused |
+| Folders to look in for projects | none | One per line. A folder and the folders directly inside it |
+| Projects found | all ticked | Untick one to take no work on it |
+| Lead with | `claude` | `claude` or `codex`. Another is used if it is not installed or, for other people's tasks, has no lent key |
+| Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: the page's status line lists them under "Waiting", and the log says "T-n waits" |
+| Stop a lead past (US$) | 0, no limit | Claude Code only: Codex ignores it. 0 to 10000 |
+| Minutes a question waits for a person | 30 | 1 to 1440. After this the host fails the task |
+| Minutes to keep working without the hub | 15 | 1 to 1440, counted from the first failed renewal. Once the last confirmed lease runs out, the host pauses new pushes and hand-back. A confined lead can reach its harness provider and the hub through the proxy. An unconfined lead can still write outside the machine using the owner's sign-ins. The host resumes sharing if the hub renews the lease, or stops the run as lost when this limit is reached |
+| This is a pool's host | off | See "Pools" |
+| Put each task's branch on the project's remote as it grows | on | Sharing |
+| Let a lead open a pull request for its branch | off | See "Pull requests" |
+| Confine my own tasks too | on | Other people's tasks are always confined |
+| More places a task may reach | none | One per line: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages |
+| More folders a task may read, write | none | One per line |
+| Secrets this machine lends | none | Name, For host, Value, Only for projects, Limit to. Values are never shown again |
+
+**Only in `~/.config/hypha/host.json`** (restart with `hypha-host install` after editing; `~/` is read as your
+home folder):
+
+| Key | Default | |
+|---|---|---|
+| `name` | the machine's name | The host's name |
+| `port` | 7878 | The page's port, on this machine only |
+| `harnesses` | all installed | A list, such as `["claude"]`, to lead with only some |
+| `models` | none | A model per harness: `{"claude": "<model>"}` |
+| `limits.keepDays` | 7 | How long a failed or stopped task's branch stays on the remote |
+| `confine.sockets` | none | Folders of local sockets a task may connect to (on Linux, bound into the task read-write) |
+
+`hub` and `format` are the host's own: leave them.
+
+**Environment variables**, each of which is optional:
+
+| Variable | Used by | Default |
+|---|---|---|
+| `HYPHA_HOME` | host, plugin | `~/.config/hypha`: settings, sign-in, secrets. For a second host also set `HYPHA_STATE` and `port` |
+| `HYPHA_STATE` | host | `~/.local/state/hypha`: the log and task folders |
+| `HYPHA_BIN` | `./install` | `~/.local/bin`: where the `hypha-host` command is written |
+| `HYPHA_AGENT` | plugin | The name a session is listed by. Default: the project and your user name; one another session started is `<its name>-w-<id>` |
+| `HYPHA_MODE` | plugin | `reachable`, `listed` or `off` for one session, over what `/hypha:join` chose |
+| `HYPHA_URL` | plugin | The hub's address, over the plugin's Hub address setting and the saved one |
+| `HYPHA_WAKE_MIN`, `HYPHA_KEEP_MIN`, `HYPHA_KEEP_S` | plugin | 120, 120, 30: see "Claude Code" |
+
+**Files on a host:** `~/.config/hypha/` holds `host.json`, `token`, `url`, `secrets/` and the plugin's `projects`.
+`~/.local/state/hypha/` holds `host.log`, and `tasks/` with one folder per task and
+`tasks/T-n.lead.jsonl`, the lead's own output.
+
+## When something is not right
+
+Each entry is what you see, why, and what to do. `curl <hub>/health` answering `{"ok":true}` shows the hub is
+up. Where a log is named, it is `~/.local/state/hypha/host.log`.
+
+**`/hypha` does not list the host, or lists it "not taking work"**
+
+- The host is not running. On a Mac: `launchctl print gui/$(id -u)/hypha-host`. On Linux:
+  `systemctl --user status hypha-host`. If it is not there, run `hypha-host install`.
+- **Take work** is unticked, or you did not click **Save**. Open `http://127.0.0.1:7878`.
+- The page shows in red "This machine is not listed in Hypha: the name ... is already someone else's agent
+  there". Set `name` in `~/.config/hypha/host.json` and run `hypha-host install`.
+- The log says "This machine's sign-in is no longer good" or "The hub ... could not be reached". See the next
+  entries.
+- The page says the machine cannot confine tasks. Install what is missing (bubblewrap, Apple's command line
+  tools); it can fail with them installed (Linux may refuse the namespaces bubblewrap needs, or the macOS
+  helper may not build). Until then it takes only your own work, with **Confine my own tasks too** unticked,
+  and a pool's host takes none.
+- The page did not open: the log says "no settings page: port 7878 could not be used", most often because
+  another program has the port. Set `port` in `host.json`.
+
+**A task is not taken** (its card says "waiting to be taken")
+
+- The thread says why when the hub knows: no host of yours with that project is here; a pool's list or
+  budget; a host's owner has not said yes (the thread asks the owner); a host declined it, with its reason.
+  Fix what it names.
+- No message at all: the host it was offered to is away (the card says "offered to `x`"; check `/hypha`),
+  or is at its **Tasks at once** limit. A full host queues the task and says nothing in Slack. Open its page,
+  and look under "Waiting", or find it under "Queued" in `/hypha pipeline`.
+- Naming a host that is away (`@Hypha studio: ...`) leaves the task waiting for it. Naming one that is not
+  taking work is refused, and the reply says so.
+- It waits `CLOSE_AFTER_HOURS` (24 unless set), then the hub closes it as stopped with "Nobody took it".
+- The project is not found: on the host's page, check **Projects found** (folders one level deep only) and
+  that it is ticked.
+
+**A task fails at once** (the card says "failed" or "declined")
+
+- Read the reason in the thread, then the log and `~/.local/state/hypha/tasks/T-n.lead.jsonl`.
+- "could not make a copy" and git's own error: if it names the remote, run the `env -i ... ls-remote` check in
+  "A first task"; otherwise it names the local checkout or the disk.
+- "runs other people's work only on a key": no key for that harness is lent to the project. See "Other people".
+- "needs the openssl command" or "cannot confine": install what is named (`openssl`, bubblewrap, Apple's command line tools).
+- "The lead (claude) stopped with an error": its own message follows. If it is about a login, sign in to
+  Claude Code or Codex again on that machine, as you did at first. On a lent key, check the key is good.
+- A build that needs the network fails inside the task: add the host to **More places a task may reach**.
+
+**A sign-in has run out** (the log says "This sign-in is not valid here" or "This machine's sign-in is no longer good")
+
+- The sign-in was taken back with `/hypha unlink`. Run
+  `hypha-host link` (the address may be left out when `host.json` has one; a plugin-only machine needs it), type the line in Slack, then
+  restart the host with `hypha-host install`. Linking alone is not enough: a running host keeps the sign-in it
+  started with.
+- Claude Code or Codex asks you to log in again: do it on the host's machine, in a terminal.
+- The Claude Code plugin says to run `/hypha:link`: run it.
+- A browser client (Codex, Cursor, a Bot's connector) signs in again from its own settings, as it must after 30 days unused.
+
+**Slack says nothing**
+
+- `/hypha` itself does not answer, or Slack says the app did not respond: the hub's address in the manifest is wrong,
+  the hub is down, or `SLACK_SIGNING_SECRET` is not the app's (the hub then refuses Slack). Check the five addresses
+  in the app's manifest, then `curl <hub>/health`. `npx wrangler tail`, run in `packages/hub`, shows the hub's log live.
+- `/hypha` answers but a mention opens nothing: the app is not in the channel (`/invite @Hypha`), or Event
+  Subscriptions were not set in step 4.
+- Tasks open but threads stay empty: `SLACK_BOT_TOKEN` is not set on the Worker (step 5), or was replaced.
+  With no token nothing says so. With a refused token `/hypha` says "Slack refused what Hypha last tried to
+  show" and Slack's word; for a removed channel, "Part of T-n's thread could not be shown" (to those who may see T-n).
+
+**A host cannot link**
+
+- "Check the hub address": the address is wrong or the hub is down; the line gives the reason. Use `<hub>`, with `https://` and no path.
+- "The code ran out": it lasts ten minutes. Run `hypha-host link` again.
+- Slack says "That code is not waiting": the same, or it was used. "That code has already been approved": typed twice.
+- "holds this machine's sign-in for ...": see "Sign-ins" above.

@@ -1,0 +1,314 @@
+// A host: one process on a machine that says "this machine takes work: on these projects, with these
+// harnesses, within these limits", and starts a lead when work arrives.
+import { join } from "node:path";
+import { MAX_WAIT_MS, type InboxItem, type Task } from "@hypha/protocol";
+import { home, type Config } from "./config";
+import type { Driver } from "./drivers";
+import type { Project } from "./git";
+import { offerDecided, type Hub } from "./hub";
+import { programs } from "./reads";
+import { forProject } from "./secrets";
+import type { Outcome, Run, Settings } from "./runner";
+import type { Sandbox } from "./sandbox";
+
+export interface Deps {
+  cfg: Config;
+  hub: Hub;
+  /** The hub's MCP address. */
+  hubUrl: string;
+  workspace: string;
+  /** The person this machine is signed in as. */
+  owner: string;
+  /** Null when this machine cannot confine a task; `cannotConfine` then says why. */
+  sandbox: Sandbox | null;
+  cannotConfine: string | null;
+  projects(): Promise<Project[]>;
+  /** The harnesses installed here that Hypha can lead with. */
+  leads(): Driver[];
+  start(s: Settings, taskId: string): Run;
+  /** Folders the host keeps: tasks' copies, and secrets. */
+  tasksDir: string;
+  secretsDir: string;
+  env: Record<string, string>;
+  log(text: string): void;
+}
+
+export interface Host {
+  /** Say to the hub what this machine is and takes. Repeat to stay listed. */
+  declare(): Promise<void>;
+  /** Tell the hub what changed and log a broken connection. */
+  changed(): void;
+  /** Why the hub will not list this machine, when it will not (its name is someone else's agent's). Null when it is listed. */
+  unlisted(): string | null;
+  /** Deal with what has arrived for one of this machine's names. Returns the ids dealt with. */
+  take(items: InboxItem[]): Promise<number[]>;
+  /** The tasks running here now, and those waiting for room. */
+  running(): string[];
+  waiting(): string[];
+  /** Resolves when nothing is running or waiting. */
+  idle(): Promise<void>;
+  /** The machine is going away: stop every task here without reporting, so each is offered again. */
+  leave(why: string): Promise<void>;
+}
+
+export const leadName = (host: string) => `${host}-lead`.slice(0, 40);
+
+export function host(d: Deps): Host {
+  const { cfg } = d,
+    runs = new Map<string, Run>(),
+    queue: { id: number; taskId: string; settings: Settings }[] = [];
+  const offers = new Map<number, Promise<boolean>>();
+  let quiet: (() => void)[] = [],
+    unlisted: string | null = null;
+
+  const usable = () => d.leads().filter((l) => !cfg.harnesses || cfg.harnesses.includes(l.name));
+  const taken = async () =>
+    (await d.projects()).filter(
+      (p) => !cfg.projects || cfg.projects.some((name) => name.toLowerCase() === p.name.toLowerCase()),
+    );
+
+  async function declare(): Promise<void> {
+    const mine = await taken(),
+      leads = usable();
+    const r = await d.hub.call("declare", {
+      agent: cfg.name,
+      kind: "host",
+      available: cfg.available,
+      card: {
+        description: `Takes work on ${mine.length} project${mine.length === 1 ? "" : "s"}, led by ${leads.map((l) => l.name).join(" or ") || "nothing yet"}.`,
+        projects: mine.map((p) => p.name),
+        harnesses: leads.map((l) => l.name),
+        lead: cfg.lead,
+        tasks: { limit: cfg.limits.tasks, running: runs.size, waiting: queue.length },
+        confined: cfg.confine.on || cfg.pool,
+        canConfine: !!d.sandbox,
+        pool: cfg.pool,
+        platform: process.platform,
+      },
+    });
+    // A name is the first person's to use it. A machine called what someone else's is has to be called something else.
+    const why = r.ok
+      ? null
+      : r.error === "not_yours"
+        ? `This machine is not listed in Hypha: the name ${cfg.name} is already someone else's agent there. Give it another name: set "name" in ${home()}/host.json, then start the host again (hypha-host install, or hypha-host run if you run it yourself).`
+        : `could not declare: ${r.message}`;
+    if (why && why !== unlisted) d.log(why);
+    unlisted = why;
+  }
+  /** The hub sends work to the host with room, so it is told when how much is running here changes. */
+  const changed = () => void declare().catch((e) => d.log(`declare: ${String(e).slice(0, 160)}`));
+
+  function begin(id: number, taskId: string, settings: Settings) {
+    const r = d.start(settings, taskId);
+    runs.set(taskId, r);
+    offers.set(id, r.acknowledged);
+    void r.done.then((o: Outcome) => {
+      d.log(`${taskId} ${o.ended}: ${o.detail.split("\n")[0]!.slice(0, 160)}`);
+      runs.delete(taskId);
+      const next = runs.size < cfg.limits.tasks ? queue.shift() : undefined;
+      if (next) begin(next.id, next.taskId, next.settings);
+      if (!runs.size && !queue.length) {
+        quiet.forEach((q) => q());
+        quiet = [];
+      }
+      changed();
+    });
+  }
+
+  /** Decide about one offer: take it now, hold it until there is room, or say no and why. */
+  async function acknowledge(id: number, pending: Promise<boolean>): Promise<boolean> {
+    const decided = await pending;
+    offers.delete(id);
+    return decided;
+  }
+
+  async function consider(id: number, taskId: string): Promise<boolean> {
+    const pending = offers.get(id);
+    if (pending) return acknowledge(id, pending);
+    if (runs.has(taskId) || queue.some((q) => q.taskId === taskId)) return false;
+    const no = async (reason: string) => {
+      const result = await d.hub.call("decline", { agent: cfg.name, task_id: taskId, reason });
+      if (result.ok) d.log(`${taskId} declined: ${reason}`);
+      else if (!offerDecided(result)) d.log(`${taskId} could not be declined: ${result.message}`);
+      return offerDecided(result);
+    };
+    const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: taskId });
+    if (!got.ok) {
+      d.log(`${taskId} offered, but the hub would not show it: ${got.message}`);
+      return got.error === "not_found";
+    }
+    const { task } = got;
+    if (task.state !== "submitted") return true; // taken or closed since it was offered
+    // The hub may not have heard yet that the owner unticked the box.
+    if (!cfg.available)
+      return no(`\`${cfg.name}\` is not taking work: its owner has "Take work" unticked on its page.`);
+
+    const mine = await taken();
+    const project = task.project
+      ? mine.find((p) => p.name.toLowerCase() === task.project!.toLowerCase())
+      : mine.length === 1
+        ? mine[0]
+        : undefined;
+    if (!project)
+      return no(
+        task.project
+          ? `\`${cfg.name}\` has no checkout of ${task.project}. It takes work on: ${mine.map((p) => p.name).join(", ") || "nothing yet"}.`
+          : `The task names no project, and \`${cfg.name}\` takes work on ${mine.length ? `more than one: ${mine.map((p) => p.name).join(", ")}` : "none yet"}.`,
+      );
+
+    // Work opened by anyone but this machine's owner is always confined, and never runs on the owner's sign-in:
+    // only on a key the owner keeps here for the harness and lends to the project.
+    // Work opened under other work is whose the first of it was: a guest's lead that hands a part to this
+    // host is still the guest's. A pool's host runs nobody's work as its owner's.
+    // Whose an agent is, is the hub's to say, and is asked now: the owner's sessions come and go.
+    let by = task.createdBy;
+    if (task.contextId !== task.id) {
+      const root = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: task.contextId });
+      if (!root.ok) return no(`\`${cfg.name}\` could not see whose work ${taskId} is part of: ${root.message}`);
+      by = root.task.createdBy;
+    }
+    let own = !cfg.pool && by === `person:${d.owner}`;
+    if (!cfg.pool && !own && by.startsWith("agent:")) {
+      const listed = await d.hub.call<"agents", { agents: { name: string; owner: string }[] }>("agents", {});
+      own = listed.ok && listed.agents.some((a) => `agent:${a.name}` === by && a.owner === d.owner);
+    }
+    const confined = cfg.confine.on || !own;
+    const kept = own ? [] : forProject(d.secretsDir, project.name);
+    const all = usable(),
+      leads = own ? all : all.filter((l) => kept.some((x) => x.name === l.key.secret && x.host === l.key.host));
+    const driver = leads.find((l) => l.name === cfg.lead) ?? leads[0];
+    if (!all.length) return no(`\`${cfg.name}\` has no harness installed that Hypha can lead with.`);
+    if (!driver)
+      return no(
+        `\`${cfg.name}\` runs ${cfg.pool ? "work only on a key kept here for its pool" : "other people's work only on a key its owner has lent"}, and keeps none for ${project.name}. Its owner can add one on the host's page: ${all.map((l) => `\`${l.key.secret}\` for ${l.key.host}`).join(", or ")}.`,
+      );
+    if (confined && !d.sandbox)
+      return no(
+        `\`${cfg.name}\` cannot confine a task${own ? "" : ", and takes other people's work only confined"}: ${d.cannotConfine ?? "no reason given"}`,
+      );
+
+    const settings: Settings = {
+      hub: d.hub,
+      hubUrl: d.hubUrl,
+      workspace: d.workspace,
+      host: cfg.name,
+      lead: leadName(cfg.name),
+      driver,
+      sandbox: confined ? d.sandbox : null,
+      guest: !own,
+      project,
+      tasksDir: d.tasksDir,
+      secretsDir: d.secretsDir,
+      reach: cfg.confine.reach,
+      sockets: cfg.confine.sockets,
+      write: cfg.confine.write,
+      read: [...programs(d.env.PATH ?? "", d.env.HOME ?? "", [driver.bin]), ...cfg.confine.read],
+      share: cfg.share,
+      pullRequests: cfg.pullRequests,
+      answerMs: cfg.limits.answerMinutes * 60_000,
+      unreachableMs: cfg.limits.unreachableMinutes * 60_000,
+      env: d.env,
+      log: d.log,
+      ...(cfg.models[driver.name] && { model: cfg.models[driver.name]! }),
+      ...(cfg.limits.budgetUsd > 0 && { budgetUsd: cfg.limits.budgetUsd }),
+    };
+    if (runs.size < cfg.limits.tasks) {
+      begin(id, taskId, settings);
+      changed();
+      return acknowledge(id, offers.get(id)!);
+    }
+    queue.push({ id, taskId, settings });
+    d.log(`${taskId} waits: ${runs.size} of ${cfg.limits.tasks} tasks are running`);
+    changed();
+    return false;
+  }
+
+  return {
+    running: () => [...runs.keys()],
+    waiting: () => queue.map((q) => q.taskId),
+    idle: () => (runs.size || queue.length ? new Promise((r) => quiet.push(r)) : Promise.resolve()),
+
+    async leave(why) {
+      queue.length = 0;
+      const all = [...runs.values()];
+      for (const r of all) r.abandon(why);
+      await Promise.all(all.map((r) => r.done));
+    },
+
+    declare,
+    changed,
+    unlisted: () => unlisted,
+
+    async take(items) {
+      const done: number[] = [];
+      for (const item of items) {
+        try {
+          if (item.kind === "offer" && item.taskId) {
+            if (!(await consider(item.id, item.taskId))) continue;
+          }
+          // Everything else is about a task that is running here; if it is not, there is nobody to tell.
+          else if (item.taskId) runs.get(item.taskId)?.deliver(item);
+          done.push(item.id);
+        } catch (e) {
+          d.log(`could not deal with ${item.kind} for ${item.taskId}: ${String(e)}`);
+        }
+      }
+      return done;
+    },
+  };
+}
+
+/** Keep a host going: stay listed, and read what arrives for the machine and for its leads, until `signal` aborts. */
+export async function serve(h: Host, d: Pick<Deps, "hub" | "cfg" | "log">, signal: AbortSignal): Promise<void> {
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      signal.addEventListener("abort", done, { once: true });
+    });
+  const listed = (async () => {
+    while (!signal.aborted) {
+      await h.declare().catch((e) => d.log(`declare: ${String(e)}`));
+      await sleep(60_000);
+    }
+  })();
+  const read = async (agent: string) => {
+    let ack: number[] = [];
+    while (!signal.aborted) {
+      try {
+        const r = await d.hub.call<"inbox", { items: InboxItem[] }>("inbox", {
+          agent,
+          ack,
+          wait_s: MAX_WAIT_MS / 1000,
+        });
+        if (!r.ok) {
+          d.log(`inbox for ${agent}: ${r.message}`);
+          await sleep(15_000);
+          continue;
+        }
+        ack = await h.take(r.items);
+        // An offer that is waiting for room here stays unread at the hub, so that a restart cannot lose it, and
+        // comes straight back on every read. Reading again at once would ask the hub once a second for as long
+        // as the task ahead of it runs; five seconds still hears a stop well inside its minute.
+        if (ack.length < r.items.length) await sleep(5_000);
+      } catch (e) {
+        d.log(`the hub could not be reached: ${String(e).slice(0, 160)}`);
+        await sleep(10_000);
+      }
+    }
+  };
+  await Promise.all([listed, read(d.cfg.name), read(leadName(d.cfg.name))]);
+}
+
+export const folders = (stateDir: string, homeDir: string) => ({
+  tasksDir: join(stateDir, "tasks"),
+  secretsDir: join(homeDir, "secrets"),
+});

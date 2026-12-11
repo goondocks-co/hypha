@@ -1,0 +1,993 @@
+// Slack is the window people look through. Two directions, both here:
+//  out: what happened to a task is shown in its thread, from the event log, in order, each event once;
+//  in:  what a person says to Hypha (a mention, a reply in a task's thread, a command, a button) becomes a
+//       call on the core. Agents never read Slack; they get inbox items.
+import { hex, isTerminal, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
+import * as channels from "./channels";
+import { first, rows, type Ctx, type Row } from "./db";
+import * as messages from "./messages";
+import * as people from "./people";
+import * as pipeline from "./pipeline";
+import { DAY_MS } from "./retention";
+import * as pools from "./pools";
+import * as routing from "./routing";
+import * as tasks from "./tasks";
+import * as usage from "./usage";
+import * as wake from "./wake";
+
+type SlackReply = {
+  ok: boolean;
+  ts?: string;
+  channel?: string;
+  error?: string;
+  retryAfterMs?: number;
+  messages?: { ts?: string; metadata?: { event_type?: string; event_payload?: { delivery_id?: string } } }[];
+  has_more?: boolean;
+  response_metadata?: { next_cursor?: string };
+};
+
+/** Call a Slack Web API method. A refusal is a reply; an interrupted call throws. */
+export type Send = (method: string, body: Record<string, unknown>) => Promise<SlackReply>;
+
+export class FailedCall extends Error {
+  constructor(
+    method: string,
+    reason: string,
+    readonly retryAfterMs = 0,
+  ) {
+    super(`${method}: ${reason}`);
+  }
+}
+
+class Refused extends FailedCall {
+  constructor(
+    method: string,
+    readonly code: string,
+    retryAfterMs?: number,
+  ) {
+    super(method, code, retryAfterMs);
+  }
+}
+
+async function call(send: Send, method: string, body: Record<string, unknown>): Promise<SlackReply> {
+  const reply = await send(method, body);
+  if (!reply.ok) throw new Refused(method, reply.error ?? "refused", reply.retryAfterMs);
+  return reply;
+}
+
+const who = (a: Actor) =>
+  a.startsWith("person:") ? `<@${a.slice(7)}>` : a.startsWith("agent:") ? `\`${a.slice(6)}\`` : "Hypha";
+const STATE_WORDS: Record<Task["state"], string> = {
+  submitted: "waiting to be taken",
+  working: "being worked on",
+  "input-required": "waiting for an answer",
+  "auth-required": "waiting for approval",
+  completed: "done",
+  failed: "failed",
+  canceled: "stopped",
+  rejected: "declined",
+};
+
+function card(t: Task): Record<string, unknown>[] {
+  return [
+    { type: "section", text: { type: "mrkdwn", text: `*${t.id}* · ${STATE_WORDS[t.state]}\n${t.ask.slice(0, 2800)}` } },
+    {
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: `Opened by ${who(t.createdBy)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.state === "completed" || t.state === "failed" ? "run by" : "offered to"} \`${t.assignee}\`` : ""}${t.project ? ` · ${t.project}` : ""}`,
+        },
+      ],
+    },
+  ];
+}
+
+/**
+ * A line that carries text an agent wrote. Agents write Markdown, which Slack's own text marks are not
+ * (`**bold**` would show its stars), so the text goes in a markdown block and Slack shows it as written.
+ * All such blocks of one message may hold 12,000 characters together.
+ */
+function said(lead: string, body: string, max = 2900): { text: string; blocks?: Record<string, unknown>[] } {
+  const text = body.slice(0, max);
+  return text.trim()
+    ? {
+        text: `${lead} ${text}`,
+        blocks: [
+          { type: "section", text: { type: "mrkdwn", text: lead } },
+          { type: "markdown", text },
+        ],
+      }
+    : { text: lead };
+}
+
+/** What one event looks like in the thread, or null when it is not shown. */
+function line(e: TaskEvent, t: Task): { text: string; blocks?: Record<string, unknown>[] } | null {
+  const d = e.data as Record<string, any>,
+    child = t.id !== t.contextId,
+    sub = child ? `*${t.id}* ` : "";
+  // A button answers the question it stands under and no later one: its value names that question.
+  const button = (label: string, action_id: string, style: string) => ({
+    type: "button",
+    text: { type: "plain_text", text: label },
+    action_id,
+    value: `${t.id} ${e.id}`,
+    style,
+  });
+  const yesNo = (text: string) => ({
+    text,
+    blocks: [
+      { type: "section", text: { type: "mrkdwn", text } },
+      { type: "actions", elements: [button("Approve", "approve", "primary"), button("Decline", "decline", "danger")] },
+    ],
+  });
+  switch (e.type) {
+    case "created":
+      return child
+        ? said(`${sub}opened by ${who(e.actor)}${t.assignee ? ` for \`${t.assignee}\`` : ""}:`, t.ask, 2800)
+        : null;
+    case "claimed":
+      return { text: `${sub}${who(e.actor)} ${d.resume ? "picked this up where it was left" : "took this"}.` };
+    case "post":
+      return d.kind === "usage" ? null : said(`${sub}${who(e.actor)}:`, String(d.text));
+    case "message":
+      return said(`${sub}${who(e.actor)} to \`${d.to}\`:`, String(d.text));
+    case "asked": {
+      const text = `${sub}${who(e.actor)} ${d.approval ? "needs a yes or no" : "asks"}: ${d.question}`;
+      return d.approval ? yesNo(text) : { text: `${text}\nReply in this thread to answer.` };
+    }
+    // Whether work may run on someone's host is that person's to say: a button, or "approve" or "decline" typed here.
+    case "gate_asked":
+      return yesNo(`${sub}${d.question}`);
+    case "gate_answered":
+      return { text: `${sub}${who(e.actor)} said yes. Offered to \`${d.host}\`.` };
+    case "gate_not_yours":
+      return {
+        text: `${sub}Only ${d.owner ? `<@${d.owner}>` : "the host's owner"} can decide whether this runs on \`${d.host}\`.`,
+      };
+    case "routed":
+      return { text: `${sub}Offered to \`${d.host}\` (${d.why}).` };
+    case "passed":
+      return {
+        text: `${sub}\`${d.from}\` will not take this: ${String(d.reason).slice(0, 1500)}\nOffered to \`${d.to}\` (${d.why}).`,
+      };
+    // An answer typed in the thread is already there to read.
+    case "answered":
+      return d.inThread ? null : { text: `${sub}${who(e.actor)} answered: ${String(d.text).slice(0, 2900)}` };
+    case "stop_requested":
+      return {
+        text: `${sub}${who(e.actor)} asked for this to stop${e.actor === "hub" && d.why ? `: ${String(d.why).slice(0, 1500)}` : "."} The holder has a minute to report.`,
+      };
+    case "lease_expired":
+      return { text: `${sub}\`${d.holder}\` went away. This is offered again.` };
+    case "breaker_tripped":
+      return {
+        text: `This thread is paused: its agents sent ${d.count} messages in ten minutes. \`/hypha go ${t.id}\` lets them continue.`,
+      };
+    case "breaker_reset":
+      return { text: `${who(e.actor)} let this thread continue.` };
+    case "completed":
+    case "failed":
+    case "canceled":
+    case "rejected":
+      // The hub's own reasons are short and name people the way Slack does. A result is an agent's, and may be long.
+      return e.actor === "hub"
+        ? { text: `${sub}${STATE_WORDS[e.type]}: ${String(d.result ?? "").slice(0, 2900)}` }
+        : said(`${sub}${STATE_WORDS[e.type]} (${who(e.actor)}):`, String(d.result ?? ""), 11_000);
+    default:
+      return null;
+  }
+}
+
+/** Where a new thread of work shows: the channel it was opened in, else a direct message to whoever it is for. */
+function home(c: Ctx, root: Task): string | null {
+  if (root.createdBy.startsWith("person:")) return root.createdBy.slice(7);
+  return people.agent(c, root.createdBy.slice(6))?.owner ?? null;
+}
+
+/** Slack's ways of saying a conversation or a message in it is not there to post to. */
+const GONE =
+  /: (channel_not_found|not_in_channel|is_archived|message_not_found|thread_not_found|cant_update_message|channel_is_archived|user_not_found|cannot_dm_bot|messages_tab_disabled)\b/;
+const NO_HISTORY =
+  /^(missing_scope|not_allowed_token_type|method_not_supported_for_channel_type|no_permission|not_in_channel|channel_not_found|thread_not_found)$/;
+const DM = /^D[A-Z0-9]+$/;
+const RETRY_MS = 30_000;
+const MAX_RETRY_MS = 15 * 60_000;
+const FAIL_FOR_MS = 24 * 60 * 60_000;
+const HEADS = `
+  SELECT q.event_id, MAX(q.retry_at, COALESCE(t.retry_at, 0)) AS due
+  FROM slack_outbox q LEFT JOIN slack_threads t USING (context_id)
+  WHERE NOT EXISTS (SELECT 1 FROM slack_outbox p WHERE p.context_id = q.context_id AND p.event_id < q.event_id)
+`;
+
+export function nextDue(c: Ctx): number | null {
+  return first(
+    c,
+    `SELECT MIN(due) AS at FROM (
+    SELECT due FROM (${HEADS})
+    UNION ALL SELECT retry_at FROM slack_home WHERE stale = 1
+    UNION ALL SELECT 0 WHERE EXISTS (SELECT 1 FROM events WHERE id > ? AND task_id IS NOT NULL)
+  )`,
+    cursor(c),
+  )!.at as number | null;
+}
+
+const cursor = (c: Ctx) => Number(first(c, "SELECT v FROM meta WHERE k = 'slack_cursor'")?.v ?? 0);
+
+function status(c: Ctx, key: "slack_error" | "slack_skipped", error: unknown, task?: string): void {
+  c.sql.exec(
+    "INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
+    key,
+    JSON.stringify({
+      at: c.now(),
+      task,
+      error: String(error)
+        .replace(/^Error: /, "")
+        .slice(0, 200),
+    }),
+  );
+}
+
+const delay = (error: unknown) => (error instanceof FailedCall ? error.retryAfterMs : 0);
+
+function retry(c: Ctx, row: Row, error: unknown) {
+  if (GONE.test(String(error))) return null;
+  const now = c.now();
+  const rateLimited = error instanceof Refused && error.code === "ratelimited";
+  // A run of rate limits pauses a failure window that has started. It cannot start one on its own.
+  const paused = row.rate_limited_at == null ? 0 : Math.max(0, now - Number(row.rate_limited_at));
+  const deadline =
+    row.failure_deadline == null ? (rateLimited ? null : now + FAIL_FOR_MS) : Number(row.failure_deadline) + paused;
+  if (!rateLimited && deadline !== null && now >= deadline) return null;
+  const attempts = Number(row.attempts);
+  const backoff = Math.min(MAX_RETRY_MS, RETRY_MS * 2 ** attempts);
+  return {
+    attempts: attempts + 1,
+    at: now + Math.max(backoff, delay(error)),
+    deadline,
+    rateLimitedAt: rateLimited ? now : null,
+  };
+}
+
+export async function project(c: Ctx, send: Send, activeThread?: (context: string | null) => void): Promise<void> {
+  const from = cursor(c);
+  const to = Number(first(c, "SELECT MAX(id) AS id FROM events WHERE id > ?", from)?.id ?? from);
+  if (to > from) {
+    c.sql.exec(
+      `INSERT OR IGNORE INTO slack_outbox (event_id, context_id)
+      SELECT e.id, t.context_id FROM events e JOIN tasks t ON t.id = e.task_id WHERE e.id > ? AND e.id <= ?`,
+      from,
+      to,
+    );
+    // A state change can be shown on Home even while this thread is waiting to be tried again.
+    for (const row of rows(
+      c,
+      "SELECT DISTINCT task_id FROM events WHERE id > ? AND id <= ? AND task_id IS NOT NULL AND type NOT IN ('post', 'message')",
+      from,
+      to,
+    )) {
+      const t = tasks.get(c, row.task_id as string),
+        root = t && tasks.get(c, t.contextId);
+      if (t) for (const person of about(c, t, root ?? t)) stale(c, person);
+    }
+    c.sql.exec(
+      "INSERT INTO meta (k, v) VALUES ('slack_cursor', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
+      String(to),
+    );
+  }
+
+  for (;;) {
+    const r = first(
+      c,
+      `SELECT e.* FROM (${HEADS}) q JOIN events e ON e.id = q.event_id
+      WHERE q.due <= ? ORDER BY q.event_id LIMIT 1`,
+      c.now(),
+    );
+    if (!r) break;
+    const e: TaskEvent = {
+      id: r.id as number,
+      at: r.at as number,
+      taskId: r.task_id as string,
+      type: r.type as string,
+      actor: r.actor as Actor,
+      data: JSON.parse(r.data as string),
+      traceparent: r.traceparent as string | null,
+    };
+    const t = tasks.get(c, e.taskId!),
+      root = t && tasks.get(c, t.contextId);
+    if (t) {
+      activeThread?.(t.contextId);
+      try {
+        await show(c, send, e, t, root);
+      } catch (err) {
+        holdThread(c, t.contextId, err);
+        const state = first(
+          c,
+          "SELECT attempts, failure_deadline, rate_limited_at FROM slack_outbox WHERE event_id = ?",
+          e.id,
+        )!;
+        const next = retry(c, state, err);
+        if (next) {
+          c.sql.exec(
+            "UPDATE slack_outbox SET attempts = ?, retry_at = ?, failure_deadline = ?, rate_limited_at = ? WHERE event_id = ?",
+            next.attempts,
+            next.at,
+            next.deadline,
+            next.rateLimitedAt,
+            e.id,
+          );
+          if (next.rateLimitedAt === null) status(c, "slack_error", err);
+          continue;
+        }
+        status(c, "slack_skipped", err, t.id);
+      } finally {
+        activeThread?.(null);
+      }
+    }
+    c.sql.exec("DELETE FROM slack_outbox WHERE event_id = ?", e.id);
+    c.sql.exec("DELETE FROM slack_posts WHERE id = ?", `event:${e.id}`);
+  }
+  await homes(c, send);
+  if (!first(c, "SELECT 1 FROM slack_outbox WHERE failure_deadline IS NOT NULL LIMIT 1")) {
+    c.sql.exec("DELETE FROM meta WHERE k = 'slack_error'");
+  }
+}
+
+function holdThread(c: Ctx, context: string, error: unknown): void {
+  if (delay(error) > 0)
+    c.sql.exec("UPDATE slack_threads SET retry_at = ? WHERE context_id = ?", c.now() + delay(error), context);
+}
+
+async function findPost(
+  send: Send,
+  channel: string,
+  thread: string | undefined,
+  delivery: string,
+  at: number,
+): Promise<string | undefined> {
+  // A user ID can send a new DM, but history requires its conversation ID.
+  if (!channels.isChannel(channel) && !DM.test(channel)) return;
+  const method = thread ? "conversations.replies" : "conversations.history";
+  const params = { channel, ...(thread && { ts: thread }), include_all_metadata: true, limit: 100 };
+  const seen = new Set<string>();
+  let oldest = String(Math.max(0, at - 60_000) / 1000),
+    latest = "";
+  let cursor = "";
+  try {
+    for (;;) {
+      const page = await call(send, method, {
+        ...params,
+        oldest,
+        ...(latest && { latest }),
+        ...(cursor && { cursor }),
+      });
+      if (!Array.isArray(page.messages)) throw new Error(`${method}: no message list`);
+      const found = page.messages.find(
+        (m) => m.metadata?.event_type === "hypha_task" && m.metadata.event_payload?.delivery_id === delivery,
+      );
+      if (found?.ts) return found.ts;
+      cursor = page.response_metadata?.next_cursor?.trim() ?? "";
+      if (!cursor && !page.has_more) return;
+      if (cursor) {
+        if (seen.has(cursor)) throw new Error(`${method}: repeated history cursor`);
+        seen.add(cursor);
+      } else {
+        const last = page.messages.at(-1)?.ts;
+        if (!last || !(Number(last) > Number(oldest)) || (latest && !(Number(last) < Number(latest)))) {
+          throw new Error(`${method}: incomplete history`);
+        }
+        if (thread) oldest = last;
+        else latest = last;
+      }
+    }
+  } catch (err) {
+    // An install that cannot read this conversation keeps the ordinary retry path.
+    if (err instanceof Refused && NO_HISTORY.test(err.code)) return;
+    throw err;
+  }
+}
+
+async function post(
+  c: Ctx,
+  send: Send,
+  id: string,
+  body: { channel: string; thread_ts?: string; text: string; blocks?: Record<string, unknown>[] },
+  meta: Record<string, unknown>,
+) {
+  const pending = first(c, "SELECT * FROM slack_posts WHERE id = ?", id);
+  if (pending?.ts) return { ts: pending.ts as string, channel: pending.channel as string };
+  const known = first(c, "SELECT channel FROM slack_dms WHERE person = ?", body.channel)?.channel as string | undefined;
+  const channel = known ?? body.channel;
+  const delivery = (pending?.delivery as string | undefined) ?? crypto.randomUUID();
+  if (!pending) c.sql.exec("INSERT INTO slack_posts (id, delivery, at) VALUES (?, ?, ?)", id, delivery, c.now());
+  // Keep the marker written before the call until Slack confirms it, including across an object restart.
+  let ts = pending ? await findPost(send, channel, body.thread_ts, delivery, pending.at as number) : undefined;
+  let sentTo = channel;
+  if (!ts) {
+    try {
+      const sent = await call(send, "chat.postMessage", {
+        ...body,
+        metadata: { event_type: "hypha_task", event_payload: { ...meta, delivery_id: delivery } },
+      });
+      if (!sent.ts) throw new Error("chat.postMessage: no message timestamp");
+      ts = sent.ts;
+      sentTo = sent.channel ?? body.channel;
+    } catch (err) {
+      if (err instanceof Refused) c.sql.exec("DELETE FROM slack_posts WHERE id = ?", id);
+      throw err;
+    }
+  }
+  c.sql.exec("UPDATE slack_posts SET ts = ?, channel = ? WHERE id = ?", ts, sentTo, id);
+  rememberDM(c, body.channel, sentTo);
+  return { ts, channel: sentTo };
+}
+
+function rememberDM(c: Ctx, person: string, channel: string): void {
+  if (/^[UW][A-Z0-9]+$/.test(person) && DM.test(channel)) {
+    c.sql.exec(
+      "INSERT INTO slack_dms (person, channel) VALUES (?, ?) ON CONFLICT (person) DO UPDATE SET channel = excluded.channel",
+      person,
+      channel,
+    );
+  }
+}
+
+async function show(c: Ctx, send: Send, e: TaskEvent, t: Task, root: Task | undefined): Promise<void> {
+  const context = t.contextId,
+    front = root ?? t;
+  let th = first(c, "SELECT * FROM slack_threads WHERE context_id = ?", context);
+  if (!th) {
+    const channel = home(c, front);
+    if (!channel) return; // nowhere to show it
+    c.sql.exec(
+      "INSERT INTO slack_threads (context_id, channel, opened_by) VALUES (?, ?, ?)",
+      context,
+      channel,
+      front.createdBy,
+    );
+    th = first(c, "SELECT * FROM slack_threads WHERE context_id = ?", context)!;
+  }
+  const meta = { task_id: t.id, event: e.type };
+  if (!th.thread_ts) {
+    // The card opens the thread. It always shows the task as it is now.
+    const made = await post(
+      c,
+      send,
+      `root:${context}`,
+      { channel: th.channel as string, text: `${front.id}: ${front.ask.slice(0, 200)}`, blocks: card(front) },
+      meta,
+    );
+    // A message sent to a person lands in a conversation with its own id, and replies there name that id.
+    c.sql.exec(
+      "UPDATE slack_threads SET thread_ts = ?, channel = ? WHERE context_id = ?",
+      made.ts,
+      made.channel,
+      context,
+    );
+    c.sql.exec("DELETE FROM slack_posts WHERE id = ?", `root:${context}`);
+    // A reply in the same event gets its own failure window once the card is visible.
+    c.sql.exec(
+      `UPDATE slack_outbox SET attempts = 0, retry_at = 0, failure_deadline = NULL, rate_limited_at = NULL
+      WHERE event_id = ? AND attempts > 0`,
+      e.id,
+    );
+    th = { ...th, thread_ts: made.ts, channel: made.channel };
+  }
+  const l = line(e, t);
+  if (l)
+    await post(
+      c,
+      send,
+      `event:${e.id}`,
+      { channel: th.channel as string, thread_ts: th.thread_ts as string, ...l },
+      meta,
+    );
+  // The card follows the root task's state. A failure here is not worth holding the thread up for.
+  if (t.id === context && e.type !== "post" && e.type !== "message") {
+    await call(send, "chat.update", {
+      channel: th.channel,
+      ts: th.thread_ts,
+      text: `${t.id}: ${t.ask.slice(0, 200)}`,
+      blocks: card(t),
+    }).catch((err) => {
+      holdThread(c, context, err);
+      console.error("card", String(err));
+    });
+  }
+}
+
+// ---------- out: a person's Home tab ----------
+
+/** This person's Home no longer shows what is true. Only people who have opened it have one. */
+export const stale = (c: Ctx, person: string): void => {
+  c.sql.exec("UPDATE slack_home SET stale = 1, generation = generation + 1 WHERE person = ?", person);
+};
+
+const owner = (c: Ctx, a: string | null | undefined): string | null =>
+  !a || a === "hub"
+    ? null
+    : a.startsWith("person:")
+      ? a.slice(7)
+      : (people.agent(c, a.replace(/^agent:/, ""))?.owner ?? null);
+
+/** Everyone with a part in a task: who opened it or its thread, who it is offered to, and whoever has acted on it. */
+function about(c: Ctx, t: Task, root: Task): Set<string> {
+  const actors = rows(c, "SELECT DISTINCT actor FROM events WHERE task_id = ?", t.id).map((r) => r.actor as string);
+  return new Set(
+    [t.createdBy, root.createdBy, t.assignee, t.gate, t.lease?.holder, ...actors]
+      .map((a) => owner(c, a))
+      .filter((p): p is string => !!p),
+  );
+}
+
+const when = (ms: number) =>
+  `<!date^${Math.floor(ms / 1000)}^{date_short_pretty} at {time}|${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC>`;
+const HOME_LIST = 15;
+const listed = (lines: string[], none: string) =>
+  lines.length
+    ? `${lines.slice(0, HOME_LIST).join("\n")}${lines.length > HOME_LIST ? `\nand ${lines.length - HOME_LIST} more` : ""}`
+    : none;
+
+/** A person's Home: what is waiting on them, their open work, their agents and what they have signed in. */
+export function homeView(c: Ctx, person: string): { type: "home"; blocks: Record<string, any>[] } {
+  const names = new Set(people.agentsOf(c, person));
+  const mine = (a: string | null | undefined) =>
+    !!a && (a === `person:${person}` || names.has(a.replace(/^agent:/, "")));
+  const open = rows(c, `SELECT id FROM tasks WHERE ${tasks.OPEN_SQL} ORDER BY updated_at DESC, id`).map((r) =>
+    tasks.get(c, r.id as string)!,
+  );
+  const thread = (t: Task) => (t.id === t.contextId ? t : tasks.get(c, t.contextId));
+  const where = (t: Task) => {
+    const channel = first(c, "SELECT channel FROM slack_threads WHERE context_id = ?", t.contextId)?.channel as
+      string | undefined;
+    return channels.isChannel(channel) ? `in <#${channel}>` : "in your messages with Hypha";
+  };
+  const header = (text: string) => ({ type: "header", text: { type: "plain_text", text } });
+  const section = (text: string) => ({ type: "section", text: { type: "mrkdwn", text: text.slice(0, 2950) } });
+  const button = (label: string, action_id: string, style: string, value: string) => ({
+    type: "button",
+    text: { type: "plain_text", text: label },
+    action_id,
+    value,
+    style,
+  });
+
+  // A question is for whoever the work is for: the person who opened the task or its thread. Whether work
+  // may run on a host is a question for that host's owner.
+  const waiting = open.filter(
+    (t) =>
+      (t.state === "input-required" || t.state === "auth-required") &&
+      (t.gate ? mine(t.gate) : mine(t.createdBy) || mine(thread(t)?.createdBy)) &&
+      pipeline.sees(c, person, t),
+  );
+  const blocks: Record<string, any>[] = [header("Waiting on you")];
+  if (!waiting.length) blocks.push(section("_Nothing is waiting on you._"));
+  for (const t of waiting.slice(0, HOME_LIST)) {
+    blocks.push(
+      section(`*${t.id}* · ${STATE_WORDS[t.state]}\n>${(t.question ?? "").slice(0, 1500).replace(/\n/g, "\n>")}`),
+    );
+    blocks.push(
+      t.state === "auth-required"
+        ? {
+            type: "actions",
+            elements: [
+              button("Approve", "approve", "primary", `${t.id} ${asking(c, t.id)}`),
+              button("Decline", "decline", "danger", `${t.id} ${asking(c, t.id)}`),
+            ],
+          }
+        : { type: "context", elements: [{ type: "mrkdwn", text: `Reply in its thread ${where(t)} to answer.` }] },
+    );
+  }
+  if (waiting.length > HOME_LIST) blocks.push(section(`and ${waiting.length - HOME_LIST} more`));
+
+  const work = open.filter(
+    (t) =>
+      (mine(t.createdBy) || mine(thread(t)?.createdBy) || mine(t.assignee) || mine(t.lease?.holder)) &&
+      pipeline.sees(c, person, t),
+  );
+  blocks.push(
+    { type: "divider" },
+    header("Open work"),
+    section(
+      listed(
+        work.map(
+          (t) =>
+            `• *${t.id}* · ${STATE_WORDS[t.state]}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · offered to \`${t.assignee}\`` : ""} · ${t.ask.slice(0, 120).replace(/\s+/g, " ")}`,
+        ),
+        "_Nothing open._",
+      ),
+    ),
+  );
+
+  const agents = [...names].map((n) => people.agent(c, n)!);
+  blocks.push(
+    { type: "divider" },
+    header("Your agents"),
+    section(
+      listed(
+        agents.map(
+          (a) =>
+            `• \`${a.name}\` (${a.kind}) · ${a.here ? "here" : a.woken ? wake.state(a.woken) : `away, last heard from ${when(a.seenAt)}`}${a.available ? " · taking work" : ""}`,
+        ),
+        "_None yet. An agent appears here the first time it connects with one of your sign-ins._",
+      ),
+    ),
+  );
+
+  blocks.push(
+    { type: "divider" },
+    header("Your sign-ins"),
+    section(
+      listed(
+        people
+          .signIns(c, person)
+          .map(
+            (s) =>
+              `• \`${s.label}\` · ${s.usedAt ? `last used ${when(s.usedAt)}` : "not used yet"} · \`/hypha unlink ${s.label}\` takes it back`,
+          ),
+        "_None. Start a sign-in on a machine, then approve its code with `/hypha link <code>`._",
+      ),
+    ),
+  );
+  blocks.push({
+    type: "context",
+    elements: [{ type: "mrkdwn", text: `As of ${when(c.now())}. Opening this tab again brings it up to date.` }],
+  });
+  return { type: "home", blocks };
+}
+
+/** Retry each Home independently. Publishing replaces the view, and a change during a call is still due. */
+async function homes(c: Ctx, send: Send): Promise<void> {
+  for (const r of rows(c, "SELECT person FROM slack_home WHERE stale = 1 AND retry_at <= ?", c.now())) {
+    const person = r.person as string;
+    const current = first(
+      c,
+      "SELECT generation, attempts, failure_deadline, rate_limited_at FROM slack_home WHERE person = ?",
+      person,
+    )!;
+    let hold = 0;
+    try {
+      await call(send, "views.publish", { user_id: person, view: homeView(c, person) });
+    } catch (err) {
+      const next = retry(c, current, err);
+      if (next) {
+        c.sql.exec(
+          "UPDATE slack_home SET attempts = ?, retry_at = ?, failure_deadline = ?, rate_limited_at = ? WHERE person = ?",
+          next.attempts,
+          next.at,
+          next.deadline,
+          next.rateLimitedAt,
+          person,
+        );
+        if (next.rateLimitedAt === null) console.error("home", String(err));
+        continue;
+      }
+      hold = c.now() + delay(err);
+      console.error("home", String(err));
+    }
+    c.sql.exec(
+      `UPDATE slack_home SET stale = CASE WHEN generation = ? THEN 0 ELSE 1 END, attempts = 0,
+      retry_at = ?, failure_deadline = NULL, rate_limited_at = NULL WHERE person = ?`,
+      current.generation!,
+      hold,
+      person,
+    );
+  }
+}
+
+// ---------- in ----------
+
+const threadTask = (c: Ctx, channel: string, threadTs: string): Task | undefined => {
+  const th = first(c, "SELECT context_id FROM slack_threads WHERE channel = ? AND thread_ts = ?", channel, threadTs);
+  if (!th) return undefined;
+  // A reply is for whichever task in the thread is waiting for a person, else for the thread's own task.
+  const waiting = first(
+    c,
+    "SELECT id FROM tasks WHERE context_id = ? AND state IN ('input-required', 'auth-required') ORDER BY updated_at LIMIT 1",
+    th.context_id as string,
+  );
+  return tasks.get(c, (waiting?.id ?? th.context_id) as string);
+};
+
+/** Deduplicate a delivery for one day, including when a retry arrives ahead of the retention alarm. */
+function seen(c: Ctx, id: string): boolean {
+  return !c.sql.exec(
+    `INSERT INTO slack_seen (event_id, at) VALUES (?, ?)
+    ON CONFLICT (event_id) DO UPDATE SET at = excluded.at WHERE slack_seen.at < ?`,
+    id,
+    c.now(),
+    c.now() - DAY_MS,
+  ).rowsWritten;
+}
+
+/** One delivery from Slack's Events API. Slack sends again when it gets no quick answer, so each is handled once. */
+export function onEvent(
+  c: Ctx,
+  envelope: { event_id?: string; event?: Record<string, any>; api_app_id?: string },
+): void {
+  const ev = envelope.event;
+  if (!ev || !envelope.event_id) return;
+  if (seen(c, envelope.event_id)) return;
+  // Hypha's own posts come back as events, and so do other apps'. Only people open or steer work here.
+  if (ev.bot_id || ev.subtype || !ev.user || (ev.app_id && ev.app_id === envelope.api_app_id)) return;
+  const by: Actor = `person:${ev.user}`,
+    text = String(ev.text ?? "")
+      .replace(/<@[A-Z0-9]+>/g, "")
+      .trim();
+  people.sawPerson(c, ev.user);
+  if ((ev.channel_type === "im" || ev.type === "app_home_opened") && typeof ev.channel === "string")
+    rememberDM(c, ev.user, ev.channel);
+
+  if (ev.type === "app_home_opened") {
+    // Opening the tab is what asks for it: from now on this person's Home is kept up to date.
+    if (ev.tab !== "messages")
+      c.sql.exec(
+        "INSERT INTO slack_home (person, stale) VALUES (?, 1) ON CONFLICT (person) DO UPDATE SET stale = 1, generation = generation + 1",
+        ev.user,
+      );
+    return;
+  }
+  if (ev.thread_ts) {
+    if (ev.type !== "message" && ev.type !== "app_mention") return;
+    const t = threadTask(c, ev.channel, ev.thread_ts);
+    if (!t || isTerminal(t.state)) return;
+    if (t.gate) {
+      // Only what plainly reads as a yes or a no is an answer, and only the owner's counts. The rest is people
+      // talking. A yes is the whole reply, so that "ok, what is this for?" lets nothing run; a no may give its reason.
+      const said = text.toLowerCase().replace(/[.!]+$/, "");
+      const yes = ["approve", "approved", "yes", "ok", "okay", "go ahead"].includes(said),
+        no = said === "no" || /^(decline|declined|deny|denied)\b/.test(said);
+      if (yes || no) routing.settle(c, t.id, ev.user, yes);
+      else if (stopSaid(text)) stopTask(c, ev.user, tasks.get(c, t.contextId), `Stopped by <@${ev.user}>.`);
+      return;
+    }
+    if (t.state === "input-required" || t.state === "auth-required") {
+      // A reply here is the answer to the question, even one that begins with "stop". The one word alone stops the task.
+      if (stopSaid(text)) stopTask(c, ev.user, tasks.get(c, t.contextId), `Stopped by <@${ev.user}>.`);
+      else if (text) tasks.answer(c, t.id, by, text, true);
+      return;
+    }
+    if (stopSaid(text)) stopTask(c, ev.user, tasks.get(c, t.contextId), `Stopped by <@${ev.user}>.`);
+    return; // other talk in a thread is between people
+  }
+  // Work is opened by a mention where Hypha is, or by a message sent to Hypha itself, which is personal: it has
+  // no channel, so nothing attached to one applies and only the person's own hosts take it.
+  const direct = ev.type === "message" && ev.channel_type === "im";
+  if ((ev.type === "app_mention" || direct) && text) {
+    // Slack may tell of one message twice, as a mention and as a message. It opens one task.
+    const key = `msg:${ev.channel}:${ev.ts}`;
+    if (seen(c, key)) return;
+    // "name: do this" names who it is for: a host, or a session that takes messages. Otherwise the best host
+    // that may take this person's work gets it.
+    const m = text.match(/^([a-z][a-z0-9-]{1,39})\s*[:,]\s+([\s\S]+)$/i),
+      it = m ? people.agent(c, m[1]!.toLowerCase()) : undefined;
+    const named = it && (it.kind === "host" || it.available) ? it.name : null;
+    const ask = named ? m![2]!.trim() : text;
+    const project = routing.projectIn(c, ev.channel, ask);
+    let made = routing.open(c, { ask, createdBy: by, channel: ev.channel, assignee: named, project });
+    // Work that may not be opened is still shown where the person asked: closed, with the reason.
+    if (!made.ok) {
+      const why = made.message;
+      made = tasks.create(c, {
+        ask,
+        createdBy: by,
+        project,
+        channel: channels.isChannel(ev.channel) ? ev.channel : null,
+      });
+      if (made.ok) tasks.close(c, made.task, "rejected", why, "hub");
+    }
+    // The card goes in the channel where the person asked.
+    if (made.ok)
+      c.sql.exec(
+        "INSERT INTO slack_threads (context_id, channel, opened_by) VALUES (?, ?, ?)",
+        made.task.id,
+        ev.channel,
+        by,
+      );
+  }
+}
+
+/**
+ * What must be read from Slack before an event is acted on. A mention in a channel where someone else's host
+ * is offered: who is in that channel, and what kind of person this is. Kept briefly, so most mentions read nothing.
+ */
+export async function before(
+  c: Ctx,
+  read: channels.Read,
+  envelope: { team_id?: string; event?: Record<string, any> },
+): Promise<void> {
+  const ev = envelope.event;
+  if (!ev || ev.bot_id || ev.subtype || !ev.user || !channels.isChannel(ev.channel)) return;
+  if (
+    ev.thread_ts &&
+    (ev.type === "message" || ev.type === "app_mention") &&
+    stopSaid(
+      String(ev.text ?? "")
+        .replace(/<@[A-Z0-9]+>/g, "")
+        .trim(),
+    )
+  ) {
+    const task = threadTask(c, ev.channel, ev.thread_ts);
+    if (task) await pipeline.learnVisibility(c, read, ev.user, task);
+    return;
+  }
+  if (ev.type !== "app_mention" || ev.thread_ts) return;
+  if (!channels.offered(c, ev.channel).some((o) => people.agent(c, o.host)?.owner !== ev.user)) return;
+  await channels.learn(c, read, envelope.team_id ?? "", ev.channel, ev.user);
+}
+
+/** The question a task last asked a person, as the id of the event that asked it. */
+const asking = (c: Ctx, taskId: string): number =>
+  Number(
+    first(c, "SELECT MAX(id) AS id FROM events WHERE task_id = ? AND type IN ('asked', 'gate_asked')", taskId)?.id ?? 0,
+  );
+
+/** A button on something Hypha posted. True when the press settled the question, so its buttons can be taken away. */
+export function onAction(
+  c: Ctx,
+  p: { user?: { id?: string }; actions?: { action_id?: string; value?: string }[] },
+): boolean {
+  const a = p.actions?.[0],
+    user = p.user?.id,
+    [id = "", asked = ""] = (a?.value ?? "").split(" ");
+  if (!a || !id || !user || (a.action_id !== "approve" && a.action_id !== "decline")) return false;
+  // Buttons stay in the thread after they are used. Only those under the question now waiting count.
+  if (asking(c, id) !== Number(asked)) return false;
+  // The same two buttons ask an owner whether work may run on their host. There, only the owner's press counts.
+  if (tasks.get(c, id)?.gate) return routing.settle(c, id, user, a.action_id === "approve").ok;
+  return tasks.answer(c, id, `person:${user}`, a.action_id === "approve" ? "Approved." : "Declined.").ok;
+}
+
+/** A workspace may give the command another name (a second install beside the first). Text is written with `/hypha` and renamed on the way out. */
+export const renamed = (text: string, command?: string): string =>
+  command && command !== "/hypha" ? text.replace(/(?<![\w/])\/hypha\b(?!-)/g, command) : text;
+
+const HELP = [
+  "`/hypha` who is here · `/hypha link <code>` sign a machine in as you · `/hypha unlink <label>` take a sign-in back (with no label: every sign-in of yours) · `/hypha forget <agent>` take an agent of yours off the list · `/hypha cancel T-n` stop a task · `/hypha go T-n` let a paused thread continue",
+  "`/hypha pipeline` the page that shows what Hypha is doing · `/hypha pool` shared hosts · `/hypha usage` who used what · `/hypha price` the price list",
+  "In a channel: `/hypha here` what is attached · `/hypha project add|remove owner/name` · `/hypha offer|withdraw <host>` let the people here ask your host · `/hypha pool attach|detach <name>` let the people here use a pool",
+].join("\n");
+
+/** Slack may send an address or a link with its own wrapping. What the person typed is what is meant. */
+const plain = (text: string) =>
+  text.replace(/<mailto:[^|>]+\|([^>]+)>/g, "$1").replace(/<https?:\/\/[^|>]+\|([^>]+)>/g, "$1");
+
+/** `/hypha …`. `channel` is where it was typed. Returns what to tell the person, and what the Worker must still do outside this workspace. */
+/** The one word, alone: "stop that habit" is talk between people, and a task stopped by mistake loses its run. */
+const stopSaid = (text: string) => /^(stop|cancel)[.!]*$/i.test(text);
+
+function stopTask(c: Ctx, user: string, task: Task | undefined, why: string) {
+  if (!task || !pipeline.sees(c, user, task)) return { ok: false as const, message: "That task is not yours to stop." };
+  return tasks.stop(c, task.id, `person:${user}`, why);
+}
+
+export async function beforeCommand(c: Ctx, read: channels.Read, user: string, typed: string): Promise<void> {
+  const [verb = "", arg = ""] = plain(typed).trim().split(/\s+/, 2);
+  if (verb.toLowerCase() !== "cancel" && verb.toLowerCase() !== "go") return;
+  const task = tasks.get(c, arg.toUpperCase());
+  if (task) await pipeline.learnVisibility(c, read, user, task);
+}
+
+export function onCommand(
+  c: Ctx,
+  user: string,
+  typed: string,
+  channel = "",
+): { text: string; link?: string; pipeline?: boolean } {
+  people.sawPerson(c, user);
+  stale(c, user); // a command may change what their Home shows (a sign-in taken back)
+  const text = plain(typed).trim(),
+    [verb = "", arg = ""] = text.split(/\s+/, 2),
+    rest = text.slice(verb.length).trim();
+  switch (verb.toLowerCase()) {
+    case "": {
+      const here = people.agents(c).filter((a) => a.here || a.woken); // an agent started by a call can be reached though it is not running
+      const failed = first(c, "SELECT v FROM meta WHERE k = 'slack_error'"),
+        f = failed ? (JSON.parse(failed.v as string) as { at: number; error: string }) : null;
+      const behind = first(
+        c,
+        `SELECT COUNT(*) AS n, MIN(at) AS since FROM events
+        WHERE (task_id IS NOT NULL AND id > ?) OR id IN (SELECT event_id FROM slack_outbox)`,
+        cursor(c),
+      )!;
+      const skip = first(c, "SELECT v FROM meta WHERE k = 'slack_skipped'"),
+        k = skip ? (JSON.parse(skip.v as string) as { at: number; task?: string; error: string }) : null;
+      const skipped = k?.task ? tasks.get(c, k.task) : undefined;
+      const left =
+        k && skipped && pipeline.sees(c, user, skipped) && k.at > c.now() - 24 * 60 * 60 * 1000
+          ? `:warning: Part of ${k.task}'s thread could not be shown (\`${k.error}\`, ${when(k.at)}).\n`
+          : "";
+      const quiet =
+        left +
+        (f
+          ? `:warning: Slack refused what Hypha last tried to show (\`${f.error}\`, ${when(f.at)}). Threads are behind until that is put right.\n`
+          : Number(behind.n) && Number(behind.since) < c.now() - 120_000
+            ? `:warning: ${behind.n} thing${Number(behind.n) === 1 ? " has" : "s have"} not been shown in Slack since ${when(Number(behind.since))}.\n`
+            : "");
+      return {
+        text: `${quiet}${here.length ? `*Here now*\n${here.map((a) => `• \`${a.name}\` (${a.kind}, <@${a.owner}>)${a.here || !a.woken ? "" : ` · ${wake.state(a.woken)}`}${a.available ? "" : " · not taking work"}`).join("\n")}` : "Nobody is connected right now."}\n${HELP}`,
+      };
+    }
+    case "link":
+      return arg ? { text: "", link: arg } : { text: "Give the code the machine showed: `/hypha link ABCD-EFGH`" };
+    case "unlink": {
+      const n = people.revoke(c, user, rest || undefined);
+      if (!rest) pipeline.signOutAll(c, user); // every sign-in: the browsers reading the pipeline page too
+      return {
+        text: n
+          ? `Took back ${n} sign-in${n === 1 ? "" : "s"}. ${people.signIns(c, user).length} left.`
+          : `Nothing to take back. Your sign-ins: ${
+              people
+                .signIns(c, user)
+                .map((s) => `\`${s.label}\``)
+                .join(", ") || "none"
+            }.`,
+      };
+    }
+    case "forget":
+      return { text: people.forget(c, user, rest.split(/[\s,]+/).filter(Boolean)) };
+    case "cancel": {
+      const r = stopTask(c, user, tasks.get(c, arg.toUpperCase()), `Cancelled by <@${user}>.`);
+      return {
+        text: r.ok
+          ? `${r.task.id} ${r.task.state === "canceled" ? "is stopped." : "has been told to stop."}`
+          : r.message,
+      };
+    }
+    case "go": {
+      const task = tasks.get(c, arg.toUpperCase());
+      if (!task || !pipeline.sees(c, user, task)) return { text: "That task is not yours to continue." };
+      const r = messages.reset(c, task.contextId, `person:${user}`);
+      return { text: r.ok ? `${task.contextId} may continue.` : r.message };
+    }
+    case "project":
+    case "offer":
+    case "withdraw":
+      return { text: channels.command(c, user, channel, verb.toLowerCase(), rest) };
+    case "pool":
+      return { text: pools.command(c, user, channel, rest) };
+    case "here":
+      return {
+        text: channels.isChannel(channel)
+          ? channels.here(
+              c,
+              channel,
+              pools
+                .attached(c, channel)
+                .map((p) => `\`${p}\``)
+                .join(", "),
+            )
+          : "Type this in a channel to see what is attached to it.",
+      };
+    case "usage":
+      return { text: usage.report(c, user, channels.isChannel(channel) ? channel : null) };
+    case "price":
+      return { text: usage.priceCommand(c, user, rest, pools.mayPrice(c, user)) };
+    case "pipeline":
+      return { text: "", pipeline: true }; // the Worker knows the page's address
+    default:
+      return { text: HELP };
+  }
+}
+
+// ---------- the Worker's side ----------
+
+/** Is this request from Slack? https://docs.slack.dev/authentication/verifying-requests-from-slack */
+export async function fromSlack(req: Request, body: string, secret: string, now = Date.now()): Promise<boolean> {
+  const ts = req.headers.get("x-slack-request-timestamp") ?? "",
+    sig = req.headers.get("x-slack-signature") ?? "";
+  if (!secret || !/^\d+$/.test(ts) || Math.abs(now / 1000 - Number(ts)) > 300) return false;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`v0:${ts}:${body}`)));
+  const mine = `v0=${hex(mac)}`;
+  if (mine.length !== sig.length) return false;
+  let diff = 0;
+  for (let i = 0; i < mine.length; i++) diff |= mine.charCodeAt(i) ^ sig.charCodeAt(i);
+  return diff === 0;
+}

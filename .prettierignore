@@ -1,0 +1,7 @@
+# Prose is wrapped by hand.
+*.md
+# Generated from wrangler.jsonc by `bun run types`.
+packages/hub/worker-configuration.d.ts
+bun.lock
+node_modules
+.wrangler

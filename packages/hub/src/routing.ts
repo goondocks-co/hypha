@@ -1,0 +1,380 @@
+// Whose host may take whose work, and which host work goes to.
+//
+// A host is its owner's: the owner's own work runs on it, always. Anyone else reaches a host only through
+// a channel: a pool attached there, for the people on the pool's list, or a personal host its owner offered
+// there, and then each request waits for that owner's yes before anything reaches the host. Work an agent
+// opens, and work opened outside a channel, is personal: it runs only on the opener's own hosts.
+//
+// The order is always: the opener's own host, then a pool, then another person's offered host. Once an
+// owner has said yes, work that host fails or declines moves only to the opener's own hosts, a pool, or the
+// host already approved, never to a third person's.
+import { isTerminal, type Actor, type ErrorCode, type Result, type Task } from "@hypha/protocol";
+import { first, rows, type Ctx } from "./db";
+import * as channels from "./channels";
+import * as people from "./people";
+import * as pools from "./pools";
+import * as tasks from "./tasks";
+import * as usage from "./usage";
+
+const fail = (error: ErrorCode, message: string) => ({ ok: false as const, error, message });
+
+/** Whose work something is, and the channel it was opened in. No channel: it is personal. */
+export interface Asker {
+  person: string | null;
+  channel: string | null;
+}
+
+const personOf = (c: Ctx, a: Actor): string | null =>
+  a.startsWith("person:") ? a.slice(7) : a.startsWith("agent:") ? (people.agent(c, a.slice(6))?.owner ?? null) : null;
+const rootOf = (c: Ctx, t: Task): Task => (t.contextId === t.id ? t : (tasks.get(c, t.contextId) ?? t));
+
+/** Work opened under other work belongs to whoever opened the first of it, where they opened it. */
+export function asker(c: Ctx, t: Task): Asker {
+  const root = rootOf(c, t);
+  return { person: personOf(c, root.createdBy), channel: root.createdBy.startsWith("person:") ? root.channel : null };
+}
+
+/** The hosts whose owners have said yes to this work: to the task itself, or to the work it is part of. */
+function approvals(c: Ctx, t: Task): string[] {
+  return rows(c, "SELECT approved FROM tasks WHERE id IN (?, ?) AND approved IS NOT NULL", t.id, t.contextId).map(
+    (r) => r.approved as string,
+  );
+}
+const routed = (c: Ctx, id: string): boolean => !!first(c, "SELECT routed FROM tasks WHERE id = ?", id)?.routed;
+/** A machine that takes work. What is in a pool is one whatever it calls itself, so a pool's rules cannot be stepped around. */
+const isHost = (c: Ctx, a: people.Agent | undefined): a is people.Agent =>
+  !!a && (a.kind === "host" || !!pools.of(c, a.name));
+
+// ---------- who may use what ----------
+
+/** yours: 0. A pool's: 1. Another person's, offered: 2. `gate`: its owner must say yes first. */
+type Terms =
+  { ok: true; rank: 0 | 1 | 2; pool: string | null; gate: boolean } | { ok: false; error: ErrorCode; message: string };
+
+/** May this host take this person's work, and on what terms? */
+function terms(c: Ctx, host: people.Agent, who: Asker, approved: string[] = []): Terms {
+  const mine = !!who.person && host.owner === who.person,
+    pool = pools.of(c, host.name);
+  if (pool) {
+    // A pool's host is the pool's, whoever set it up: its keys are shared, so its list and its budget hold for everyone.
+    if (!mine && !(who.channel && pools.isAttached(c, who.channel, pool)))
+      return fail(
+        "not_yours",
+        who.channel
+          ? `\`${host.name}\` is in pool \`${pool}\`, which is not attached to this channel.`
+          : `\`${host.name}\` is in pool \`${pool}\`. A pool is used from a channel it is attached to; work opened anywhere else runs only on the opener's own hosts.`,
+      );
+    const b = pools.block(c, pool, who.person);
+    return b ? fail(b.error, b.message) : { ok: true, rank: 1, pool, gate: false };
+  }
+  if (mine) return { ok: true, rank: 0, pool: null, gate: false };
+  if (approved.includes(host.name)) return { ok: true, rank: 2, pool: null, gate: false };
+  if (!who.channel || !who.person)
+    return fail(
+      "not_yours",
+      `\`${host.name}\` is <@${host.owner}>'s host. Work an agent opens, and work opened outside a channel, runs only on the opener's own hosts.`,
+    );
+  const o = channels.offeredIn(c, who.channel, host.name);
+  if (!o)
+    return fail("not_yours", `\`${host.name}\` is <@${host.owner}>'s host and has not been offered in this channel.`);
+  const no = channels.refusal(c, who.channel, who.person, o);
+  return no ? fail("not_yours", no) : { ok: true, rank: 2, pool: null, gate: true };
+}
+
+interface Choice {
+  host: people.Agent;
+  rank: 0 | 1 | 2;
+  pool: string | null;
+  gate: boolean;
+}
+
+const why = (x: Choice) =>
+  x.rank === 0 ? "yours" : x.pool ? `pool \`${x.pool}\`` : `<@${x.host.owner}>'s, offered here`;
+const load = (h: people.Agent) => {
+  const t = (h.card.tasks ?? {}) as { limit?: number; running?: number; waiting?: number };
+  return { free: Number(t.running ?? 0) < Number(t.limit ?? 1), waiting: Number(t.waiting ?? 0) };
+};
+const carries = (h: people.Agent, project: string | null) =>
+  !project ||
+  (Array.isArray(h.card.projects) && h.card.projects.some((p) => String(p).toLowerCase() === project.toLowerCase()));
+const eligible = (h: people.Agent, project: string | null) =>
+  h.kind === "host" && h.available && h.here && carries(h, project);
+
+/**
+ * The hosts that may take this work and are here, best first: the opener's own, then a pool, then another
+ * person's offered host; within each, one with room before one that would queue it, then the shorter queue.
+ */
+function candidates(c: Ctx, who: Asker, project: string | null, approved: string[], except: string[] = []): Choice[] {
+  return people
+    .agents(c)
+    .filter((h) => eligible(h, project) && !except.includes(h.name))
+    .flatMap((h) => {
+      const t = terms(c, h, who, approved);
+      return t.ok ? [{ host: h, rank: t.rank, pool: t.pool, gate: t.gate }] : [];
+    })
+    .sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        Number(load(b.host).free) - Number(load(a.host).free) ||
+        load(a.host).waiting - load(b.host).waiting ||
+        b.host.seenAt - a.host.seenAt ||
+        a.host.name.localeCompare(b.host.name),
+    );
+}
+
+/** Why what is attached to the channel will not take this person's work: a pool's list or budget, an offered host's terms. */
+function reasons(c: Ctx, who: Asker): { error: ErrorCode; messages: string[] } {
+  const out = new Set<string>();
+  let error: ErrorCode = "no_host";
+  if (who.channel) {
+    for (const p of pools.attached(c, who.channel)) {
+      const b = pools.block(c, p, who.person);
+      if (b) {
+        out.add(b.message);
+        if (b.error === "over_budget") error = "over_budget";
+      }
+    }
+    for (const o of channels.offered(c, who.channel)) {
+      const h = people.agent(c, o.host),
+        no = h && who.person && h.owner !== who.person ? channels.refusal(c, who.channel, who.person, o) : null;
+      if (no) out.add(no);
+    }
+  }
+  return { error, messages: [...out] };
+}
+
+/** The project a person's words name: one attached to the channel or one a host carries, else the channel's only one. */
+export function projectIn(c: Ctx, channel: string | null, text: string): string | null {
+  const here = channels.isChannel(channel) ? channels.projects(c, channel) : [];
+  const known = new Set([
+    ...here,
+    ...people
+      .agents(c)
+      .flatMap((h) => (h.kind === "host" && Array.isArray(h.card.projects) ? h.card.projects.map(String) : [])),
+  ]);
+  const words = new Set(text.split(/\s+/).map((w) => w.replace(/^[`(<"']+|[`)>"'.,;:!?]+$/g, "").toLowerCase()));
+  return [...known].find((p) => words.has(p.toLowerCase())) ?? (here.length === 1 ? here[0]! : null);
+}
+
+// ---------- the owner's yes ----------
+
+/** Hold a task until the owner of this host says whether it may run there. Nothing reaches the host before. */
+function askOwner(c: Ctx, t: Task, host: people.Agent, who: Asker): void {
+  const question = `${who.person ? `<@${who.person}>` : "Someone"} asks to run this on \`${host.name}\`. <@${host.owner}>, may it? Nothing reaches the host until you say.`;
+  c.sql.exec(
+    "UPDATE tasks SET state = 'auth-required', assignee = ?, gate = ?, pool = NULL, question = ?, updated_at = ? WHERE id = ?",
+    host.name,
+    host.name,
+    question,
+    c.now(),
+    t.id,
+  );
+  tasks.record(c, t, "gate_asked", "hub", { host: host.name, owner: host.owner, question });
+}
+
+/** The answer to that question. Only the host's owner gives it. No: the task is closed. */
+export function settle(c: Ctx, taskId: string, user: string, yes: boolean): Result<{ task: Task }> {
+  const t = tasks.get(c, taskId),
+    host = t?.gate ? people.agent(c, t.gate) : undefined;
+  if (!t || !t.gate || t.state !== "auth-required")
+    return fail("wrong_state", "Nothing is waiting for an owner's yes there.");
+  if (!host || host.owner !== user) {
+    tasks.record(c, t, "gate_not_yours", `person:${user}`, { host: t.gate, owner: host?.owner ?? null });
+    return fail("not_yours", `Only ${host ? `<@${host.owner}>` : "the host's owner"} can decide this.`);
+  }
+  if (!yes)
+    return {
+      ok: true,
+      task: tasks.close(c, t, "rejected", `<@${user}> declined to run this on \`${host.name}\`.`, `person:${user}`),
+    };
+  c.sql.exec(
+    "UPDATE tasks SET state = 'submitted', gate = NULL, question = NULL, approved = ?, updated_at = ? WHERE id = ?",
+    host.name,
+    c.now(),
+    t.id,
+  );
+  tasks.record(c, t, "gate_answered", `person:${user}`, { host: host.name });
+  tasks.deliver(c, host.name, "offer", t.id, { ask: t.ask, resume: t.reoffers > 0 });
+  return { ok: true, task: tasks.get(c, t.id)! };
+}
+
+// ---------- opening ----------
+
+/**
+ * Open a task: the one way in, for people and agents alike. A named host is checked against whose work
+ * this is; work a person opens and names nobody for goes to the best host that may take it.
+ */
+export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
+  const parent = a.parentId ? tasks.get(c, a.parentId) : undefined;
+  if (a.parentId && !parent) return tasks.create(c, a); // it says what is wrong
+  const byPerson = a.createdBy.startsWith("person:");
+  const who: Asker = parent
+    ? asker(c, parent)
+    : { person: personOf(c, a.createdBy), channel: byPerson && channels.isChannel(a.channel) ? a.channel : null };
+  const approved = parent ? approvals(c, parent) : [];
+  let project = a.project ?? parent?.project ?? null;
+  // Work opened in a channel with one project attached is for that project unless it says otherwise.
+  if (!project && !parent && who.channel) {
+    const here = channels.projects(c, who.channel);
+    if (here.length === 1) project = here[0]!;
+  }
+
+  const named = a.assignee ? people.agent(c, a.assignee) : undefined;
+  let choice: Choice | undefined,
+    chose = false;
+  if (isHost(c, named)) {
+    // A host away for now is waited for. One whose owner has it take no work is given none, named or not.
+    if (!named.available)
+      return fail("no_host", `\`${named.name}\` is not taking work: its owner has "Take work" unticked on its page.`);
+    const t = terms(c, named, who, approved);
+    if (!t.ok) return t;
+    choice = { host: named, rank: t.rank, pool: t.pool, gate: t.gate };
+  } else if (!a.assignee && !parent && byPerson) {
+    choice = candidates(c, who, project, approved)[0];
+    chose = !!choice;
+    if (!choice) {
+      const r = reasons(c, who);
+      if (r.messages.length) return fail(r.error, `No host can take this. ${r.messages.join(" ")}`);
+      // A project says where the work is done: with nowhere to do it, say so now. With none named, it waits to be taken.
+      if (project)
+        return fail(
+          "no_host",
+          `No host that may take ${who.person ? `<@${who.person}>'s` : "this"} work on ${project} is here right now: they have none here, and none is offered ${who.channel ? "in this channel" : "outside a channel"}.`,
+        );
+    }
+  }
+  const made = tasks.create(c, {
+    ...a,
+    project,
+    channel: who.channel,
+    assignee: choice?.host.name ?? a.assignee ?? null,
+    hold: !!choice?.gate,
+  });
+  if (!made.ok || !choice) return made;
+  c.sql.exec("UPDATE tasks SET pool = ?, routed = ? WHERE id = ?", choice.pool, chose ? 1 : 0, made.task.id);
+  if (choice.gate) askOwner(c, made.task, choice.host, who);
+  else if (chose && choice.rank !== 0)
+    tasks.record(c, made.task, "routed", "hub", { host: choice.host.name, why: why(choice) });
+  return { ok: true, task: tasks.get(c, made.task.id)! };
+}
+
+// ---------- when a host does not take it, or goes away ----------
+
+/** The next host for work the hub placed: never one that has passed on it, and no new owner to ask once one has said yes. */
+function next(c: Ctx, t: Task, from: string): Choice | undefined {
+  if (!routed(c, t.id)) return undefined;
+  const approved = approvals(c, t);
+  const tried = tasks
+    .events(c, t.id)
+    .filter((e) => e.type === "passed")
+    .map((e) => String(e.data.from));
+  return candidates(c, asker(c, t), t.project, approved, [...tried, from]).find((x) => !x.gate || !approved.length);
+}
+
+/** Give a task to another host. Returns the host to offer it to now, or null when its owner is being asked first. */
+function pass(c: Ctx, t: Task, from: string, by: Actor, reason: string, to: Choice): string | null {
+  c.sql.exec(
+    "UPDATE tasks SET assignee = ?, pool = ?, updated_at = ? WHERE id = ?",
+    to.host.name,
+    to.pool,
+    c.now(),
+    t.id,
+  );
+  tasks.record(c, t, "passed", by, { from, reason, to: to.host.name, why: why(to) });
+  if (!to.gate) return to.host.name;
+  askOwner(c, tasks.get(c, t.id)!, to.host, asker(c, t));
+  return null;
+}
+
+/** A host says no to an offer. Work the hub placed goes to the next host that may take it; else it ends there. */
+export function decline(c: Ctx, taskId: string, agent: string, reason: string): Result<{ task: Task }> {
+  const t = tasks.get(c, taskId),
+    to = t && t.state === "submitted" && t.assignee === agent ? next(c, t, agent) : undefined;
+  if (!t || !to) return tasks.decline(c, taskId, agent, reason);
+  const offer = pass(c, t, agent, `agent:${agent}`, reason, to);
+  if (offer) tasks.deliver(c, offer, "offer", t.id, { ask: t.ask, resume: t.reoffers > 0 });
+  return { ok: true, task: tasks.get(c, t.id)! };
+}
+
+/**
+ * Who an interrupted task is offered to now (for `tasks.tick`). Work the hub placed can move to an eligible
+ * host. With nobody to pass it to, the offer waits for its previous host while its terms still allow it.
+ */
+export function reoffer(c: Ctx, t: Task): string | null {
+  if (!t.assignee) return null;
+  const h = people.agent(c, t.assignee),
+    auto = routed(c, t.id);
+  if (!auto && !isHost(c, h)) return t.assignee;
+  const m = isHost(c, h) ? terms(c, h, asker(c, t), approvals(c, t)) : null;
+  if (h && m?.ok && !m.gate && (!auto || eligible(h, t.project))) return h.name;
+  const to = next(c, t, t.assignee);
+  if (!to && (!m || (m.ok && !m.gate))) return t.assignee;
+  const reason =
+    m && !m.ok
+      ? m.message
+      : m?.gate && h
+        ? `\`${h.name}\` may take this only once <@${h.owner}> has said yes to it.`
+        : `\`${t.assignee}\` is no longer able to take this work.`;
+  if (to) return pass(c, t, t.assignee, "hub", reason, to);
+  tasks.close(c, t, "canceled", reason, "hub");
+  return null;
+}
+
+/** Take a task. A host takes only work it may take: its owner's, its pool's, or work its owner said yes to. */
+export function claim(c: Ctx, taskId: string, agent: string): ReturnType<typeof tasks.claim> {
+  const t = tasks.get(c, taskId),
+    h = people.agent(c, agent);
+  if (!t || !isHost(c, h) || t.state !== "submitted" || (t.assignee && t.assignee !== agent))
+    return tasks.claim(c, taskId, agent);
+  const m = terms(c, h, asker(c, t), approvals(c, t));
+  if (!m.ok || m.gate) {
+    // Offered here and no longer allowed here: it moves on or ends, so it does not wait for nothing.
+    if (t.assignee === agent) {
+      const to = reoffer(c, t);
+      if (to && to !== agent) tasks.deliver(c, to, "offer", t.id, { ask: t.ask, resume: t.reoffers > 0 });
+    }
+    return m.ok ? fail("not_yours", `${t.id} may run on \`${agent}\` only once <@${h.owner}> has said yes to it.`) : m;
+  }
+  const r = tasks.claim(c, taskId, agent);
+  if (!r.ok) return r;
+  c.sql.exec("UPDATE tasks SET pool = ? WHERE id = ?", m.pool, taskId);
+  return { ...r, task: tasks.get(c, taskId)! };
+}
+
+// ---------- what was used ----------
+
+/**
+ * A holder says what its run has used so far. Kept, and counted at once: if that brings the pool to its
+ * budget, or a person to their share, their work on the pool is told to stop. Hosts report at an interval
+ * while a task runs, so a budget is passed by what is spent between reports and while the work stops, and
+ * by more when a report is late or does not arrive.
+ */
+export function used(c: Ctx, taskId: string, agent: string, epoch: number, text: string): Result {
+  const report = usage.parse(text);
+  if (!report)
+    return fail(
+      "invalid",
+      "A usage post is JSON: {run, counted: [{secret, host, model, input, cached, written, output, calls}], reported}.",
+    );
+  const posted = tasks.post(c, taskId, agent, epoch, "usage", text);
+  if (!posted.ok) return posted;
+  const t = tasks.get(c, taskId)!,
+    pool = pools.of(c, agent) ?? null;
+  const kept = usage.keep(c, t, agent, report, { person: asker(c, t).person, pool });
+  if (!kept.ok) return kept;
+  if (pool) meter(c, pool);
+  return { ok: true };
+}
+
+/** Stop the work a pool is running for anyone it would now refuse. */
+function meter(c: Ctx, pool: string): void {
+  for (const r of rows(
+    c,
+    `SELECT id FROM tasks WHERE pool = ? AND holder IS NOT NULL AND stop_by IS NULL AND ${tasks.OPEN_SQL}`,
+    pool,
+  )) {
+    const t = tasks.get(c, r.id as string)!,
+      b = isTerminal(t.state) ? null : pools.block(c, pool, asker(c, t).person);
+    if (b) tasks.stop(c, t.id, "hub", b.message);
+  }
+}

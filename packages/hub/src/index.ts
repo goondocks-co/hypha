@@ -1,0 +1,92 @@
+import { hook } from "./hook";
+import { identity, route } from "./oauth";
+import { sha256 } from "./people";
+import { web } from "./pipeline";
+import { fromSlack, renamed } from "./slack";
+
+export { Hub } from "./hub";
+export { Links } from "./links";
+
+export default {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.pathname === "/health") return Response.json({ ok: true });
+
+    const links = env.LINKS.getByName("links");
+    if (url.pathname.startsWith("/slack/") && req.method === "POST") {
+      // Slack signs the original body, including form encoding.
+      const body = new TextDecoder().decode(await req.arrayBuffer());
+      if (!(await fromSlack(req, body, env.SLACK_SIGNING_SECRET ?? "")))
+        return new Response("Not from Slack", { status: 401 });
+      // Slack wants an answer within three seconds. Events and presses only wait for storage.
+      if (url.pathname === "/slack/events") {
+        const e = JSON.parse(body);
+        if (e.type === "url_verification") return new Response(String(e.challenge));
+        if (e.type === "event_callback" && e.team_id) {
+          const { event_id, event, api_app_id, team_id } = e;
+          if (typeof event_id !== "string" || !event_id) return new Response("", { status: 400 });
+          await env.HUB.getByName(team_id).slackEvent({ event_id, event, api_app_id, team_id }, false);
+        }
+        return new Response("");
+      }
+      const form = new URLSearchParams(body);
+      if (url.pathname === "/slack/interactive") {
+        const p = JSON.parse(form.get("payload") ?? "{}");
+        if (p.type === "block_actions" && p.team?.id) {
+          const { user, actions, response_url, message } = p;
+          await env.HUB.getByName(p.team.id).slackAction(
+            { user, actions, response_url, message },
+            p.trigger_id || (await sha256(body)),
+          );
+        }
+        return new Response("");
+      }
+      if (url.pathname === "/slack/commands") {
+        const team = form.get("team_id") ?? "",
+          user = form.get("user_id") ?? "";
+        if (!team || !user) return new Response("", { status: 400 });
+        const r = await env.HUB.getByName(team).slackCommand(
+          user,
+          form.get("text") ?? "",
+          form.get("channel_id") ?? "",
+        );
+        let text = r.pipeline
+          ? `<${url.origin}/pipeline|Open the pipeline>. It asks Slack who you are, shows the work you may see, and only reads.`
+          : r.text;
+        if (r.link) {
+          const a = await links.approve(r.link, team, user);
+          text = a.ok ? `Signed in \`${a.label}\` as you. \`/hypha unlink ${a.label}\` takes it back.` : a.message;
+        }
+        return Response.json({ response_type: "ephemeral", text: renamed(text, env.SLASH_COMMAND) });
+      }
+      return new Response("Not found", { status: 404 });
+    }
+
+    const hooked = await hook(req, env, url);
+    if (hooked) return hooked;
+    const paged = await web(req, env, url, identity);
+    if (paged) return paged;
+
+    // Signing in a machine by code. Approval happens in Slack, above.
+    if (url.pathname === "/link/start" && req.method === "POST") {
+      const body = (await req.json().catch(() => ({}))) as { label?: unknown };
+      const started = await links.start(typeof body.label === "string" ? body.label : "");
+      // What the person types in Slack, with this deployment's own name for the command.
+      return Response.json({ ...started, say: `${env.SLASH_COMMAND ?? "/hypha"} link ${started.code}` });
+    }
+    if (url.pathname === "/link/poll" && req.method === "POST") {
+      const body = (await req.json().catch(() => ({}))) as { device?: unknown };
+      const r = await links.poll(typeof body.device === "string" ? body.device : "");
+      if (!r.ok) return Response.json(r, { status: 404 });
+      if (!r.approved) return Response.json({ ok: true, token: null });
+      const { workspace, person, label } = r.approved;
+      return Response.json({
+        ok: true,
+        token: `${workspace}.${await env.HUB.getByName(workspace).issue(person, label)}`,
+      });
+    }
+    // The MCP endpoint, which takes a bearer of either kind (`<workspace>.<secret>` from a sign-in by code, or
+    // an OAuth access token from a sign-in through a browser), and the OAuth endpoints.
+    return (await route(req, env, ctx)) ?? new Response("Not found", { status: 404 });
+  },
+} satisfies ExportedHandler<Env>;

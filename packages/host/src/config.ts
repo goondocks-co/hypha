@@ -1,0 +1,174 @@
+// What a host's owner has decided about this machine, kept on it and nowhere else.
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir, hostname } from "node:os";
+import { join } from "node:path";
+
+export interface Config {
+  /** Which shape of settings file this is. A file without it was written by something else and is left alone. */
+  format: 1;
+  /** The hub's address. */
+  hub: string;
+  /** The name this machine goes by. */
+  name: string;
+  /** May it be given work? */
+  available: boolean;
+  /** Folders to look in for checkouts of projects. */
+  folders: string[];
+  /** The projects (`owner/name`) it takes work on. Null: every one found. */
+  projects: string[] | null;
+  /** The harnesses it may lead with. Null: every one installed. */
+  harnesses: string[] | null;
+  /** The harness that leads when a task names none. */
+  lead: string;
+  /** A model for a harness, when its own default is not wanted. */
+  models: Record<string, string>;
+  limits: {
+    /** Tasks at once. More wait their turn. */
+    tasks: number;
+    /** Stop a lead whose own estimate of its spend passes this, where the harness can. 0: no limit. */
+    budgetUsd: number;
+    /** How long a question waits for a person. */
+    answerMinutes: number;
+    /** How long work goes on when the hub cannot be reached. */
+    unreachableMinutes: number;
+    /** How long a failed or cancelled task's branch stays on the remote. */
+    keepDays: number;
+  };
+  confine: {
+    /** Off only ever applies to work the owner opened themselves. */
+    on: boolean;
+    /** Places a task may reach, beside what its harness and its secrets need. */
+    reach: string[];
+    read: string[];
+    write: string[];
+    sockets: string[];
+  };
+  /**
+   * This machine is a pool's host: it runs on keys kept here for the pool, never on its owner's sign-in.
+   * Every task, the owner's own included, then runs confined and only on a key lent to its project.
+   */
+  pool: boolean;
+  /** Put a task's branch on the project's remote as it grows. */
+  share: boolean;
+  /** Let a lead open a pull request, when a secret for the project's API is kept here. */
+  pullRequests: boolean;
+  /** The port, on this machine only, of the host's own page. */
+  port: number;
+}
+
+/** Where the host keeps its settings and sign-in, and where it keeps what it makes. Both can be moved, to run a second host on one machine. */
+export const home = () => process.env.HYPHA_HOME ?? join(homedir(), ".config", "hypha");
+export const state = () => process.env.HYPHA_STATE ?? join(homedir(), ".local", "state", "hypha");
+
+/** A machine's name as an agent's name: its first part, in lower case, letters, digits and hyphens, starting with a letter. */
+export function asName(machine: string): string {
+  const n = machine
+    .split(".")[0]!
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^[^a-z]+/, "")
+    .slice(0, 30)
+    .replace(/-+$/, "");
+  return n.length >= 2 ? n : "host";
+}
+
+let machine: string | undefined;
+/**
+ * What this machine is called, which is what its host is called until its person says otherwise. The machine's
+ * own name everywhere; on a Mac the name it goes by on the local network, which is the one its person gave it
+ * and does not change with the network it is on (the other can).
+ */
+export function machineName(): string {
+  if (machine) return machine;
+  let n = hostname();
+  if (process.platform === "darwin") {
+    try {
+      const r = Bun.spawnSync(["/usr/sbin/scutil", "--get", "LocalHostName"], { stderr: "ignore" });
+      if (r.success && r.stdout.toString().trim()) n = r.stdout.toString().trim();
+    } catch {
+      /* the machine's own name will do */
+    }
+  }
+  return (machine = asName(n));
+}
+
+export const defaults = (): Config => ({
+  format: 1,
+  hub: "",
+  name: machineName(),
+  available: false,
+  folders: [],
+  projects: null,
+  harnesses: null,
+  lead: "claude",
+  models: {},
+  limits: { tasks: 2, budgetUsd: 0, answerMinutes: 30, unreachableMinutes: 15, keepDays: 7 },
+  confine: { on: true, reach: [], read: [], write: [], sockets: [] },
+  pool: false,
+  share: true,
+  pullRequests: false,
+  port: 7878,
+});
+
+const file = () => join(home(), "host.json");
+
+export function load(): Config {
+  const d = defaults();
+  if (!existsSync(file())) return d;
+  const c = JSON.parse(readFileSync(file(), "utf8")) as Partial<Config>;
+  // The prototype kept its settings under the same name. Reading them as these would be wrong, and saving over
+  // them would break it, so the two never share a folder.
+  if (c.format !== 1)
+    throw new Error(
+      `${file()} was written by an earlier Hypha, which may still be using it.\nTo run this one beside it, keep its files elsewhere: set HYPHA_HOME and HYPHA_STATE to other folders.\nTo replace the earlier one, move ${home()} aside first.`,
+    );
+  const merged = { ...d, ...c, limits: { ...d.limits, ...c.limits }, confine: { ...d.confine, ...c.confine } };
+  // A folder is read as the person meant it: `~/code` is under their home.
+  const meant = (l: string[]) =>
+    l.map((p) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p));
+  return {
+    ...merged,
+    folders: meant(merged.folders),
+    confine: {
+      ...merged.confine,
+      read: meant(merged.confine.read),
+      write: meant(merged.confine.write),
+      sockets: meant(merged.confine.sockets),
+    },
+  };
+}
+
+export function save(c: Config): void {
+  mkdirSync(home(), { recursive: true, mode: 0o700 });
+  const tmp = `${file()}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(c, null, 2), { mode: 0o600 });
+  renameSync(tmp, file());
+}
+
+export const isToken = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9]+\.\S+$/.test(value);
+
+/** This machine's sign-in: `<workspace>.<secret>`. Null when it has none. */
+export function token(): { workspace: string; token: string } | null {
+  const f = join(home(), "token");
+  if (!existsSync(f)) return null;
+  chmodSync(f, 0o600);
+  const t = readFileSync(f, "utf8").trim();
+  return isToken(t) ? { workspace: t.split(".")[0]!, token: t } : null;
+}
+
+/** The hub this folder's sign-in is for, as last written by the host or the plugin. Null when there is none. */
+export function signedInAt(): string | null {
+  const f = join(home(), "url");
+  return existsSync(f) && existsSync(join(home(), "token"))
+    ? readFileSync(f, "utf8").trim().replace(/\/+$/, "") || null
+    : null;
+}
+
+/** Keep a sign-in, and which hub it is for. The plugin on this machine reads the same two files. */
+export function saveToken(t: string, hub: string): void {
+  mkdirSync(home(), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home(), "token"), t + "\n", { mode: 0o600 });
+  chmodSync(join(home(), "token"), 0o600);
+  writeFileSync(join(home(), "url"), hub + "\n", { mode: 0o600 });
+}

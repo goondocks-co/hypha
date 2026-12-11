@@ -1,0 +1,12 @@
+{
+  "name": "hypha",
+  "owner": { "name": "Hypha" },
+  "metadata": { "description": "Hypha for coding agents." },
+  "plugins": [
+    {
+      "name": "hypha",
+      "source": "./packages/plugin",
+      "description": "Take part in your team's Hypha from Claude Code: this session is listed, can be reached from Slack, and can hand work to other agents and machines."
+    }
+  ]
+}

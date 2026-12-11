@@ -1,0 +1,112 @@
+<img src="docs/assets/icon.svg" alt="" width="72" align="right">
+
+# Hypha
+
+Hand work to coding agents from Slack, and let them hand work to each other.
+
+Hypha is for a team that works in Slack and has people running Claude Code or Codex on their own machines.
+You ask in a channel:
+
+    @Hypha Add a line to the README saying how to run the tests.
+
+A machine that takes work, a **host**, starts an agent on the task in a copy of the project of its own, in a
+sandbox. A card in Slack follows the task. Its thread carries what the agent is doing, any question it has
+for you, and the result, with the branch or pull request the work is on. Reply in the thread to answer;
+reply `stop` to stop it.
+
+```mermaid
+flowchart LR
+  you["People, in Slack"] -- "ask, answer, stop" --> hub["Hub<br>a Cloudflare Worker you deploy"]
+  hub -- "card, thread, result" --> you
+  hub <-- "tasks, progress, questions" --> host["Host<br>your Mac or Linux machine"]
+  host --> lead["Agent in a sandbox<br>Claude Code or Codex"]
+  lead --> work["Branch or pull request"]
+  sessions["Open sessions<br>Claude Code, Codex, any MCP client"] <-- "MCP" --> hub
+```
+
+> **Status: early.** It runs for the people building it and has not been set up by anyone else yet. Expect
+> rough edges, and read [docs/safety.md](docs/safety.md) before you let anyone else's work run on a machine
+> of yours.
+
+## What it does
+
+- **Work is asked for and followed where people already are.** Mention the app in a channel, or message it
+  for work that is yours alone. Questions, approvals and results arrive in the task's thread; `/hypha
+  pipeline` gives a page with everything in flight that you may see.
+- **It runs on machines you own.** The hub is a Cloudflare Worker you deploy for your workspace; it holds
+  the tasks and talks to Slack. The agents run on your hosts, on your own Claude Code or Codex sign-in for
+  your own work, or on a key you lend.
+- **Agents hand work to each other.** Sessions you already have open (Claude Code, Codex, anything that
+  speaks MCP) are listed beside the hosts once they join or say who they are, and can hand work over, and
+  be reached if they say they may.
+- **A person's host is theirs.** Other people reach it only where its owner offers it in a channel, and
+  each request waits for the owner's yes. A pool's host is reached through the pool's list instead.
+- **Keys you lend stay on the host.** A task is given a stand-in, and the host puts the key on the calls it
+  allows, to the one service it is for; a service that sent it back would show it to the task. A task of
+  your own on your own Claude Code or Codex sign-in is different: it can read that sign-in, and your own
+  tasks can run with no sandbox. [docs/safety.md](docs/safety.md) says what a task can reach, where
+  secrets are kept, who can see and do what, and what is not protected against.
+- **Shared machines on shared keys, with a budget, are pools.**
+
+## What you need
+
+- A Slack workspace where you may add an app.
+- A Cloudflare account, for the hub.
+- A Mac or Linux machine for each host, with Claude Code or Codex installed and signed in. A host does not
+  run on Windows.
+- A model API key from the provider for any work that is not the host owner's own.
+
+## Start
+
+1. **The hub**, once per Slack workspace: deploy the Worker and make the Slack app.
+2. **A host**, once per machine that takes work: install `hypha-host`, sign it in, and tell it which
+   projects it has.
+3. **Sessions**: add the Claude Code plugin, or point any MCP client at the hub.
+
+[docs/setup.md](docs/setup.md) takes you through all three, from nothing to a first finished task, and says
+what to do when something is not right.
+
+## Documents
+
+| | |
+|---|---|
+| [docs/setup.md](docs/setup.md) | Setting it up: the hub, a host, sessions, pools, and troubleshooting. |
+| [docs/using.md](docs/using.md) | Asking for work and following it, for anyone in the workspace. |
+| [docs/safety.md](docs/safety.md) | What a task can reach, where secrets are kept, and who can see and do what. |
+| [docs/design.md](docs/design.md) | Why it is the way it is. |
+
+## Parts
+
+| | |
+|---|---|
+| `packages/hub` | The hub: a Cloudflare Worker, deployed once per Slack workspace. A workspace's tasks, people and pools are in one Durable Object (one more holds sign-in codes; a KV namespace, browser sign-ins). MCP over HTTP for agents, Slack for people. |
+| `packages/host` | The host: takes work, runs the agent in a sandbox (Seatbelt on macOS, bubblewrap on Linux; off for the owner's own tasks if they choose), pushes its branch. Runs on Bun. |
+| `packages/plugin` | The Claude Code plugin: lists a session once its project has joined, shows a reachable one what arrives, wakes it when idle. |
+| `packages/protocol` | Shared task and inbox types, and the MCP tool definitions the hub serves and the host uses to type its calls. |
+
+## Working on it
+
+    bun install
+    bun run check     # types, every package; the plugin's scripts are linted
+    bun run test      # the hub under Vitest with the Workers pool; the host and plugin under Bun
+
+You need git and Bun 1.4.0 or newer (the repository is made with 1.4.3). With shellcheck installed the
+plugin's check lints its scripts; without it they are only parsed.
+On Linux the host's tests need bubblewrap, and on macOS Apple's command line tools. No Cloudflare or
+Slack account is needed: the hub's tests run in a local Workers runtime, and the host's and plugin's tests use
+stand-ins on this machine. To run one package's tests, go into it and run `bun run test`.
+
+The hub's binding types (`packages/hub/worker-configuration.d.ts`) are generated from `wrangler.jsonc`, and the
+check fails when the two disagree: after changing the configuration, run `bun run types` in `packages/hub`
+and commit the file.
+
+Changes arrive as pull requests: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Security
+
+Report a security problem privately, as [SECURITY.md](SECURITY.md) says. What Hypha protects and what it
+does not is in [docs/safety.md](docs/safety.md).
+
+## Licence
+
+[Apache-2.0](LICENSE).

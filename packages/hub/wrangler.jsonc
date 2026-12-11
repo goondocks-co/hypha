@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hypha-hub",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // global_fetch_strictly_public: an OAuth client's metadata document is fetched from an address the client
+  // gives, so fetch must not be able to reach anything but the public internet.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "observability": { "enabled": true },
+  // A task nobody has taken, answered or approved is closed after this many hours.
+  // A finished task stays in the hub for this many days. Usage stays at least 30 days.
+  "vars": { "CLOSE_AFTER_HOURS": "24", "RETAIN_DAYS": "90" },
+  // One object per Slack workspace holds that workspace's tasks, people and pools.
+  // One more object holds sign-ins by code that no workspace has approved yet.
+  // Immediate: without it a deploy leaves a busy object on the old code for some minutes, and hosts are
+  // always connected. Their calls fail once at the restart and are made again.
+  "durable_objects": {
+    "bindings": [
+      { "name": "HUB", "class_name": "Hub" },
+      { "name": "LINKS", "class_name": "Links" },
+    ],
+    "code_update_strategy": { "mode": "immediate" },
+  },
+  // Browser sign-ins (OAuth clients, grants, tokens by hash). No id here: `wrangler deploy` makes the namespace
+  // on first deploy and keeps it linked.
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
+  // Keep v1 for the deployed namespaces. Switch to exports in a release that adds or renames a class.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub", "Links"] }],
+}

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "hypha": {
+      "type": "http",
+      "url": "${user_config.hub}/mcp",
+      "headersHelper": "\"${CLAUDE_PLUGIN_ROOT}/scripts/headers.sh\" \"${CLAUDE_PROJECT_DIR}\""
+    }
+  }
+}

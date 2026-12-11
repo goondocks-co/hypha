@@ -1,0 +1,82 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { asName, defaults, load, machineName, save, saveToken, signedInAt, token } from "../src/config";
+
+const was = process.env.HYPHA_HOME;
+afterEach(() => {
+  if (was === undefined) delete process.env.HYPHA_HOME;
+  else process.env.HYPHA_HOME = was;
+});
+const fresh = () => (process.env.HYPHA_HOME = mkdtempSync(join(tmpdir(), "hypha-config-")));
+
+describe("a host's settings", () => {
+  it("start from defaults that take no work, and keep what was saved over them", () => {
+    fresh();
+    expect(load()).toMatchObject({ format: 1, available: false, confine: { on: true }, limits: { tasks: 2 } });
+    save({ ...defaults(), hub: "https://hub.example.test", limits: { ...defaults().limits, tasks: 5 } });
+    expect(load()).toMatchObject({ hub: "https://hub.example.test", limits: { tasks: 5, keepDays: 7 } });
+  });
+
+  it("read a folder written with ~ as one under the person's home", () => {
+    fresh();
+    save({
+      ...defaults(),
+      folders: ["~/code", "/srv/code"],
+      confine: { ...defaults().confine, read: ["~/docs"], write: ["~"], sockets: ["~/.run/agent.sock"] },
+    });
+    const c = load(),
+      home = homedir();
+    expect(c.folders).toEqual([join(home, "code"), "/srv/code"]);
+    expect(c.confine).toMatchObject({
+      read: [join(home, "docs")],
+      write: [home],
+      sockets: [join(home, ".run/agent.sock")],
+    });
+  });
+
+  it("name the host after the machine, in a form every agent's name has", () => {
+    expect(defaults().name).toBe(machineName());
+    expect(machineName()).toMatch(/^[a-z][a-z0-9-]{1,29}$/);
+    expect(
+      [
+        "Annes-MacBook-Pro.local",
+        "DESKTOP-9F3K2A1",
+        "ip-10-0-0-5.ec2.internal",
+        "build box_2",
+        "9lives",
+        "x",
+        "",
+        "Ünïcode",
+      ].map(asName),
+    ).toEqual([
+      "annes-macbook-pro",
+      "desktop-9f3k2a1",
+      "ip-10-0-0-5",
+      "build-box-2",
+      "lives",
+      "host",
+      "host",
+      "n-code",
+    ]);
+    expect(asName("a".repeat(29) + "-bcd")).toBe("a".repeat(29));
+  });
+
+  it("are not read from, or saved over, a file something else wrote", () => {
+    const home = fresh(),
+      theirs = JSON.stringify({ name: "old", work: {}, limits: { share: true } });
+    writeFileSync(join(home, "host.json"), theirs);
+    expect(() => load()).toThrow("written by an earlier Hypha");
+    expect(readFileSync(join(home, "host.json"), "utf8")).toBe(theirs);
+  });
+
+  it("keep the sign-in where only the owner can read it, with the hub it is for", () => {
+    const home = fresh();
+    expect([token(), signedInAt()]).toEqual([null, null]);
+    saveToken(`TTEST.hyp_${"a".repeat(64)}`, "https://hub.example.test");
+    expect(token()).toMatchObject({ workspace: "TTEST" });
+    expect(statSync(join(home, "token")).mode & 0o777).toBe(0o600);
+    expect(signedInAt()).toBe("https://hub.example.test");
+  });
+});

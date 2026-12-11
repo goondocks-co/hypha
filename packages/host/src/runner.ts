@@ -1,0 +1,880 @@
+// One task on this host, from claim to result. The runner holds the lease, makes the task's copy of the
+// project, starts the lead and everything that confines it, relays questions, answers and stops, shares the
+// branch as it grows, and reports the result with what the host itself could check.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Subprocess } from "bun";
+import {
+  LEASE_MS,
+  RENEW_EVERY_MS,
+  STOP_GRACE_MS,
+  USAGE_EVERY_MS,
+  traceparent,
+  type InboxItem,
+  type Result,
+  type Task,
+  type TaskEvent,
+  type UsageReport,
+} from "@hypha/protocol";
+import { trust } from "./authority";
+import { leaseNow } from "./clock";
+import type { Driver, Setup } from "./drivers";
+import {
+  collect,
+  discard,
+  handBack,
+  prepare,
+  pullRequest,
+  share,
+  type Progress,
+  type Project,
+  type Work,
+  remember,
+} from "./git";
+import { offerDecided, type Hub } from "./hub";
+import { firstPrompt, instructions, read } from "./instructions";
+import { lead as startLead, type Finished, type Lead } from "./lead";
+import { start as startProxy, type Proxy, type ProxyEvent } from "./proxy";
+import type { Running, Sandbox } from "./sandbox";
+import { PRESETS, forProject, lend } from "./secrets";
+
+export interface Settings {
+  hub: Hub;
+  /** The hub's MCP address, for the lead's own tools. */
+  hubUrl: string;
+  workspace: string;
+  /** This host's agent name, and the name its leads go by. */
+  host: string;
+  lead: string;
+  driver: Driver;
+  model?: string;
+  budgetUsd?: number;
+  /** Null: the lead runs unconfined. Only for work the host's owner opened themselves. */
+  sandbox: Sandbox | null;
+  /** Opened by someone other than this host's owner: it runs on a key lent for its harness, never on the owner's sign-in. */
+  guest: boolean;
+  project: Project;
+  /** Where tasks' folders are made. */
+  tasksDir: string;
+  secretsDir: string;
+  /** Hosts a task may reach, beside those its secrets are for. */
+  reach: string[];
+  /** More a confined task may read and write, beside its copy and the harness's own folders. */
+  read: string[];
+  write: string[];
+  sockets: string[];
+  /** Put the task's branch on the remote as it grows. */
+  share: boolean;
+  /** May the lead open a pull request? Needs a secret for the project's API host. */
+  pullRequests: boolean;
+  /** How long a question waits for a person before the task is given up. */
+  answerMs: number;
+  /** How long this host keeps working when it cannot reach the hub. */
+  unreachableMs: number;
+  /** Lease length and renewal interval. Tests can shorten them. */
+  leaseMs?: number;
+  renewEveryMs?: number;
+  leaseNow?: () => number;
+  /** How often a running task says what it has used so far. Left out: the interval every host keeps. */
+  usageEveryMs?: number;
+  /** The environment a lead starts from: PATH, HOME and the like. Nothing secret. */
+  env: Record<string, string>;
+  log: (text: string) => void;
+}
+
+/**
+ * Say what a run has used: when asked, and at an interval while the run goes on, so that a pool at its budget
+ * can stop the task without waiting for it to end. Only a figure that has changed is said. `totals` gives the
+ * whole run so far, so each report replaces the one before; null means there is nothing to say yet.
+ */
+export function meter(
+  post: (text: string) => Promise<Result | void>,
+  totals: () => object | null,
+  everyMs: number,
+  log = console.error,
+): { now(): Promise<void>; stop(): void } {
+  let said = "",
+    posting: Promise<void> | undefined;
+  const send = () =>
+    (posting ??= (async () => {
+      const t = totals(),
+        text = t ? JSON.stringify(t) : "";
+      if (!text || text === said) return;
+      try {
+        const result = await post(text);
+        if (result && !result.ok) throw new Error(result.message);
+        said = text;
+      } catch (e) {
+        log(`could not report usage: ${String(e).slice(0, 160)}`);
+      }
+    })().finally(() => {
+      posting = undefined;
+    }));
+  const stop = repeat(send, everyMs);
+  return {
+    now: async () => {
+      if (posting) await posting;
+      await send();
+    },
+    stop,
+  };
+}
+
+/** Leave a full interval between jobs, even if the last one took longer. */
+function repeat(job: () => Promise<void>, ms: number): () => void {
+  let stopped = false,
+    timer: ReturnType<typeof setTimeout>;
+  const schedule = () => {
+    if (!stopped)
+      timer = setTimeout(async () => {
+        try {
+          await job();
+        } finally {
+          schedule();
+        }
+      }, ms);
+  };
+  schedule();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
+export interface Outcome {
+  task: string;
+  /** How the run ended on this host. `lost`: the hub gave the task to someone else, or could not be reached. */
+  ended: "completed" | "failed" | "canceled" | "lost" | "not-claimed";
+  detail: string;
+}
+
+export interface Run {
+  task: string;
+  /** Whether the hub settled the claim and can drop the inbox offer. */
+  acknowledged: Promise<boolean>;
+  /** Something from the inbox that is about this task. */
+  deliver(item: InboxItem): void;
+  /** Stop working on it here without reporting: the host is going away. The task is offered again when its lease runs out. */
+  abandon(why: string): void;
+  done: Promise<Outcome>;
+}
+
+interface Tally {
+  secret: string;
+  host: string;
+  model: string;
+  input: number;
+  cached: number;
+  written: number;
+  output: number;
+  calls: number;
+}
+
+/** How long a lead has to end its turn once told to, before it is ended. A stop leaves a minute in all to report. */
+const INTERRUPT_GRACE_MS = 10_000;
+
+/** A service that refuses a key says part of it back, starred out. That part stays out of what is reported. */
+export const masked = (text: string) => text.replace(/[A-Za-z0-9_-]{2,16}\*{6,}[A-Za-z0-9_-]{0,8}/g, "[part of a key]");
+
+export function run(s: Settings, taskId: string): Run {
+  const inbox: InboxItem[] = [],
+    hooks: Hooks = {};
+  const claim = Promise.withResolvers<boolean>();
+  const deliver = (item: InboxItem) => {
+    inbox.push(item);
+    hooks.wake?.();
+  };
+  const done = go(s, taskId, inbox, hooks, claim.resolve).catch((e) => {
+    claim.resolve(false);
+    return { task: taskId, ended: "failed" as const, detail: String(e) };
+  });
+  return {
+    task: taskId,
+    acknowledged: claim.promise,
+    deliver,
+    abandon: (why) => {
+      hooks.leaving = why;
+      hooks.abandon?.(why);
+    },
+    done,
+  };
+}
+
+/** What a run in progress lets its owner do to it. */
+interface Hooks {
+  leaving?: string;
+  wake?: () => void;
+  abandon?: (why: string) => void;
+}
+
+async function go(
+  s: Settings,
+  taskId: string,
+  inbox: InboxItem[],
+  hooks: Hooks,
+  acknowledge: (settled: boolean) => void,
+): Promise<Outcome> {
+  const log = (text: string) => s.log(`${taskId} ${text}`);
+  const now = s.leaseNow ?? leaseNow,
+    leaseMs = s.leaseMs ?? LEASE_MS;
+  const claimedAt = now();
+  const claimed = await s.hub.call<"claim", { epoch: number; resume: boolean; task: Task }>("claim", {
+    agent: s.host,
+    task_id: taskId,
+  });
+  acknowledge(offerDecided(claimed));
+  if (!claimed.ok) return { task: taskId, ended: "not-claimed", detail: claimed.message };
+  const { epoch, task } = claimed,
+    held = { agent: s.host, task_id: taskId, epoch };
+  log(`claimed${claimed.resume ? " (resuming)" : ""}`);
+
+  // ---- holding the lease: a stop, or the loss of the task, arrives as the answer to a renewal ----
+  let over: { how: "stopped" | "lost"; why: string } | undefined;
+  let running: TaskLead | undefined, wakeNow: (() => void) | undefined;
+  let interruptTimer: ReturnType<typeof setTimeout> | undefined,
+    outageTimer: ReturnType<typeof setTimeout> | undefined,
+    finished = false;
+  let outage: { until: number; why: string } | undefined;
+  let deadline = claimedAt + leaseMs,
+    unconfirmed = false,
+    leaseTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryShare: (() => Promise<void> | undefined) | undefined, sharingAgain: Promise<void> | undefined;
+  const confirmed = () => {
+    checkOutage();
+    if (now() < deadline) return over?.how !== "lost";
+    if (!unconfirmed) {
+      unconfirmed = true;
+      running?.restrictProxy();
+      log("lease unconfirmed: waiting for the hub before sharing work");
+    }
+    return false;
+  };
+  const watchDeadline = () => {
+    clearTimeout(leaseTimer);
+    if (confirmed()) leaseTimer = setTimeout(watchDeadline, Math.max(1, Math.ceil(deadline - now())));
+  };
+  const end = (how: "stopped" | "lost", why: string) => {
+    if (finished || over) return;
+    over = { how, why };
+    if (hooks.leaving === undefined) log(`${how}: ${why}`); // The host logs the shutdown outcome after cleanup.
+    running?.lead.interrupt();
+    // A lead that does not end its turn when asked is ended with everything it started.
+    interruptTimer = setTimeout(() => {
+      void running?.end();
+    }, INTERRUPT_GRACE_MS);
+    wakeNow?.();
+  };
+  const checkOutage = () => {
+    if (outage && now() >= outage.until) end("lost", outage.why);
+  };
+  watchDeadline();
+  const watchOutage = () => {
+    if (!outage || over || finished) return;
+    const remaining = outage.until - now();
+    if (remaining <= 0) end("lost", outage.why);
+    else outageTimer = setTimeout(watchOutage, Math.ceil(remaining));
+  };
+  // Something arrived for this task. A stop also comes this way, sooner than the next renewal would say it.
+  hooks.wake = () => {
+    const i = inbox.findIndex((x) => x.kind === "stop");
+    if (i > -1) end("stopped", String(inbox.splice(i, 1)[0]!.body.why ?? "asked to stop"));
+    wakeNow?.();
+  };
+  hooks.abandon = (why) => end("lost", why);
+  if (hooks.leaving !== undefined) hooks.abandon(hooks.leaving);
+  else hooks.wake();
+  let renewing = false;
+  const renew = setInterval(async () => {
+    checkOutage();
+    if (renewing || over || finished) return;
+    renewing = true;
+    try {
+      const sentAt = now();
+      const r = await s.hub.call("renew", held);
+      checkOutage();
+      if (over || finished) return;
+      clearTimeout(outageTimer);
+      outage = undefined;
+      if (!r.ok) {
+        end(r.error === "stopped" ? "stopped" : "lost", r.message);
+        return;
+      }
+      confirmed(); // A late reply can arrive before the old deadline's timer runs.
+      deadline = sentAt + leaseMs;
+      if (now() < deadline && unconfirmed) {
+        unconfirmed = false;
+        log("lease confirmed again");
+        sharingAgain = retryShare?.();
+        wakeNow?.();
+      }
+      watchDeadline();
+    } catch (e) {
+      if (over || finished || outage) return;
+      const why = `the hub could not be reached for ${Math.round(s.unreachableMs / 60_000)} minutes (${String(e).slice(0, 120)})`;
+      outage = { until: now() + s.unreachableMs, why };
+      watchOutage();
+    } finally {
+      renewing = false;
+    }
+  }, s.renewEveryMs ?? RENEW_EVERY_MS);
+
+  const root = join(s.tasksDir, taskId);
+  let work: Work | undefined, progress: Progress | undefined, usage: ReturnType<typeof meter> | undefined;
+  let branchChecked = true,
+    stopSharing: (() => void) | undefined;
+  const tally = new Map<string, Tally>(),
+    usageFile = join(root, "usage.json");
+  const usageEvery = s.usageEveryMs ?? USAGE_EVERY_MS;
+  let reportedUsage: UsageReport["reported"] = null,
+    acceptedUsage = "";
+  const totals = (): UsageReport | null =>
+    tally.size || reportedUsage ? { run: epoch, counted: [...tally.values()], reported: reportedUsage } : null;
+  const saveTally = () => {
+    const text = JSON.stringify(totals());
+    if (text === acceptedUsage) return;
+    writeFileSync(usageFile + ".tmp", text);
+    renameSync(usageFile + ".tmp", usageFile);
+  };
+  const report = async (text: string) => {
+    const result = await s.hub.call("post", { ...held, kind: "usage", text });
+    if (result.ok) {
+      acceptedUsage = text;
+      if (existsSync(usageFile) && readFileSync(usageFile, "utf8") === text) rmSync(usageFile);
+    }
+    return result;
+  };
+  const wait = (ms?: number) =>
+    new Promise<void>((resolve) => {
+      const timer = ms === undefined ? undefined : setTimeout(() => wakeNow?.(), ms);
+      wakeNow = () => {
+        clearTimeout(timer);
+        wakeNow = undefined;
+        resolve();
+      };
+    });
+  const finish = async (
+    state: "completed" | "failed" | "canceled",
+    said: string,
+    details?: () => string | Promise<string>,
+  ): Promise<Outcome> => {
+    const settle = async () => {
+      while (!confirmed() && !over) await wait();
+      if (sharingAgain) await sharingAgain;
+    };
+    await settle();
+    let checked = over?.how === "lost" ? "" : ((await details?.()) ?? "");
+    usage?.stop();
+    await running?.closeProxy();
+    await usage?.now(); // A final try while the hub still accepts reports for this lease.
+    while (!over && !confirmed()) {
+      await settle();
+      if (!over) checked = (await details?.()) ?? "";
+    }
+    if (over?.how === "lost") return { task: taskId, ended: "lost", detail: over.why };
+    const stopped = over?.how === "stopped" && state !== "canceled";
+    if (stopped) state = "canceled";
+    const result = masked((stopped ? `Stopped: ${over!.why}` : said) + checked);
+    const r = await s.hub
+      .call("complete", { ...held, state, result: result.slice(0, 12_000) })
+      .catch((e) => ({ ok: false as const, error: "invalid" as const, message: String(e) }));
+    if (!r.ok) {
+      log(`could not report the result: ${r.message}`);
+      return { task: taskId, ended: "lost", detail: r.message };
+    }
+    return { task: taskId, ended: state, detail: result.slice(0, 300) };
+  };
+
+  try {
+    // Report an earlier run before preparing a new checkout, which replaces the old folder.
+    while (existsSync(usageFile)) {
+      const saved = readFileSync(usageFile, "utf8");
+      const left = JSON.parse(saved) as UsageReport;
+      try {
+        const result = await report(JSON.stringify({ ...left, reported: left.reported ?? null }));
+        if (!result.ok) throw new Error(result.message);
+        rmSync(usageFile, { force: true }); // Older files did not have a reported field.
+        break;
+      } catch (e) {
+        log(`could not report previous usage: ${String(e).slice(0, 160)}`);
+        if (!over) await wait(usageEvery);
+        if (over) {
+          if (over.how === "lost") return { task: taskId, ended: "lost", detail: over.why };
+          return await finish("canceled", `Stopped: ${over.why}`);
+        }
+      }
+    }
+    try {
+      work = await prepare(s.project, taskId, root);
+    } catch (e) {
+      return await finish(
+        "failed",
+        `This host could not make a copy of ${s.project.name} to work in: ${String((e as Error).message)}`,
+      );
+    }
+    const ready = await setUpLead(
+      s,
+      work,
+      task,
+      held,
+      (e) => {
+        const k = `${e.secret} ${e.host} ${e.model}`,
+          t = tally.get(k) ?? {
+            secret: e.secret,
+            host: e.host,
+            model: e.model,
+            input: 0,
+            cached: 0,
+            written: 0,
+            output: 0,
+            calls: 0,
+          };
+        t.input += e.input;
+        t.cached += e.cached;
+        t.written += e.written;
+        t.output += e.output;
+        t.calls++;
+        tally.set(k, t);
+        saveTally(); // kept as it grows, so a host that dies has still counted
+      },
+      confirmed,
+      log,
+    );
+    if ("why" in ready) return await finish("failed", ready.why);
+    running = ready;
+
+    // The branch goes to the remote as it grows, so the work outlives this machine.
+    let sharing: Promise<void> | undefined,
+      shareSkipped = false;
+    const sendBranch = () =>
+      (sharing ??= (async () => {
+        if (over?.how === "lost") return;
+        branchChecked = false;
+        if (s.share) {
+          shareSkipped = false;
+          try {
+            progress = await share(work!, () => {
+              if (over?.how === "lost") return false;
+              if (confirmed()) return true;
+              shareSkipped = true;
+              return false;
+            });
+            branchChecked = true;
+            remember(join(s.tasksDir, "shared"), s.project, work!);
+            return;
+          } catch (e) {
+            log(`could not share the branch: ${String((e as Error).message)}`);
+          }
+        }
+        try {
+          progress = await collect(work!);
+          branchChecked = true;
+        } catch (e) {
+          log(`could not check the branch: ${String((e as Error).message)}`);
+        }
+      })().finally(() => {
+        sharing = undefined;
+      }));
+    const keep = async () => {
+      if (sharing) await sharing;
+      await sendBranch();
+    };
+    retryShare = () => (shareSkipped ? keep() : undefined);
+    // A lead opening a pull request waits for its last commit to reach the remote.
+    stopSharing = repeat(sendBranch, 20_000);
+
+    const where = () => {
+      if (!progress || !branchChecked) return "";
+      const n = progress.ahead;
+      return n
+        ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of \`${work!.base}\`${shared(s, work!, progress) ? ", on the remote" : ", on this host only"}.`
+        : "\n\nNothing was committed.";
+    };
+    // Usage is reported as totals for this run of the task, so the latest report replaces the one before.
+    // `counted` is what the proxy read from model replies that rode on a lent key; `reported` is the harness's own figure.
+    // It is said at the end of each turn, and at an interval while a turn goes on: what the proxy has counted grows
+    // as the lead works, and a pool at its budget stops the task on the report that reaches it.
+    const reported = { input: 0, cached: 0, written: 0, output: 0, costUsd: 0 };
+    usage = meter(report, totals, usageEvery, log);
+    const used = async (t: Finished) => {
+      if (t.usage)
+        for (const k of ["input", "cached", "written", "output"] as const)
+          reported[k] = s.driver.reports.running ? t.usage[k] : reported[k] + t.usage[k];
+      if (t.costUsd !== undefined)
+        reported.costUsd = s.driver.reports.running ? t.costUsd : reported.costUsd + t.costUsd;
+      if (t.usage) {
+        reportedUsage = { harness: s.driver.name, ...reported, ...(!s.driver.reports.cost && { costUsd: null }) };
+        saveTally();
+      }
+      await usage!.now();
+    };
+    // ---- the turns ----
+    let prompt: string;
+    if (claimed.resume || work.resumed) {
+      const history = await s.hub.call<"get_task", { events: TaskEvent[] }>("get_task", { task_id: taskId });
+      const decisions = history.ok
+        ? history.events.filter((e) => e.type === "post" && e.data.kind === "decision").map((e) => String(e.data.text))
+        : [];
+      prompt = firstPrompt(task.ask, { decisions, log: (await collect(work)).log });
+    } else prompt = firstPrompt(task.ask);
+
+    const turns = await runTurns(s, work, prompt, {
+      lead: ready.lead,
+      held,
+      inbox,
+      clear: ready.clear,
+      keep,
+      used,
+      stopped: () => !!over,
+      wait,
+      where,
+      finish,
+    });
+    stopSharing();
+    if (turns.outcome) return turns.outcome;
+    const { last } = turns;
+
+    // ---- stopped, or lost ----
+    if (sharing) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        sharing,
+        new Promise<void>((r) => {
+          timer = setTimeout(r, STOP_GRACE_MS / 2);
+        }),
+      ]);
+      clearTimeout(timer);
+    }
+    await ready.clear();
+    if (over!.how === "lost") {
+      // Nothing is pushed for a task this host no longer holds. What it committed is looked at once more, so the
+      // folder is kept if any of it reached nowhere else.
+      branchChecked = false;
+      try {
+        progress = await collect(work);
+        branchChecked = true;
+      } catch (e) {
+        log(`could not check the branch: ${String((e as Error).message)}`);
+      }
+      return { task: taskId, ended: "lost", detail: over!.why };
+    }
+    await keep();
+    await usage?.now(); // what the turn that was cut short had used
+    return await finish(
+      "canceled",
+      `Stopped: ${over!.why}${last?.text ? `\n\nThe lead's last message:\n${last.text.slice(0, 2000)}` : ""}`,
+      where,
+    );
+  } catch (e) {
+    // Something of this host's own went wrong (a setting it cannot use, a program it could not start). The task
+    // ends saying what, rather than going quiet and being offered to this host again and again.
+    log(`could not run: ${String(e)}`);
+    return await finish(
+      "failed",
+      `This host could not run the task: ${String((e as Error)?.message ?? e).slice(0, 1500)}`,
+    );
+  } finally {
+    finished = true;
+    clearInterval(renew);
+    clearTimeout(leaseTimer);
+    clearTimeout(outageTimer);
+    clearTimeout(interruptTimer);
+    usage?.stop();
+    delete hooks.wake;
+    delete hooks.abandon;
+    stopSharing?.();
+    await running?.end();
+    await running?.closeProxy();
+    if (work)
+      await cleanWork(s, work, progress, branchChecked, () => over?.how !== "lost" && confirmed(), usageFile, log);
+  }
+}
+
+async function cleanWork(
+  s: Settings,
+  work: Work,
+  progress: Progress | undefined,
+  checked: boolean,
+  mayHandBack: () => boolean,
+  usageFile: string,
+  log: Settings["log"],
+): Promise<void> {
+  // Give the person's own checkout the branch when there is work on it.
+  const handed = checked && !!progress?.ahead && mayHandBack() && (await handBack(s.project, work).catch(() => false));
+  // Handback carries only the task's own branch. A worker's branch needs a remote copy of its own.
+  const localWorkers =
+    progress && Object.entries(progress.heads).some(([b, sha]) => b !== work.branch && work.shared[b] !== sha);
+  if (existsSync(usageFile)) log(`usage that the hub has not accepted is kept in ${usageFile}`);
+  else if (!checked) log(`work that could not be checked is kept in ${work.root}`);
+  else if (!localWorkers && (!progress?.ahead || handed || shared(s, work, progress))) discard(work);
+  else log(`commits that reached neither the remote nor the checkout are kept in ${work.root}`);
+}
+
+const shared = (s: Settings, w: Work, p: Progress | undefined) =>
+  s.share && !!p && Object.entries(p.heads).every(([b, sha]) => w.shared[b] === sha);
+
+type Held = { agent: string; task_id: string; epoch: number };
+
+interface TaskLead {
+  lead: Lead;
+  clear(): Promise<void>;
+  end(): Promise<void>;
+  closeProxy(): Promise<void>;
+  restrictProxy(): void;
+}
+
+async function setUpLead(
+  s: Settings,
+  work: Work,
+  task: Task,
+  held: Held,
+  count: (e: Extract<ProxyEvent, { type: "usage" }>) => void,
+  confirmed: () => boolean,
+  log: Settings["log"],
+): Promise<TaskLead | { why: string }> {
+  const taskId = work.task,
+    leadDir = join(work.root, "lead");
+  mkdirSync(leadDir, { recursive: true });
+  const mine = forProject(s.secretsDir, s.project.name);
+  const apiHost = `api.${s.project.remote.match(/^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^:/]+)/)?.[1] ?? ""}`;
+  // A secret for the project's own API reaches a task only for pull requests, whatever else it was kept for.
+  // An unconfined lead is the owner's own work with the owner's own environment: nothing is lent, nothing swapped.
+  const lent = s.sandbox
+    ? lend(
+        mine
+          .filter((x) => x.host !== apiHost || s.pullRequests)
+          .map((x) => (x.host === apiHost ? { ...x, only: x.only ?? PRESETS.pr! } : x)),
+      )
+    : { env: {}, creds: [] };
+  const canPr = s.pullRequests && (!s.sandbox || lent.creds.some((c) => c.host === apiHost));
+  // A key lent for the harness's own service means the lead runs on that key, in a home folder of its own:
+  // the owner's sign-in and the owner's other sessions are not within its reach. A guest's task runs no other way.
+  const key = lent.creds.find((c) => c.name === s.driver.key.secret && c.host === s.driver.key.host);
+  if (s.guest && !key)
+    return {
+      why: `\`${s.host}\` runs other people's work only on a key lent for ${s.driver.name}, and has none for ${s.project.name}.`,
+    };
+  const home = key ? join(leadDir, "home") : (s.env.HOME ?? "");
+  if (key) mkdirSync(home, { recursive: true, mode: 0o700 });
+  const token = await s.hub.call<"task_token", { token: string }>("task_token", { ...held, lead: s.lead });
+  if (!token.ok) return { why: `This host could not get the lead its own access to the task: ${token.message}` };
+  const setup: Setup = {
+    cwd: work.dir,
+    dir: leadDir,
+    instructions: instructions({
+      task: taskId,
+      project: s.project.name,
+      branch: work.branch,
+      base: work.base,
+      pullRequests: canPr,
+    }),
+    hub: { url: s.hubUrl, tokenEnv: "HYPHA_TASK_TOKEN" },
+    ...(s.model && { model: s.model }),
+    ...(s.budgetUsd && { budgetUsd: s.budgetUsd }),
+  };
+  const env: Record<string, string> = {
+    ...s.env,
+    ...lent.env,
+    ...s.driver.prepare(setup),
+    ...(key && { [s.driver.key.env]: key.placeholder, HOME: home }),
+    HYPHA_TASK_ID: taskId,
+    HYPHA_TASK_TOKEN: `${s.workspace}.${token.token}`,
+    TRACEPARENT: traceparent(task.traceparent),
+  };
+
+  // The lead's own tools are at the hub, so a task can always reach that.
+  const at = new URL(s.hubUrl),
+    hubAt = `${at.hostname}:${at.port || (at.protocol === "https:" ? 443 : 80)}`;
+  let proxy: Proxy | undefined,
+    inside: Running | undefined,
+    bare: Subprocess | undefined,
+    clearing: Promise<void> | undefined;
+  const closeProxy = async () => {
+    const running = proxy;
+    proxy = undefined;
+    await running?.stop().catch(() => {});
+  };
+  try {
+    if (s.sandbox) {
+      proxy = await startProxy({
+        // On a key the harness needs only the key's own host, which every lent secret opens; its sign-in pages stay shut.
+        allow: [...(key ? [] : s.driver.reach), ...s.reach, hubAt],
+        creds: lent.creds,
+        store: s.secretsDir,
+        project: s.project.name,
+        lease: { confirmed, allow: [...(key ? [key.host] : s.driver.reach), hubAt] },
+        on(e) {
+          if (e.type === "denied") log(`refused a connection to ${e.host}:${e.port}`);
+          if (e.type === "refused") log(`refused ${e.secret} for ${e.method} ${e.path}`);
+          if (e.type === "error") log(`proxy: ${e.host}: ${e.text}`);
+          if (e.type === "usage") count(e);
+        },
+      });
+      // The owner's own settings folders are closed to a confined task, and tools stop on a file they may not
+      // read. So git and the like are pointed at settings of the task's own, which start empty.
+      writeFileSync(join(leadDir, "gitconfig"), "");
+      Object.assign(env, { GIT_CONFIG_GLOBAL: join(leadDir, "gitconfig"), XDG_CONFIG_HOME: join(leadDir, "config") });
+      // The lead trusts this machine's authority only when a secret is lent: nothing else is opened on the way.
+      if (lent.creds.length) Object.assign(env, trust(s.secretsDir, leadDir));
+    }
+    const own = key ? { read: [], write: [home] } : s.driver.folders(home);
+    const start = async (command: string[]): Promise<Subprocess<"ignore" | "pipe", "pipe", "pipe">> => {
+      if (!s.sandbox)
+        return (bare = Bun.spawn(command, { cwd: work.dir, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }));
+      inside = await s.sandbox.start({
+        work: work.dir,
+        read: [leadDir, ...own.read, ...s.read],
+        write: [...own.write, ...s.write],
+        proxyPort: proxy!.port,
+        sockets: s.sockets,
+        env,
+        command,
+        tmpAs: s.driver.tmpEnv,
+      });
+      return inside.process;
+    };
+    /** When a turn's command has ended, nothing it started is left running. */
+    const clear = () =>
+      (clearing ??= (async () => {
+        bare = undefined;
+        const n = inside ? await inside.end() : 0;
+        inside = undefined;
+        if (n) log(`ended ${n} left running inside the task`);
+      })().finally(() => {
+        clearing = undefined;
+      }));
+
+    const theLead = startLead(s.driver, setup, start, {
+      line: (l) => appendFileSync(join(s.tasksDir, `${taskId}.lead.jsonl`), l + "\n"),
+      step: (st) => {
+        if (st.kind === "tools") log(`the lead's Hypha tools did not connect: ${st.missing.join(", ")}`);
+      },
+    });
+    return {
+      lead: theLead,
+      clear,
+      closeProxy,
+      restrictProxy: () => proxy?.restrict(),
+      async end() {
+        bare?.kill("SIGKILL");
+        await clear().catch(() => {});
+      },
+    };
+  } catch (e) {
+    await closeProxy();
+    throw e;
+  }
+}
+
+interface Turns {
+  lead: Lead;
+  held: Held;
+  inbox: InboxItem[];
+  clear(): Promise<void>;
+  keep(): Promise<void>;
+  used(turn: Finished): Promise<void>;
+  stopped(): boolean;
+  wait(ms: number): Promise<void>;
+  where(): string;
+  finish(state: "completed" | "failed", text: string, details?: () => string | Promise<string>): Promise<Outcome>;
+}
+
+async function runTurns(
+  s: Settings,
+  work: Work,
+  prompt: string,
+  t: Turns,
+): Promise<{ outcome?: Outcome; last?: Finished }> {
+  const { lead, held, inbox, clear, keep, used, stopped, wait, where, finish } = t;
+  const next = (kinds: InboxItem["kind"][]) => {
+    const i = inbox.findIndex((x) => kinds.includes(x.kind));
+    return i < 0 ? undefined : inbox.splice(i, 1)[0];
+  };
+  const waitFor = async (kinds: InboxItem["kind"][], ms: number) => {
+    const until = Date.now() + ms;
+    for (;;) {
+      const item = next(kinds);
+      if (item || stopped() || Date.now() >= until) return item;
+      await wait(Math.min(5_000, until - Date.now()));
+    }
+  };
+
+  const nudged = new Set<"blocked" | "missing">();
+  let last: Finished | undefined;
+  while (!stopped()) {
+    last = await lead.turn(prompt);
+    await clear();
+    await keep();
+    await used(last);
+    if (stopped()) break;
+    if (last.status === "error")
+      return {
+        outcome: await finish(
+          "failed",
+          `The lead (${s.driver.name}) stopped with an error: ${last.error ?? "no reason given"}${last.text ? `\n\nIts last message:\n${last.text}` : ""}`,
+          where,
+        ),
+      };
+
+    const said = read(last.text);
+    // Anything sent to the lead while it worked is its next turn, whatever it concluded.
+    const notes = [];
+    for (let m; (m = next(["message"]));) notes.push(`${String(m.body.from)}: ${String(m.body.text)}`);
+    if (notes.length) {
+      prompt = `While you were working, this arrived for you:\n${notes.join("\n")}\n\nTake it into account, then finish as before.`;
+      continue;
+    }
+
+    if (said.verdict === "blocked" && said.question) {
+      const asked = await s.hub.call("ask_human", { ...held, question: said.question });
+      if (!asked.ok)
+        return {
+          outcome: await finish(
+            "failed",
+            `The lead needed an answer and the question could not be asked: ${asked.message}\n\n${said.summary}`,
+            where,
+          ),
+        };
+      const answer = await waitFor(["answer"], s.answerMs);
+      if (stopped()) break;
+      if (!answer)
+        return {
+          outcome: await finish(
+            "failed",
+            `Nobody answered within ${Math.round(s.answerMs / 60_000)} minutes: ${said.question}\n\n${said.summary}`,
+            where,
+          ),
+        };
+      prompt = `The answer to your question, from ${String(answer.body.by).replace(/^person:/, "a person, ")}: ${String(answer.body.text)}\n\nContinue.`;
+      continue;
+    }
+    if (!said.verdict || said.verdict === "blocked") {
+      const blocked = said.verdict === "blocked";
+      const missing = blocked ? "blocked" : "missing";
+      if (nudged.has(missing)) {
+        const why = blocked
+          ? "The lead said it was blocked but did not ask a question."
+          : "The lead did not say whether it had finished.";
+        return { outcome: await finish("failed", `${said.summary || last.text}\n\n${why}`, where) };
+      }
+      nudged.add(missing);
+      prompt = blocked
+        ? 'Your last message said you were blocked but did not ask a question. End with "VERDICT: blocked" and a line starting "QUESTION: " that asks for the decision you need.'
+        : 'Your last message did not end with a verdict. If the work is finished, give the short summary and end with "VERDICT: done" or "VERDICT: partial". If you need a decision from a person, end with "VERDICT: blocked" and a line starting "QUESTION: ".';
+      continue;
+    }
+
+    // What the lead says, and beside it what this host could see for itself.
+    return {
+      outcome: await finish("completed", said.summary || last.text, async () => {
+        let checked = where();
+        if (said.pullRequest)
+          checked += (await pullRequest(work))
+            ? `\nPull request: ${said.pullRequest}`
+            : `\nThe lead gave a pull request (${said.pullRequest}); this host could not confirm one is open from the branch as it is now.`;
+        if (said.verdict === "partial") checked += "\nThe lead says part of the ask is not done.";
+        return checked;
+      }),
+    };
+  }
+  return last ? { last } : {};
+}

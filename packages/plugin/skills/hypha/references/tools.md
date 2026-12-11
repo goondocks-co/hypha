@@ -1,0 +1,69 @@
+# Hypha tools
+
+Every tool returns JSON with `ok`. When `ok` is false, `error` is a short code and `message` says why in plain
+words. `agent` is always this agent's own name.
+
+## Presence
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `whoami` | none | `person`, and `agents`: the names this person already uses |
+| `declare` | `agent`, and any of `kind` (`session`, `host`, `cloud`), `card` (an object: `description`, `project`), `available` | the agent's entry |
+| `agents` | none | everyone listed: `name`, `owner`, `kind`, `card`, `available`, `here` |
+
+What `declare` leaves out keeps its last value.
+
+## Talking and waiting
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `message` | `agent`, `to`, `text`, `task_id` | confirmation |
+| `inbox` | `agent`, optional `ack` (ids dealt with), optional `wait_s` (the hub answers after 50 at the latest) | `items`: `id`, `kind`, `taskId`, `body` |
+
+Inbox kinds: `offer` (`ask`, `resume`), `message` (`from`, `text`), `answer` (`question`, `text`, `by`),
+`stop` (`why`), `result` (`state`, `result`). With the plugin's hooks, items are shown as they arrive and are
+already acknowledged.
+
+## Handing over work
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `create_task` | `agent`, `ask`, optional `assignee`, `project` (`owner/name`), `parent_id` | `task` with its `id` |
+| `wait_task` | `task_id`, optional `wait_s` (the hub answers after 50 at the latest) | `done`, and `task` with `state`, `result`, `question` |
+| `get_task` | `task_id` | `task`, and `events`: everything that happened in it |
+
+States: `submitted`, `working`, `input-required`, `auth-required`, `completed`, `failed`, `canceled`,
+`rejected`. Call `wait_task` again while `done` is false.
+
+## Taking work
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `claim` | `agent`, `task_id` | `epoch`, `resume`, `task` |
+| `renew` | `agent`, `task_id`, `epoch` | confirmation; refused with `stopped` when the task was stopped |
+| `post` | `agent`, `task_id`, optional `epoch`, `kind` (`progress`, `decision`, `note`), `text` | confirmation |
+| `ask_human` | `agent`, `task_id`, `epoch`, `question`, optional `approval` | confirmation; the answer arrives in the inbox |
+| `complete` | `agent`, `task_id`, `epoch`, `result`, optional `state` (`completed`, `failed`, `canceled`) | confirmation |
+| `decline` | `agent`, `task_id`, `reason` | confirmation |
+
+A claim lasts two minutes unless it is renewed. In Claude Code the plugin renews it in the background from
+the moment `claim` answers until the task ends, the session does, or two hours have passed (`HYPHA_KEEP_MIN`);
+after that, and elsewhere, call `renew` every 30 seconds.
+A cloud agent (`kind: "cloud"`) works in runs and keeps no clock: its claim lasts half an hour from its last
+`renew` or `post`, and does not lapse while the task waits for a person.
+Pass the `epoch` from `claim` on every later call for that task.
+
+## Refusals
+
+| `error` | Cause | What to do |
+|---|---|---|
+| `signed_out` | The sign-in is not valid | Tell the person to run `/hypha:link` |
+| `not_yours` | The name, the task, or the host belongs to someone else | Use this session's own name; leave the task alone; hand work only to the person's own hosts |
+| `no_host` | No host that may take this work is here | Tell the person; their host may be off or not taking work |
+| `over_budget` | A pool has used its budget, or the person their share | Tell the person; the people who run the pool decide |
+| `not_found` | No such task or agent | Call `agents`, or check the task id |
+| `stale_epoch` | Someone else holds the task now | Stop work on it |
+| `stopped` | A person stopped the task | Stop, and `complete` with `state: "canceled"` |
+| `wrong_state` | The task is not in a state that allows this | Read it with `get_task` |
+| `too_busy` | The thread's agents sent too much in a short time | Wait for a person to say go on |
+| `too_deep` | A task inside a task inside a task | Do the work in the task that is held |

@@ -1,0 +1,345 @@
+#!/usr/bin/env bun
+// The host's command.   hypha-host link <hub address>   |   run   |   install   |   uninstall   |   wake <agent>
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
+import { dirname, join } from "node:path";
+import { PROTOCOL_VERSION, type Task } from "@hypha/protocol";
+import { home, isToken, load, save, saveToken, signedInAt, state, token } from "./config";
+import { installed } from "./drivers";
+import { projects, sweep } from "./git";
+import { folders, host, serve } from "./host";
+import { connect } from "./hub";
+import { run } from "./runner";
+import { serve as servePage } from "./page";
+import { pick } from "./sandbox";
+import { stepFailure, unit } from "./service";
+
+const log = (text: string) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${text}`);
+const [cmd = "run", ...rest] = process.argv.slice(2);
+const usage = `hypha-host <command>
+
+  link [hub address] [--replace]   sign this machine in as you; the address may be left out once it is signed in
+  install                          keep the host running, now and whenever you sign in to this machine
+  uninstall                        stop it and remove its start-up file; settings and the sign-in stay
+  run                              run the host here, in the foreground (what install starts)
+  wake <agent> [--off]             give Hypha the address that starts a cloud agent of yours, or take it away`;
+if (cmd === "-h" || cmd === "--help") {
+  console.log(usage);
+  process.exit(0);
+}
+try {
+  load();
+} catch (e) {
+  console.error(String((e as Error).message));
+  process.exit(1);
+}
+
+function linkError(endpoint: string, why: string): never {
+  console.error(`Check the hub address. ${endpoint}: ${why}`);
+  process.exit(1);
+}
+
+if (cmd === "link") {
+  const cfg = load(),
+    url = URL.parse(rest.find((arg) => arg !== "--replace") ?? cfg.hub);
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    console.error("Give the hub's address: hypha-host link https://…");
+    process.exit(2);
+  }
+  const hub = url.href.replace(/\/+$/, "");
+  // One folder holds one sign-in. Signing in to a second hub here would cut this machine off from the first.
+  const other = signedInAt();
+  if (other && (URL.parse(other)?.href.replace(/\/+$/, "") ?? other) !== hub && !rest.includes("--replace")) {
+    console.error(
+      `${home()} holds this machine's sign-in for ${other}.\nTo be signed in to both, keep the new one elsewhere: HYPHA_HOME=<another folder> hypha-host link ${hub}\nTo replace it: hypha-host link ${hub} --replace`,
+    );
+    process.exit(1);
+  }
+  const post = async (path: string, body: unknown) => {
+    const endpoint = hub + path;
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+      redirect: "manual",
+    }).catch((e) => linkError(endpoint, `the hub could not be reached (${(e as Error).message})`));
+    const couldBeExpired = path === "/link/poll" && response.status === 404;
+    if (!response.ok && !couldBeExpired) linkError(endpoint, `HTTP ${response.status}`);
+    const data = (await response.json().catch((e) => {
+      if (e instanceof DOMException && e.name === "TimeoutError")
+        linkError(endpoint, `HTTP ${response.status}, the response timed out`);
+      return null;
+    })) as Record<string, unknown> | null;
+    if (couldBeExpired && data?.ok === false && data.error === "not_found") return null;
+    if (!response.ok) linkError(endpoint, `HTTP ${response.status}`);
+    return { data, endpoint, status: response.status };
+  };
+  const start = (await post("/link/start", { label: cfg.name }))!;
+  const started = start.data;
+  if (
+    !started ||
+    typeof started.device !== "string" ||
+    !started.device ||
+    typeof started.code !== "string" ||
+    !started.code ||
+    typeof started.expires !== "number" ||
+    !Number.isFinite(started.expires)
+  )
+    linkError(start.endpoint, `HTTP ${start.status}, unexpected link response`);
+  console.log(
+    `To sign this machine in as you, type this in Slack:\n\n    ${typeof started.say === "string" ? started.say : `/hypha link ${started.code}`}\n\nWaiting…`,
+  );
+  for (const until = started.expires; Date.now() < until; await Bun.sleep(3_000)) {
+    const poll = await post("/link/poll", { device: started.device });
+    if (!poll) break;
+    const r = poll.data;
+    if (!r || r.ok !== true || (r.token !== null && !isToken(r.token)))
+      linkError(poll.endpoint, `HTTP ${poll.status}, unexpected link response`);
+    if (typeof r.token === "string") {
+      saveToken(r.token, hub);
+      save({ ...cfg, hub });
+      console.log(`Signed in. Settings are in ${home()}.`);
+      process.exit(0);
+    }
+  }
+  console.error("The code ran out before it was typed in Slack. Run this again for a new one.");
+  process.exit(1);
+}
+
+if (cmd === "install" || cmd === "uninstall") {
+  mkdirSync(state(), { recursive: true, mode: 0o700 });
+  const keep = Object.fromEntries(
+    ["PATH", "LANG", "HYPHA_HOME", "HYPHA_STATE"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])),
+  );
+  const u = unit({
+    platform: process.platform,
+    home: homedir(),
+    uid: userInfo().uid,
+    program: [process.execPath, join(import.meta.dir, "main.ts"), "run"],
+    env: keep,
+    log: join(state(), "host.log"),
+  });
+  if (!u) {
+    console.error(
+      `Hypha does not know how to keep a host running on ${process.platform}. Run it yourself: hypha-host run`,
+    );
+    process.exit(1);
+  }
+  if (cmd === "install" && (!load().hub || !token())) {
+    console.error("Sign this machine in first: hypha-host link <hub address>");
+    process.exit(1);
+  }
+  if (cmd === "install") {
+    mkdirSync(dirname(u.path), { recursive: true });
+    writeFileSync(u.path, u.text, { mode: 0o644 });
+  }
+  const invoke = (command: string[]) =>
+    Bun.spawnSync(command, { stdout: "pipe", stderr: "pipe", env: { ...process.env, LC_ALL: "C" } });
+  for (const step of cmd === "install" ? u.start : u.stop) {
+    let r = invoke(step.run);
+    for (let n = 1; r.exitCode !== 0 && n < (step.tries ?? 1); n++) {
+      Bun.sleepSync(1000);
+      r = invoke(step.run);
+    }
+    const error = stepFailure(step, r, invoke);
+    if (error !== null) {
+      console.error(`${step.run.join(" ")} failed:\n${error}`);
+      process.exit(1);
+    }
+  }
+  if (cmd === "uninstall") {
+    rmSync(u.path, { force: true });
+    console.log("The host is stopped and will not start again by itself. Its settings and sign-in are kept.");
+    process.exit(0);
+  }
+  console.log(
+    `The host is running, and starts whenever you sign in to this machine.\nIts lines go to ${join(state(), "host.log")}. Its settings: http://127.0.0.1:${load().port}${u.note ? `\n${u.note}` : ""}`,
+  );
+  process.exit(0);
+}
+
+if (cmd === "wake") {
+  // An agent that runs elsewhere and only when called (a cloud agent's routine with a webhook): tell the hub
+  // where to call it. The address and key are typed here, or piped in as two lines, so the key never passes
+  // through a model or a command line. The hub keeps it and gives it to nobody.
+  const name = rest[0]?.toLowerCase(),
+    off = rest.includes("--off"),
+    cfg = load(),
+    mine = token();
+  if (!name || name.startsWith("-")) {
+    console.error(
+      "hypha-host wake <agent>          say where to call it\nhypha-host wake <agent> --off    stop calling it",
+    );
+    process.exit(2);
+  }
+  if (!cfg.hub || !mine) {
+    console.error("Sign this machine in first: hypha-host link <hub address>");
+    process.exit(1);
+  }
+  const lines = console[Symbol.asyncIterator](),
+    tty = process.stdin.isTTY;
+  const ask = async (prompt: string, hidden = false) => {
+    if (tty) {
+      process.stdout.write(prompt);
+      if (hidden) Bun.spawnSync(["stty", "-echo"], { stdin: "inherit" });
+    }
+    try {
+      return String((await lines.next()).value ?? "").trim();
+    } finally {
+      if (tty && hidden) {
+        Bun.spawnSync(["stty", "echo"], { stdin: "inherit" });
+        process.stdout.write("\n");
+      }
+    }
+  };
+  const form = new URLSearchParams({ agent: name });
+  if (!off) {
+    form.set("url", await ask("The routine's address (POST to): "));
+    form.set("key", await ask("Its key (not shown): ", true));
+    if (!form.get("url") || !form.get("key")) {
+      console.error("Both are needed: the address, then the key.");
+      process.exit(2);
+    }
+  }
+  const r = await fetch(`${cfg.hub.replace(/\/+$/, "")}/hook/wake`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${mine.token}`, "content-type": "application/x-www-form-urlencoded" },
+    body: form,
+    signal: AbortSignal.timeout(15_000),
+  }).then(
+    async (x) => ({ ok: x.ok, text: (await x.text()).trim() }),
+    (e) => ({ ok: false, text: `The hub could not be reached: ${String(e)}` }),
+  );
+  if (!r.ok) {
+    console.error(r.text.slice(0, 300));
+    process.exit(1);
+  }
+  console.log(
+    r.text === "on"
+      ? `Hypha will call that address when something arrives for ${name}, at most once a minute.`
+      : `Hypha no longer calls anything for ${name}.`,
+  );
+  process.exit(0);
+}
+
+if (cmd === "run") {
+  // Kept going by the machine, a host that cannot start waits before it gives up, so it is not started again at once.
+  const giveUp = async (why: string): Promise<never> => {
+    console.error(why);
+    if (process.env.HYPHA_SERVICE) await Bun.sleep(60_000);
+    process.exit(1);
+  };
+  const cfg = load(),
+    signedIn = token();
+  if (!cfg.hub || !signedIn) await giveUp("This machine is not signed in. Run: hypha-host link <hub address>");
+  const hubUrl = `${cfg.hub}/mcp`,
+    hub = await connect(hubUrl, signedIn!.token, `host ${cfg.name}`).catch((e) =>
+      giveUp(`The hub at ${cfg.hub} could not be reached: ${String(e).slice(0, 160)}`),
+    );
+  const who = await hub.call<"whoami", { person: string }>("whoami", {});
+  const me = who.ok
+    ? who
+    : await giveUp(
+        who.error === "signed_out"
+          ? "This machine's sign-in is no longer good. Run: hypha-host link"
+          : `The hub refused this machine: ${who.message}`,
+      );
+  const at = folders(state(), home());
+  mkdirSync(at.tasksDir, { recursive: true, mode: 0o700 });
+  const sandbox = pick(state()),
+    cannotConfine = await sandbox.missing();
+  if (cannotConfine) log(`This machine cannot confine tasks: ${cannotConfine}`);
+  else {
+    const left = await sandbox.reap().catch(() => 0);
+    if (left) log(`ended ${left} left running by a host that stopped without warning`);
+  }
+  const env = Object.fromEntries(
+    ["PATH", "HOME", "USER", "LOGNAME", "LANG", "SHELL"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])),
+  );
+  const h = host({
+    cfg,
+    hub,
+    hubUrl,
+    workspace: signedIn!.workspace,
+    owner: me.person,
+    sandbox: cannotConfine ? null : sandbox,
+    cannotConfine,
+    projects: () => projects(cfg.folders),
+    leads: installed,
+    start: run,
+    ...at,
+    env: { ...env, TERM: "dumb" },
+    log,
+  });
+  // The page is a convenience: a port already in use must not stop the machine taking work.
+  try {
+    const page = servePage(
+      {
+        cfg,
+        save,
+        secretsDir: at.secretsDir,
+        changed: h.changed,
+        facts: async () => ({
+          signedInAs: me.person,
+          projects: (await projects(cfg.folders)).map((p) => p.name),
+          harnesses: installed().map((l) => l.name),
+          cannotConfine,
+          unlisted: h.unlisted(),
+          running: h.running(),
+          waiting: h.waiting(),
+        }),
+      },
+      cfg.port,
+    );
+    log(`settings: http://127.0.0.1:${page.port}`);
+  } catch (e) {
+    log(
+      `no settings page: port ${cfg.port} could not be used (${String(e).slice(0, 120)}). Set "port" in ${home()}/host.json.`,
+    );
+  }
+  log(
+    `host ${cfg.name} (protocol ${PROTOCOL_VERSION}) signed in as ${me.person}; ${cfg.available ? "taking work" : "listed, not taking work"}`,
+  );
+  // Now and every hour: take off the remotes what this host put there and nobody needs any more.
+  const tidy = async () => {
+    const gone = await sweep(join(at.tasksDir, "shared"), {
+      stateOf: async (task) => {
+        const r = await hub.call<"get_task", { task: Task }>("get_task", { task_id: task });
+        return r.ok ? r.task : null;
+      },
+      running: (task) => h.running().includes(task) || h.waiting().includes(task),
+      keepMs: cfg.limits.keepDays * 86_400_000,
+      scratch: join(state(), "sweep"),
+      log: (t) => log(`clearing up ${t}`),
+    }).catch((e) => {
+      log(`clearing up: ${String(e).slice(0, 160)}`);
+      return [];
+    });
+    for (const g of gone) {
+      log(
+        `${g.task}: ${g.why === "merged" ? "merged" : `ended more than ${cfg.limits.keepDays} days ago`}, so ${g.branches.join(", ")} left ${g.project}'s remote`,
+      );
+    }
+  };
+  const tidyAgain = () => void tidy().finally(() => setTimeout(tidyAgain, 3_600_000).unref());
+  tidyAgain();
+  const stop = new AbortController();
+  for (const s of ["SIGINT", "SIGTERM"] as const)
+    process.on(s, () => {
+      log("stopping");
+      stop.abort();
+    });
+  // A wait on the hub may be up to a minute from answering; the tasks here are ended at once, and the process goes.
+  stop.signal.addEventListener("abort", async () => {
+    await h.leave("this host was stopped");
+    await hub.close().catch(() => {});
+    process.exit(0);
+  });
+  await serve(h, { hub, cfg, log }, stop.signal);
+  // Stopped: what ends the tasks here and closes the line is still at work, and ends the process when it is done.
+  await new Promise(() => {});
+}
+
+console.error(usage);
+process.exit(2);

@@ -1,0 +1,10 @@
+node_modules/
+.wrangler/
+dist/
+*.log
+.dev.vars
+.env*
+*.local.*
+.claude/settings.local.json
+.claude/worktrees/
+.DS_Store

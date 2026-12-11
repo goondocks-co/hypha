@@ -1,0 +1,220 @@
+// The host's own page, on this machine only: what it is doing, what it takes, and the secrets it lends.
+// Secrets are typed here and nowhere else, and no value is ever sent back to the page.
+import { ICON } from "@hypha/protocol";
+import type { Config } from "./config";
+import { PRESETS, problem, put, remove, shown, type Secret } from "./secrets";
+
+export interface PageDeps {
+  cfg: Config;
+  /** Keep a change the owner made. */
+  save(c: Config): void;
+  secretsDir: string;
+  /** What only the running host knows. */
+  facts(): Promise<{
+    signedInAs: string;
+    projects: string[];
+    harnesses: string[];
+    cannotConfine: string | null;
+    unlisted: string | null;
+    running: string[];
+    waiting: string[];
+  }>;
+  /** Tell the hub at once when what this machine takes has changed. */
+  changed(): void;
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+const list = (v: unknown): string[] =>
+  (Array.isArray(v) ? v : String(v ?? "").split(/[\n,]/)).map((x) => String(x).trim()).filter(Boolean);
+const count = (v: unknown, least: number, most: number, otherwise: number) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(most, Math.max(least, n)) : otherwise;
+};
+
+/** The settings the page may change, taken from what it sent. Everything else in the configuration stays. */
+function changes(cfg: Config, b: Record<string, any>): Config {
+  const next: Config = structuredClone(cfg);
+  if ("available" in b) next.available = b.available === true;
+  if ("folders" in b) next.folders = list(b.folders);
+  if ("projects" in b) next.projects = b.projects === null ? null : list(b.projects);
+  if ("harnesses" in b) next.harnesses = b.harnesses === null ? null : list(b.harnesses);
+  if (typeof b.lead === "string" && b.lead) next.lead = b.lead;
+  if ("pool" in b) next.pool = b.pool === true;
+  if ("share" in b) next.share = b.share === true;
+  if ("pullRequests" in b) next.pullRequests = b.pullRequests === true;
+  if (b.limits) {
+    next.limits = {
+      ...cfg.limits,
+      tasks: Math.round(count(b.limits.tasks, 1, 16, cfg.limits.tasks)),
+      budgetUsd: count(b.limits.budgetUsd, 0, 10_000, cfg.limits.budgetUsd),
+      answerMinutes: count(b.limits.answerMinutes, 1, 24 * 60, cfg.limits.answerMinutes),
+      unreachableMinutes: count(b.limits.unreachableMinutes, 1, 24 * 60, cfg.limits.unreachableMinutes),
+    };
+  }
+  if (b.confine) {
+    next.confine = { ...cfg.confine, ...("on" in b.confine && { on: b.confine.on !== false }) };
+    for (const k of ["reach", "read", "write", "sockets"] as const)
+      if (k in b.confine) next.confine[k] = list(b.confine[k]);
+  }
+  return next;
+}
+
+export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
+  const server = Bun.serve({
+    port,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const u = new URL(req.url),
+        here = [`127.0.0.1:${server.port}`, `localhost:${server.port}`];
+      // Only this machine's own browser, on this page. A name that merely points here, or another site's script, is refused.
+      if (!here.includes(req.headers.get("host") ?? "")) return new Response("Not this page", { status: 403 });
+      if (req.method !== "GET") {
+        const origin = req.headers.get("origin") ?? "";
+        if (
+          !here.some((h) => origin === `http://${h}`) ||
+          !(req.headers.get("content-type") ?? "").startsWith("application/json")
+        )
+          return new Response("Not from this page", { status: 403 });
+      }
+
+      if (u.pathname === "/" && req.method === "GET")
+        return new Response(HTML, {
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+            "content-security-policy":
+              "default-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+          },
+        });
+      if (u.pathname === "/api/state" && req.method === "GET")
+        return json({
+          config: d.cfg,
+          ...(await d.facts()),
+          secrets: shown(d.secretsDir),
+          presets: Object.keys(PRESETS),
+        });
+
+      const body = req.method === "GET" ? {} : ((await req.json().catch(() => null)) as Record<string, any> | null);
+      if (!body) return json({ ok: false, message: "That was not readable." }, 400);
+      if (u.pathname === "/api/config" && req.method === "POST") {
+        Object.assign(d.cfg, changes(d.cfg, body)); // the running host reads these same settings
+        d.save(d.cfg);
+        d.changed();
+        return json({ ok: true });
+      }
+      if (u.pathname === "/api/secrets" && req.method === "POST") {
+        const only = typeof body.only === "string" && PRESETS[body.only] ? PRESETS[body.only]! : list(body.only);
+        const projects = list(body.projects);
+        const s: Secret = {
+          name: String(body.name ?? "").trim(),
+          host: String(body.host ?? "")
+            .trim()
+            .toLowerCase(),
+          value: String(body.value ?? ""),
+          projects: projects.length ? projects : null,
+          ...(only.length && { only }),
+        };
+        const why = problem(s);
+        if (why) return json({ ok: false, message: why }, 400);
+        put(d.secretsDir, s);
+        return json({ ok: true });
+      }
+      if (u.pathname === "/api/secrets" && req.method === "DELETE") {
+        const projects = list(body.projects);
+        return json({ ok: remove(d.secretsDir, String(body.name ?? ""), projects.length ? projects : null) });
+      }
+      return new Response("Not found", { status: 404 });
+    },
+  });
+  return server;
+}
+
+const HTML = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hypha host</title>${ICON}
+<style>
+:root{color-scheme:light dark;--line:color-mix(in srgb,currentColor 18%,transparent);--soft:color-mix(in srgb,currentColor 60%,transparent)}
+body{font:15px/1.5 system-ui,sans-serif;max-width:46rem;margin:2.5rem auto;padding:0 1rem}
+h1{font-size:1.4rem;margin:0}h2{font-size:1.05rem;margin:2rem 0 .5rem;padding-top:1rem;border-top:1px solid var(--line)}
+p.note,small{color:var(--soft)}label{display:block;margin:.7rem 0 .2rem;font-weight:600}
+input[type=text],input[type=password],input[type=number],textarea,select{font:inherit;width:100%;box-sizing:border-box;padding:.4rem .5rem;border:1px solid var(--line);border-radius:6px;background:transparent;color:inherit}
+textarea{min-height:3.2rem;font-family:ui-monospace,monospace;font-size:13px}
+.row{display:flex;gap:1rem;flex-wrap:wrap}.row>div{flex:1;min-width:9rem}
+label.check{font-weight:400;display:flex;gap:.5rem;align-items:baseline}
+button{font:inherit;padding:.4rem .9rem;border-radius:6px;border:1px solid var(--line);background:transparent;color:inherit;cursor:pointer}
+button.main{background:currentColor}button.main span{filter:invert(1)}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.35rem .5rem .35rem 0;border-bottom:1px solid var(--line);vertical-align:top}
+code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;color:var(--soft)}.warn{color:#b3261e}
+</style>
+<h1>Hypha host <code id="name"></code></h1><p class="note" id="status"></p><p class="warn" id="warn"></p>
+
+<h2>What this machine takes</h2>
+<label class="check"><input type="checkbox" id="available"> Take work. Unticked, the machine is listed and given nothing.</label>
+<label for="folders">Folders to look in for projects</label><textarea id="folders" placeholder="/Users/you/code"></textarea><small>One per line. A project is a checkout with a remote, in the folder or one level down.</small>
+<label>Projects found</label><div id="projects"></div><small>Untick a project to take no work on it.</small>
+<div class="row"><div><label for="lead">Lead with</label><select id="lead"></select></div><div><label for="tasks">Tasks at once</label><input type="number" id="tasks" min="1" max="16"></div><div><label for="budget">Stop a lead past (US$, Claude Code only; 0 for no limit)</label><input type="number" id="budget" min="0" step="1"></div></div>
+<div class="row"><div><label for="answer">Minutes a question waits for a person</label><input type="number" id="answer" min="1"></div><div><label for="unreachable">Minutes to keep working without the hub</label><input type="number" id="unreachable" min="1"></div></div>
+<label class="check"><input type="checkbox" id="pool"> This is a pool's host. Every task, mine included, runs confined and only on a key kept here; never on my sign-in. A pool takes only a host that says this.</label>
+<label class="check"><input type="checkbox" id="share"> Put each task's branch on the project's remote as it grows, so the work outlives this machine.</label>
+<label class="check"><input type="checkbox" id="prs"> Let a lead open a pull request for its branch. Needs a secret for the project's API host, below.</label>
+
+<h2>What a task can touch</h2>
+<label class="check"><input type="checkbox" id="confine"> Confine my own tasks too. Other people's tasks are always confined.</label>
+<label for="reach">More places a task may reach</label><textarea id="reach" placeholder="registry.npmjs.org&#10;*.example.com"></textarea><small>One host per line. A task can always reach its harness's own service, this Hypha, and the host of each secret it is lent.</small>
+<label for="read">More folders a task may read</label><textarea id="read"></textarea>
+<label for="write">More folders a task may write</label><textarea id="write"></textarea>
+<p><button class="main" id="save"><span>Save</span></button> <span id="said"></span></p>
+
+<h2>Secrets this machine lends</h2>
+<p class="note">A task never holds a value. It is given a stand-in, and this machine puts the value on requests to the one host it is for. Values are kept in a file only you can read, and are never shown again.</p>
+<table><thead><tr><th>Name</th><th>For host</th><th>Projects</th><th>Limited to</th><th></th></tr></thead><tbody id="secrets"></tbody></table>
+<div class="row"><div><label for="sname">Name</label><input type="text" id="sname" placeholder="ANTHROPIC_API_KEY" autocomplete="off"></div><div><label for="shost">For host</label><input type="text" id="shost" placeholder="api.anthropic.com" autocomplete="off"></div></div>
+<label for="svalue">Value</label><input type="password" id="svalue" autocomplete="off">
+<div class="row"><div><label for="sprojects">Only for projects (blank: all)</label><input type="text" id="sprojects" placeholder="owner/name, owner/other"></div><div><label for="sonly">Limit to</label><select id="sonly"><option value="">any request to that host</option></select></div></div>
+<p><button id="add">Add secret</button> <span id="ssaid"></span></p>
+
+<script>
+const $ = (id) => document.getElementById(id), lines = (id) => $(id).value.split("\\n").map((x) => x.trim()).filter(Boolean);
+const send = async (method, path, body) => (await fetch(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); if (text != null) e.textContent = text; for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+let state;
+async function load() {
+  state = await (await fetch("/api/state")).json();
+  const c = state.config;
+  $("name").textContent = c.name;
+  $("status").textContent = "Signed in as " + state.signedInAs + " at " + c.hub + ". Running: " + (state.running.join(", ") || "nothing") + (state.waiting.length ? ". Waiting: " + state.waiting.join(", ") : "") + ".";
+  $("warn").textContent = [state.unlisted, state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work with confinement off: " + state.cannotConfine : ""].filter(Boolean).join(" ");
+  $("available").checked = c.available; $("folders").value = c.folders.join("\\n");
+  $("projects").replaceChildren(...(state.projects.length ? state.projects.map((p) => { const l = el("label", null, { class: "check" }), i = el("input", null, { type: "checkbox", value: p }); i.checked = !c.projects || c.projects.some((name) => name.toLowerCase() === p.toLowerCase()); l.append(i, el("code", p)); return l; }) : [el("small", "None found yet. Add a folder above and save.")]));
+  $("lead").replaceChildren(...state.harnesses.map((h) => { const o = el("option", h, { value: h }); o.selected = h === c.lead; return o; }));
+  $("tasks").value = c.limits.tasks; $("budget").value = c.limits.budgetUsd; $("answer").value = c.limits.answerMinutes; $("unreachable").value = c.limits.unreachableMinutes;
+  $("pool").checked = c.pool; $("share").checked = c.share; $("prs").checked = c.pullRequests; $("confine").checked = c.confine.on;
+  $("reach").value = c.confine.reach.join("\\n"); $("read").value = c.confine.read.join("\\n"); $("write").value = c.confine.write.join("\\n");
+  $("sonly").replaceChildren(el("option", "any request to that host", { value: "" }), ...state.presets.map((p) => el("option", p === "pr" ? "reading the project and opening pull requests" : p, { value: p })));
+  $("secrets").replaceChildren(...(state.secrets.length ? state.secrets.map((s) => {
+    const tr = el("tr"), b = el("button", "Remove");
+    b.onclick = async () => { await send("DELETE", "/api/secrets", { name: s.name, projects: s.projects || [] }); load(); };
+    const last = el("td"); last.append(b);
+    tr.append(el("td", s.name), el("td", s.host), el("td", s.projects ? s.projects.join(", ") : "all"), el("td", s.only ? s.only.join("\\n") : "any request"), last);
+    return tr;
+  }) : [(() => { const tr = el("tr"); tr.append(el("td", "None yet.", { colspan: "5" })); return tr; })()]));
+}
+$("save").onclick = async () => {
+  const boxes = [...$("projects").querySelectorAll("input")], ticked = boxes.filter((b) => b.checked).map((b) => b.value);
+  const r = await send("POST", "/api/config", {
+    available: $("available").checked, folders: lines("folders"), projects: boxes.length && ticked.length < boxes.length ? ticked : null, lead: $("lead").value,
+    pool: $("pool").checked, share: $("share").checked, pullRequests: $("prs").checked,
+    limits: { tasks: +$("tasks").value, budgetUsd: +$("budget").value, answerMinutes: +$("answer").value, unreachableMinutes: +$("unreachable").value },
+    confine: { on: $("confine").checked, reach: lines("reach"), read: lines("read"), write: lines("write") },
+  });
+  $("said").textContent = r.ok ? "Saved." : r.message; load();
+};
+$("add").onclick = async () => {
+  const r = await send("POST", "/api/secrets", { name: $("sname").value, host: $("shost").value, value: $("svalue").value, projects: $("sprojects").value, only: $("sonly").value });
+  $("ssaid").textContent = r.ok ? "Added." : r.message;
+  if (r.ok) { for (const id of ["sname", "shost", "svalue", "sprojects"]) $(id).value = ""; load(); }
+};
+load(); setInterval(() => { if (!document.activeElement || document.activeElement === document.body) load(); }, 15000);
+</script></html>`;

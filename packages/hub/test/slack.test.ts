@@ -1,0 +1,1043 @@
+// Slack in both directions, with a stand-in for Slack's API that records what it was asked to post.
+import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Ctx } from "../src/db";
+import * as people from "../src/people";
+import * as slack from "../src/slack";
+import * as tasks from "../src/tasks";
+
+let n = 0;
+type Call = { method: string; body: any };
+async function world<T>(
+  fn: (w: { c: Ctx; calls: Call[]; send: slack.Send; fail: { on: boolean } }) => Promise<T>,
+): Promise<T> {
+  const stub = env.HUB.getByName(`slack-${++n}`);
+  return runInDurableObject(stub, (_obj, state) => {
+    const calls: Call[] = [],
+      fail = { on: false };
+    let ts = 100;
+    const send: slack.Send = async (method, body) => {
+      if (fail.on) return { ok: false, error: "ratelimited" };
+      calls.push({ method, body });
+      return { ok: true, ts: `${++ts}.0` };
+    };
+    return fn({ c: { sql: state.storage.sql, now: () => 1_800_000_000_000 }, calls, send, fail });
+  });
+}
+const mention = (id: string, text: string, over: Record<string, unknown> = {}) => ({
+  event_id: id,
+  api_app_id: "A1",
+  event: { type: "app_mention", user: "U1", channel: "C1", text: `<@UBOT> ${text}`, ts: "50.0", ...over },
+});
+/** The id of the event in which a task last asked a person something: what its buttons carry. */
+const asking = (c: Ctx, id: string) =>
+  c.sql.exec("SELECT MAX(id) AS id FROM events WHERE task_id = ? AND type IN ('asked', 'gate_asked')", id).one()
+    .id as number;
+const texts = (calls: Call[]) => calls.filter((x) => x.method === "chat.postMessage").map((x) => x.body.text);
+const later = (c: Ctx, ms = 30_000): Ctx => ({ ...c, now: () => c.now() + ms });
+
+describe("out: a task's thread", () => {
+  it("opens with a card where the person asked, then shows each event once and in order", () =>
+    world(async ({ c, calls, send }) => {
+      slack.onEvent(c, mention("E1", "fix the build"));
+      await slack.project(c, send);
+      expect(calls[0]).toMatchObject({
+        method: "chat.postMessage",
+        body: { channel: "C1", text: "T-1: fix the build", metadata: { event_payload: { task_id: "T-1" } } },
+      });
+      expect(calls[0]!.body.thread_ts).toBeUndefined();
+
+      const { epoch } = tasks.claim(c, "T-1", "host-a") as any;
+      tasks.post(c, "T-1", "host-a", epoch, "progress", "Found it.");
+      tasks.ask(c, "T-1", "host-a", epoch, "Delete the old branch?", true);
+      await slack.project(c, send);
+      await slack.project(c, send); // nothing new: nothing posted twice
+      const thread = calls.filter((x) => x.body.thread_ts === "101.0");
+      expect(thread.map((x) => x.body.text)).toEqual([
+        "`host-a` took this.",
+        "`host-a`: Found it.",
+        "`host-a` needs a yes or no: Delete the old branch?",
+      ]);
+      expect(thread.at(-1)!.body.blocks[1].elements.map((b: any) => [b.action_id, b.value])).toEqual([
+        ["approve", `T-1 ${asking(c, "T-1")}`],
+        ["decline", `T-1 ${asking(c, "T-1")}`],
+      ]);
+      // The card follows the task's state.
+      expect(calls.filter((x) => x.method === "chat.update").at(-1)!.body.blocks[0].text.text).toContain(
+        "waiting for approval",
+      );
+    }));
+
+  it("shows what an agent wrote as the Markdown it is, and says who ran a finished task", () =>
+    world(async ({ c, calls, send }) => {
+      slack.onEvent(c, mention("E1", "count the files"));
+      const { epoch } = tasks.claim(c, "T-1", "host-a") as any;
+      tasks.complete(c, "T-1", "host-a", epoch, "completed", "There are **11 files**.\n\n1. `a.md`");
+      await slack.project(c, send);
+      const done = calls.filter((x) => x.method === "chat.postMessage").at(-1)!.body;
+      expect(done.text).toBe("done (`host-a`): There are **11 files**.\n\n1. `a.md`");
+      expect(done.blocks).toEqual([
+        { type: "section", text: { type: "mrkdwn", text: "done (`host-a`):" } },
+        { type: "markdown", text: "There are **11 files**.\n\n1. `a.md`" },
+      ]);
+      expect(calls.filter((x) => x.method === "chat.update").at(-1)!.body.blocks[1].elements[0].text).toBe(
+        "Opened by <@U1> · run by `host-a`",
+      );
+    }));
+
+  it("takes a message sent to Hypha itself as personal work, once, and an answer typed in that conversation", () =>
+    world(async ({ c, calls }) => {
+      // Slack names the conversation with a person by an id of its own, in events and in what it answers.
+      let at = 200;
+      const send: slack.Send = async (method, body) => {
+        const ts = `${++at}.0`;
+        calls.push({ method, body: { ...body, sent_ts: ts } });
+        return { ok: true, ts, channel: "D1" };
+      };
+      const dm = (id: string, text: string, over: Record<string, unknown> = {}) => ({
+        event_id: id,
+        api_app_id: "A1",
+        event: { type: "message", channel_type: "im", user: "U1", channel: "D1", text, ts: "60.0", ...over },
+      });
+      slack.onEvent(c, dm("E1", "fix the build"));
+      slack.onEvent(c, {
+        ...dm("E2", "<@UBOT> fix the build"),
+        event: { ...dm("E2", "<@UBOT> fix the build").event, type: "app_mention" },
+      }); // the same message, told of twice
+      expect(tasks.get(c, "T-1")).toMatchObject({ ask: "fix the build", createdBy: "person:U1", channel: null });
+      expect(tasks.get(c, "T-2")).toBeFalsy();
+
+      // Work an agent opened is shown to its person by their id; replies come from the conversation's own id.
+      people.declare(c, "U1", { name: "claude-u1" });
+      tasks.create(c, { ask: "Whole", createdBy: "agent:claude-u1", assignee: "host-a" });
+      const { epoch } = tasks.claim(c, "T-2", "host-a") as any;
+      tasks.ask(c, "T-2", "host-a", epoch, "Which one?");
+      await slack.project(c, send);
+      const card = calls.find((x) => x.body.text === "T-2: Whole")!.body;
+      expect(card.channel).toBe("U1");
+      slack.onEvent(c, dm("E3", "the first", { ts: "61.0", thread_ts: card.sent_ts }));
+      expect(tasks.get(c, "T-2")!.state).toBe("working");
+      const before = calls.length;
+      await slack.project(c, send);
+      expect(calls.slice(before).filter((x) => x.method === "chat.postMessage")).toEqual([]); // the answer is not said again
+    }));
+
+  it("shows a task an agent opened to the person the agent belongs to, and child tasks in the same thread", () =>
+    world(async ({ c, calls, send }) => {
+      people.declare(c, "U7", { name: "claude-ann" });
+      tasks.create(c, { ask: "Whole", createdBy: "agent:claude-ann", assignee: "host-a" });
+      tasks.claim(c, "T-1", "host-a");
+      tasks.create(c, { ask: "Part", createdBy: "agent:host-a", parentId: "T-1", assignee: "host-b" });
+      await slack.project(c, send);
+      expect(calls[0]!.body.channel).toBe("U7");
+      expect(texts(calls).at(-1)).toBe("*T-2* opened by `host-a` for `host-b`: Part");
+      expect(calls.at(-1)!.body.thread_ts).toBe("101.0");
+    }));
+
+  it("keeps its place when Slack refuses, and carries on later", () =>
+    world(async ({ c, calls, send, fail }) => {
+      slack.onEvent(c, mention("E1", "fix the build"));
+      await slack.project(c, send);
+      const { epoch } = tasks.claim(c, "T-1", "host-a") as any;
+      tasks.post(c, "T-1", "host-a", epoch, "progress", "One.");
+      fail.on = true;
+      await slack.project(c, send);
+      tasks.post(c, "T-1", "host-a", epoch, "progress", "Two.");
+      fail.on = false;
+      await slack.project(later(c), send);
+      expect(texts(calls).slice(1)).toEqual(["`host-a` took this.", "`host-a`: One.", "`host-a`: Two."]);
+    }));
+});
+
+describe("out: when Slack will not take a post", () => {
+  it("lets a second conversation through while the first is rate limited", () =>
+    world(async ({ c }) => {
+      const destinations: string[] = [];
+      let down = true;
+      for (const [channel, user] of [
+        ["C111", "U1"],
+        ["C222", "U2"],
+      ]) {
+        const t = tasks.create(c, { ask: "Check the build", createdBy: `person:${user}`, channel: channel! });
+        if (!t.ok) throw new Error(t.message);
+        c.sql.exec("INSERT INTO slack_threads (context_id, channel) VALUES (?, ?)", t.task.id, channel!);
+      }
+      const send: slack.Send = async (method, body) => {
+        if (method === "chat.postMessage") destinations.push(String(body.channel));
+        if (down && body.channel === "C111") return { ok: false, error: "ratelimited", retryAfterMs: 90_000 };
+        return { ok: true, ts: "1.0" };
+      };
+      await slack.project(c, send);
+      down = false;
+      expect(slack.nextDue(c)).toBe(c.now() + 90_000);
+      await slack.project(later(c, 89_999), send);
+      expect(destinations).toEqual(["C111", "C222"]);
+      await slack.project(later(c, 90_000), send);
+      expect(destinations).toEqual(["C111", "C222", "C111"]);
+    }));
+
+  it("recovers a root post Slack accepted before its response was lost", () =>
+    world(async ({ c }) => {
+      slack.onEvent(c, mention("E1", "Check the build", { channel: "C111" }));
+      const messages: Record<string, unknown>[] = [],
+        history: Record<string, unknown>[] = [];
+      const send: slack.Send = async (method, body) => {
+        if (method === "conversations.history") {
+          history.push(body);
+          return body.cursor
+            ? { ok: true, messages }
+            : { ok: true, messages: [], response_metadata: { next_cursor: "next" } };
+        }
+        if (method === "chat.postMessage" && !body.thread_ts) {
+          messages.push({ ts: "2.0", metadata: body.metadata });
+          if (messages.length === 1) throw new TypeError("simulated lost response after accept");
+        }
+        return { ok: true, ts: "2.0" };
+      };
+      await slack.project(c, send);
+      await slack.project(later(c), send);
+      expect(messages).toHaveLength(1);
+      expect(history).toMatchObject([{ channel: "C111", include_all_metadata: true }, { cursor: "next" }]);
+      expect(messages[0]).toMatchObject({ metadata: { event_payload: { delivery_id: expect.any(String) } } });
+      expect(c.sql.exec("SELECT thread_ts FROM slack_threads").one().thread_ts).toBe("2.0");
+    }));
+
+  it("recovers an accepted thread reply before sending the following line", () =>
+    world(async ({ c }) => {
+      slack.onEvent(c, mention("E1", "Check the build"));
+      const lease = tasks.claim(c, "T-1", "host-a");
+      if (!lease.ok) throw new Error(lease.message);
+      tasks.post(c, "T-1", "host-a", lease.epoch, "progress", "Next line.");
+      const replies: { ts: string; metadata: any; text: string }[] = [];
+      const send: slack.Send = async (method, body) => {
+        if (method === "conversations.replies") {
+          expect(body).toMatchObject({ channel: "C1", ts: "1.0", include_all_metadata: true });
+          return { ok: true, messages: replies };
+        }
+        if (method === "chat.postMessage" && body.thread_ts) {
+          replies.push({ ts: `${2 + replies.length}.0`, metadata: body.metadata, text: String(body.text) });
+          if (replies.length === 1) throw new DOMException("lost response", "TimeoutError");
+        }
+        return { ok: true, ts: replies.at(-1)?.ts ?? "1.0" };
+      };
+      await slack.project(c, send);
+      expect(replies.map((r) => r.text)).toEqual(["`host-a` took this."]);
+      await slack.project(later(c), send);
+      expect(replies.map((r) => r.text)).toEqual(["`host-a` took this.", "`host-a`: Next line."]);
+      expect(replies[0]!.metadata.event_payload.delivery_id).not.toBe(replies[1]!.metadata.event_payload.delivery_id);
+    }));
+
+  it("uses a known DM for history and keeps the ordinary retry if Slack denies history", () =>
+    world(async ({ c }) => {
+      slack.onEvent(c, { event_id: "Home", event: { type: "app_home_opened", user: "U1", channel: "D1" } });
+      tasks.create(c, { ask: "Personal work", createdBy: "person:U1" });
+      const attempts: Call[] = [];
+      const send: slack.Send = async (method, body) => {
+        if (method === "conversations.history") {
+          attempts.push({ method, body });
+          return { ok: false, error: "missing_scope" };
+        }
+        if (method === "chat.postMessage") {
+          attempts.push({ method, body });
+          if (attempts.length === 1) throw new TypeError("lost response");
+        }
+        return { ok: true, ts: "1.0", channel: "D1" };
+      };
+      await slack.project(c, send);
+      await slack.project(later(c), send);
+      expect(attempts).toMatchObject([
+        { method: "chat.postMessage", body: { channel: "U1" } },
+        { method: "conversations.history", body: { channel: "D1" } },
+        { method: "chat.postMessage", body: { channel: "U1" } },
+      ]);
+      expect(attempts[2]!.body.metadata).toEqual(attempts[0]!.body.metadata);
+    }));
+
+  it("resumes queued events after the old workspace cursor without reopening its card", () =>
+    world(async ({ c, calls, send }) => {
+      slack.onEvent(c, mention("E1", "Already shown"));
+      c.sql.exec("UPDATE slack_threads SET thread_ts = '22.0' WHERE context_id = 'T-1'");
+      c.sql.exec("INSERT INTO meta (k, v) SELECT 'slack_cursor', CAST(MAX(id) AS TEXT) FROM events");
+      tasks.claim(c, "T-1", "host-a");
+      slack.onEvent(c, mention("E2", "Waiting at upgrade", { ts: "51.0" }));
+      await slack.project(c, send);
+      await slack.project(c, send);
+      expect(texts(calls)).toEqual(["`host-a` took this.", "T-2: Waiting at upgrade"]);
+      expect(calls[0]!.body.thread_ts).toBe("22.0");
+    }));
+
+  it("leaves out what belongs to a conversation that is gone, and keeps every other thread going", () =>
+    world(async ({ c, calls }) => {
+      // Slack as the hub meets it: a refusal is thrown, with Slack's own word for it.
+      let at = 300;
+      const send: slack.Send = async (method, body) => {
+        if (method === "chat.update") throw new Error("chat.update: message_not_found");
+        if (body.channel === "CGONE" && body.thread_ts) throw new Error("chat.postMessage: is_archived");
+        calls.push({ method, body });
+        return { ok: true, ts: `${++at}.0` };
+      };
+      slack.onEvent(c, mention("E1", "first", { channel: "CGONE", ts: "51.0" }));
+      slack.onEvent(c, mention("E2", "second", { ts: "52.0" }));
+      tasks.claim(c, "T-1", "host-a");
+      tasks.claim(c, "T-2", "host-a");
+      await slack.project(c, send);
+      expect(texts(calls)).toEqual(["T-1: first", "T-2: second", "`host-a` took this."]);
+      expect(calls.at(-1)!.body.channel).toBe("C1");
+      expect(slack.onCommand(c, "U1", "").text).toContain(
+        "Part of T-1's thread could not be shown (`chat.postMessage: is_archived`",
+      );
+    }));
+
+  it("keeps a thread in order through ten minutes of failed sends", () =>
+    world(async ({ c, send }) => {
+      slack.onEvent(c, mention("E1", "first"));
+      const lease = tasks.claim(c, "T-1", "host-a");
+      if (!lease.ok) throw new Error(lease.message);
+      await slack.project(c, send);
+      tasks.post(c, "T-1", "host-a", lease.epoch, "progress", "One.");
+      tasks.post(c, "T-1", "host-a", lease.epoch, "progress", "Two.");
+
+      let down = true;
+      const delivered: string[] = [];
+      const post: slack.Send = async (method, body) => {
+        expect(method).toBe("chat.postMessage"); // a definite refusal does not need history
+        if (down && body.text === "`host-a`: One.") return { ok: false, error: "internal_error" };
+        delivered.push(String(body.text));
+        return { ok: true, ts: `${10 + delivered.length}.0` };
+      };
+      for (const offset of [0, 30, 90, 210, 450]) await slack.project(later(c, offset * 1000), post);
+      down = false;
+      await slack.project(later(c, 600_000), post);
+      expect(delivered).toEqual([]);
+      expect(slack.nextDue(c)).toBe(c.now() + 930_000);
+      await slack.project(later(c, 930_000), post);
+      await slack.project(later(c, 930_000), post);
+      expect(delivered).toEqual(["`host-a`: One.", "`host-a`: Two."]);
+    }));
+
+  it("records a refusal only after 24 hours and keeps later work moving", () =>
+    world(async ({ c }) => {
+      slack.onEvent(c, mention("E1", "first"));
+      let attempts = 0;
+      const send: slack.Send = async (method) => {
+        expect(method).toBe("chat.postMessage"); // a definite refusal does not need history
+        attempts++;
+        return { ok: false, error: "invalid_auth" };
+      };
+      const end = c.now() + 86_400_000;
+      let at = c.now();
+      while (at < end) {
+        await slack.project({ ...c, now: () => at }, send);
+        const next = slack.nextDue(c);
+        expect(next).toBeGreaterThan(at);
+        expect(next! - at).toBeLessThanOrEqual(900_000);
+        at = next!;
+      }
+      expect(attempts).toBeGreaterThan(90);
+      expect(slack.onCommand({ ...c, now: () => at - 1 }, "U1", "").text).not.toContain("could not be shown");
+      await slack.project({ ...c, now: () => at }, send);
+      expect(slack.nextDue(c)).toBeNull();
+      expect(slack.onCommand({ ...c, now: () => at }, "U1", "").text).toContain(
+        "Part of T-1's thread could not be shown (`chat.postMessage: invalid_auth`",
+      );
+      const delivered: string[] = [];
+      const current = { ...c, now: () => at };
+      slack.onEvent(current, mention("E2", "another conversation", { ts: "51.0" }));
+      await slack.project(current, async (method, body) => {
+        if (method === "chat.postMessage") delivered.push(String(body.text));
+        return { ok: true, ts: "2.0" };
+      });
+      expect(delivered).toEqual(["T-2: another conversation"]);
+    }));
+
+  it("pauses the 24-hour failure window during a rate limit", () =>
+    world(async ({ c }) => {
+      slack.onEvent(c, mention("E1", "first"));
+      const refused: slack.Send = async () => ({ ok: false, error: "invalid_auth" });
+      await slack.project(c, refused);
+      await slack.project(later(c), async () => ({ ok: false, error: "ratelimited", retryAfterMs: 90_000_000 }));
+      const cooldown = 90_030_000;
+      expect(slack.nextDue(c)).toBe(c.now() + cooldown);
+      await slack.project(later(c, cooldown), refused);
+      expect(slack.nextDue(c)).toBe(c.now() + cooldown + 120_000);
+      expect(slack.onCommand(later(c, cooldown), "U1", "").text).not.toContain("could not be shown");
+      await slack.project(later(c, cooldown + 120_000), async () => ({ ok: true, ts: "1.0" }));
+      expect(slack.nextDue(c)).toBeNull();
+    }));
+});
+
+describe("out: a person's Home", () => {
+  const opened = (id: string, user: string, tab = "home") => ({
+    event_id: id,
+    api_app_id: "A1",
+    event: { type: "app_home_opened", user, channel: "D1", tab },
+  });
+  const published = (calls: Call[], user: string) =>
+    calls.filter((x) => x.method === "views.publish" && x.body.user_id === user);
+  const text = (view: any) =>
+    view.blocks
+      .map((b: any) => b.text?.text ?? b.elements?.map((e: any) => e.text?.text ?? e.text).join(" "))
+      .join("\n");
+
+  it("is published when the person opens it, and shows their sign-ins, agents and open work", () =>
+    world(async ({ c, calls, send }) => {
+      await people.issue(c, "U1", "mac");
+      people.declare(c, "U1", { name: "host-a", kind: "host", available: true });
+      people.declare(c, "U2", { name: "host-b", kind: "host" });
+      slack.onEvent(c, mention("E1", "fix the build"));
+      tasks.create(c, { ask: "Someone else's", createdBy: "person:U2" });
+      await slack.project(c, send);
+      expect(published(calls, "U1")).toHaveLength(0); // nobody has opened it
+
+      slack.onEvent(c, opened("E2", "U1"));
+      slack.onEvent(c, opened("E3", "U3", "messages")); // the other tab is not the Home
+      await slack.project(c, send);
+      expect(calls.filter((x) => x.method === "views.publish")).toHaveLength(1);
+      const view = published(calls, "U1")[0]!.body.view;
+      expect(view.type).toBe("home");
+      const shown = text(view);
+      expect(shown).toContain("_Nothing is waiting on you._");
+      expect(shown).toContain("• *T-1* · waiting to be taken · offered to `host-a` · fix the build"); // their own host is here, so it is offered the work
+      expect(shown).not.toContain("T-2");
+      expect(shown).toContain("• `host-a` (host) · here · taking work");
+      expect(shown).not.toContain("host-b");
+      expect(shown).toContain("• `mac` · not used yet · `/hypha unlink mac` takes it back");
+    }));
+
+  it("is published again when something of theirs changes state, once for many changes, and not for talk or for other people's work", () =>
+    world(async ({ c, calls, send }) => {
+      people.declare(c, "U2", { name: "host-b", kind: "host" });
+      slack.onEvent(c, mention("E1", "fix the build"));
+      slack.onEvent(c, opened("E2", "U1"));
+      slack.onEvent(c, opened("E3", "U2"));
+      await slack.project(c, send);
+      expect([published(calls, "U1").length, published(calls, "U2").length]).toEqual([1, 1]);
+
+      const { epoch } = tasks.claim(c, "T-1", "host-b") as any;
+      tasks.ask(c, "T-1", "host-b", epoch, "Delete the old branch?", true);
+      await slack.project(c, send);
+      // Two changes, one picture each: for the person it is for, and for the person whose agent holds it.
+      expect([published(calls, "U1").length, published(calls, "U2").length]).toEqual([2, 2]);
+      const mine = published(calls, "U1").at(-1)!.body.view,
+        theirs = published(calls, "U2").at(-1)!.body.view;
+      expect(text(mine)).toContain("*T-1* · waiting for approval\n>Delete the old branch?");
+      expect(
+        mine.blocks.find((b: any) => b.type === "actions").elements.map((b: any) => [b.action_id, b.value]),
+      ).toEqual([
+        ["approve", `T-1 ${asking(c, "T-1")}`],
+        ["decline", `T-1 ${asking(c, "T-1")}`],
+      ]);
+      expect(text(theirs)).toContain("_Nothing is waiting on you._"); // the question is not for the one asking
+      expect(text(theirs)).toContain("• *T-1* · waiting for approval · held by `host-b`");
+
+      // The button on the Home answers like the one in the thread.
+      slack.onAction(c, { user: { id: "U1" }, actions: [{ action_id: "approve", value: `T-1 ${asking(c, "T-1")}` }] });
+      tasks.post(c, "T-1", "host-b", epoch, "progress", "Deleting.");
+      await slack.project(c, send);
+      expect(published(calls, "U1")).toHaveLength(3);
+      tasks.post(c, "T-1", "host-b", epoch, "progress", "Still deleting.");
+      tasks.create(c, { ask: "Nothing to do with either", createdBy: "person:U9" });
+      await slack.project(c, send);
+      expect([published(calls, "U1").length, published(calls, "U2").length]).toEqual([3, 3]);
+
+      tasks.complete(c, "T-1", "host-b", epoch, "completed", "Done.");
+      await slack.project(c, send);
+      expect(text(published(calls, "U2").at(-1)!.body.view)).toContain("_Nothing open._"); // the holder's too, though the lease is gone
+    }));
+
+  it("says where to answer a question and follows a sign-in taken back", () =>
+    world(async ({ c, calls, send }) => {
+      await people.issue(c, "U1", "mac");
+      slack.onEvent(c, mention("E1", "fix the build"));
+      slack.onEvent(c, opened("E2", "U1"));
+      const { epoch } = tasks.claim(c, "T-1", "host-a") as any;
+      tasks.ask(c, "T-1", "host-a", epoch, "Rebase or merge?");
+      await slack.project(c, send);
+      expect(text(published(calls, "U1").at(-1)!.body.view)).toContain("Reply in its thread in <#C1> to answer.");
+
+      slack.onCommand(c, "U1", "unlink mac");
+      await slack.project(c, send);
+      expect(text(published(calls, "U1").at(-1)!.body.view)).toContain("_None. Start a sign-in on a machine");
+    }));
+
+  it("waits for just the refused Home and retries its latest view", () =>
+    world(async ({ c }) => {
+      slack.onEvent(c, opened("E3", "U1"));
+      slack.onEvent(c, opened("E4", "U2", "home"));
+      const published: string[] = [];
+      let down = true;
+      const send: slack.Send = async (_method, body) => {
+        published.push(String(body.user_id));
+        if (down && body.user_id === "U1") return { ok: false, error: "ratelimited", retryAfterMs: 60_000 };
+        return { ok: true };
+      };
+      await slack.project(c, send);
+      down = false;
+      slack.onEvent(c, opened("E5", "U1"));
+      await slack.project(later(c, 59_999), send);
+      expect(published).toEqual(["U1", "U2"]);
+      await slack.project(later(c, 60_000), send);
+      await slack.project(later(c, 60_000), send);
+      expect(published).toEqual(["U1", "U2", "U1"]);
+    }));
+
+  it("draws a Home again after a new change when its failure window ended", () =>
+    world(async ({ c, calls, send }) => {
+      slack.onEvent(c, opened("E3", "U1"));
+      const refused: slack.Send = async () => ({ ok: false, error: "internal_error" });
+      await slack.project(c, refused);
+      const nextDay = later(c, 86_400_000);
+      await slack.project(nextDay, refused);
+      expect(slack.nextDue(nextDay)).toBeNull();
+      await slack.project(nextDay, send);
+      expect(published(calls, "U1")).toHaveLength(0);
+      slack.onEvent(nextDay, opened("E4", "U1"));
+      await slack.project(nextDay, send);
+      expect(published(calls, "U1")).toHaveLength(1);
+    }));
+});
+
+describe("in: what people say", () => {
+  it("handles each delivery once, and ignores bots and Hypha's own posts", () =>
+    world(async ({ c }) => {
+      slack.onEvent(c, mention("E1", "fix the build"));
+      slack.onEvent(c, mention("E1", "fix the build"));
+      slack.onEvent(c, mention("E2", "from a bot", { bot_id: "B1" }));
+      slack.onEvent(c, mention("E3", "from us", { app_id: "A1" }));
+      slack.onEvent(c, mention("E4", "edited", { subtype: "message_changed" }));
+      expect(tasks.get(c, "T-1")).toMatchObject({ ask: "fix the build", createdBy: "person:U1" });
+      expect(tasks.get(c, "T-2")).toBeUndefined();
+    }));
+
+  it("takes a reply in the thread as the answer, a button as approval, and 'stop' as stop", () =>
+    world(async ({ c, send }) => {
+      slack.onEvent(c, mention("E1", "fix the build"));
+      await slack.project(c, send);
+      const reply = (id: string, text: string) =>
+        slack.onEvent(c, {
+          event_id: id,
+          api_app_id: "A1",
+          event: { type: "message", user: "U2", channel: "C1", thread_ts: "101.0", text },
+        });
+      const { epoch } = tasks.claim(c, "T-1", "host-a") as any;
+      reply("E2", "just chatting"); // not waiting for anything: people talking
+      expect(tasks.get(c, "T-1")!.state).toBe("working");
+
+      tasks.ask(c, "T-1", "host-a", epoch, "Rebase or merge?");
+      reply("E3", "Rebase");
+      expect(tasks.get(c, "T-1")!.state).toBe("working");
+      expect(tasks.inbox(c, "host-a").at(-1)).toMatchObject({
+        kind: "answer",
+        body: { text: "Rebase", by: "person:U2" },
+      });
+
+      tasks.ask(c, "T-1", "host-a", epoch, "Delete the branch?", true);
+      const earlier = asking(c, "T-1");
+      expect(
+        slack.onAction(c, { user: { id: "U2" }, actions: [{ action_id: "decline", value: `T-1 ${earlier}` }] }),
+      ).toBe(true);
+      expect(tasks.inbox(c, "host-a").at(-1)).toMatchObject({ kind: "answer", body: { text: "Declined." } });
+      // The buttons stay in the thread. Pressed again under a later question, they answer nothing.
+      tasks.ask(c, "T-1", "host-a", epoch, "Force-push instead?", true);
+      expect(
+        slack.onAction(c, { user: { id: "U2" }, actions: [{ action_id: "approve", value: `T-1 ${earlier}` }] }),
+      ).toBe(false);
+      expect(tasks.get(c, "T-1")!.state).toBe("auth-required");
+      expect(
+        slack.onAction(c, {
+          user: { id: "U2" },
+          actions: [{ action_id: "decline", value: `T-1 ${asking(c, "T-1")}` }],
+        }),
+      ).toBe(true);
+
+      reply("E4", "Stop.");
+      expect(tasks.get(c, "T-1")!.stopBy).toBeNull(); // U2 is not yet known to be in the channel
+      c.sql.exec("INSERT INTO slack_channels (channel, read_at, whole) VALUES ('C1', ?, 1)", c.now());
+      c.sql.exec("INSERT INTO slack_members (channel, person) VALUES ('C1', 'U2')");
+      reply("E5", "stop, wrong repo"); // talk between people, not a stop
+      expect(tasks.get(c, "T-1")!.stopBy).toBeNull();
+      reply("E6", "Stop.");
+      expect(tasks.get(c, "T-1")!.stopBy).not.toBeNull();
+    }));
+
+  it("stops a task that is waiting for an answer on the one word, and takes anything longer as the answer", () =>
+    world(async ({ c, send }) => {
+      slack.onEvent(c, mention("E1", "fix the build"));
+      await slack.project(c, send);
+      c.sql.exec("INSERT INTO slack_channels (channel, read_at, whole) VALUES ('C1', ?, 1)", c.now());
+      c.sql.exec("INSERT INTO slack_members (channel, person) VALUES ('C1', 'U2')");
+      const reply = (id: string, text: string) =>
+        slack.onEvent(c, {
+          event_id: id,
+          api_app_id: "A1",
+          event: { type: "message", user: "U2", channel: "C1", thread_ts: "101.0", text },
+        });
+      const { epoch } = tasks.claim(c, "T-1", "host-a") as any;
+
+      tasks.ask(c, "T-1", "host-a", epoch, "Keep the old script?");
+      reply("E2", "stop using it, delete it");
+      expect(tasks.inbox(c, "host-a").at(-1)).toMatchObject({
+        kind: "answer",
+        body: { text: "stop using it, delete it" },
+      });
+      expect(tasks.get(c, "T-1")!.stopBy).toBeNull();
+
+      tasks.ask(c, "T-1", "host-a", epoch, "Rebase or merge?");
+      reply("E3", "Stop.");
+      expect(tasks.get(c, "T-1")!.stopBy).not.toBeNull();
+      expect(tasks.inbox(c, "host-a").filter((i) => i.kind === "answer")).toHaveLength(1);
+    }));
+
+  it("answers commands", () =>
+    world(async ({ c }) => {
+      people.declare(c, "U1", { name: "host-a", kind: "host", available: true });
+      expect(slack.onCommand(c, "U1", "").text).toContain("`host-a` (host, <@U1>)");
+      expect(slack.onCommand(c, "U1", "link abcd-efgh")).toEqual({ text: "", link: "abcd-efgh" });
+      await people.issue(c, "U1", "mac");
+      expect(slack.onCommand(c, "U1", "unlink mac").text).toBe("Took back 1 sign-in. 0 left.");
+      await people.issue(c, "U1", "claude@mac.example.test"); // Slack wraps what looks like an address; the label is what was typed
+      expect(slack.onCommand(c, "U1", "unlink <mailto:claude@mac.example.test|claude@mac.example.test>").text).toBe(
+        "Took back 1 sign-in. 0 left.",
+      );
+      tasks.create(c, { ask: "x", createdBy: "person:U1" });
+      expect(slack.onCommand(c, "U1", "cancel t-1").text).toBe("T-1 is stopped.");
+      expect(slack.onCommand(c, "U1", "cancel T-9").text).toBe("That task is not yours to stop.");
+    }));
+
+  it("uses the same refusal for a private task and an unknown task in stop and go commands", () =>
+    world(async ({ c }) => {
+      tasks.create(c, { ask: "Private", createdBy: "person:U1" });
+      for (const command of ["cancel", "go"]) {
+        expect(slack.onCommand(c, "U2", `${command} T-1`)).toEqual(slack.onCommand(c, "U2", `${command} T-9`));
+      }
+      expect(tasks.get(c, "T-1")?.state).toBe("submitted");
+      expect(tasks.events(c, "T-1").map((e) => e.type)).toEqual(["created"]);
+      expect(slack.onCommand(c, "U1", "go T-1").text).toBe("T-1 may continue.");
+    }));
+
+  it("takes an agent off the list for its owner, with what it was offered, and not while it has work", () =>
+    world(async ({ c }) => {
+      for (const name of ["old-mac", "old-mac-lead"])
+        people.declare(c, "U1", { name, kind: name.endsWith("lead") ? "lead" : "host", available: true });
+      people.declare(c, "U2", { name: "theirs", kind: "host" });
+      c.sql.exec("INSERT INTO channel_hosts (channel, host, added_by, at) VALUES ('C1', 'old-mac', 'U1', 1)");
+      tasks.create(c, { ask: "x", createdBy: "person:U1", assignee: "old-mac" });
+      expect(slack.onCommand(c, "U1", "forget").text).toContain("Yours: `old-mac`, `old-mac-lead`.");
+      expect(slack.onCommand(c, "U1", "forget theirs nobody").text).toBe(
+        "`theirs` is <@U2>'s to take off the list.\nThere is no agent named `nobody`.",
+      );
+      expect(slack.onCommand(c, "U1", "forget old-mac").text).toBe(
+        "`old-mac` still has T-1. Stop it first: `/hypha cancel T-1`.",
+      );
+      slack.onCommand(c, "U1", "cancel T-1");
+      const later = { ...c, now: () => c.now() + people.PRESENT_MS };
+      expect(slack.onCommand(later, "U1", "forget Old-Mac, old-mac-lead").text).toBe(
+        "`old-mac` is off the list.\n`old-mac-lead` is off the list.",
+      );
+      expect(people.agents(c).map((a) => a.name)).toEqual(["theirs"]);
+      expect(c.sql.exec("SELECT COUNT(*) AS n FROM channel_hosts").one().n).toBe(0);
+      // One that is still running says so again, and is listed again: the person is told.
+      people.declare(c, "U1", { name: "old-mac", kind: "host" });
+      expect(slack.onCommand(c, "U1", "forget old-mac").text).toContain("It is running now");
+    }));
+
+  it("drops an agent made for one session's side work a day after it was last heard from, unless it has work", () =>
+    world(async ({ c }) => {
+      people.declare(c, "U1", { name: "app-pat", kind: "session" });
+      people.declare(c, "U1", { name: "app-pat-w-aaaa", kind: "worker" });
+      people.declare(c, "U1", { name: "app-pat-w-bbbb", kind: "worker" });
+      tasks.create(c, { ask: "x", createdBy: "person:U1", assignee: "app-pat-w-bbbb" });
+      const later = { ...c, now: () => c.now() + people.WORKER_KEPT_MS };
+      people.declare(later, "U1", { name: "app-pat-w-cccc", kind: "worker" });
+      expect(people.agents(c).map((a) => a.name)).toEqual(["app-pat", "app-pat-w-bbbb", "app-pat-w-cccc"]);
+    }));
+});
+
+describe("the Worker's Slack routes", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const signed = async (path: string, body: string, type: string, secret = "made-up-signing-secret") => {
+    const ts = String(Math.floor(Date.now() / 1000));
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`v0:${ts}:${body}`)));
+    return SELF.fetch(`https://hub.test${path}`, {
+      method: "POST",
+      body,
+      headers: {
+        "content-type": type,
+        "x-slack-request-timestamp": ts,
+        "x-slack-signature": `v0=${[...mac].map((b) => b.toString(16).padStart(2, "0")).join("")}`,
+      },
+    });
+  };
+
+  it("refuses what Slack did not sign", async () => {
+    const body = JSON.stringify({ type: "url_verification", challenge: "abc" });
+    expect((await SELF.fetch("https://hub.test/slack/events", { method: "POST", body })).status).toBe(401);
+    expect((await signed("/slack/events", body, "application/json", "another-secret")).status).toBe(401);
+    expect(await (await signed("/slack/events", body, "application/json")).text()).toBe("abc");
+  });
+
+  it("can recover an acknowledged mention while its Slack read is still unanswered", async () => {
+    const team = "T0DURABLE",
+      hub = env.HUB.getByName(team);
+    await runInDurableObject(hub, (obj, state) => {
+      (obj as any).env = {
+        ...(obj as any).env,
+        SLACK_BOT_TOKEN: "xoxb-made-up",
+        SLACK_API: "https://slack.example.test/api",
+      };
+      const c = { sql: state.storage.sql, now: Date.now };
+      people.declare(c, "U2", { name: "host-b", kind: "host", available: true });
+      slack.onCommand(c, "U2", "offer host-b", "C1");
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reading = false;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/conversations.members")) {
+        reading = true;
+        await held;
+        return Response.json({ ok: true, members: ["U1"] });
+      }
+      if (url.endsWith("/users.info")) return Response.json({ ok: true, user: { team_id: team } });
+      return Response.json({ ok: true, ts: "16.0", channel: "C1" });
+    });
+    const body = JSON.stringify({ ...mention("EvLost", "fix the build"), type: "event_callback", team_id: team });
+    try {
+      const start = Date.now();
+      expect((await signed("/slack/events", body, "application/json")).status).toBe(200);
+      expect(Date.now() - start).toBeLessThan(1_000);
+      await expect.poll(() => reading).toBe(true);
+      // An interruption at this point loses the running call. Only persisted work and the alarm can recover it.
+      const accepted = await runInDurableObject(hub, async (_obj, state) => ({
+        delivery: state.storage.sql.exec("SELECT name FROM sqlite_master WHERE name = 'slack_inbox'").toArray().length
+          ? state.storage.sql
+              .exec("SELECT retry_at FROM slack_inbox WHERE id = 'event:EvLost' AND input IS NOT NULL")
+              .toArray()
+          : [],
+        alarm: await state.storage.getAlarm(),
+      }));
+      expect(accepted).toEqual({ delivery: [{ retry_at: expect.any(Number) }], alarm: expect.any(Number) });
+      expect((await signed("/slack/events", body, "application/json")).status).toBe(200);
+      await expect(runInDurableObject(hub, (_obj, state) => state.abort("simulated interruption"))).rejects.toThrow();
+      const recovered = env.HUB.getByName(team);
+      vi.spyOn(Date, "now").mockReturnValue(Number(accepted.delivery[0]!.retry_at) + 1);
+      await runInDurableObject(recovered, (obj) => obj.alarm());
+      await expect
+        .poll(() =>
+          runInDurableObject(
+            recovered,
+            (_obj, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM tasks").one().n,
+          ),
+        )
+        .toBe(1);
+      expect((await signed("/slack/events", body, "application/json")).status).toBe(200);
+      expect(
+        await runInDurableObject(
+          recovered,
+          (_obj, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM tasks").one().n,
+        ),
+      ).toBe(1);
+    } finally {
+      release();
+    }
+  });
+
+  it("acts on one button delivery and runs repeated commands inline", async () => {
+    const team = "T0REPEAT",
+      hub = env.HUB.getByName(team);
+    const question = await runInDurableObject(hub, (_obj, state) => {
+      const c = { sql: state.storage.sql, now: Date.now };
+      slack.onEvent(c, mention("E1", "fix the build"));
+      const lease = tasks.claim(c, "T-1", "host-a");
+      if (!lease.ok) throw new Error(lease.message);
+      tasks.ask(c, "T-1", "host-a", lease.epoch, "May I?", true);
+      return asking(c, "T-1");
+    });
+    const press = new URLSearchParams({
+      payload: JSON.stringify({
+        type: "block_actions",
+        team: { id: team },
+        user: { id: "U1" },
+        trigger_id: "one-press",
+        actions: [{ action_id: "approve", value: `T-1 ${question}` }],
+      }),
+    }).toString();
+    const form = "application/x-www-form-urlencoded";
+    expect((await signed("/slack/interactive", press, form)).status).toBe(200);
+    expect((await signed("/slack/interactive", press, form)).status).toBe(200);
+    await expect
+      .poll(() =>
+        runInDurableObject(
+          hub,
+          (_obj, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM events WHERE type = 'answered'").one().n,
+        ),
+      )
+      .toBe(1);
+
+    await hub.issue("U1", "vm");
+    const command = () =>
+      signed(
+        "/slack/commands",
+        new URLSearchParams({
+          team_id: team,
+          user_id: "U1",
+          command: "/hypha",
+          text: "unlink vm",
+          trigger_id: "same-invocation",
+        }).toString(),
+        form,
+      );
+    expect(await (await command()).json()).toEqual({
+      response_type: "ephemeral",
+      text: "Took back 1 sign-in. 0 left.",
+    });
+    expect(await (await command()).json()).toEqual({
+      response_type: "ephemeral",
+      text: "Nothing to take back. Your sign-ins: none.",
+    });
+    expect(
+      await runInDurableObject(hub, (_obj, state) => state.storage.sql.exec("SELECT id FROM slack_inbox").toArray()),
+    ).toEqual([{ id: "action:one-press" }]);
+  });
+
+  it("returns the usual command refusal within Slack's deadline when membership is stalled", async () => {
+    const team = "T0SLOWCOMMAND",
+      hub = env.HUB.getByName(team);
+    await runInDurableObject(hub, (obj, state) => {
+      (obj as any).env = {
+        ...(obj as any).env,
+        SLACK_BOT_TOKEN: "xoxb-made-up",
+        SLACK_API: "https://slack.example.test/api",
+      };
+      slack.onEvent({ sql: state.storage.sql, now: Date.now }, mention("E1", "fix the build"));
+    });
+    let timedOut = false;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/conversations.members")) return Response.json({ ok: true, ts: "1.0" });
+      return new Promise<Response>((_resolve, reject) =>
+        init?.signal?.addEventListener("abort", () => {
+          timedOut = true;
+          reject(init.signal!.reason);
+        }),
+      );
+    });
+    const body = new URLSearchParams({
+      team_id: team,
+      user_id: "U9",
+      text: "cancel T-1",
+      trigger_id: "slow-command",
+    }).toString();
+    const start = Date.now();
+    const res = await signed("/slack/commands", body, "application/x-www-form-urlencoded");
+    expect(await res.json()).toEqual({ response_type: "ephemeral", text: "That task is not yours to stop." });
+    expect(timedOut).toBe(true);
+    expect(Date.now() - start).toBeLessThan(2_500);
+  });
+
+  it("opens a task from a mention, and signs a machine in from /hypha link", async () => {
+    const res = await signed(
+      "/slack/events",
+      JSON.stringify({
+        type: "event_callback",
+        team_id: "T0SLACK",
+        event_id: "Ev1",
+        api_app_id: "A1",
+        event: { type: "app_mention", user: "U1", channel: "C1", text: "<@UBOT> fix the build", ts: "1.0" },
+      }),
+      "application/json",
+    );
+    expect(res.status).toBe(200);
+
+    const link = (await (
+      await SELF.fetch("https://hub.test/link/start", { method: "POST", body: JSON.stringify({ label: "vm" }) })
+    ).json()) as any;
+    const signIn = () =>
+      signed(
+        "/slack/commands",
+        new URLSearchParams({
+          team_id: "T0SLACK",
+          user_id: "U1",
+          command: "/hypha",
+          text: `link ${link.code}`,
+          trigger_id: "one-link",
+        }).toString(),
+        "application/x-www-form-urlencoded",
+      );
+    const approved = { response_type: "ephemeral", text: "Signed in `vm` as you. `/hypha unlink vm` takes it back." };
+    expect(await (await signIn()).json()).toEqual(approved);
+    const { token } = (await (
+      await SELF.fetch("https://hub.test/link/poll", { method: "POST", body: JSON.stringify({ device: link.device }) })
+    ).json()) as any;
+    expect(token).toMatch(/^T0SLACK\.hyp_/);
+    expect(await (await signIn()).json()).toEqual({
+      response_type: "ephemeral",
+      text: "That code is not waiting. Codes last ten minutes; start again on the machine.",
+    });
+    await expect
+      .poll(() => env.HUB.getByName("T0SLACK").call(token.split(".")[1], "get_task", { task_id: "T-1" }))
+      .toMatchObject({ task: { ask: "fix the build" } });
+
+    // A command is about the channel it was typed in.
+    const typed = (channel: string, text: string) =>
+      signed(
+        "/slack/commands",
+        new URLSearchParams({
+          team_id: "T0SLACK",
+          user_id: "U1",
+          channel_id: channel,
+          command: "/hypha",
+          text,
+        }).toString(),
+        "application/x-www-form-urlencoded",
+      );
+    expect(await (await typed("C1", "project add acme/app")).json()).toMatchObject({
+      response_type: "ephemeral",
+      text: "`acme/app` is attached here. Work opened in this channel is for `acme/app` unless it says otherwise.",
+    });
+    expect(((await (await typed("C2", "here")).json()) as any).text).toContain("Projects: none attached");
+  });
+});
+
+describe("a command under another name", () => {
+  it("renames the command in what people read, and nothing else", () => {
+    expect(slack.renamed("`/hypha go T-1` or `/hypha`", "/hypha-dev")).toBe("`/hypha-dev go T-1` or `/hypha-dev`");
+    expect(slack.renamed("https://hypha-hub.example/hypha-x see /hypha-dev", "/hy")).toBe(
+      "https://hypha-hub.example/hypha-x see /hypha-dev",
+    );
+    expect(slack.renamed("`/hypha link`")).toBe("`/hypha link`");
+  });
+});
+
+describe("the hub's own calls to Slack", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("bounds the time it can spend reading channel members from Slack", async () => {
+    const hub = env.HUB.getByName("T0READ"),
+      signals: (AbortSignal | null | undefined)[] = [];
+    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return Response.json({ ok: true, members: ["U2"] });
+    });
+    const viewer = await hub.issue("U2", "test");
+    const task = await hub.createTask({ ask: "Check the build", createdBy: "person:U1", channel: "C1" });
+    if (!task.ok) throw new Error(task.message);
+    await runInDurableObject(hub, (obj) => {
+      (obj as any).env = {
+        ...(obj as any).env,
+        SLACK_BOT_TOKEN: "xoxb-made-up",
+        SLACK_API: "https://slack.example.test/api/",
+      };
+    });
+    expect(await hub.call(viewer, "get_task", { task_id: task.task.id })).toMatchObject({ ok: true });
+    expect(signals).toEqual([expect.any(AbortSignal)]);
+  });
+
+  it("shows what happened while it was busy drawing someone's Home, and calls Slack where it is told Slack is", async () => {
+    const hub = env.HUB.getByName("T0BUSY"),
+      asked: string[] = [];
+    let let_go!: () => void;
+    const slow = new Promise<void>((r) => (let_go = r));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input),
+        body = JSON.parse(String(init?.body ?? "{}"));
+      asked.push(`${url.replace("https://slack.example.test/api/", "")} ${body.text ?? body.user_id}`);
+      if (url.endsWith("/views.publish")) await slow;
+      return Response.json({ ok: true, ts: `${asked.length}.0`, channel: body.channel });
+    });
+    await runInDurableObject(hub, (obj) => {
+      (obj as any).env = {
+        ...(obj as any).env,
+        SLACK_BOT_TOKEN: "xoxb-made-up",
+        SLACK_API: "https://slack.example.test/api/",
+      };
+    });
+    await hub.slackEvent({ event_id: "Ev1", event: { type: "app_home_opened", user: "U1", tab: "home" } });
+    await expect.poll(() => asked).toEqual(["views.publish U1"]);
+    // Slack has not answered yet. What is opened now must not wait for the next thing to happen in the workspace.
+    expect((await hub.createTask({ ask: "paint the shed", createdBy: "person:U1" })).ok).toBe(true);
+    let_go();
+    await expect.poll(() => asked).toContain("chat.postMessage T-1: paint the shed");
+  });
+
+  it("tries again by itself after Slack refused something, with nothing else happening", async () => {
+    const hub = env.HUB.getByName("T0REFUSED");
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    let down = true;
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input),
+        body = JSON.parse(String(init?.body ?? "{}"));
+      asked.push(`${url.split("/").pop()} ${down ? "refused" : "ok"}`);
+      if (down) return new Response(null, { status: 429, headers: { "Retry-After": "90" } });
+      return Response.json({ ok: true, ts: `${asked.length}.0`, channel: body.channel });
+    });
+    await runInDurableObject(hub, (obj) => {
+      (obj as any).env = {
+        ...(obj as any).env,
+        SLACK_BOT_TOKEN: "xoxb-made-up",
+        SLACK_API: "https://slack.example.test/api/",
+      };
+    });
+    await hub.slackEvent({
+      event_id: "Ev1",
+      event: { type: "message", channel_type: "im", channel: "D1", user: "U1", ts: "1.0", text: "paint the shed" },
+    });
+    await expect.poll(() => asked).toContain("chat.postMessage refused");
+    await expect.poll(() => runInDurableObject(hub, (_o, state) => state.storage.getAlarm())).toBe(now + 90_000);
+    down = false;
+    now += 89_999;
+    await runInDurableObject(hub, (obj) => obj.alarm());
+    expect(asked).toEqual(["chat.postMessage refused"]);
+    now++;
+    expect(await runDurableObjectAlarm(hub)).toBe(true);
+    await expect.poll(() => asked).toContain("chat.postMessage ok");
+  });
+
+  it("honours Retry-After on an ambiguous 5xx and checks history before sending again", async () => {
+    const hub = env.HUB.getByName("T0UNAVAILABLE");
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const asked: string[] = [];
+    let metadata: unknown;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input)),
+        method = url.pathname.split("/").pop()!;
+      asked.push(method);
+      if (method === "chat.postMessage") {
+        metadata = JSON.parse(String(init?.body)).metadata;
+        return new Response(null, { status: 503, headers: { "Retry-After": "120" } });
+      }
+      if (method === "conversations.history") return Response.json({ ok: true, messages: [{ ts: "1.0", metadata }] });
+      return Response.json({ ok: true });
+    });
+    await runInDurableObject(hub, (obj) => {
+      (obj as any).env = {
+        ...(obj as any).env,
+        SLACK_BOT_TOKEN: "xoxb-made-up",
+        SLACK_API: "https://slack.example.test/api/",
+      };
+    });
+    await hub.slackEvent({ ...mention("Ev1", "paint the shed"), team_id: "T0UNAVAILABLE" });
+    await expect.poll(() => runInDurableObject(hub, (_o, state) => state.storage.getAlarm())).toBe(now + 120_000);
+    now += 120_000;
+    expect(await runDurableObjectAlarm(hub)).toBe(true);
+    await expect.poll(() => asked).toEqual(["chat.postMessage", "conversations.history", "chat.update"]);
+  });
+});

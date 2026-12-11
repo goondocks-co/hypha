@@ -1,0 +1,406 @@
+import { describe, expect, it, jest, spyOn } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { InboxItem, Result } from "@hypha/protocol";
+import { defaults, type Config } from "../src/config";
+import type { Driver } from "../src/drivers";
+import { host, leadName, serve, type Deps, type Host } from "../src/host";
+import type { Outcome, Run, Settings } from "../src/runner";
+import type { Sandbox } from "../src/sandbox";
+import { put } from "../src/secrets";
+
+const driver = (name: string) =>
+  ({
+    name,
+    bin: name,
+    key: { secret: `${name.toUpperCase()}_KEY`, host: `api.${name}.example.test`, env: `${name.toUpperCase()}_KEY` },
+  }) as Driver;
+/** A folder of secrets with a made-up key for each named harness, lent to every project unless `projects` says otherwise. */
+function keys(names: string[], projects: string[] | null = null) {
+  const dir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "secrets");
+  for (const n of names)
+    put(dir, { name: `${n.toUpperCase()}_KEY`, host: `api.${n}.example.test`, value: "made-up-key", projects });
+  return dir;
+}
+const box = { name: "seatbelt" } as Sandbox;
+const offer = (taskId: string, id = 1): InboxItem => ({ id, agent: "mac", kind: "offer", taskId, body: {}, at: 0 });
+
+function setup(over: Partial<Deps> = {}, cfg: Partial<Config> = {}, tasks: Record<string, object> = {}) {
+  const calls: { tool: string; args: any }[] = [],
+    started: {
+      taskId: string;
+      settings: Settings;
+      finish(o?: Partial<Outcome>): void;
+      got: InboxItem[];
+      abandoned?: string;
+    }[] = [],
+    logs: string[] = [];
+  const starts = new Map<string, () => void>(),
+    declared = new Map<number, () => void>();
+  const d: Deps = {
+    cfg: { ...defaults(), name: "mac", available: true, ...cfg },
+    hub: {
+      close: async () => {},
+      call: async (tool: string, args: any = {}): Promise<Result<any>> => {
+        calls.push({ tool, args });
+        if (tool === "declare") declared.get(calls.filter((c) => c.tool === "declare").length)?.();
+        if (tool === "agents")
+          return {
+            ok: true,
+            agents: [
+              { name: "owner-session", owner: "UOWNER" },
+              { name: "their-agent", owner: "USOMEONE" },
+            ],
+          };
+        if (tool === "get_task")
+          return {
+            ok: true,
+            task: {
+              id: args.task_id,
+              contextId: args.task_id,
+              state: "submitted",
+              project: "acme/app",
+              createdBy: "person:UOWNER",
+              ...tasks[args.task_id],
+            },
+          };
+        return { ok: true };
+      },
+    } as Deps["hub"],
+    hubUrl: "https://hub.example.test/mcp",
+    workspace: "T1",
+    owner: "UOWNER",
+    sandbox: box,
+    cannotConfine: null,
+    projects: async () => [
+      { name: "acme/app", path: "/code/app", remote: "git@example.test:acme/app.git" },
+      { name: "acme/site", path: "/code/site", remote: "git@example.test:acme/site.git" },
+    ],
+    leads: () => [driver("claude"), driver("codex")],
+    start(settings, taskId): Run {
+      let finish!: (o?: Partial<Outcome>) => void;
+      const got: InboxItem[] = [],
+        entry = { taskId, settings, got, finish: (o: Partial<Outcome> = {}) => finish(o) } as (typeof started)[number];
+      started.push(entry);
+      starts.get(taskId)?.();
+      return {
+        task: taskId,
+        acknowledged: Promise.resolve(true),
+        deliver: (i) => got.push(i),
+        abandon: (why) => {
+          entry.abandoned = why;
+          finish({ ended: "lost" });
+        },
+        done: new Promise<Outcome>((r) => {
+          finish = (o = {}) => r({ task: taskId, ended: "completed", detail: "done", ...o });
+        }),
+      };
+    },
+    tasksDir: "/state/tasks",
+    secretsDir: "/home/secrets",
+    env: { PATH: "/usr/bin", HOME: "/home/owner" },
+    log: (t) => logs.push(t),
+    ...over,
+  };
+  return {
+    h: host(d),
+    d,
+    calls,
+    started,
+    logs,
+    whenStarted: (id: string) => new Promise<void>((r) => starts.set(id, r)),
+    whenDeclared: (n: number) => new Promise<void>((r) => declared.set(n, r)),
+    declined: () => calls.filter((c) => c.tool === "decline").map((c) => c.args.reason as string),
+  };
+}
+
+describe("a host", () => {
+  it("says what it is and takes", async () => {
+    const s = setup({}, { projects: ["acme/app"], harnesses: ["codex"] });
+    await s.h.declare();
+    expect(s.calls[0]).toMatchObject({
+      tool: "declare",
+      args: {
+        agent: "mac",
+        kind: "host",
+        available: true,
+        card: {
+          projects: ["acme/app"],
+          harnesses: ["codex"],
+          tasks: { limit: 2, running: 0, waiting: 0 },
+          canConfine: true,
+        },
+      },
+    });
+  });
+
+  it("says, once, that it is not listed when its name is someone else's agent, and stops saying so when it is", async () => {
+    let taken = true;
+    const s = setup({
+      hub: {
+        close: async () => {},
+        call: async (): Promise<Result<any>> =>
+          taken
+            ? { ok: false, error: "not_yours", message: "The name mac belongs to someone else's agent." }
+            : { ok: true },
+      } as Deps["hub"],
+    });
+    expect(s.h.unlisted()).toBeNull();
+    await s.h.declare();
+    await s.h.declare();
+    expect(s.h.unlisted()).toContain("the name mac is already someone else's agent");
+    expect(s.logs.filter((l) => l.includes("not listed"))).toHaveLength(1);
+    taken = false;
+    await s.h.declare();
+    expect(s.h.unlisted()).toBeNull();
+  });
+
+  it("takes an offer for a project it has, with its default lead, confined", async () => {
+    const s = setup();
+    expect(await s.h.take([offer("T-1", 7)])).toEqual([7]);
+    expect(s.started).toHaveLength(1);
+    expect(s.started[0]!.settings).toMatchObject({
+      host: "mac",
+      lead: leadName("mac"),
+      project: { name: "acme/app" },
+      sandbox: box,
+      share: true,
+    });
+    expect(s.started[0]!.settings.driver.name).toBe("claude");
+    expect(s.h.running()).toEqual(["T-1"]);
+  });
+
+  it("says no, with the reason, to a project it does not have", async () => {
+    const s = setup({}, {}, { "T-1": { project: "other/thing" } });
+    await s.h.take([offer("T-1")]);
+    expect(s.started).toHaveLength(0);
+    expect(s.declined()[0]).toContain("has no checkout of other/thing");
+    expect(s.declined()[0]).toContain("acme/app, acme/site");
+  });
+
+  it("says no to a task that names no project when it has more than one, and takes it when it has one", async () => {
+    const many = setup({}, {}, { "T-1": { project: null } });
+    await many.h.take([offer("T-1")]);
+    expect(many.declined()[0]).toContain("names no project");
+    const one = setup({}, { projects: ["acme/site"] }, { "T-1": { project: null } });
+    await one.h.take([offer("T-1")]);
+    expect(one.started[0]!.settings.project.name).toBe("acme/site");
+  });
+
+  it("says no when it has no harness it may lead with", async () => {
+    const s = setup({}, { harnesses: ["something-else"] });
+    await s.h.take([offer("T-1")]);
+    expect(s.declined()[0]).toContain("no harness");
+  });
+
+  it("runs its owner's work unconfined when the owner turned confinement off, and nobody else's", async () => {
+    const s = setup(
+      { secretsDir: keys(["claude"]) },
+      { confine: { ...defaults().confine, on: false }, limits: { ...defaults().limits, tasks: 4 } },
+      {
+        "T-2": { createdBy: "person:USOMEONE" },
+        "T-3": { createdBy: "agent:owner-session" },
+        "T-4": { createdBy: "agent:their-agent" },
+      },
+    );
+    await s.h.take([offer("T-1"), offer("T-2"), offer("T-3"), offer("T-4")]);
+    const by = Object.fromEntries(s.started.map((x) => [x.taskId, x.settings.sandbox]));
+    expect(by).toEqual({ "T-1": null, "T-2": box, "T-3": null, "T-4": box });
+    expect(Object.fromEntries(s.started.map((x) => [x.taskId, x.settings.guest]))).toEqual({
+      "T-1": false,
+      "T-2": true,
+      "T-3": false,
+      "T-4": true,
+    });
+  });
+
+  it("takes other people's work only with a harness it keeps a key for, lent to that project", async () => {
+    const someone = { "T-1": { createdBy: "person:USOMEONE" } };
+    const none = setup({}, {}, someone);
+    await none.h.take([offer("T-1")]);
+    expect(none.started).toHaveLength(0);
+    expect(none.declined()[0]).toContain("only on a key its owner has lent");
+    expect(none.declined()[0]).toContain(
+      "`CLAUDE_KEY` for api.claude.example.test, or `CODEX_KEY` for api.codex.example.test",
+    );
+
+    const elsewhere = setup({ secretsDir: keys(["claude"], ["acme/site"]) }, {}, someone);
+    await elsewhere.h.take([offer("T-1")]);
+    expect(elsewhere.declined()[0]).toContain("keeps none for acme/app");
+
+    // The default lead has no key here, so the harness that has one leads.
+    const codexOnly = setup({ secretsDir: keys(["codex"]) }, {}, someone);
+    await codexOnly.h.take([offer("T-1")]);
+    expect(codexOnly.started[0]!.settings).toMatchObject({ guest: true, sandbox: box });
+    expect(codexOnly.started[0]!.settings.driver.name).toBe("codex");
+  });
+
+  it("treats a part of someone else's work as theirs, even when its own lead opened the part", async () => {
+    const s = setup(
+      { secretsDir: keys(["claude"]) },
+      { confine: { ...defaults().confine, on: false } },
+      {
+        "T-1": { createdBy: "person:USOMEONE" },
+        "T-2": { createdBy: "agent:owner-session", contextId: "T-1" },
+        "T-3": { createdBy: "agent:their-agent", contextId: "T-9" },
+        "T-9": {},
+      },
+    );
+    await s.h.take([offer("T-2"), offer("T-3")]);
+    expect(Object.fromEntries(s.started.map((x) => [x.taskId, x.settings.guest]))).toEqual({
+      "T-2": true,
+      "T-3": false,
+    });
+    expect(s.started[0]!.settings.sandbox).toBe(box);
+  });
+
+  it("as a pool's host says so, and runs even its owner's work confined and only on a key kept here", async () => {
+    const none = setup({}, { pool: true, confine: { ...defaults().confine, on: false } });
+    await none.h.declare();
+    expect(none.calls[0]!.args.card).toMatchObject({ pool: true, confined: true });
+    await none.h.take([offer("T-1")]);
+    expect(none.started).toEqual([]);
+    expect(none.declined()[0]).toContain("only on a key kept here for its pool");
+    const kept = setup({ secretsDir: keys(["codex"]) }, { pool: true, confine: { ...defaults().confine, on: false } });
+    await kept.h.take([offer("T-1")]);
+    expect(kept.started[0]!.settings).toMatchObject({ guest: true, sandbox: box });
+    expect(kept.started[0]!.settings.driver.name).toBe("codex");
+  });
+
+  it("tells the hub how much is running here whenever that changes", async () => {
+    const s = setup({}, { limits: { ...defaults().limits, tasks: 1 } });
+    const loads = () =>
+      s.calls.filter((c) => c.tool === "declare").map((c) => [c.args.card.tasks.running, c.args.card.tasks.waiting]);
+    const two = s.whenDeclared(2);
+    await s.h.take([offer("T-1", 1), offer("T-2", 2)]);
+    await two;
+    expect(loads()).toEqual([
+      [1, 0],
+      [1, 1],
+    ]);
+    const three = s.whenDeclared(3);
+    s.started[0]!.finish();
+    await three;
+    expect(loads().at(-1)).toEqual([1, 0]);
+  });
+
+  it("says no to other people's work when it cannot confine", async () => {
+    const s = setup(
+      { sandbox: null, cannotConfine: "bubblewrap is not installed", secretsDir: keys(["claude"]) },
+      { confine: { ...defaults().confine, on: false } },
+      { "T-2": { createdBy: "person:USOMEONE" } },
+    );
+    await s.h.take([offer("T-1"), offer("T-2")]);
+    expect(s.started.map((x) => x.taskId)).toEqual(["T-1"]);
+    expect(s.declined()[0]).toContain("bubblewrap is not installed");
+  });
+
+  it("holds work beyond its limit and starts it when there is room", async () => {
+    const s = setup({}, { limits: { ...defaults().limits, tasks: 1 } });
+    await s.h.take([offer("T-1", 1), offer("T-2", 2), offer("T-2", 2)]);
+    expect([s.h.running(), s.h.waiting()]).toEqual([["T-1"], ["T-2"]]);
+    const next = s.whenStarted("T-2");
+    s.started[0]!.finish();
+    await next;
+    expect([s.h.running(), s.h.waiting()]).toEqual([["T-2"], []]);
+    s.started[1]!.finish();
+    await s.h.idle();
+  });
+
+  it("leaves a queued offer in the hub for a restart", async () => {
+    const cfg = { limits: { ...defaults().limits, tasks: 1 } };
+    const first = setup({}, cfg);
+    const offered = [offer("T-1", 1), offer("T-2", 2)];
+    const acknowledged = await first.h.take(offered);
+    expect(acknowledged).toEqual([1]);
+    const restarted = setup({}, cfg);
+    expect(await restarted.h.take(offered.filter((o) => !acknowledged.includes(o.id)))).toEqual([2]);
+    expect(restarted.started.map((r) => r.taskId)).toEqual(["T-2"]);
+  });
+
+  it("leaves an offer unread when a decline is refused temporarily", async () => {
+    const s = setup({}, {}, { "T-1": { project: "another/project" } });
+    const call = s.d.hub.call.bind(s.d.hub);
+    let first = true;
+    s.d.hub.call = async (tool, args) => {
+      if (tool === "decline" && first) {
+        first = false;
+        return { ok: false, error: "signed_out", message: "Try again." };
+      }
+      return call(tool, args);
+    };
+    expect(await s.h.take([offer("T-1")])).toEqual([]);
+    expect(await s.h.take([offer("T-1")])).toEqual([1]);
+  });
+
+  it("matches the configured project and the offered name regardless of casing", async () => {
+    const s = setup({}, { projects: ["Acme/App"] }, { "T-1": { project: "ACME/APP" } });
+    await s.h.take([offer("T-1")]);
+    expect(s.started.map((r) => r.settings.project.name)).toEqual(["acme/app"]);
+  });
+
+  it("passes what arrives for a running task to it, and leaves an offer that was taken elsewhere", async () => {
+    const s = setup({}, {}, { "T-9": { state: "working" } });
+    await s.h.take([offer("T-1")]);
+    const answer: InboxItem = { id: 2, agent: "mac", kind: "answer", taskId: "T-1", body: { text: "yes" }, at: 0 };
+    expect(await s.h.take([answer, { ...answer, id: 3, taskId: "T-404" }, offer("T-9", 4)])).toEqual([2, 3, 4]);
+    expect(s.started[0]!.got).toEqual([answer]);
+    expect(s.started).toHaveLength(1);
+    expect(s.declined()).toEqual([]);
+  });
+
+  it("logs a declaration failure from a settings change", async () => {
+    const log = Promise.withResolvers<string>();
+    const s = setup({ log: log.resolve });
+    s.d.hub.call = async () => {
+      throw new Error("offline");
+    };
+    s.h.changed();
+    expect(await log.promise).toContain("declare: Error: offline");
+  });
+
+  it("removes an abort listener when a service sleep ends normally", async () => {
+    const stop = new AbortController();
+    const removed = spyOn(stop.signal, "removeEventListener");
+    const sleeping = Promise.withResolvers<void>(),
+      add = stop.signal.addEventListener.bind(stop.signal);
+    const added = spyOn(stop.signal, "addEventListener").mockImplementation((...args: Parameters<typeof add>) => {
+      add(...args);
+      sleeping.resolve();
+    });
+    const inbox = Promise.withResolvers<Result<any>>();
+    const s = setup({ hub: { close: async () => {}, call: async () => inbox.promise } });
+    const second = Promise.withResolvers<void>();
+    let declared = 0;
+    const h: Host = {
+      ...s.h,
+      declare: async () => {
+        if (++declared === 2) second.resolve();
+      },
+    };
+    jest.useFakeTimers();
+    const serving = serve(h, s.d, stop.signal);
+    try {
+      await sleeping.promise;
+      jest.advanceTimersByTime(60_000);
+      await second.promise;
+      expect(removed).toHaveBeenCalledTimes(1);
+    } finally {
+      stop.abort();
+      inbox.resolve({ ok: true, items: [] });
+      await serving;
+      jest.useRealTimers();
+      removed.mockRestore();
+      added.mockRestore();
+    }
+  });
+
+  it("drops its tasks without reporting when it is going away", async () => {
+    const s = setup({}, { limits: { ...defaults().limits, tasks: 1 } });
+    await s.h.take([offer("T-1"), offer("T-2")]);
+    await s.h.leave("this host was stopped");
+    expect(s.started[0]!.abandoned).toBe("this host was stopped");
+    expect([s.h.running(), s.h.waiting()]).toEqual([[], []]);
+  });
+});

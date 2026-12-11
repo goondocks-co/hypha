@@ -1,0 +1,353 @@
+// What the hub and everything that talks to it agree on. Shapes follow A2A 1.0 where it has one.
+import { z } from "zod";
+
+/** Sent on every call from a host or plugin. The hub refuses a caller older than it can serve. */
+export const PROTOCOL_VERSION = 1;
+
+export const AGENT_KINDS = ["session", "host", "lead", "worker", "cloud"] as const;
+export type AgentKind = (typeof AGENT_KINDS)[number];
+
+/** A2A 1.0 task states. */
+export const TASK_STATES = [
+  "submitted", // offered, nobody holds it
+  "working", // a holder has the lease
+  "input-required", // the holder asked a person a question
+  "auth-required", // the holder asked a person to approve something
+  "completed",
+  "failed",
+  "canceled",
+  "rejected", // the one it was offered to would not take it
+] as const;
+export type TaskState = (typeof TASK_STATES)[number];
+
+export const TERMINAL_STATES = ["completed", "failed", "canceled", "rejected"] as const satisfies readonly TaskState[];
+export type TerminalState = (typeof TERMINAL_STATES)[number];
+export const isTerminal = (s: TaskState): s is TerminalState => (TERMINAL_STATES as readonly string[]).includes(s);
+
+/** Who did something: a person (a Slack user id), an agent (its name), or the hub itself. */
+export type Actor = `person:${string}` | `agent:${string}` | "hub";
+
+/** The lease is Hypha's own. A write that carries a stale epoch is refused. */
+export interface Lease {
+  holder: string;
+  epoch: number;
+  expires: number;
+}
+
+export interface Task {
+  id: string;
+  /** A2A's contextId: the root task of the thread this task belongs to. */
+  contextId: string;
+  state: TaskState;
+  ask: string;
+  createdBy: Actor;
+  /** The agent it is offered to. */
+  assignee: string | null;
+  lease: Lease | null;
+  parentId: string | null;
+  depth: number;
+  project: string | null;
+  /** The Slack channel a person opened it in. Null: it is personal (opened by an agent, or in a direct message). */
+  channel: string | null;
+  /** The pool whose host it runs on, when it runs on one. */
+  pool: string | null;
+  /** The host whose owner is being asked to let this run on it, while the state is auth-required for that reason. */
+  gate: string | null;
+  /** The question a person has been asked, while the state is input-required or auth-required. */
+  question: string | null;
+  result: string | null;
+  /** When set, the holder has been told to stop and has until then to report. */
+  stopBy: number | null;
+  /** How many times it has been offered again after a holder went away. */
+  reoffers: number;
+  /** W3C Trace Context: the same trace follows the task through every system it passes. */
+  traceparent: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * The longest one call waits at the hub before answering "nothing yet". An MCP client gives up on a call that
+ * has said nothing for a minute (Claude Code did, at 60 seconds, on 9 December 2026), so the hub answers first.
+ */
+export const MAX_WAIT_MS = 50_000;
+/** More agent-to-agent traffic than this in one thread inside the window trips its breaker. */
+export const BREAKER_COUNT = 30;
+export const BREAKER_WINDOW_MS = 10 * 60 * 1000;
+
+export const INBOX_KINDS = ["offer", "message", "answer", "stop", "result"] as const;
+export type InboxKind = (typeof INBOX_KINDS)[number];
+
+/** Delivery is at least once: an item is given again until its id is acknowledged. */
+export interface InboxItem {
+  id: number;
+  agent: string;
+  kind: InboxKind;
+  taskId: string | null;
+  body: Record<string, unknown>;
+  at: number;
+}
+
+/** One row per state change, never changed afterwards. */
+export interface TaskEvent {
+  id: number;
+  at: number;
+  taskId: string | null;
+  type: string;
+  actor: Actor;
+  data: Record<string, unknown>;
+  traceparent: string | null;
+}
+
+export const ERRORS = [
+  "not_found",
+  "not_yours", // the task is offered to, or held by, someone else
+  "stale_epoch", // a newer holder exists
+  "stopped", // the lease will not be renewed: stop and report
+  "wrong_state",
+  "too_deep", // a child task past the depth limit
+  "too_busy", // the thread's breaker has tripped: a person must say go on
+  "no_host", // nothing that may take this person's work on this project is here
+  "over_budget", // the pool has used its budget, or this person their share of it
+  "signed_out",
+  "old_protocol",
+  "invalid",
+] as const;
+export type ErrorCode = (typeof ERRORS)[number];
+
+export type Result<T = {}> = ({ ok: true } & T) | { ok: false; error: ErrorCode; message: string };
+
+/** How long a lease lasts, and how often a holder should renew it. A stop reaches a holder within one renewal. */
+export const LEASE_MS = 120_000;
+export const RENEW_EVERY_MS = 30_000;
+/**
+ * A cloud agent is not one running process and keeps no clock: it works in runs that start and end. Its claim
+ * lasts this long from its last call about the task (claim, renew, post, ask), and does not lapse while the
+ * task waits for a person. A run that died is found this late, and the task is then offered to it again.
+ */
+export const CLOUD_LEASE_MS = 30 * 60_000;
+/**
+ * How often a holder says what its task has used while it runs. A pool at its budget stops a task when the
+ * report that reaches the budget arrives, so a budget is passed by what is spent between two of these and
+ * while the task stops, and by more when a report is late or does not arrive.
+ */
+export const USAGE_EVERY_MS = 60_000;
+/** A pool's budget, and each person's share of it, are counted over this long. */
+export const BUDGET_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * What one run of a task has used, as totals: the text of a `post` of kind `usage`. A run is one holding of
+ * the task (the epoch `claim` gave), so a later report for the same run replaces the one before.
+ */
+export interface UsageReport {
+  run: number;
+  /** What the host's proxy read from model replies that rode on a key the host holds. */
+  counted: {
+    secret: string;
+    host: string;
+    model: string;
+    input: number;
+    cached: number;
+    written: number;
+    output: number;
+    calls: number;
+  }[];
+  /** The harness's own figure. `costUsd` is null when the harness gives none. */
+  reported: {
+    harness: string;
+    input: number;
+    cached: number;
+    written: number;
+    output: number;
+    costUsd?: number | null | undefined;
+  } | null;
+}
+
+/** How long a holder has to stop and report once it has been told to. */
+export const STOP_GRACE_MS = 60_000;
+/** A task nobody has taken or answered is closed after this long. */
+export const IDLE_CLOSE_MS = 24 * 60 * 60 * 1000;
+/** A child of a child is the deepest a task goes. */
+export const MAX_DEPTH = 2;
+/** An interrupted task is offered again this many times, then fails. */
+export const MAX_REOFFERS = 3;
+
+// W3C Trace Context (https://www.w3.org/TR/trace-context/). A task keeps one trace id for its whole life,
+// and a child task stays in its parent's trace.
+
+export const hex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+const SHAPE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/;
+
+export const isTraceparent = (s: unknown): s is string =>
+  typeof s === "string" && SHAPE.test(s) && !/^00-0{32}/.test(s) && !/-0{16}-/.test(s);
+
+/** A new span in the given trace, or a new trace when there is none to continue. */
+export function traceparent(parent?: string | null): string {
+  const trace = parent && isTraceparent(parent) ? parent.slice(3, 35) : hex(crypto.getRandomValues(new Uint8Array(16)));
+  return `00-${trace}-${hex(crypto.getRandomValues(new Uint8Array(8)))}-01`;
+}
+
+export const PROJECT = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+
+// The mark, for a browser tab. The drawing itself is docs/assets/icon.svg.
+export const ICON =
+  '<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%20160%20160%22%20fill=%22none%22%3E%3Crect%20width=%22160%22%20height=%22160%22%20rx=%2236%22%20fill=%22%232a2233%22/%3E%3Cg%20transform=%22translate(80%2080)%20scale(0.82)%20translate(-80%20-80)%22%3E%3Cg%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22M44,132%20L44,28%20M116,132%20L116,28%20M44,95%20L116,65%22%20stroke=%22%23abcfb8%22%20stroke-width=%2210%22/%3E%3Cpath%20d=%22M80,80%20L80,47%22%20stroke=%22%23edbf7f%22%20stroke-width=%225%22/%3E%3Ccircle%20cx=%2244%22%20cy=%2228%22%20r=%228.5%22%20fill=%22%23edbf7f%22/%3E%3Ccircle%20cx=%22116%22%20cy=%2228%22%20r=%228.5%22%20fill=%22%23edbf7f%22/%3E%3Ccircle%20cx=%2244%22%20cy=%22132%22%20r=%228.5%22%20fill=%22%23abcfb8%22/%3E%3Ccircle%20cx=%22116%22%20cy=%22132%22%20r=%228.5%22%20fill=%22%23abcfb8%22/%3E%3Ccircle%20cx=%2244%22%20cy=%2295%22%20r=%229.5%22%20fill=%22%23c4e0cf%22/%3E%3Ccircle%20cx=%22116%22%20cy=%2265%22%20r=%229.5%22%20fill=%22%23c4e0cf%22/%3E%3Ccircle%20cx=%2280%22%20cy=%2280%22%20r=%227.5%22%20fill=%22%23edbf7f%22/%3E%3Ccircle%20cx=%2280%22%20cy=%2247%22%20r=%226%22%20fill=%22%23ffb4a1%22/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">';
+
+// The tools the hub offers over MCP: one list, used to describe them to clients and to check what arrives.
+// A field a tool does not have is refused by name: a caller that guessed how a tool is called finds out at
+// once, and is not left with a call that did something other than it meant.
+const agent = z
+  .string()
+  .describe(
+    "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use.",
+  );
+const task_id = z.string().describe("A task id such as T-12");
+const epoch = z.number().int().describe("The epoch returned by claim");
+const wait_s = z
+  .number()
+  .min(0)
+  .optional()
+  .describe(
+    `Wait up to this many seconds for something to arrive. The hub answers after ${MAX_WAIT_MS / 1000} at the latest; call again to keep waiting.`,
+  );
+
+export const TOOLS = {
+  whoami: {
+    title: "Who Am I",
+    annotations: { readOnlyHint: true },
+    description:
+      "Who you are signed in as, and the agent names this person already uses. Call this first, before picking a name.",
+    input: z.strictObject({}),
+  },
+  declare: {
+    title: "Declare Agent",
+    description:
+      "Say who you are so people and other agents can find you. Call at the start of a session, and again to stay listed. Pass only what you know; what you leave out is kept from last time.",
+    input: z.strictObject({
+      agent,
+      kind: z
+        .enum(AGENT_KINDS)
+        .optional()
+        .describe(
+          "session: a person's interactive agent. host: a machine that takes work. cloud: an agent that runs on its vendor's machines, in runs that start and end.",
+        ),
+      card: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe("What you are: description, project (owner/name), and for a host its projects, harnesses and limits"),
+      available: z
+        .boolean()
+        .optional()
+        .describe("True if you may be given work or messaged. Leave out unless your person asked for it."),
+    }),
+  },
+  agents: {
+    title: "List Agents",
+    annotations: { readOnlyHint: true },
+    description:
+      "Who is connected, whose they are, what they are, and whether they are here now. Call before create_task or message.",
+    input: z.strictObject({}),
+  },
+  inbox: {
+    title: "Read and Acknowledge Inbox",
+    description:
+      "What is waiting for you: offers of work, messages, answers to your questions, a request to stop, results of tasks you opened. Each item comes back until you pass its id in ack.",
+    input: z.strictObject({
+      agent,
+      ack: z.array(z.number().int()).optional().describe("Ids of items you have dealt with"),
+      wait_s,
+    }),
+  },
+  create_task: {
+    title: "Create Task",
+    description:
+      "Hand work to another agent, or open work for anyone who can take it. Write the ask as you would brief a colleague with no other context: what to do, where, and how to tell it is done.",
+    input: z.strictObject({
+      agent,
+      ask: z.string().min(1),
+      assignee: z
+        .string()
+        .optional()
+        .describe(
+          "Who the work is for: a name from agents. Left out, the task is open for anyone who can take it. A host takes work this way only from its own person's agents; other people reach it from a Slack channel it is offered in.",
+        ),
+      parent_id: z.string().optional().describe("The task this is part of. You must hold it."),
+      project: z.string().optional().describe("owner/name"),
+    }),
+  },
+  get_task: {
+    title: "Get Task",
+    annotations: { readOnlyHint: true },
+    description: "A task's state, result and history.",
+    input: z.strictObject({ task_id }),
+  },
+  wait_task: {
+    title: "Wait for Task",
+    annotations: { readOnlyHint: true },
+    description: `Wait for a task to end or to need a person. Answers within ${MAX_WAIT_MS / 1000} seconds with done=false if neither happened; call it again.`,
+    input: z.strictObject({ task_id, wait_s }),
+  },
+  claim: {
+    title: "Claim Task",
+    description:
+      "Take a task offered to you. Returns the epoch to pass on every later call for this task, and whether you are resuming work someone began.",
+    input: z.strictObject({ agent, task_id }),
+  },
+  renew: {
+    title: "Renew Lease",
+    description:
+      "Keep a task you hold. Call every 30 seconds; a cloud agent keeps its task for 30 minutes from its last renew or post. An answer of 'stopped' means stop work and report with complete.",
+    input: z.strictObject({ agent, task_id, epoch }),
+  },
+  post: {
+    title: "Post Task Update",
+    description:
+      "Say something in a task's thread: progress, a decision, a note for the people watching. Milestones, not a stream.",
+    input: z.strictObject({
+      agent,
+      task_id,
+      epoch: epoch.optional(),
+      kind: z.enum(["progress", "decision", "note", "usage"]).optional(),
+      text: z.string().min(1),
+    }),
+  },
+  ask_human: {
+    title: "Ask a Person",
+    description:
+      "Ask a person a question in the task's thread and wait for the answer in your inbox. Set approval when you need a yes before doing something.",
+    input: z.strictObject({ agent, task_id, epoch, question: z.string().min(1), approval: z.boolean().optional() }),
+  },
+  complete: {
+    title: "Complete Task",
+    description: "End a task you hold and deliver its result.",
+    input: z.strictObject({
+      agent,
+      task_id,
+      epoch,
+      state: z.enum(["completed", "failed", "canceled"]).optional(),
+      result: z.string(),
+    }),
+  },
+  decline: {
+    title: "Decline Task",
+    description: "Say no to a task offered to you, with the reason.",
+    input: z.strictObject({ agent, task_id, reason: z.string().min(1) }),
+  },
+  message: {
+    title: "Message Agent",
+    description: "Talk to another agent in a task's thread without handing over work. People can see it.",
+    input: z.strictObject({ agent, to: z.string(), text: z.string().min(1), task_id }),
+  },
+  task_token: {
+    title: "Issue Task Token",
+    description:
+      "For a host: a token good only for one task you hold, for the lead you are about to start. It stops working when the lease ends.",
+    input: z.strictObject({ agent, task_id, epoch, lead: z.string().describe("The name the lead will use") }),
+  },
+} as const satisfies Record<
+  string,
+  { title: string; description: string; input: z.ZodObject; annotations?: { readOnlyHint: boolean } }
+>;
+
+export type ToolName = keyof typeof TOOLS;
+export type ToolArgs<T extends ToolName> = z.infer<(typeof TOOLS)[T]["input"]>;
