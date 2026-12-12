@@ -51,7 +51,7 @@ One hub serves one Slack workspace. Work on one repository from one workspace on
 the task's number (`hypha/t-12`), and two hubs would both use the same names. The Worker holds one set of the app's secrets (bot token for Slack's API,
 client ID and secret for signing in, signing secret), so a second workspace needs its own.
 
-    git clone <this repository> hypha && cd hypha
+    git clone https://github.com/goondocks-co/hypha.git hypha && cd hypha
     bun install
     cd packages/hub
     npx wrangler --version          # prints a version: Node.js and npm are in order
@@ -375,7 +375,7 @@ second host runs with `hypha-host run`).
 
 Inside a Claude Code session, type:
 
-    /plugin marketplace add <owner>/<this repository>
+    /plugin marketplace add goondocks-co/hypha
     /plugin install hypha@hypha          # asks for the hub's address
     /hypha:link                          # signs this machine in by a code typed in Slack
     /hypha:join                          # per project: reachable, listed or off
