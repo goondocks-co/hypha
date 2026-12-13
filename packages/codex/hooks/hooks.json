@@ -1,0 +1,67 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun --no-env-file \"$PLUGIN_ROOT/hook.ts\" declare",
+            "commandWindows": "bun --no-env-file \"$env:PLUGIN_ROOT/hook.ts\" declare",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun --no-env-file \"$PLUGIN_ROOT/hook.ts\" context",
+            "commandWindows": "bun --no-env-file \"$env:PLUGIN_ROOT/hook.ts\" context",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun --no-env-file \"$PLUGIN_ROOT/hook.ts\" wake",
+            "commandWindows": "bun --no-env-file \"$env:PLUGIN_ROOT/hook.ts\" wake",
+            "timeout": 7500,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun --no-env-file \"$PLUGIN_ROOT/hook.ts\" keep",
+            "commandWindows": "bun --no-env-file \"$env:PLUGIN_ROOT/hook.ts\" keep",
+            "timeout": 7500,
+            "async": true
+          }
+        ],
+        "matcher": "^mcp__hypha__claim$"
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun --no-env-file \"$PLUGIN_ROOT/hook.ts\" end",
+            "commandWindows": "bun --no-env-file \"$env:PLUGIN_ROOT/hook.ts\" end",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

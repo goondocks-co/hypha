@@ -54,7 +54,7 @@ becomes a line of that list. The signing secrets are in the repository's `releas
 **Channels.** A release (`vX.Y.Z`) is marked latest: the install script installs it and every host's
 `hypha-host update` moves to it. A `-beta.N` or `-rc.N` is a pre-release: it reaches the hosts whose owners
 chose the beta channel, so publishing one is shipping to them and gets the same review and notes. An
-`-alpha.N` reaches nobody: it is installed only by naming it in `HYPHA_VERSION`. The plugin has no beta
+`-alpha.N` reaches nobody: it is installed only by naming it in `HYPHA_VERSION`. The Claude Code plugin has no beta
 channel. To try a pre-release's plugin, start Claude Code with `--plugin-dir` on `packages/plugin` in a
 checkout of its tag.
 
@@ -82,3 +82,22 @@ for it under Unreleased, written for that user.
 A tag is never moved or reused. If a release is wrong, the next version fixes it.
 
 Contributions are under the project's licence, [Apache-2.0](LICENSE).
+
+## Checking the Codex plugin
+
+The Codex marketplace at `.agents/plugins/marketplace.json` serves the plugin from this repository.
+Its own version in `packages/codex/.codex-plugin/plugin.json` is independent of the host release.
+Bump it when the installed plugin changes. For a local install, use `codex plugin marketplace add` with
+the absolute checkout path in place of the GitHub repository name. Review the new hooks in `/hooks`.
+
+For live acceptance, use a test Slack channel and the [Codex setup](docs/setup.md#codex). Record the
+Codex version, OS, revision and observed result for each step. Omit private messages and credentials.
+
+1. Check that an unjoined checkout stays private. Join as listed and check the session is visible but
+   cannot receive work. Join as reachable and start two fresh sessions with a prompt in each.
+2. Find their distinct names with `/hypha`. Leave both idle on the shared local server. Address one by
+   name from Slack. Confirm only that thread wakes and the offer appears once without a typed prompt.
+3. Have the session claim a harmless task and keep it for longer than two minutes. Confirm the same
+   claim stays active, the reply appears in Slack and completion stops renewal.
+4. Close the session. Check that the name stops taking offers. In a session without the daemon,
+   check next-prompt delivery, then set the project back to off.

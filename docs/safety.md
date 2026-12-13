@@ -119,7 +119,7 @@ its files 0600; the host sets that again on the secrets file and the token if so
 |---|---|---|
 | Lent secrets | `secrets/secrets.json` | The values, as plain text, in a file only your account can read |
 | The machine's own certificate authority (see below) | `secrets/ca.key`, `secrets/ca.pem`, `secrets/leaf/` | Keys as plain files, owner-only |
-| This machine's sign-in to the hub | `token` and `url` | The token as plain text, owner-only. The Claude Code plugin on the machine reads the same two files |
+| This machine's sign-in to the hub | `token` and `url` | The token as plain text, owner-only. The Claude Code and Codex plugins on the machine read the same two files |
 | Settings | `host.json` | Plain text |
 
 The hub keeps a sign-in's token only as a hash, so it cannot show one again. A browser's sign-in to the

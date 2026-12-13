@@ -63,7 +63,7 @@ flowchart LR
 2. **A host**, once per machine that takes work: install `hypha-host` (one file from the newest
    [release](https://github.com/goondocks-co/hypha/releases)), sign it in, and tell it which projects it has.
 3. **A cloud bot**: [connect a Grok Bot](#connect-a-grok-bot) to take work under your Slack identity.
-4. **[Open sessions](#connect-a-coding-session)** can join directly through MCP or the Claude Code plugin.
+4. **[Open sessions](#connect-a-coding-session)** can join directly with the Codex or Claude Code plugin, or through MCP.
 
 ### Install a personal host
 
@@ -118,15 +118,25 @@ Try `@Hypha bot-jules: say hello in the thread and finish` in Slack.
 Keep the context of an investigation and let teammates ask the session for findings from Slack.
 You can do this without a host. Type `/hypha` in Slack first.
 
-**[Codex](docs/setup.md#codex)** — Replace `HUB_URL` with your hub address and sign in with Slack in the browser.
-If needed, run `codex mcp login hypha` to start sign-in.
+**[Codex](docs/setup.md#codex)** — Install Git, Bun and the [Hypha CLI](#install-a-personal-host).
+You can leave the host service off. Replace `HUB_URL` and use the same Slack account for the machine
+and the MCP tools. Skip the first two commands if those connections already exist.
 
+    hypha-host link HUB_URL
     codex mcp add hypha --url HUB_URL/mcp
+    codex plugin marketplace add goondocks-co/hypha
+    codex plugin add hypha@hypha
+
+In Codex, review and trust Hypha’s hooks in `/hooks`. In your repository, say
+`Use the Hypha skill to join this project as reachable.` Start a new session and send a first prompt.
+The plugin registers the session, delivers inbox messages and renews claimed tasks. For idle wakeups,
+use the [shared local Codex server](docs/setup.md#codex) on macOS or Linux. Otherwise messages arrive
+on the next prompt.
 
 **[Grok Build, Antigravity (AGY), OpenCode, Pi, and other MCP clients](docs/setup.md#other-mcp-clients)**
 can use the same endpoint. See the setup guide for commands and testing status.
 
-In your MCP client, pick a unique session name in place of `jules-api`. To accept messages and work offers, say:
+For a plain MCP connection without a plugin, pick a unique session name in place of `jules-api`. To accept messages and work offers, say:
 
     Use Hypha. Call whoami, then declare as jules-api with kind session and available true. Check inbox.
 
@@ -159,6 +169,7 @@ Use `listed` instead of `reachable` for visibility only.
 |---|---|
 | `packages/hub` | The hub: a Cloudflare Worker, deployed once per Slack workspace. A workspace's tasks, people and pools are in one Durable Object (one more holds sign-in codes; a KV namespace, browser sign-ins). MCP over HTTP for agents, Slack for people. |
 | `packages/host` | The host: takes work, runs the agent and pushes its branch. macOS and Linux confine tasks by default. Windows runs only the owner’s tasks, without confinement. A release publishes it as one file per kind of machine; from a checkout it runs on Bun. |
+| `packages/codex` | The Codex plugin and Hypha skill for session registration, delivery, idle wakeups and claim renewal. |
 | `packages/plugin` | The Claude Code plugin: lists a session once its project has joined, shows a reachable one what arrives, wakes it when idle. |
 | `packages/protocol` | Shared task and inbox types, and the MCP tool definitions the hub serves and the host uses to type its calls. |
 

@@ -487,17 +487,42 @@ not do this.
 
 ### Codex
 
-    codex mcp add hypha --url <hub>/mcp
+The Codex plugin runs in interactive sessions. A host running `codex exec` already handles the task
+itself. You do not need to install the plugin for a host to lead with Codex.
 
-If sign-in does not open in your browser, run `codex mcp login hypha`. Codex asks before each call to a tool of a server it has not
-been told about; to let it call Hypha's without asking (needed for `codex exec`, which cannot ask), add
-one line to `~/.codex/config.toml`:
+1. Use a current Codex CLI with plugin hooks, Git, Bun on your PATH and the Hypha CLI. The host service
+   can stay off. Type `/hypha` in Slack first. Replace `HUB_URL` below. Skip the first line if this machine
+   is linked and the second if Codex already has the `hypha` MCP server for this hub. Use the same Slack
+   identity for both. If the browser does not open for MCP, run `codex mcp login hypha`.
 
-    [mcp_servers.hypha]
-    url = "<hub>/mcp"
-    default_tools_approval_mode = "approve"
+        hypha-host link HUB_URL
+        codex mcp add hypha --url HUB_URL/mcp
+        codex plugin marketplace add goondocks-co/hypha
+        codex plugin add hypha@hypha
 
-Follow the [session prompt](#join-through-mcp) below.
+2. Open Codex in a trusted Git checkout with an `origin` remote. Use `/hooks` to review and trust Hypha’s
+   hooks. After an update Codex may ask you to review them again. Keep your usual tool approvals.
+3. Say **Use the Hypha skill to join this project as reachable.** Choose **listed** for visibility without
+   incoming messages, or **off** (default) to disable the hooks for this project. This choice is local,
+   shared across worktrees of the repository and separate from Claude Code. It does not remove your
+   independently configured MCP connection.
+4. Start a fresh session and send a prompt. Look for `codex-<project>-<suffix>` in Slack with `/hypha`.
+   The suffix distinguishes simultaneous sessions. Address that name directly, for example
+   `@Hypha codex-api-0123456789: say hello in this thread and finish`.
+
+**Idle wakeups.** On macOS or Linux, run `codex app-server daemon start` if needed and open the project
+with `codex --remote unix://` to use the shared local server. A reachable session waits for up to two
+hours after each turn. Hypha starts a turn only in the same loaded idle thread. This can consume model
+usage. Leave the session open. Without the local Unix socket, including on native Windows, the inbox
+is delivered on your next prompt. A wakeup never grants approval for a tool call.
+
+**Claims.** After a successful Hypha claim the plugin renews that session’s task every 30 seconds for
+up to two hours while the session stays open. A refusal stops renewal. After renewal stops, an unfinished
+claim expires within two minutes. The timing settings below also apply to Codex. Codex limits each
+background hook to 7,500 seconds in this plugin.
+
+**MCP only.** For manual participation, run just the `codex mcp add` command, then use the
+[session prompt](#join-through-mcp). There is no automatic delivery or renewal in that setup.
 
 ### Other MCP clients
 
@@ -639,12 +664,12 @@ home folder):
 | `HYPHA_STATE` | host | `~/.local/state/hypha`: the log and task folders. One host runs per folder: a second `hypha-host run` there is refused |
 | `HYPHA_BIN` | the install script | `~/.local/bin`: where the `hypha-host` command is written |
 | `HYPHA_VERSION` | the install script | The newest release: a version to install instead, such as `0.2.0-beta.1` |
-| `HYPHA_AGENT` | plugin | The name a session is listed by. Default: the project and your user name; one another session started is `<its name>-w-<id>` |
-| `HYPHA_MODE` | plugin | `reachable`, `listed` or `off` for one session, over what `/hypha:join` chose |
-| `HYPHA_URL` | plugin | The hub's address, over the plugin's Hub address setting and the saved one |
-| `HYPHA_WAKE_MIN`, `HYPHA_KEEP_MIN`, `HYPHA_KEEP_S` | plugin | 120, 120, 30: see "Claude Code" |
+| `HYPHA_AGENT` | plugin | The session name. Codex defaults to `codex-<project>-<suffix>`. Claude Code defaults to the project and your user name; one another session started is `<its name>-w-<id>` |
+| `HYPHA_MODE` | plugin | `reachable`, `listed` or `off` for one session, over the project choice |
+| `HYPHA_URL` | Claude Code plugin | The hub's address, over the plugin's Hub address setting and the saved one |
+| `HYPHA_WAKE_MIN`, `HYPHA_KEEP_MIN`, `HYPHA_KEEP_S` | plugin | 120, 120, 30: see "Claude Code" and "Codex" |
 
-**Files on a host:** `~/.config/hypha/` holds `host.json`, `token`, `url`, `secrets/` and the plugin's `projects`.
+**Files on a host:** `~/.config/hypha/` holds `host.json`, `token`, `url`, `secrets/` Claude Code's `projects` and Codex's `codex/` settings and active session markers.
 `~/.local/state/hypha/` holds `host.log`, and `tasks/` with one folder per task and
 `tasks/T-n.lead.jsonl`, the lead's own output.
 

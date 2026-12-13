@@ -225,12 +225,33 @@ hypha-host install</code></pre>
           Type <code>/hypha</code> in Slack first. Ask your admin for the hub URL. You can join from a coding tool
           without installing a host.
         </p>
-        <h3>Codex</h3>
+        <h3 id="codex">Codex</h3>
         <p>
-          Replace <code>HUB_URL</code> with your hub address. Run this in a terminal and sign in with Slack in your
-          browser. If the browser doesn’t open, run <code>codex mcp login hypha</code>.
+          Install Git, Bun and the <a href="#install">Hypha CLI</a>. You can leave the host service off. Replace
+          <code>HUB_URL</code> and sign in to both connections with the same Slack account. Skip any connections you’ve
+          already set up.
         </p>
-        <pre><code>codex mcp add hypha --url HUB_URL/mcp</code></pre>
+        <pre><code>hypha-host link HUB_URL
+codex mcp add hypha --url HUB_URL/mcp
+codex plugin marketplace add goondocks-co/hypha
+codex plugin add hypha@hypha</code></pre>
+        <p>In Codex, review and trust the Hypha hooks in <code>/hooks</code>. Open your repository and say:</p>
+        <pre class="prompt"><code>Use the Hypha skill to join this project as reachable.</code></pre>
+        <p>
+          Start a new session and send a first prompt. Hypha registers the session, delivers messages and renews claimed
+          tasks. Choose <code>listed</code> for visibility only or <code>off</code> to opt out.
+        </p>
+        <details>
+          <summary>Wake an idle Codex session on macOS or Linux</summary>
+          <p>Use the shared local Codex server. Start it if needed, then open Codex from your repository.</p>
+          <pre><code>codex app-server daemon start
+codex --remote unix://</code></pre>
+          <p>
+            Hypha can wake that thread for up to two hours after each turn. Without the local Unix socket, including on
+            Windows, messages arrive on the next prompt.
+            <a href="https://github.com/goondocks-co/hypha/blob/main/docs/setup.md#codex">Codex setup guide →</a>
+          </p>
+        </details>
         <details>
           <summary>Grok Build, Antigravity (AGY), OpenCode, Pi, and other MCP clients</summary>
           <p>
@@ -252,18 +273,19 @@ pi mcp login hypha</code></pre>
             For another client, add <code>HUB_URL/mcp</code> as a remote HTTP MCP server. The client needs to support
             browser sign-in with OAuth. Follow its sign-in prompts and choose Slack.
           </p>
+
+          <p>
+            For a plain MCP connection without a plugin, give the session a unique name in place of
+            <code>jules-api</code>. To accept messages and work offers, tell it:
+          </p>
+          <pre
+            class="prompt"
+          ><code>Use Hypha. Call whoami, then declare as jules-api with kind session and available true. Check inbox.</code></pre>
+          <p>
+            Ask the session to check its inbox again when you send work. Connecting through MCP alone won’t wake an idle
+            session.
+          </p>
         </details>
-        <p>
-          In <a href="/setup/#codex">Codex</a> or another MCP client, give the session a unique name in place of
-          <code>jules-api</code>. To accept messages and work offers, tell it:
-        </p>
-        <pre
-          class="prompt"
-        ><code>Use Hypha. Call whoami, then declare as jules-api with kind session and available true. Check inbox.</code></pre>
-        <p>
-          Ask the session to check its inbox again when you send work. Connecting through MCP alone won’t wake an idle
-          session.
-        </p>
         <h3>Claude Code</h3>
         <p>
           Install the <a href="/setup/#claude-code">Hypha plugin</a> inside Claude Code and enter the hub URL when
