@@ -58,7 +58,7 @@ async function main(action: string, input: Event) {
       headers: { authorization: "Bearer " + token },
       redirect: "error",
       ...(get ? {} : { method: "POST", body: params }),
-      signal: AbortSignal.timeout(fields.wait === "25" ? 35000 : 6000),
+      signal: AbortSignal.timeout(action === "end" ? 2300 : fields.wait === "25" ? 35000 : 6000),
     }).catch(() => null);
   }
   if (action === "declare") {
@@ -83,7 +83,13 @@ async function main(action: string, input: Event) {
     rmSync(active, { force: true });
     rmSync(waiter, { force: true });
     rmSync(notified, { force: true });
-    if (choice === "reachable") await request("declare", { available: "0" });
+    await request("declare", {
+      kind: "session",
+      project: repo,
+      description: "Codex on " + hostname(),
+      available: "0",
+      ended: "1",
+    });
     return;
   }
   if (action === "keep") {

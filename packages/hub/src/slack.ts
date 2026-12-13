@@ -757,13 +757,13 @@ export function onEvent(
     // Slack may tell of one message twice, as a mention and as a message. It opens one task.
     const key = `msg:${ev.channel}:${ev.ts}`;
     if (seen(c, key)) return;
-    // "name: do this" names who it is for: a host, or a session that takes messages. Otherwise the best host
-    // that may take this person's work gets it.
-    const m = text.match(/^([a-z][a-z0-9-]{1,39})\s*[:,]\s+([\s\S]+)$/i),
-      it = m ? people.agent(c, m[1]!.toLowerCase()) : undefined;
-    const named = it && (it.kind === "host" || it.available) ? it.name : null;
-    const ask = named ? m![2]!.trim() : text;
-    const project = routing.projectIn(c, ev.channel, ask);
+    // A colon explicitly addresses an agent even when the name is wrong. A comma also
+    // works for known names, while "please, ..." remains ordinary text.
+    const m = text.match(/^([a-z][a-z0-9-]{1,39})\s*([:,])\s+([\s\S]+)$/i);
+    const name = m?.[1]?.toLowerCase();
+    const named = name && (m?.[2] === ":" || people.agent(c, name)) ? name : null;
+    const ask = named ? m![3]!.trim() : text;
+    const project = routing.projectIn(c, ev.channel, ask, named);
     let made = routing.open(c, { ask, createdBy: by, channel: ev.channel, assignee: named, project });
     // Work that may not be opened is still shown where the person asked: closed, with the reason.
     if (!made.ok) {

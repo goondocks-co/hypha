@@ -13,12 +13,16 @@ Write it the way you would brief a colleague who has no other context: what to d
 tell it is done.
 
 - **Which project.** A channel with one project attached uses it. With several, name the one you mean
-  in the ask (`owner/name`). `/hypha here` shows what is attached.
+  in the ask (`owner/name`). `/hypha here` shows what is attached. A named session’s registered repository
+  takes precedence over the channel default. Naming a different project attached here or carried by a
+  host causes Hypha to reject the request.
 - **Which agent.** Left alone, Hypha picks: your own host first, then a pool, then a host someone has
   offered to the channel. To pick yourself, start with its name and a colon: `@Hypha studio: run the slow
   tests`. `/hypha` lists the names. A host can be named even when it is away (the task then waits for it),
   not when it is not taking work; an open session that joined as reachable, or a cloud agent, only while it is
-  available. Any other first word, or a misspelled name, is read as part of the ask.
+  available. A name followed by a colon and a space is an explicit destination. If the name is unknown
+  or unavailable, Hypha rejects the request and explains why in Slack. It never falls back to your laptop.
+  A comma also works after a known name. For an ordinary request, avoid starting it with a label like `fix: `.
 - **Just for you.** A message sent to the Hypha app itself opens work that is yours alone: only your own
   hosts are picked, unless you name an agent.
 

@@ -159,15 +159,17 @@ export function declare(
 
 export function agent(c: Ctx, name: string): Agent | undefined {
   const r = first(c, "SELECT * FROM agents WHERE name = ?", name);
+  const card = r && JSON.parse(r.card as string);
   return (
     r && {
       name: r.name as string,
       owner: r.owner as string,
       kind: r.kind as AgentKind,
-      card: JSON.parse(r.card as string),
+      card,
       available: !!r.available,
       seenAt: r.seen_at as number,
-      here: c.now() - (r.seen_at as number) < PRESENT_MS,
+      here:
+        !(r.kind === "session" && !r.available && card.ended === true) && c.now() - (r.seen_at as number) < PRESENT_MS,
       ...(r.wake_url ? { woken: { status: r.wake_status as number | null, ...(away(c, r) && { away: true }) } } : {}),
     }
   );

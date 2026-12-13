@@ -592,9 +592,56 @@ describe("a session named in Slack", () => {
       let t = await say("U2", "C1", "app-u1: is the build green?");
       expect(t).toMatchObject({ state: "submitted", assignee: "app-u1", ask: "is the build green?" });
       expect(offers(w, "app-u1")).toEqual([t.id]);
-      // Only listed: its name is part of what was said, and the work waits for whoever may take it.
+      // Even with an eligible default host, the name remains binding.
+      w.host("U2", "my-laptop");
       t = await say("U2", "C1", "site-u1: is the build green?");
-      expect(t).toMatchObject({ state: "submitted", assignee: null, ask: "site-u1: is the build green?" });
+      expect(t).toMatchObject({ state: "rejected", assignee: null, result: expect.stringContaining("site-u1") });
+      people.declare(c, "U1", { name: "app-u1", kind: "session", available: false, card: { ended: true } });
+      expect((await say("U2", "C1", "app-u1, check again")).state).toBe("rejected");
+      expect(offers(w, "app-u1")).toHaveLength(1);
       expect(offers(w, "site-u1")).toEqual([]);
+      expect(offers(w, "my-laptop")).toEqual([]);
+    }));
+
+  it("refuses an unknown colon destination but keeps ordinary introductory words", () =>
+    world(async (w) => {
+      w.host("U2", "my-laptop");
+      expect((await w.say("U2", "D2", "missing-session: try this")).state).toBe("rejected");
+      expect(offers(w, "my-laptop")).toEqual([]);
+      expect((await w.say("U2", "C2", "please, try this")).assignee).toBe("my-laptop");
+    }));
+
+  it("uses the session project ahead of the channel default and refuses conflicting requests", () =>
+    world(async (w) => {
+      w.cmd("U2", "C1", "project add acme/site");
+      w.host("U2", "my-laptop", { projects: ["acme/site", PROJECT] });
+      people.declare(w.c, "U1", { name: "codex-app", kind: "session", available: true, card: { project: PROJECT } });
+      const first = await w.say("U2", "C1", "Codex-App: say hello");
+      expect(first).toMatchObject({ assignee: "codex-app", project: PROJECT });
+      const dm = await w.say("U2", "D2", "codex-app, check ACME/APP");
+      expect(dm.project).toBe(PROJECT);
+      expect(await w.say("U2", "C1", "codex-app: fix acme/site")).toMatchObject({
+        state: "rejected",
+        result: expect.stringContaining("acme/site"),
+      });
+      expect(offers(w, "codex-app")).toEqual([first.id, dm.id]);
+      expect(offers(w, "my-laptop")).toEqual([]);
+    }));
+
+  it("keeps the channel default for a session with no repository and a cloud bot", () =>
+    world(async (w) => {
+      w.cmd("U2", "C1", "project add acme/site");
+      for (const kind of ["session", "cloud"] as const) {
+        people.declare(w.c, "U1", {
+          name: "my-" + kind,
+          kind,
+          available: true,
+          card: { project: kind === "session" ? "folder" : PROJECT },
+        });
+        expect(await w.say("U2", "C1", "my-" + kind + ": say hello")).toMatchObject({
+          project: "acme/site",
+          assignee: "my-" + kind,
+        });
+      }
     }));
 });

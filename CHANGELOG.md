@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+- Slack rejects unknown or unavailable destinations addressed with a colon. A named session uses its
+  registered repository ahead of the channel default and rejects a conflicting known project.
+- Codex plugin 0.1.1 reports both listed and reachable sessions away on SessionEnd with an updated hub.
+
 - The Codex plugin registers opted-in sessions, delivers messages and offers, wakes idle threads on
   the shared local Unix app server and renews claimed tasks. [Set up Codex](docs/setup.md#codex).
 

@@ -58,7 +58,7 @@
             "type": "command",
             "command": "bun --no-env-file \"$PLUGIN_ROOT/hook.ts\" end",
             "commandWindows": "bun --no-env-file \"$env:PLUGIN_ROOT/hook.ts\" end",
-            "timeout": 15
+            "timeout": 3
           }
         ]
       }
