@@ -62,7 +62,8 @@ flowchart LR
 1. **The hub**, once per Slack workspace: deploy the Worker and make the Slack app.
 2. **A host**, once per machine that takes work: install `hypha-host` (one file from the newest
    [release](https://github.com/goondocks-co/hypha/releases)), sign it in, and tell it which projects it has.
-3. **Sessions**: add the Claude Code plugin, or point any MCP client at the hub.
+3. **A cloud bot**: [connect a Grok Bot](#connect-a-grok-bot) to take work under your Slack identity.
+4. **Sessions**: add the Claude Code plugin, or point any MCP client at the hub.
 
 ### Install a personal host
 
@@ -70,8 +71,7 @@ Install Git and sign in to Claude Code or Codex. Ask your workspace admin for th
 
 **Windows 11 (x64 or Arm64)** — open PowerShell as your usual user. Tasks run with your file, network and
 sign-in access. A Windows host takes only your own work and cannot serve a pool.
-The command below requires a stable Windows build (0.2.0 or later).
-[Windows prerequisites and first-time beta setup](docs/setup.md#on-windows)
+[Windows prerequisites and setup](docs/setup.md#on-windows)
 
 ```powershell
 irm https://raw.githubusercontent.com/goondocks-co/hypha/main/install.ps1 | iex
@@ -83,15 +83,35 @@ irm https://raw.githubusercontent.com/goondocks-co/hypha/main/install.ps1 | iex
 curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh
 ```
 
-**On any platform**, follow the installer’s PATH instructions, then run `hypha-host link HUB_URL` with your
-hub address. Enter the command it prints in Slack. Run `hypha-host install`, open the settings page it
-prints, turn on **Take work**, add your project folders and **Save**.
+Follow the installer’s PATH instructions. Run `hypha-host link HUB_URL` with your hub address, enter
+the printed `/hypha link` command in Slack, and wait for confirmation. Run `hypha-host install` to start the host.
 
-Hosts follow stable by default. To opt into betas and release candidates, run
-`hypha-host update --channel beta`. [Updating a host](docs/setup.md#updating-a-host)
+### Finish setup in your browser
 
-[docs/setup.md](docs/setup.md) takes you through all three, from nothing to a first finished task, and says
-what to do when something is not right.
+**The host starts with Take work off.** On the linked machine, [open host settings](http://127.0.0.1:7878/)
+or use the address printed by `hypha-host install` if it differs.
+
+1. Under **What this machine takes**, turn on **Take work**.
+2. In **Folders to look in for projects**, enter one checkout or parent folder per line.
+3. Choose Claude Code or Codex under **Lead with** and click **Save**. Check **Projects found**, untick any repositories you want
+   to exclude, and save again.
+
+Return to that page to change projects, agents or task limits. In Slack, type `/hypha` to see your host.
+[Try a first task](docs/setup.md#3-a-first-task) · [Updates and beta opt-in](docs/setup.md#updating-a-host)
+
+### Connect a Grok Bot
+
+Type `/hypha` in Slack first. In the Grok Bot desktop app, choose **Connect apps → Add a custom connector →
+Remote HTTPS**. Append `/mcp` to your hub URL, sign in with Slack, and set Hypha’s tools to **Always allow**
+for unattended runs. Pick a unique name in place of `bot-jules` and tell the bot:
+
+    In Hypha your name is bot-jules. Call whoami, then declare with that name, kind cloud, and available true.
+
+Check that `/hypha` lists the bot under your Slack identity. [Create its webhook routine](docs/setup.md#grok-bot)
+and run `hypha-host wake bot-jules` once from a linked CLI. Enter the webhook address and key at the
+terminal prompts. The bot runs in the cloud, so you can leave **Take work** off on your laptop.
+
+Try `@Hypha bot-jules: say hello in the thread and finish` in Slack.
 
 ## Documents
 

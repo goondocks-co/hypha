@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 
 const tag = process.argv[2];
 if (!tag || !/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error("Expected a stable release tag");
@@ -24,21 +24,6 @@ const guides = [
 ];
 const navigation = guides.map((g) => `<a href="/${g.slug}/">${g.title}</a>`).join(" ");
 const write = (file: string, body: string) => writeFileSync(`_site/${file}`, body.trim() + "\n");
-
-// The first stable host predates Windows. Keep the opt-in explicit until stable includes both binaries.
-const windowsPreview = tag === "v0.1.0";
-if (windowsPreview) {
-  const home = readFileSync("index.html", "utf8");
-  write(
-    "index.html",
-    home.replace(
-      "<pre><code>irm ",
-      `<p>Windows is currently available on the beta channel. To try it, run these lines in PowerShell. After linking, run <code>hypha-host update --channel beta</code> to keep following that channel.</p>
-<pre><code>$env:HYPHA_VERSION = "0.2.0-beta.1"
-irm `,
-    ),
-  );
-}
 
 for (const { slug, title, description } of guides) {
   const source = execFileSync("git", ["show", `${tag}:docs/${slug}.md`], { encoding: "utf8" });
@@ -65,7 +50,7 @@ for (const { slug, title, description } of guides) {
 </head><body class="docs">
 <header><a class="brand" href="/"><img src="/icon.svg" alt="">Hypha</a><a href="${repo}/blob/${tag}/docs/${slug}.md">${tag} · GitHub ↗</a></header>
 <nav aria-label="Guides">${navigation}</nav>
-<main>${windowsPreview ? '<p>This guide covers 0.1.0. For Windows, see <a href="/#windows">PowerShell setup and host limits</a>.</p>' : ""}<details><summary>On this page</summary>${contents.join("")}</details>${body}</main>
+<main><details><summary>On this page</summary>${contents.join("")}</details>${body}</main>
 <footer><a href="/">Hypha</a><a href="#top">Back to top ↑</a></footer></body></html>`,
   );
 }
@@ -92,7 +77,8 @@ write(
 ## Guides for ${tag}
 
 ${guides.map((g) => `- [${g.title}](${origin}/${g.slug}/): ${g.description}`).join("\n")}
-- [Connect a Grok Bot](${origin}/setup/#grok-bot)
+- [Configure a host in your browser](${origin}/#settings)
+- [Connect a Grok Bot](${origin}/#bot)
 - [Source and releases](${repo})
 `,
 );
