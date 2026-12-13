@@ -95,10 +95,12 @@ afterAll(async () => {
   rmSync(state, { recursive: true, force: true });
 });
 
+// On a Mac this is the first thing to build the helper, and the first run of `cc` on a machine that has just
+// started (a CI runner) can take longer than a test's five seconds.
 test("this machine can confine a task", async () => {
   expect(box.name).toBe(mac ? "seatbelt" : "bubblewrap");
   expect(await box.missing()).toBeNull();
-});
+}, 60_000);
 
 describe("files", () => {
   test("it works in its work copy, with temp files and a home of its own", async () => {
