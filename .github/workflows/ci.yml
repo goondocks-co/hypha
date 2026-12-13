@@ -87,7 +87,12 @@ jobs:
           Copy-Item (Join-Path $env:RUNNER_TEMP "hypha-host.exe") "$files\hypha-host-windows-$arch.exe"
           $sum = (Get-FileHash "$files\hypha-host-windows-$arch.exe" -Algorithm SHA256).Hash.ToLower()
           "$sum  hypha-host-windows-$arch.exe" | Set-Content "$files\SHA256SUMS"
-          $server = Start-Process bun -ArgumentList "-e", "Bun.serve({port:18998,fetch:(r)=>new Response(Bun.file(process.argv[1]+new URL(r.url).pathname))});", $files -PassThru -NoNewWindow
+          # The server's script goes in a file, and its folder in the environment: Start-Process joins its
+          # arguments with spaces and quotes none of them.
+          $env:SERVE = $files
+          $serve = Join-Path $env:RUNNER_TEMP "serve.ts"
+          'Bun.serve({ port: 18998, fetch: (r) => new Response(Bun.file(process.env.SERVE + new URL(r.url).pathname)) });' | Set-Content $serve
+          $server = Start-Process bun -ArgumentList $serve -PassThru -NoNewWindow
           try {
             Start-Sleep 2
             $env:HYPHA_DOWNLOAD_BASE = "http://127.0.0.1:18998"
