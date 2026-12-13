@@ -51,7 +51,8 @@ many tasks as it allows, or none was chosen (the card does not say "offered to")
 
 ## Your machines and other people
 
-A host is a machine of yours that takes work. It is yours alone until you offer it or put it in a pool.
+A host is a machine of yours that takes work. On Windows it takes only your own work.
+The sharing and pool commands below apply to macOS and Linux hosts.
 
 - `/hypha offer <host>` in a channel lets the people there ask it. Each request waits for your yes (a
   button, or `yes` typed in its thread) and runs on a key you have lent the project, never on your own

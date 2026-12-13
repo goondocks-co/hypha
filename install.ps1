@@ -5,6 +5,9 @@
 # and nothing else. It needs no administrator. Running it again installs the newest release over the one there.
 #   $env:HYPHA_VERSION   a release by its version (0.2.0-beta.1), for a beta or an older one; default: the newest release
 #   $env:HYPHA_BIN       the folder the command goes in; default: ~\.local\bin
+# Windows 11 x64 and Arm64. Run in a regular PowerShell window with Git for Windows installed.
+# Default channel: stable. HYPHA_VERSION selects one download. To follow betas after installation,
+# run hypha-host update --channel beta. For setup and host permissions see https://hypha.build/#windows.
 # macOS and Linux: install.sh.
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"   # the progress bar makes a download many times slower in Windows PowerShell
@@ -93,12 +96,12 @@ function Install-HyphaHost {
   Write-Host @"
 hypha-host $version is installed.
 
-    $cmd link <your hub's address>    sign this machine in as you (it tells you what to type in Slack)
-    $cmd install                      keep it running, now and whenever you sign in to Windows
+    $cmd link HUB_URL    replace HUB_URL with your hub address, then enter the printed command in Slack
+    $cmd install         start the host now and at Windows sign-in through Task Scheduler
 
-Then open the page it names to say what this machine takes. If a host was already running here, it is still
+Open the settings page it prints, turn on Take work, add your project folders and click Save. If a host was already running here, it is still
 the earlier one until ``$cmd install`` restarts it; that interrupts a task running at that moment. Later
-releases: $cmd update.
+releases: $cmd update, then $cmd install. To opt into betas, use $cmd update --channel beta.
 
 Windows has no sandbox Hypha can use, so a host here does not confine tasks: a lead runs as you, with what you
 can reach, and the host takes only your own work.
