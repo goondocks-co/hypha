@@ -129,9 +129,9 @@ and the MCP tools. Skip the first two commands if those connections already exis
 
 In Codex, review and trust Hypha’s hooks in `/hooks`. In your repository, say
 `Use the Hypha skill to join this project as reachable.` Start a new session and send a first prompt.
-The plugin registers the session, delivers inbox messages and renews claimed tasks. For idle wakeups,
-use the [shared local Codex server](docs/setup.md#codex) on macOS or Linux. Otherwise messages arrive
-on the next prompt.
+The plugin registers the session, delivers inbox messages and renews claimed tasks. Try plain `codex`
+first. The [shared local Codex server](docs/setup.md#codex) enables idle wakeups on macOS or Linux.
+Otherwise messages arrive on the next prompt. Check the terminal for approvals.
 
 **[Grok Build, Antigravity (AGY), OpenCode, Pi, and other MCP clients](docs/setup.md#other-mcp-clients)**
 can use the same endpoint. See the setup guide for commands and testing status.

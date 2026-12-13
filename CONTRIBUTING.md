@@ -99,5 +99,8 @@ Codex version, OS, revision and observed result for each step. Omit private mess
    name from Slack. Confirm only that thread wakes and the offer appears once without a typed prompt.
 3. Have the session claim a harmless task and keep it for longer than two minutes. Confirm the same
    claim stays active, the reply appears in Slack and completion stops renewal.
-4. Close the session. Check that the name stops taking offers. In a session without the daemon,
-   check next-prompt delivery, then set the project back to off.
+4. Close the session. Check that the name stops taking offers when Codex unloads the thread. Address
+   that name and a listed session in Slack. Check neither request reaches a host. In a channel with a
+   different default project, verify the session’s project wins and an explicit conflict is rejected.
+5. In an isolated test environment without the shared Unix socket, check next-prompt delivery.
+   Restore the project choice to off.

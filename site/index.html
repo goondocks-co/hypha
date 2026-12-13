@@ -239,16 +239,21 @@ codex plugin add hypha@hypha</code></pre>
         <pre class="prompt"><code>Use the Hypha skill to join this project as reachable.</code></pre>
         <p>
           Start a new session and send a first prompt. Hypha registers the session, delivers messages and renews claimed
-          tasks. Choose <code>listed</code> for visibility only or <code>off</code> to opt out.
+          tasks. Check your terminal for approval prompts, even when a session wakes on its own. Choose
+          <code>listed</code> for visibility only or <code>off</code> to opt out.
         </p>
         <details>
           <summary>Wake an idle Codex session on macOS or Linux</summary>
-          <p>Use the shared local Codex server. Start it if needed, then open Codex from your repository.</p>
+          <p>
+            Try plain <code>codex</code> first. It may start the shared server automatically. If needed, run these
+            commands in your repository.
+          </p>
           <pre><code>codex app-server daemon start
 codex --remote unix://</code></pre>
           <p>
             Hypha can wake that thread for up to two hours after each turn. Without the local Unix socket, including on
-            Windows, messages arrive on the next prompt.
+            Windows, messages arrive on the next prompt. After you close the window, the session can remain available
+            for about a minute while Codex unloads it.
             <a href="https://github.com/goondocks-co/hypha/blob/main/docs/setup.md#codex">Codex setup guide →</a>
           </p>
         </details>

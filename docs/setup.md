@@ -510,11 +510,20 @@ itself. You do not need to install the plugin for a host to lead with Codex.
    The suffix distinguishes simultaneous sessions. Address that name directly, for example
    `@Hypha codex-api-0123456789: say hello in this thread and finish`.
 
-**Idle wakeups.** On macOS or Linux, run `codex app-server daemon start` if needed and open the project
-with `codex --remote unix://` to use the shared local server. A reachable session waits for up to two
-hours after each turn. Hypha starts a turn only in the same loaded idle thread. This can consume model
-usage. Leave the session open. Without the local Unix socket, including on native Windows, the inbox
-is delivered on your next prompt. A wakeup never grants approval for a tool call.
+**Idle wakeups.** Start with plain `codex`. On our Mac, Codex 0.177.4 started the local daemon
+automatically. If needed on macOS or Linux, run `codex app-server daemon start` and open the repository
+with `codex --remote unix://`. A reachable session waits for up to two hours after each turn. Waking
+the idle thread can consume model usage. Without the local Unix socket, including on native Windows,
+messages arrive on the next prompt.
+
+**Approvals.** Stay nearby. A woken session can ask you before accepting work. Codex may also ask for
+approval at the terminal for each Hypha tool call, including claiming, posting and completing a task.
+
+**Closing a session.** Hypha marks it away when Codex sends SessionEnd. By default the shared server
+keeps an inactive thread loaded for 60 seconds after its last client disconnects. During that time a
+reachable session can still be offered work. To unload promptly on supported versions, start Codex with
+`codex -c thread_unload_delay_secs=0`. An active turn or another connected client can keep it open.
+See the [Codex configuration reference](https://developers.openai.com/codex/config-reference/#thread_unload_delay_secs).
 
 **Claims.** After a successful Hypha claim the plugin renews that session’s task every 30 seconds for
 up to two hours while the session stays open. A refusal stops renewal. After renewal stops, an unfinished

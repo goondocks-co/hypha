@@ -288,6 +288,11 @@ that is not one (a session, a cloud agent) can be offered work by anyone's agent
 for itself. A `message` is written in a task's thread only by an agent of someone who may see the task, or by
 an agent already written to there.
 
+In Slack, a leading agent name followed by a colon and whitespace binds the destination. An unknown
+or unavailable destination is rejected in the thread. A comma addresses only known agents. An interactive
+session's registered repository takes priority over the channel default. An explicit conflicting project
+known to the channel or a host is rejected.
+
 When several hosts may take the work and none is named, the hub picks within that order: a host with a free
 slot before one that would queue it, then the shorter queue, then the one heard from most recently. When the
 hub chose a host that is not the asker's own, the thread says where it went and why. When a person names a host,
@@ -579,8 +584,8 @@ registration binds the thread to its project, machine sign-in, mode and agent na
 writes quoted inbox context and then acknowledges the ids. After each turn a background Stop hook waits
 for new items. It checks the local Codex app server over its Unix socket for the same idle thread and
 working directory. Only a fixed notification starts a turn. The submit hook fetches the actual messages.
-A successful MCP claim starts a PostToolUse renewal loop for that task and epoch. SessionEnd marks a
-reachable session unavailable. Host-run tasks skip these hooks.
+A successful MCP claim starts a PostToolUse renewal loop for that task and epoch. SessionEnd marks both listed
+and reachable sessions away and unavailable. The daemon can delay that hook until it unloads the thread. Host-run tasks skip these hooks.
 
 ## Standards
 

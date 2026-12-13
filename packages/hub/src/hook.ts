@@ -54,9 +54,10 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
   if (url.pathname === "/hook/declare" && req.method === "POST") {
     const kind = f("kind"),
       available = f("available");
-    const card = Object.fromEntries(
+    const card: Record<string, unknown> = Object.fromEntries(
       ["description", "project", "lead"].flatMap((k) => (f(k) ? [[k, cut(f(k), 300)]] : [])),
     );
+    if (kind === "session" && f("ended") === "1" && available === "0") card.ended = true;
     const r = await call("declare", {
       agent,
       ...(kind && { kind }),

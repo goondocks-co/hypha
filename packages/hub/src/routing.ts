@@ -8,7 +8,7 @@
 // The order is always: the opener's own host, then a pool, then another person's offered host. Once an
 // owner has said yes, work that host fails or declines moves only to the opener's own hosts, a pool, or the
 // host already approved, never to a third person's.
-import { isTerminal, type Actor, type ErrorCode, type Result, type Task } from "@hypha/protocol";
+import { PROJECT, isTerminal, type Actor, type ErrorCode, type Result, type Task } from "@hypha/protocol";
 import { first, rows, type Ctx } from "./db";
 import * as channels from "./channels";
 import * as people from "./people";
@@ -143,8 +143,14 @@ function reasons(c: Ctx, who: Asker): { error: ErrorCode; messages: string[] } {
   return { error, messages: [...out] };
 }
 
-/** The project a person's words name: one attached to the channel or one a host carries, else the channel's only one. */
-export function projectIn(c: Ctx, channel: string | null, text: string): string | null {
+function sessionProject(agent: people.Agent | undefined): string | null {
+  const project = agent?.card.project;
+  return agent?.kind === "session" && typeof project === "string" && PROJECT.test(project) ? project : null;
+}
+
+/** An explicit project comes first, then a named session's checkout, then the channel default. */
+export function projectIn(c: Ctx, channel: string | null, text: string, named: string | null = null): string | null {
+  const checkout = named ? sessionProject(people.agent(c, named)) : null;
   const here = channels.isChannel(channel) ? channels.projects(c, channel) : [];
   const known = new Set([
     ...here,
@@ -153,7 +159,11 @@ export function projectIn(c: Ctx, channel: string | null, text: string): string 
       .flatMap((h) => (h.kind === "host" && Array.isArray(h.card.projects) ? h.card.projects.map(String) : [])),
   ]);
   const words = new Set(text.split(/\s+/).map((w) => w.replace(/^[`(<"']+|[`)>"'.,;:!?]+$/g, "").toLowerCase()));
-  return [...known].find((p) => words.has(p.toLowerCase())) ?? (here.length === 1 ? here[0]! : null);
+  return (
+    [...known].find((p) => words.has(p.toLowerCase()) && p.toLowerCase() !== checkout?.toLowerCase()) ??
+    checkout ??
+    (here.length === 1 ? here[0]! : null)
+  );
 }
 
 // ---------- the owner's yes ----------
@@ -220,6 +230,17 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
   }
 
   const named = a.assignee ? people.agent(c, a.assignee) : undefined;
+  if (byPerson && a.assignee) {
+    if (!named) return fail("not_found", `There is no agent named \`${a.assignee}\`. Check the name with \`/hypha\`.`);
+    if (named.kind !== "host" && !named.available)
+      return fail("wrong_state", `\`${named.name}\` is not taking work. Choose an available agent with \`/hypha\`.`);
+    const checkout = sessionProject(named);
+    if (checkout && project && checkout.toLowerCase() !== project.toLowerCase())
+      return fail(
+        "invalid",
+        `\`${named.name}\` is working in \`${checkout}\`, not \`${project}\`. Choose a session for that project.`,
+      );
+  }
   let choice: Choice | undefined,
     chose = false;
   if (isHost(c, named)) {

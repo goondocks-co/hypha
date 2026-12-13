@@ -93,6 +93,8 @@ it("lists without fetching and separates simultaneous threads", async () => {
   expect(calls[0]?.form).toMatchObject({ agent, kind: "session", available: "0", project: "team/app" });
   await run("declare", { session_id: "other-thread" });
   expect(calls[1]?.form.agent).not.toBe(agent);
+  await run("end");
+  expect(calls.at(-1)?.form).toMatchObject({ agent, available: "0", ended: "1", project: "team/app" });
 });
 it("binds delivery to successful registration and acknowledges only the delivered ids", async () => {
   await run("join:reachable");
@@ -107,7 +109,7 @@ it("binds delivery to successful registration and acknowledges only the delivere
   expect(text).toContain("> External text");
   expect(calls.at(-1)).toEqual({ path: "/hook/ack", form: { agent, ids: "11,14" } });
   await run("end");
-  expect(calls.at(-1)?.form.available).toBe("0");
+  expect(calls.at(-1)?.form).toMatchObject({ agent, available: "0", ended: "1", project: "team/app" });
   calls.length = 0;
   await run("context");
   expect(calls).toHaveLength(0);

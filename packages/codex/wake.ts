@@ -29,7 +29,7 @@ export async function wake(threadId: string, cwd: string, current: () => boolean
         ws.send(JSON.stringify({ method, id, params }));
       });
     }
-    await call("initialize", { clientInfo: { name: "hypha", version: "0.1.0" } });
+    await call("initialize", { clientInfo: { name: "hypha", version: "0.1.1" } });
     ws.send(JSON.stringify({ method: "initialized" }));
     const { thread } = await call("thread/read", { threadId });
     if (

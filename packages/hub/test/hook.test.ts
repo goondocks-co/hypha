@@ -41,6 +41,17 @@ describe("what hooks call", () => {
     });
   });
 
+  it("marks a listed or reachable session away on close and restores it on resume", async () => {
+    const { ann } = await world();
+    for (const available of ["0", "1"]) {
+      const form = { agent: "codex-app", kind: "session", available, project: "acme/app" };
+      await ann.post("/hook/declare", form);
+      expect((await ann.call("agents", {})).agents[0]).toMatchObject({ here: true, available: available === "1" });
+      await ann.post("/hook/declare", { ...form, available: "0", ended: "1" });
+      expect((await ann.call("agents", {})).agents[0]).toMatchObject({ here: false, available: false });
+    }
+  });
+
   it("gives what arrived as words, and again until the hook says it was read", async () => {
     const { ann, bob } = await world();
     await ann.post("/hook/declare", { agent: "lead-app", kind: "session", available: "1" });
