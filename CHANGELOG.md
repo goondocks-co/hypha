@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.1.0 — 2026-12-13
+
+[Full notes](docs/releases/v0.1.0.md)
+
 - Hypha's first release. Ask for work in Slack and a machine of yours, a host, runs Claude Code or Codex on
   it in a sandbox and answers in the thread; sessions you have open can be listed, reached and handed work.
   It is three parts: the hub (a Cloudflare Worker you deploy), the host (macOS and Linux) and the Claude
@@ -16,3 +20,5 @@ release they lead to.
   newest release and checks it against the release's checksums.
 - `hypha-host update` moves a host to the newest release, and `--channel beta` makes it follow betas and
   release candidates as well. `hypha-host --version` says which Hypha a host is.
+- The plugin you install is the release's: its marketplace entry names the release's tag, where it used to
+  give whatever `main` held that day.

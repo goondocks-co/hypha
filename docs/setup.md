@@ -414,8 +414,9 @@ minutes, default 120). A task it claims is renewed every 30 seconds (`HYPHA_KEEP
 (`HYPHA_KEEP_MIN`, default 120) while the session runs and the hub accepts it. Then the lease lapses within
 two minutes and the task is offered again.
 
-The plugin's version changes only with a release, so a pre-release does not move it. To take a new release
-of the plugin, in a shell, refresh its marketplace and update the plugin:
+The plugin you get is the newest release's: the marketplace names that release's tag, and a pre-release
+does not change it. To take a new release of the plugin, in a shell, refresh its marketplace and update the
+plugin:
 
     claude plugin marketplace update hypha
     claude plugin update hypha@hypha
