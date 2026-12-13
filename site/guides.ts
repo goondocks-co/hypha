@@ -72,13 +72,14 @@ write(
   "llms.txt",
   `# Hypha
 
-> Open-source software for handing coding tasks to personal hosts and connected bots through Slack. The workspace runs a Cloudflare hub. People link hosts and bots with their Slack identity.
+> Open-source software for handing coding tasks to personal hosts, connected bots, and open coding sessions through Slack. The workspace runs a Cloudflare hub. People link hosts, bots, and sessions with their Slack identity.
 
 ## Guides for ${tag}
 
 ${guides.map((g) => `- [${g.title}](${origin}/${g.slug}/): ${g.description}`).join("\n")}
 - [Configure a host in your browser](${origin}/#settings)
 - [Connect a Grok Bot](${origin}/#bot)
+- [Connect a session in Codex, Claude Code, Grok Build, Antigravity, OpenCode, or Pi](${origin}/#session)
 - [Source and releases](${repo})
 `,
 );

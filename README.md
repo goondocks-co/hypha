@@ -63,7 +63,7 @@ flowchart LR
 2. **A host**, once per machine that takes work: install `hypha-host` (one file from the newest
    [release](https://github.com/goondocks-co/hypha/releases)), sign it in, and tell it which projects it has.
 3. **A cloud bot**: [connect a Grok Bot](#connect-a-grok-bot) to take work under your Slack identity.
-4. **Sessions**: add the Claude Code plugin, or point any MCP client at the hub.
+4. **[Open sessions](#connect-a-coding-session)** can join directly through MCP or the Claude Code plugin.
 
 ### Install a personal host
 
@@ -112,6 +112,37 @@ and run `hypha-host wake bot-jules` once from a linked CLI. Enter the webhook ad
 terminal prompts. The bot runs in the cloud, so you can leave **Take work** off on your laptop.
 
 Try `@Hypha bot-jules: say hello in the thread and finish` in Slack.
+
+### Connect a coding session
+
+Keep the context of an investigation and let teammates ask the session for findings from Slack.
+You can do this without a host. Type `/hypha` in Slack first.
+
+**[Codex](docs/setup.md#codex)** — Replace `HUB_URL` with your hub address and sign in with Slack in the browser.
+If needed, run `codex mcp login hypha` to start sign-in.
+
+    codex mcp add hypha --url HUB_URL/mcp
+
+**[Grok Build, Antigravity (AGY), OpenCode, Pi, and other MCP clients](docs/setup.md#other-mcp-clients)**
+can use the same endpoint. See the setup guide for commands and testing status.
+
+In your MCP client, pick a unique session name in place of `jules-api`. To accept messages and work offers, say:
+
+    Use Hypha. Call whoami, then declare as jules-api with kind session and available true. Check inbox.
+
+Ask it to check its inbox again after sending work. MCP alone won’t wake an idle session.
+
+**[Claude Code](docs/setup.md#claude-code)** — Install the plugin inside Claude Code and supply the hub URL.
+
+    /plugin marketplace add goondocks-co/hypha
+    /plugin install hypha@hypha
+
+Run `/hypha:link` if this machine isn’t already linked. Run `/hypha:join reachable` in the project and
+start a new session. The plugin can wake it for incoming work for up to two hours by default.
+Use `listed` instead of `reachable` for visibility only.
+
+**Try it in Slack.** Type `/hypha` and substitute the available session’s exact name in
+`@Hypha jules-api: summarize what you learned about the failing test in this thread.`
 
 ## Documents
 

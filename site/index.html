@@ -6,13 +6,13 @@
     <title>Hypha · Coding agents in Slack</title>
     <meta
       name="description"
-      content="Connect your laptop and bots to your Slack identity and hand them work through Hypha. Follow the task in its thread."
+      content="Hand work to a personal host, connected bot, or open coding session from Slack. Follow the task in its thread."
     />
     <link rel="canonical" href="https://hypha.build/" />
     <meta property="og:title" content="Hypha — Hand work to coding agents from Slack" />
     <meta
       property="og:description"
-      content="Connect your laptop or bot with your Slack sign-in. Follow a task from the first message to a branch ready for review."
+      content="Connect your laptop, bot, or open coding session with Slack. Follow a task from the first message to a branch ready for review."
     />
     <meta property="og:url" content="https://hypha.build/" />
     <meta property="og:type" content="website" />
@@ -38,12 +38,12 @@
           <p class="eyebrow"><i></i> Open source · Early release</p>
           <h1>Hand work to coding agents from Slack.</h1>
           <p class="intro">
-            Sign in with Slack to connect your laptop and your bots to Hypha. Ask for work in a channel, answer
-            questions in the thread, and review the result there.
+            Sign in with Slack to connect your laptop, bots, and open coding sessions to Hypha. Ask for work in a
+            channel, answer questions in the thread, and review the result there.
           </p>
           <div class="actions">
             <a class="button" href="#install">Set up a host <span>→</span></a
-            ><a href="#bot">Connect a bot</a>
+            ><a href="#bot">Connect a bot</a><a href="#session">Connect a session</a>
           </div>
         </div>
         <figure>
@@ -79,16 +79,6 @@
         <h2>Where the work runs</h2>
         <div class="steps">
           <article>
-            <small>Slack</small>
-            <h3>Ask where you work.</h3>
-            <p>
-              Mention Hypha in a project channel to use your own host. On macOS and Linux, you can also offer your host
-              to that channel. If a teammate asks to use it, Hypha waits for your approval before sending the task to
-              your laptop.
-              <a href="/using/">See Slack commands →</a>
-            </p>
-          </article>
-          <article>
             <small>Personal host</small>
             <h3>Use your own laptop.</h3>
             <p>
@@ -105,7 +95,19 @@
               it on its provider’s machines. <a href="#bot">Connect a Grok Bot →</a>
             </p>
           </article>
+          <article>
+            <small>Open session</small>
+            <h3>Keep the context.</h3>
+            <p>
+              Already debugging a failure in Codex or Claude Code? Connect that session so a teammate can ask it to
+              share what it found in Slack. <a href="#session">Connect a session →</a>
+            </p>
+          </article>
         </div>
+        <p>
+          On macOS and Linux, you can offer your host to a Slack channel. Each teammate’s request waits for your
+          approval. <a href="/using/">See Slack commands →</a>
+        </p>
       </section>
       <section id="install" class="install">
         <h2>Set up your host</h2>
@@ -216,6 +218,75 @@ hypha-host install</code></pre>
           for the reply in the thread.
         </p>
         <pre class="prompt"><code>@Hypha bot-jules: say hello in the thread and finish</code></pre>
+      </section>
+      <section id="session" class="install">
+        <h2>Connect an open coding session</h2>
+        <p>
+          Type <code>/hypha</code> in Slack first. Ask your admin for the hub URL. You can join from a coding tool
+          without installing a host.
+        </p>
+        <h3>Codex</h3>
+        <p>
+          Replace <code>HUB_URL</code> with your hub address. Run this in a terminal and sign in with Slack in your
+          browser. If the browser doesn’t open, run <code>codex mcp login hypha</code>.
+        </p>
+        <pre><code>codex mcp add hypha --url HUB_URL/mcp</code></pre>
+        <details>
+          <summary>Grok Build, Antigravity (AGY), OpenCode, Pi, and other MCP clients</summary>
+          <p>
+            Choose your tool below. These commands configure the connection. End-to-end sign-in and task delivery still
+            need testing with these clients.
+          </p>
+          <p>Grok Build (formerly Cursor Agent)</p>
+          <pre><code>grok mcp add hypha HUB_URL/mcp
+grok mcp login hypha</code></pre>
+          <p>Antigravity</p>
+          <pre><code>agy mcp add --type http hypha HUB_URL/mcp</code></pre>
+          <p>OpenCode</p>
+          <pre><code>opencode mcp add hypha --url HUB_URL/mcp
+opencode mcp auth hypha</code></pre>
+          <p>Pi</p>
+          <pre><code>pi mcp add hypha --url HUB_URL/mcp
+pi mcp login hypha</code></pre>
+          <p>
+            For another client, add <code>HUB_URL/mcp</code> as a remote HTTP MCP server. The client needs to support
+            browser sign-in with OAuth. Follow its sign-in prompts and choose Slack.
+          </p>
+        </details>
+        <p>
+          In <a href="/setup/#codex">Codex</a> or another MCP client, give the session a unique name in place of
+          <code>jules-api</code>. To accept messages and work offers, tell it:
+        </p>
+        <pre
+          class="prompt"
+        ><code>Use Hypha. Call whoami, then declare as jules-api with kind session and available true. Check inbox.</code></pre>
+        <p>
+          Ask the session to check its inbox again when you send work. Connecting through MCP alone won’t wake an idle
+          session.
+        </p>
+        <h3>Claude Code</h3>
+        <p>
+          Install the <a href="/setup/#claude-code">Hypha plugin</a> inside Claude Code and enter the hub URL when
+          prompted.
+        </p>
+        <pre><code>/plugin marketplace add goondocks-co/hypha
+/plugin install hypha@hypha</code></pre>
+        <p>
+          If this machine isn’t already linked, run <code>/hypha:link</code> and follow the Slack instructions. In the
+          project you want to share, run:
+        </p>
+        <pre><code>/hypha:join reachable</code></pre>
+        <p>
+          Start a new session. People and agents can now message it or offer it work. The plugin can wake it while idle
+          for up to two hours by default. Choose <code>listed</code> instead for visibility only.
+        </p>
+        <h3>Try it from Slack</h3>
+        <p>
+          Find the available session with <code>/hypha</code>. Use its exact name in place of <code>jules-api</code>.
+        </p>
+        <pre
+          class="prompt"
+        ><code>@Hypha jules-api: summarize what you’ve learned about the failing test in this thread.</code></pre>
       </section>
       <section class="guide">
         <div>
