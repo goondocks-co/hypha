@@ -49,7 +49,7 @@ jobs:
             for f in package.json packages/plugin/.claude-plugin/plugin.json; do
               [ "$(jq -r .version "$f")" = "$VERSION" ] || no "$f says $(jq -r .version "$f"), not $VERSION"
             done
-            [ "$(jq -r '.plugins[0].source.ref // ""' .claude-plugin/marketplace.json)" = "$TAG" ] ||
+            [ "$(jq -r '.plugins[0].source | if type == "object" then .ref // "" else "" end' .claude-plugin/marketplace.json)" = "$TAG" ] ||
               no ".claude-plugin/marketplace.json does not give the plugin from $TAG"
             grep -q "^## $TAG — " CHANGELOG.md ||
               no "CHANGELOG.md has no '## $TAG — YYYY-MM-DD' section: move the Unreleased lines into one before tagging"

@@ -44,7 +44,7 @@ only then:**
     git tag v0.2.0-beta.1 && git push origin v0.2.0-beta.1    # a pre-release: -alpha.N, -beta.N or -rc.N
 
 `.github/workflows/release.yml` then checks the tag, runs every check a pull request passes on the tagged
-commit, builds the host's four files (each Linux one on a runner with that processor; the macOS ones signed
+commit (and the dependency audit, which a pull request may fail and a release may not), builds the host's four files (each Linux one on a runner with that processor; the macOS ones signed
 with the maintainer's Developer ID under the hardened runtime and notarized by Apple), and publishes the
 GitHub release: the files, `SHA256SUMS`, the install and update commands, the notes written for the release,
 and a list of every commit subject since the release before. Write a commit subject a user can read: it
