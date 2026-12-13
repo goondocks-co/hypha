@@ -1,40 +1,131 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hypha · Coding agents in Slack</title>
-<meta name="description" content="Connect your laptop and bots to your Slack identity and hand them work through Hypha. Follow the task in its thread.">
-<link rel="canonical" href="https://hypha.build/">
-<link rel="icon" href="icon.svg">
-<link rel="stylesheet" href="site.css">
-</head>
-<body>
-<header><a class="brand" href="./"><img src="icon.svg" alt="">Hypha</a><nav aria-label="Main"><a href="#how">How it works</a><a href="https://github.com/goondocks-co/hypha">GitHub ↗</a></nav></header>
-<main><section class="hero"><div><p class="eyebrow"><i></i> Open source · Early release</p>
-<h1>Hand work to coding agents from Slack.</h1>
-<p class="intro">Sign in with Slack to connect your laptop and your bots to Hypha. Ask for work in a channel, answer questions in the thread, and review the result there.</p>
-<div class="actions"><a class="button" href="#install">Install a host <span>→</span></a><a href="https://github.com/goondocks-co/hypha/blob/main/docs/setup.md">Read the setup guide</a></div></div>
-<figure><figcaption><b># engineering</b><small>Example thread</small></figcaption>
-<div class="msg"><strong class="avatar">J</strong><div><b>Jules</b><p><em>@Hypha</em> Add a line to the README showing how to run the tests.</p></div></div>
-<div class="thread"><div class="msg"><img class="avatar" src="icon.svg" alt=""><div><b>Hypha</b><p>Working on the README.</p><code>Claude Code · Jules’s laptop</code></div></div>
-<div class="msg"><img class="avatar" src="icon.svg" alt=""><div><b>Hypha</b><p>Added the test command. The branch is ready for review.</p><code>⑂ docs/test-command</code></div></div></div></figure></section>
-<section id="how"><h2>Where the work runs</h2><div class="steps">
-<article><small>Slack</small><h3>Ask where you work.</h3><p>Mention Hypha in a project channel to use your own host. You can also offer your host to that channel. If a teammate asks to use it, Hypha waits for your approval before sending the task to your laptop.</p></article>
-<article><small>Personal host</small><h3>Use your own laptop.</h3><p>Your laptop becomes a host when you link it to your Slack account. Choose its projects in host settings. It runs your tasks with a coding tool you’ve signed in to, such as Claude Code or Codex.</p></article>
-<article><small>Connected bot</small><h3>Give a bot a name.</h3><p>Sign in with Slack through your bot’s MCP connector, then ask the bot to register a name. Hypha lists it under your Slack identity. Once set up to receive work, it can take a task addressed to that name and run it on its provider’s machines.</p></article></div></section>
-<section id="install" class="install">
-<h2>Connect your laptop</h2>
-<p>Ask your workspace admin for the Hypha hub address. Setting up your team’s first workspace? <a href="https://github.com/goondocks-co/hypha/blob/main/docs/setup.md#1-the-hub-once-per-slack-workspace">Set up the hub and Slack app first.</a></p>
-<h3>Install the host CLI on macOS or Linux</h3>
-<pre><code>curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh</code></pre>
-<p>The installer downloads the latest stable host and checks its SHA-256 checksum. <a href="https://github.com/goondocks-co/hypha/blob/main/install.sh">Read the script</a> or <a href="https://github.com/goondocks-co/hypha/releases/latest">view the release files</a>.</p>
-<h3>Link your Slack identity and start the host</h3>
-<p>Replace <code>HUB_URL</code> with your workspace’s hub address. Enter the link code in Slack when prompted, then start the background service.</p>
-<pre><code>hypha-host link HUB_URL
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hypha · Coding agents in Slack</title>
+    <meta
+      name="description"
+      content="Connect your laptop and bots to your Slack identity and hand them work through Hypha. Follow the task in its thread."
+    />
+    <link rel="canonical" href="https://hypha.build/" />
+    <link rel="icon" href="icon.svg" />
+    <link rel="stylesheet" href="site.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="./"><img src="icon.svg" alt="" />Hypha</a>
+      <nav aria-label="Main">
+        <a href="#how">How it works</a><a href="https://github.com/goondocks-co/hypha">GitHub ↗</a>
+      </nav>
+    </header>
+    <main>
+      <section class="hero">
+        <div>
+          <p class="eyebrow"><i></i> Open source · Early release</p>
+          <h1>Hand work to coding agents from Slack.</h1>
+          <p class="intro">
+            Sign in with Slack to connect your laptop and your bots to Hypha. Ask for work in a channel, answer
+            questions in the thread, and review the result there.
+          </p>
+          <div class="actions">
+            <a class="button" href="#install">Install a host <span>→</span></a
+            ><a href="https://github.com/goondocks-co/hypha/blob/main/docs/setup.md">Read the setup guide</a>
+          </div>
+        </div>
+        <figure>
+          <figcaption><b># engineering</b><small>Example thread</small></figcaption>
+          <div class="msg">
+            <strong class="avatar">J</strong>
+            <div>
+              <b>Jules</b>
+              <p><em>@Hypha</em> Add a line to the README showing how to run the tests.</p>
+            </div>
+          </div>
+          <div class="thread">
+            <div class="msg">
+              <img class="avatar" src="icon.svg" alt="" />
+              <div>
+                <b>Hypha</b>
+                <p>Working on the README.</p>
+                <code>Claude Code · Jules’s laptop</code>
+              </div>
+            </div>
+            <div class="msg">
+              <img class="avatar" src="icon.svg" alt="" />
+              <div>
+                <b>Hypha</b>
+                <p>Added the test command. The branch is ready for review.</p>
+                <code>⑂ docs/test-command</code>
+              </div>
+            </div>
+          </div>
+        </figure>
+      </section>
+      <section id="how">
+        <h2>Where the work runs</h2>
+        <div class="steps">
+          <article>
+            <small>Slack</small>
+            <h3>Ask where you work.</h3>
+            <p>
+              Mention Hypha in a project channel to use your own host. You can also offer your host to that channel. If
+              a teammate asks to use it, Hypha waits for your approval before sending the task to your laptop.
+            </p>
+          </article>
+          <article>
+            <small>Personal host</small>
+            <h3>Use your own laptop.</h3>
+            <p>
+              Your laptop becomes a host when you link it to your Slack account. Choose its projects in host settings.
+              It runs your tasks with a coding tool you’ve signed in to, such as Claude Code or Codex.
+            </p>
+          </article>
+          <article>
+            <small>Connected bot</small>
+            <h3>Give a bot a name.</h3>
+            <p>
+              Sign in with Slack through your bot’s MCP connector, then ask the bot to register a name. Hypha lists it
+              under your Slack identity. Once set up to receive work, it can take a task addressed to that name and run
+              it on its provider’s machines.
+            </p>
+          </article>
+        </div>
+      </section>
+      <section id="install" class="install">
+        <h2>Connect your laptop</h2>
+        <p>
+          Ask your workspace admin for the Hypha hub address. Setting up your team’s first workspace?
+          <a href="https://github.com/goondocks-co/hypha/blob/main/docs/setup.md#1-the-hub-once-per-slack-workspace"
+            >Set up the hub and Slack app first.</a
+          >
+        </p>
+        <h3>Install the host CLI on macOS or Linux</h3>
+        <pre><code>curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh</code></pre>
+        <p>
+          The installer downloads the latest stable host and checks its SHA-256 checksum.
+          <a href="https://github.com/goondocks-co/hypha/blob/main/install.sh">Read the script</a> or
+          <a href="https://github.com/goondocks-co/hypha/releases/latest">view the release files</a>.
+        </p>
+        <h3>Link your Slack identity and start the host</h3>
+        <p>
+          Replace <code>HUB_URL</code> with your workspace’s hub address. Enter the link code in Slack when prompted,
+          then start the background service.
+        </p>
+        <pre><code>hypha-host link HUB_URL
 hypha-host install</code></pre>
-<p>Open the local settings page the host prints and choose the projects your laptop can take.</p>
-</section>
-<section class="guide"><div><h2>Before you connect a host</h2><p>See which tasks can read your sign-in, how shared keys work, and what a sandbox can reach.</p></div><a href="https://github.com/goondocks-co/hypha/blob/main/docs/safety.md">Read the safety guide →</a></section></main>
-<footer>Hypha <span>Apache 2.0 · <a href="https://github.com/goondocks-co/hypha/issues">Feedback</a></span></footer>
-</body></html>
+        <p>Open the local settings page the host prints and choose the projects your laptop can take.</p>
+      </section>
+      <section class="guide">
+        <div>
+          <h2>Before you connect a host</h2>
+          <p>See which tasks can read your sign-in, how shared keys work, and what a sandbox can reach.</p>
+        </div>
+        <a href="https://github.com/goondocks-co/hypha/blob/main/docs/safety.md">Read the safety guide →</a>
+      </section>
+    </main>
+    <footer>
+      Hypha <span>Apache 2.0 · <a href="https://github.com/goondocks-co/hypha/issues">Feedback</a></span>
+    </footer>
+  </body>
+</html>

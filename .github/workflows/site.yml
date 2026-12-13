@@ -4,9 +4,9 @@ on:
   push:
     branches: [main]
     paths:
-      - 'site/**'
-      - 'docs/assets/icon.svg'
-      - '.github/workflows/site.yml'
+      - "site/**"
+      - "docs/assets/icon.svg"
+      - ".github/workflows/site.yml"
   workflow_dispatch:
 
 permissions:
