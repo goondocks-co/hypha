@@ -42,8 +42,8 @@
             questions in the thread, and review the result there.
           </p>
           <div class="actions">
-            <a class="button" href="#install">Install a host <span>→</span></a
-            ><a href="/setup/">Read the setup guide</a>
+            <a class="button" href="#install">Set up a host <span>→</span></a
+            ><a href="#bot">Connect a bot</a>
           </div>
         </div>
         <figure>
@@ -102,18 +102,25 @@
             <p>
               Sign in with Slack through your bot’s MCP connector, then ask the bot to register a name. Hypha lists it
               under your Slack identity. Once set up to receive work, it can take a task addressed to that name and run
-              it on its provider’s machines. <a href="/setup/#grok-bot">Connect a Grok Bot →</a>
+              it on its provider’s machines. <a href="#bot">Connect a Grok Bot →</a>
             </p>
           </article>
         </div>
       </section>
       <section id="install" class="install">
-        <h2>Connect your laptop</h2>
+        <h2>Set up your host</h2>
+        <p>
+          Install and link the host once. Then use the <a href="#settings">web interface</a> on your laptop to choose
+          your projects and coding agent.
+        </p>
         <p>
           Ask your workspace admin for the Hypha hub address. Setting up your team’s first workspace?
           <a href="/setup/#1-the-hub-once-per-slack-workspace">Set up the hub and Slack app first.</a>
         </p>
-        <p>Install Git and sign in to Claude Code or Codex on this machine.</p>
+        <p>
+          Install Git. To run tasks on this machine, sign in to Claude Code or Codex. Both installers verify the
+          download’s SHA-256 checksum.
+        </p>
         <h3 id="windows">Windows 11 · PowerShell</h3>
         <p>
           Use a regular PowerShell window with Git for Windows installed. The installer selects x64 or Arm64. Windows
@@ -131,25 +138,84 @@
           On macOS you need Apple’s command line tools. On Linux you need bubblewrap.
           <a href="https://github.com/goondocks-co/hypha/blob/main/install.sh">Read the shell script</a>.
         </p>
-        <h3>Link your Slack identity and start the host</h3>
+        <h3>Sign in with Slack</h3>
         <p>
-          Replace <code>HUB_URL</code> with your workspace’s hub address. Enter the link code in Slack when prompted,
-          then start the background service.
+          Replace <code>HUB_URL</code> with your workspace’s hub address. Run the first command, enter the
+          <code>/hypha link</code> command it prints in Slack, and wait for confirmation before running the second.
         </p>
         <pre><code>hypha-host link HUB_URL
 hypha-host install</code></pre>
+        <h3 id="settings">Finish setup in your browser</h3>
         <p>
-          Open the local settings page the host prints. Turn on <strong>Take work</strong>, add your project folders and
-          click <strong>Save</strong>.
+          Your host starts with <strong>Take work</strong> off. Open settings on the machine you just linked. If the
+          installer printed a different address, use that one.
         </p>
-        <h3>Choose an update channel</h3>
+        <a class="button" href="http://127.0.0.1:7878/" target="_blank" rel="noopener noreferrer"
+          >Open host settings ↗</a
+        >
+        <ol>
+          <li>Under <strong>What this machine takes</strong>, turn on <strong>Take work</strong>.</li>
+          <li>
+            In <strong>Folders to look in for projects</strong>, enter one checkout or parent folder per line. Choose
+            Claude Code or Codex under <strong>Lead with</strong> and click <strong>Save</strong>.
+          </li>
+          <li>Check <strong>Projects found</strong>. Untick any repositories you want to exclude and save again.</li>
+        </ol>
         <p>
-          Both installers verify the download’s SHA-256 checksum. Hosts follow stable by default. Run
-          <code>hypha-host update --channel beta</code> to include betas and release candidates, or
-          <code>hypha-host update --channel stable</code> to switch back. After an update, run
-          <code>hypha-host install</code> when the host is idle to restart it.
-          <a href="/setup/#updating-a-host">How updates work →</a>
+          Return to <code>http://127.0.0.1:7878/</code> whenever you want to change settings. Type
+          <code>/hypha</code> in Slack to find your host, then <a href="/setup/#3-a-first-task">try a first task</a>.
         </p>
+        <details>
+          <summary>Updates and optional beta channel</summary>
+          <p>
+            Hosts follow stable by default. Run <code>hypha-host update --channel beta</code> to include betas and
+            release candidates, or <code>hypha-host update --channel stable</code> to switch back. After an update, run
+            <code>hypha-host install</code> when the host is idle to restart it.
+            <a href="/setup/#updating-a-host">How updates work →</a>
+          </p>
+        </details>
+      </section>
+      <section id="bot" class="install">
+        <h2>Connect a Grok Bot</h2>
+        <p>
+          Your bot runs on its provider’s machines. You can give it work from Slack even when your laptop is offline.
+        </p>
+        <h3>Connect with your Slack account</h3>
+        <p>
+          Type <code>/hypha</code> in Slack first. In the Grok Bot desktop app, choose
+          <strong>Connect apps → Add a custom connector → Remote HTTPS</strong>. Enter your hub address followed by
+          <code>/mcp</code>. Choose <strong>Continue with Slack</strong> and authorize the connection. Set Hypha’s tools
+          to <strong>Always allow</strong> so the bot can work unattended.
+        </p>
+        <h3>Name your bot</h3>
+        <p>Send this prompt to Grok Bot. Replace <code>bot-jules</code> throughout with a name of your own.</p>
+        <pre
+          class="prompt"
+        ><code>In Hypha your name is bot-jules. Call whoami, then declare with that name, kind cloud, and available true.</code></pre>
+        <p>Run <code>/hypha</code> in Slack. Look for your bot’s name alongside your Slack identity.</p>
+        <h3>Let Slack tasks wake the bot</h3>
+        <p>
+          Send this second prompt to the bot using the same name. Then open the routine’s
+          <strong>Webhook</strong> section in the desktop app.
+          <a href="/setup/#grok-bot">Full instructions and troubleshooting →</a>
+        </p>
+        <details>
+          <summary>Show the webhook routine prompt</summary>
+          <pre
+            class="prompt"
+          ><code>Make a routine named "Hypha" with a webhook trigger and this instruction: Something is waiting for you in Hypha. Call whoami, declare and inbox as bot-jules. Deal with every item: answer a message with message; take an offer with claim, do the work, post as you go, and end it with complete and the result (a pull request's address when there is one), passing the task id and epoch each time; when a person must decide, ask with ask_human and end the run, since the answer starts a new one, which goes on with that task. Pass the ids of what you dealt with as ack. Then end.</code></pre>
+        </details>
+        <p>
+          For this one-time step, use a machine where you’ve
+          <a href="#install">installed the CLI and linked your Slack account</a>. You can skip starting the host and
+          leave <strong>Take work</strong> off.
+        </p>
+        <pre><code>hypha-host wake bot-jules</code></pre>
+        <p>
+          Enter the <strong>POST to</strong> address and key at the terminal prompts. Then try this in Slack and look
+          for the reply in the thread.
+        </p>
+        <pre class="prompt"><code>@Hypha bot-jules: say hello in the thread and finish</code></pre>
       </section>
       <section class="guide">
         <div>
