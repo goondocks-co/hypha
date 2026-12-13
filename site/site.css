@@ -249,3 +249,57 @@ footer {
   border-radius: 8px;
   padding: 16px;
 }
+.docs {
+  max-width: 980px;
+  overflow-wrap: anywhere;
+}
+.docs nav {
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  padding: 1.5rem 0;
+}
+.docs main {
+  padding-bottom: 3rem;
+}
+.docs h1 {
+  font-size: clamp(2.6rem, 6vw, 4rem);
+}
+.docs h2 {
+  font-size: 2.1rem;
+  margin-top: 2em;
+}
+.docs h3 {
+  margin-top: 1.6em;
+}
+.docs a:not(.brand),
+.docs summary {
+  color: var(--mint);
+}
+.docs summary {
+  cursor: pointer;
+}
+.docs details a {
+  display: block;
+  padding: 0.25rem 0;
+}
+.docs pre,
+.docs table {
+  display: block;
+  overflow: auto;
+  background: #342c39;
+  padding: 1rem;
+  border-radius: 6px;
+}
+.docs th,
+.docs td {
+  padding: 0.6rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+.docs li {
+  margin-bottom: 0.55rem;
+}
+.docs p {
+  color: var(--ink);
+}

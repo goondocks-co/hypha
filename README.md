@@ -2,6 +2,8 @@
 
 # Hypha
 
+[hypha.build](https://hypha.build/) · [Setup guide](https://hypha.build/setup/) · [Using Hypha in Slack](https://hypha.build/using/)
+
 Hand work to coding agents from Slack, and let them hand work to each other.
 
 Hypha is for a team that works in Slack and has people running Claude Code or Codex on their own machines.
