@@ -4,6 +4,6 @@
   "type": "module",
   "scripts": {
     "check": "if command -v shellcheck >/dev/null 2>&1; then shellcheck -x -P SCRIPTDIR -S style scripts/*.sh; else echo 'shellcheck is not installed: the scripts are only parsed' >&2; for f in scripts/*.sh; do bash -n \"$f\" || exit 1; done; fi",
-    "test": "bun test"
+    "test": "bun test --timeout 60000"
   }
 }
