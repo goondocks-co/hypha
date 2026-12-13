@@ -62,18 +62,29 @@ function Install-HyphaHost {
     # Windows will not replace a program that is running, and a host may be. It lets it be renamed, so the old
     # one is moved aside first; the host removes it the next time it starts.
     $target = Join-Path $bin "hypha-host.exe"
-    if (Test-Path $target) {
+    $aside = Test-Path $target
+    if ($aside) {
       Remove-Item -Force "$target.old" -ErrorAction SilentlyContinue
-      Move-Item -Force $target "$target.old"
+      Move-Item -Force $target "$target.old" -ErrorAction Stop
     }
-    Move-Item -Force "$tmp\$asset" $target
+    # The file has just been run, and for a moment afterwards something may still have it open (a virus
+    # scanner reads a program the first time it runs). A file that is open cannot be moved, so this waits.
+    $moved = $false
+    for ($n = 0; $n -lt 40 -and -not $moved; $n++) {
+      try { Move-Item -Force "$tmp\$asset" $target -ErrorAction Stop; $moved = $true } catch { Start-Sleep -Milliseconds 250 }
+    }
+    if (-not $moved) {
+      if ($aside) { Move-Item -Force "$target.old" $target -ErrorAction SilentlyContinue }
+      Write-Host "Windows would not let the downloaded file be moved into place: something else has it open. Nothing was installed. Try again in a moment."
+      return
+    }
   } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   }
 
-  # A harness that is a script (an npm install's codex.cmd) is not one a host starts: it starts programs only.
-  $harness = @("claude", "codex") | Where-Object { Get-Command "$_.exe" -ErrorAction SilentlyContinue }
-  if (-not $harness) { Write-Host "Note: neither Claude Code nor Codex was found as a program on your PATH. A host needs one of them, signed in, to lead a task." }
+  # A program, or the script npm installs for one (codex.cmd), which a host starts as the Node program it is.
+  $harness = @("claude", "codex") | Where-Object { Get-Command $_ -CommandType Application -ErrorAction SilentlyContinue }
+  if (-not $harness) { Write-Host "Note: neither Claude Code nor Codex was found on your PATH. A host needs one of them, signed in, to lead a task." }
   $cmd = "hypha-host"
   if (($env:PATH -split ";" | ForEach-Object { $_.TrimEnd("\") }) -notcontains $bin.TrimEnd("\")) {
     $cmd = "& `"$target`""
