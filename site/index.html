@@ -82,8 +82,9 @@
             <small>Slack</small>
             <h3>Ask where you work.</h3>
             <p>
-              Mention Hypha in a project channel to use your own host. You can also offer your host to that channel. If
-              a teammate asks to use it, Hypha waits for your approval before sending the task to your laptop.
+              Mention Hypha in a project channel to use your own host. On macOS and Linux, you can also offer your host
+              to that channel. If a teammate asks to use it, Hypha waits for your approval before sending the task to
+              your laptop.
               <a href="/using/">See Slack commands →</a>
             </p>
           </article>
@@ -112,12 +113,23 @@
           Ask your workspace admin for the Hypha hub address. Setting up your team’s first workspace?
           <a href="/setup/#1-the-hub-once-per-slack-workspace">Set up the hub and Slack app first.</a>
         </p>
-        <h3>Install the host CLI on macOS or Linux</h3>
+        <p>Install Git and sign in to Claude Code or Codex on this machine.</p>
+        <h3 id="windows">Windows 11 · PowerShell</h3>
+        <p>
+          Use a regular PowerShell window with Git for Windows installed. The installer selects x64 or Arm64. Windows
+          runs agents with your file, network and sign-in access, without a sandbox. Your host takes only your own work
+          and cannot join a shared pool.
+        </p>
+        <pre><code>irm https://raw.githubusercontent.com/goondocks-co/hypha/main/install.ps1 | iex</code></pre>
+        <p>
+          <a href="https://github.com/goondocks-co/hypha/blob/main/install.ps1">Read the PowerShell script</a>. If
+          prompted, add the install folder to your user Path and reopen PowerShell.
+        </p>
+        <h3>macOS or Linux · Terminal</h3>
         <pre><code>curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh</code></pre>
         <p>
-          The installer downloads the latest stable host and checks its SHA-256 checksum.
-          <a href="https://github.com/goondocks-co/hypha/blob/main/install.sh">Read the script</a> or
-          <a href="https://github.com/goondocks-co/hypha/releases/latest">view the release files</a>.
+          On macOS you need Apple’s command line tools. On Linux you need bubblewrap.
+          <a href="https://github.com/goondocks-co/hypha/blob/main/install.sh">Read the shell script</a>.
         </p>
         <h3>Link your Slack identity and start the host</h3>
         <p>
@@ -126,7 +138,18 @@
         </p>
         <pre><code>hypha-host link HUB_URL
 hypha-host install</code></pre>
-        <p>Open the local settings page the host prints and choose the projects your laptop can take.</p>
+        <p>
+          Open the local settings page the host prints. Turn on <strong>Take work</strong>, add your project folders and
+          click <strong>Save</strong>.
+        </p>
+        <h3>Choose an update channel</h3>
+        <p>
+          Both installers verify the download’s SHA-256 checksum. Hosts follow stable by default. Run
+          <code>hypha-host update --channel beta</code> to include betas and release candidates, or
+          <code>hypha-host update --channel stable</code> to switch back. After an update, run
+          <code>hypha-host install</code> when the host is idle to restart it.
+          <a href="/setup/#updating-a-host">How updates work →</a>
+        </p>
       </section>
       <section class="guide">
         <div>

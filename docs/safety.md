@@ -32,7 +32,7 @@ an agent of the owner's opens for the owner counts as the owner's. If a host can
 missing tool, see the host's page), it takes no task that needs one: only your own, and only with the box
 above unticked.
 
-**A Windows host is always that host.** Windows has no sandbox Hypha can use, so nothing on this page about a
+**Windows hosts run only your own tasks, without a sandbox.** Windows has no sandbox Hypha can use, so nothing on this page about a
 confined task holds there: a lead on Windows runs as you, reads and writes what you can, reaches any place on
 the network, and uses your sign-ins. Such a host takes only your own work, and its page starts with the box
 unticked. Run one only on a machine where you would let the agent work unattended anyway.

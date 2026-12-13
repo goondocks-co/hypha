@@ -337,7 +337,7 @@ has set up for themselves. Hypha's own instructions tell the lead how to lead; H
 do it.
 
 **Where it runs.** A host runs as a service of its owner's, with no administrator needed: a launchd agent on
-macOS, a systemd user unit on Linux. On macOS that means the owner's desktop session, not an SSH shell: Claude
+macOS, a systemd user unit on Linux, or a per-user task in Windows Task Scheduler. On macOS that means the owner's desktop session, not an SSH shell: Claude
 Code keeps its sign-in in the login keychain, which an SSH session cannot open.
 
 ## Running a task
@@ -416,7 +416,10 @@ check there is.
 
 ## Confinement
 
-A task runs in a sandbox the operating system enforces, not the model: Seatbelt on macOS (`sandbox-exec`),
+Windows runs tasks with the owner’s permissions. The host therefore declines work from other people and
+pools, and uses the owner’s sign-ins. It cannot lend keys to tasks.
+
+On macOS and Linux the operating system enforces the sandbox: Seatbelt on macOS (`sandbox-exec`),
 bubblewrap on Linux, unless it is the owner's own and the owner turned that off. It writes only its copy, a
 temp folder of its own, its harness's own folders on the owner's sign-in or a home of its own on a lent key,
 folders the owner adds (on Linux, socket folders too), and
@@ -598,4 +601,4 @@ None of these is built.
 - Moving a running helper to another machine.
 - Lead drivers beyond Claude Code and Codex.
 - Pull requests on a forge other than GitHub.
-- Hosts on Windows.
+- Sandboxing tasks on Windows so a host can take other people’s work.

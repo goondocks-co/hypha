@@ -11,8 +11,7 @@ You ask in a channel:
 
     @Hypha Add a line to the README saying how to run the tests.
 
-A machine that takes work, a **host**, starts an agent on the task in a copy of the project of its own, in a
-sandbox. A card in Slack follows the task. Its thread carries what the agent is doing, any question it has
+A **host** is a machine you link to your Slack account. It starts an agent in a separate copy of the project. A card in Slack follows the task. Its thread carries what the agent is doing, any question it has
 for you, and the result, with the branch or pull request the work is on. Reply in the thread to answer;
 reply `stop` to stop it.
 
@@ -21,7 +20,7 @@ flowchart LR
   you["People, in Slack"] -- "ask, answer, stop" --> hub["Hub<br>a Cloudflare Worker you deploy"]
   hub -- "card, thread, result" --> you
   hub <-- "tasks, progress, questions" --> host["Host<br>your Mac, Linux or Windows machine"]
-  host --> lead["Agent in a sandbox<br>Claude Code or Codex"]
+  host --> lead["Coding agent<br>Claude Code or Codex"]
   lead --> work["Branch or pull request"]
   sessions["Open sessions<br>Claude Code, Codex, any MCP client"] <-- "MCP" --> hub
 ```
@@ -41,8 +40,8 @@ flowchart LR
 - **Agents hand work to each other.** Sessions you already have open (Claude Code, Codex, anything that
   speaks MCP) are listed beside the hosts once they join or say who they are, and can hand work over, and
   be reached if they say they may.
-- **A person's host is theirs.** Other people reach it only where its owner offers it in a channel, and
-  each request waits for the owner's yes. A pool's host is reached through the pool's list instead.
+- **A person's host is theirs.** On macOS and Linux, you can offer your host in a channel and approve
+  each request. Windows hosts take only your own work. A pool's host is reached through the pool's list instead.
 - **Keys you lend stay on the host.** A task is given a stand-in, and the host puts the key on the calls it
   allows, to the one service it is for; a service that sent it back would show it to the task. A task of
   your own on your own Claude Code or Codex sign-in is different: it can read that sign-in, and your own
@@ -65,6 +64,32 @@ flowchart LR
    [release](https://github.com/goondocks-co/hypha/releases)), sign it in, and tell it which projects it has.
 3. **Sessions**: add the Claude Code plugin, or point any MCP client at the hub.
 
+### Install a personal host
+
+Install Git and sign in to Claude Code or Codex. Ask your workspace admin for the hub URL.
+
+**Windows 11 (x64 or Arm64)** — open PowerShell as your usual user. Tasks run with your file, network and
+sign-in access. A Windows host takes only your own work and cannot serve a pool.
+The command below requires a stable Windows build (0.2.0 or later).
+[Windows prerequisites and first-time beta setup](docs/setup.md#on-windows)
+
+```powershell
+irm https://raw.githubusercontent.com/goondocks-co/hypha/main/install.ps1 | iex
+```
+
+**macOS or Linux** — use a terminal with Apple’s command line tools on macOS or bubblewrap on Linux.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh
+```
+
+**On any platform**, follow the installer’s PATH instructions, then run `hypha-host link HUB_URL` with your
+hub address. Enter the command it prints in Slack. Run `hypha-host install`, open the settings page it
+prints, turn on **Take work**, add your project folders and **Save**.
+
+Hosts follow stable by default. To opt into betas and release candidates, run
+`hypha-host update --channel beta`. [Updating a host](docs/setup.md#updating-a-host)
+
 [docs/setup.md](docs/setup.md) takes you through all three, from nothing to a first finished task, and says
 what to do when something is not right.
 
@@ -82,7 +107,7 @@ what to do when something is not right.
 | | |
 |---|---|
 | `packages/hub` | The hub: a Cloudflare Worker, deployed once per Slack workspace. A workspace's tasks, people and pools are in one Durable Object (one more holds sign-in codes; a KV namespace, browser sign-ins). MCP over HTTP for agents, Slack for people. |
-| `packages/host` | The host: takes work, runs the agent in a sandbox (Seatbelt on macOS, bubblewrap on Linux; off for the owner's own tasks if they choose, and always on Windows, which has none), pushes its branch. A release publishes it as one file per kind of machine; from a checkout it runs on Bun. |
+| `packages/host` | The host: takes work, runs the agent and pushes its branch. macOS and Linux confine tasks by default. Windows runs only the owner’s tasks, without confinement. A release publishes it as one file per kind of machine; from a checkout it runs on Bun. |
 | `packages/plugin` | The Claude Code plugin: lists a session once its project has joined, shows a reachable one what arrives, wakes it when idle. |
 | `packages/protocol` | Shared task and inbox types, and the MCP tool definitions the hub serves and the host uses to type its calls. |
 

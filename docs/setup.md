@@ -127,11 +127,13 @@ https://api.slack.com/apps: the app, Basic Information, Delete App at the foot o
 
 ## 2. A host, once per machine that takes work
 
-A host is a machine that says "I take work on these projects" and runs an agent on each task, in a copy
-of the project of its own, in a sandbox that limits what it can write and reach ([safety.md](safety.md) says
-what it can read). Other people's tasks and every task on a pool's host are always confined; the owner's own
-can be left unconfined (**Confine my own tasks too**). What follows is for macOS and Linux; a Windows host
-is set up the same way with the differences "On Windows" lists, the largest being that it confines nothing.
+A host runs each task in its own copy of a project you choose. **On Windows, [start with PowerShell](#on-windows).**
+Windows hosts run only your own tasks, without a sandbox.
+
+### On macOS and Linux
+
+Hypha confines tasks by default. You can turn off **Confine my own tasks too** for your own work.
+Other people’s tasks and every task on a pool’s host always run in a sandbox. See [safety.md](safety.md).
 
 It needs:
 
@@ -212,10 +214,9 @@ the host's page says so. To call the host something else, set `name` in `~/.conf
 
 ### On Windows
 
-A host runs on Windows 11, on an Intel or an Arm processor; both were run. Windows 10 was not run. **It does
-not confine tasks.** Windows has
-no sandbox Hypha can use, so a lead there runs as you, with every file and sign-in you can reach, and nothing
-limits what it reaches on the network. Because of that a Windows host takes only your own work: a task you
+Hypha has been tested on Windows 11 x64 (Intel or AMD) and Arm64. Windows 10 is untested.
+**Tasks run without a sandbox.** The agent can access your files, sign-ins and network.
+A Windows host takes only your own work: a task you
 opened, or one an agent of yours opened. It refuses other people's work and cannot serve a pool, and says why
 when it is offered either. The keys the page can keep are lent only to confined tasks, so on Windows none
 is used. Read [safety.md](safety.md) before you run one on a machine that holds things an agent should not reach.
@@ -226,18 +227,24 @@ It needs:
 - Claude Code or Codex, installed and signed in as you. A harness installed with npm (`codex.cmd`) works:
   the host starts Node on the file npm's script names. It starts no other kind of script.
 
-In PowerShell, in any folder, with no administrator:
+Open a regular PowerShell window in any folder. The installer selects x64 or Arm64 automatically.
+The default install needs a stable Windows build (0.2.0 or later). For a first install before that,
+set `$env:HYPHA_VERSION = "0.2.0-beta.1"` in this window before running the command. This selects one
+download. Close that PowerShell window after setup to clear the version override. To keep following the beta channel, see [Updating a host](#updating-a-host).
 
     irm https://raw.githubusercontent.com/goondocks-co/hypha/main/install.ps1 | iex
-    hypha-host link <hub>           # prints a line to type in Slack; typing it signs this machine in as you
-    hypha-host install              # keeps it running, now and whenever you sign in to Windows
 
-The first line downloads the newest release's file for this machine's processor, checks it against the
+The installer downloads the newest release's file for this machine's processor, checks it against the
 release's checksums and writes one file, `%USERPROFILE%\.local\bin\hypha-host.exe` (`$env:HYPHA_BIN` names
-another folder). The Windows files are not signed. If it says the folder is not on your PATH, add it (Settings,
-"Edit environment variables for your account"), open a new window, and run the last two lines there:
-`hypha-host install` gives the host the PATH of the window it is typed in, which is how the host finds your
-harnesses.
+another folder). The Windows files are unsigned. If the installer reports that the folder is missing from
+PATH, add it to your user Path under **Edit environment variables for your account** and reopen PowerShell.
+
+1. Run `hypha-host --version` to check the installation. Make sure `claude` or `codex` also works in this window.
+2. Run `hypha-host link HUB_URL` with your workspace’s HTTPS hub address in place of `HUB_URL`. Enter the
+   `/hypha link` command it prints in Slack. Wait for PowerShell to confirm your sign-in.
+3. Run `hypha-host install` in that same window. The scheduled task inherits its PATH.
+4. Open the settings URL printed by the host (normally `http://127.0.0.1:7878`). Turn on **Take work**, add
+   your checkout folders, click **Save** and check **Projects found**. Then [try a first task](#3-a-first-task).
 
 What differs from the rest of this guide:
 
@@ -321,7 +328,11 @@ Not run. Do not copy the folders: a sign-in and its secrets belong to one machin
 The host must be able to read the project's remote on its own: it runs `git` with no terminal to ask
 anything on, and as a service it has the service manager's own settings and only these copied from your shell when set
 (`PATH`, `LANG`, `HYPHA_HOME` and `HYPHA_STATE`), not, for example, an SSH agent that exists only in your terminal.
-Use a key that needs no passphrase, or a credential helper. To check as the service would see it:
+Use a key that needs no passphrase, or a credential helper. Check from your checkout in PowerShell on Windows:
+
+    git -c credential.interactive=false ls-remote origin HEAD
+
+On macOS or Linux, use:
 
     env -i HOME="$HOME" PATH="$PATH" GIT_TERMINAL_PROMPT=0 git -C <your checkout> ls-remote origin HEAD
 
@@ -566,7 +577,7 @@ by Hypha: it runs on its own machines, with what its person has connected there.
 | This is a pool's host | off | See "Pools" |
 | Put each task's branch on the project's remote as it grows | on | Sharing |
 | Let a lead open a pull request for its branch | off | See "Pull requests" |
-| Confine my own tasks too | on | Other people's tasks are always confined |
+| Confine my own tasks too | on for macOS and Linux, off for Windows | Turning this on in Windows leaves the host unable to run tasks |
 | More places a task may reach | none | One per line: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages |
 | More folders a task may read, write | none | One per line |
 | Secrets this machine lends | none | Name, For host, Value, Only for projects, Limit to. Values are never shown again |
