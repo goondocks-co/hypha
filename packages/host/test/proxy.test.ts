@@ -9,6 +9,9 @@ import { ensure, leaf, trust } from "../src/authority";
 import { start, type Proxy, type ProxyEvent } from "../src/proxy";
 import { PRESETS } from "../src/secrets";
 
+// The proxy stands between a confined task and the network, and makes its certificates with openssl. Windows
+// has neither a sandbox Hypha can use nor that command, so a host there never starts one.
+const none = process.platform === "win32";
 const store = join(mkdtempSync(join(tmpdir(), "hypha-proxy-")), "secrets"),
   shared = mkdtempSync(join(tmpdir(), "hypha-trust-"));
 const HOST = "api.example.test",
@@ -21,6 +24,7 @@ const seen: { method: string; path: string; authorization: string | null; host?:
   events: ProxyEvent[] = [];
 
 beforeAll(async () => {
+  if (none) return;
   // Stands in for the real service. It says what authorization it was sent, so a test can tell the value arrived.
   upstream = Bun.serve({
     port: 0,
@@ -63,6 +67,7 @@ beforeAll(async () => {
   env = trust(store, shared);
 });
 afterAll(async () => {
+  if (none) return;
   await proxy.stop();
   await upstream.stop(true);
 });
@@ -93,7 +98,7 @@ const asTask = (path: string, init: RequestInit = {}) =>
   } as RequestInit);
 const last = () => seen[seen.length - 1]!;
 
-describe("where a task may go", () => {
+describe.skipIf(none)("where a task may go", () => {
   it("refuses a host that is not listed", async () => {
     expect(await tunnel("not-listed.example.test:443")).toStartWith("HTTP/1.1 403");
     expect(events).toContainEqual({ type: "denied", host: "not-listed.example.test", port: 443 });
@@ -162,7 +167,7 @@ describe("where a task may go", () => {
   });
 });
 
-describe("a secret the task does not hold", () => {
+describe.skipIf(none)("a secret the task does not hold", () => {
   it("is put in place of the placeholder on the way out", async () => {
     const r = await asTask("/v1/things", { headers: { authorization: `Bearer ${KEY}` } });
     expect(r.status).toBe(200);
@@ -197,7 +202,7 @@ describe("a secret the task does not hold", () => {
   });
 });
 
-describe("a secret limited to some requests", () => {
+describe.skipIf(none)("a secret limited to some requests", () => {
   it("rides on a request inside its limit", async () => {
     const r = await asTask("/repos/acme/app/pulls", {
       method: "POST",
@@ -262,7 +267,7 @@ describe("a secret limited to some requests", () => {
   });
 });
 
-describe("counting", () => {
+describe.skipIf(none)("counting", () => {
   it("reports the usage already read when a model stream is cut short", async () => {
     const origin = Bun.serve({
       port: 0,
@@ -332,7 +337,7 @@ describe("counting", () => {
   });
 });
 
-describe("this machine's authority", () => {
+describe.skipIf(none)("this machine's authority", () => {
   const text = (cert: string, ...what: string[]) =>
     spawnSync("openssl", ["x509", "-noout", ...what, "-in", cert], { encoding: "utf8" }).stdout;
   it("keeps its key to the owner and gives tasks only the certificate", () => {

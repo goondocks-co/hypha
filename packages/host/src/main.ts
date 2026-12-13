@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // The host's command.   hypha-host link <hub address>   |   run   |   install   |   uninstall   |   update   |   wake <agent>
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { PROTOCOL_VERSION, type Task } from "@hypha/protocol";
@@ -13,12 +13,34 @@ import { run } from "./runner";
 import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
 import { relay } from "./sandbox/relay";
-import { stepFailure, unit } from "./service";
-import { other } from "./single";
+import { STOP, stepFailure, unit } from "./service";
+import { holder, other } from "./single";
 import { isChannel, update } from "./update";
 import { BUILT, VERSION } from "./version";
 
 const log = (text: string) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${text}`);
+const windows = process.platform === "win32";
+/** What Windows itself sets for every program, which a lead cannot start without. Names there ignore case. */
+const WINDOWS_ENV = [
+  ..."PATH PATHEXT ComSpec SystemRoot SystemDrive windir OS TEMP TMP LANG".split(" "),
+  ..."USERPROFILE HOMEDRIVE HOMEPATH USERNAME USERDOMAIN COMPUTERNAME APPDATA LOCALAPPDATA".split(" "),
+  ..."ProgramData ALLUSERSPROFILE PUBLIC ProgramFiles ProgramFiles(x86) ProgramW6432".split(" "),
+  ..."CommonProgramFiles CommonProgramFiles(x86) CommonProgramW6432 PSModulePath".split(" "),
+  ..."PROCESSOR_ARCHITECTURE NUMBER_OF_PROCESSORS".split(" "),
+];
+/** Who is signed in, as Task Scheduler names a person: their security identifier. */
+function windowsUser(): string {
+  const r = Bun.spawnSync(["whoami", "/user", "/fo", "csv", "/nh"], { stderr: "ignore" });
+  return /"(S-1-[\d-]+)"/.exec(r.stdout.toString())?.[1] ?? "";
+}
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 const [cmd, ...rest] = process.argv.slice(2);
 // Inside a task's sandbox on Linux, a release binary is its own relay (see sandbox/relay.ts). Not a command
 // for a person, so it is not in the list below. It runs until the task's command ends, and ends with its code.
@@ -137,6 +159,7 @@ if (cmd === "install" || cmd === "uninstall") {
     program: BUILT ? [process.execPath, "run"] : [process.execPath, join(import.meta.dir, "main.ts"), "run"],
     env: keep,
     log: join(state(), "host.log"),
+    ...(windows && { user: windowsUser() }),
   });
   if (!u) {
     console.error(
@@ -150,7 +173,19 @@ if (cmd === "install" || cmd === "uninstall") {
   }
   if (cmd === "install") {
     mkdirSync(dirname(u.path), { recursive: true });
-    writeFileSync(u.path, u.text, { mode: 0o644 });
+    writeFileSync(u.path, u.encoding ? Buffer.from(`\ufeff${u.text}`, u.encoding) : u.text, { mode: 0o644 });
+    if (u.also) writeFileSync(u.also.path, u.also.text, { mode: 0o644 });
+  }
+  // Task Scheduler cannot stop a host: ending its task leaves the host running. So a host running on Windows
+  // is asked to stop, given the 30 seconds a host has elsewhere to end its tasks and say so, and then ended
+  // with whatever it started.
+  const was = windows ? holder(state()) : null;
+  if (was) {
+    writeFileSync(join(state(), STOP), "");
+    for (let n = 0; n < 70 && alive(was); n++) Bun.sleepSync(500);
+    if (alive(was))
+      Bun.spawnSync(["taskkill", "/PID", String(was), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
+    rmSync(join(state(), STOP), { force: true });
   }
   const invoke = (command: string[]) =>
     Bun.spawnSync(command, { stdout: "pipe", stderr: "pipe", env: { ...process.env, LC_ALL: "C" } });
@@ -167,7 +202,16 @@ if (cmd === "install" || cmd === "uninstall") {
     }
   }
   if (cmd === "uninstall") {
-    rmSync(u.path, { force: true });
+    // Windows refuses to remove a file something still has open, and the script the task ran is open for a
+    // moment after the host it started has gone.
+    for (const file of [u.path, ...(u.also ? [u.also.path] : [])])
+      for (let n = 0; n < 10; n++)
+        try {
+          rmSync(file, { force: true });
+          break;
+        } catch {
+          Bun.sleepSync(300);
+        }
     console.log("The host is stopped and will not start again by itself. Its settings and sign-in are kept.");
     process.exit(0);
   }
@@ -224,12 +268,25 @@ if (cmd === "wake") {
   const ask = async (prompt: string, hidden = false) => {
     if (tty) {
       process.stdout.write(prompt);
+      // Windows has no stty: its own shell reads a line without showing it.
+      if (hidden && windows) {
+        const r = Bun.spawnSync(
+          [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "$s = Read-Host -AsSecureString; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))",
+          ],
+          { stdin: "inherit", stdout: "pipe", stderr: "inherit" },
+        );
+        return r.stdout.toString().trim();
+      }
       if (hidden) Bun.spawnSync(["stty", "-echo"], { stdin: "inherit" });
     }
     try {
       return String((await lines.next()).value ?? "").trim();
     } finally {
-      if (tty && hidden) {
+      if (tty && hidden && !windows) {
         Bun.spawnSync(["stty", "echo"], { stdin: "inherit" });
         process.stdout.write("\n");
       }
@@ -276,7 +333,23 @@ if (cmd === "run") {
     signedIn = token();
   if (!cfg.hub || !signedIn) await giveUp("This machine is not signed in. Run: hypha-host link <hub address>");
   mkdirSync(state(), { recursive: true, mode: 0o700 });
+  // What an update on Windows moved aside (see update.ts): it stays while the old host is still running.
+  // And a request to stop that was never taken back, which would end this host as it started.
+  if (windows)
+    for (const left of [`${process.execPath}.old`, join(state(), STOP)])
+      try {
+        rmSync(left, { force: true });
+      } catch {
+        // Still in use: the next start removes it.
+      }
   const running = other(state());
+  // Windows has no signal to ask a host to stop with, so it is asked with a file (see STOP in service.ts).
+  // Until there are tasks to end, stopping is only going.
+  let asked: () => void = () => process.exit(0);
+  if (windows && !running) setInterval(() => existsSync(join(state(), STOP)) && asked(), 1_000).unref();
+  // Task Scheduler starts the host every five minutes in case it has stopped, and takes a host it has lost
+  // track of for a stopped one (see service.ts). A host that is running is the answer, and nothing to report.
+  if (running && windows && process.env.HYPHA_SERVICE) process.exit(0);
   if (running)
     await giveUp(
       `A host is already running here (process ${running}). One runs at a time: a second would end the first one's tasks.\nTo stop it: hypha-host uninstall. To run another beside it, give it folders of its own: HYPHA_HOME and HYPHA_STATE.`,
@@ -302,8 +375,12 @@ if (cmd === "run") {
     const left = await sandbox.reap().catch(() => 0);
     if (left) log(`ended ${left} left running by a host that stopped without warning`);
   }
+  // What a lead is started with: where programs are and who it runs as, and nothing else the host was given.
+  // Windows programs need rather more of the system's own settings to start at all.
   const env = Object.fromEntries(
-    ["PATH", "HOME", "USER", "LOGNAME", "LANG", "SHELL"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])),
+    (windows ? WINDOWS_ENV : ["PATH", "HOME", "USER", "LOGNAME", "LANG", "SHELL"]).flatMap((k) =>
+      process.env[k] ? [[k, process.env[k]!]] : [],
+    ),
   );
   const h = host({
     cfg,
@@ -373,11 +450,15 @@ if (cmd === "run") {
   const tidyAgain = () => void tidy().finally(() => setTimeout(tidyAgain, 3_600_000).unref());
   tidyAgain();
   const stop = new AbortController();
-  for (const s of ["SIGINT", "SIGTERM"] as const)
-    process.on(s, () => {
-      log("stopping");
-      stop.abort();
-    });
+  const stopping = () => {
+    if (stop.signal.aborted) return;
+    log("stopping");
+    stop.abort();
+  };
+  // SIGHUP on Windows is its console window being closed.
+  for (const s of windows ? (["SIGINT", "SIGHUP", "SIGBREAK"] as const) : (["SIGINT", "SIGTERM"] as const))
+    process.on(s, stopping);
+  asked = stopping;
   // A wait on the hub may be up to a minute from answering; the tasks here are ended at once, and the process goes.
   stop.signal.addEventListener("abort", async () => {
     await h.leave("this host was stopped");

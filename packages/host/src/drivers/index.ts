@@ -4,6 +4,7 @@
 // when there is one), so a driver never starts or stops anything itself.
 import { claude } from "./claude";
 import { codex } from "./codex";
+import { program } from "../tree";
 
 export interface Setup {
   /** The task's work copy. */
@@ -71,4 +72,4 @@ export interface Driver {
 const DRIVERS: Record<string, Driver> = { claude, codex };
 
 /** The harnesses this machine can lead with: a driver exists and its command is installed. */
-export const installed = (): Driver[] => Object.values(DRIVERS).filter((d) => Bun.which(d.bin) !== null);
+export const installed = (): Driver[] => Object.values(DRIVERS).filter((d) => program(d.bin) !== null);

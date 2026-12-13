@@ -96,6 +96,40 @@ jobs:
           path: ${{ env.BIN }}
           if-no-files-found: error
 
+  # Each Windows file is built and tried on a runner with that processor. They are not signed: Windows asks
+  # nothing of a program a script downloaded, which is how install.ps1 and `hypha-host update` fetch them.
+  build-windows:
+    name: build ${{ matrix.target }}
+    needs: [tag, checks]
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, target: windows-x64 }
+          - { os: windows-11-arm, target: windows-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run: { shell: bash }
+    env:
+      BIN: hypha-host-${{ matrix.target }}.exe
+      VERSION: ${{ needs.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version-file: package.json }
+      - run: bun install --frozen-lockfile
+      - run: scripts/build-host.sh "$VERSION" "$BIN" "${{ matrix.target }}"
+      - name: The file runs, and says the version it was built as
+        run: |
+          set -euo pipefail
+          test "$(./"$BIN" --version | tr -d '\r')" = "$VERSION"
+          ./"$BIN" --help >/dev/null
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.BIN }}
+          path: ${{ env.BIN }}
+          if-no-files-found: error
+
   # The macOS files are built on macOS, signed with the maintainer's Developer ID under the hardened runtime,
   # and notarized by Apple. An ad-hoc signature is not enough: Gatekeeper refuses such a file once a browser
   # has downloaded it, and macOS updates have started ending ad-hoc binaries. Only this job sees the signing
@@ -221,7 +255,7 @@ jobs:
 
   publish:
     name: GitHub release
-    needs: [tag, build-linux, build-macos]
+    needs: [tag, build-linux, build-macos, build-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -260,16 +294,19 @@ jobs:
             RANGE="The first release"
           fi
           RAW=https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh
+          RAW_WINDOWS=https://raw.githubusercontent.com/${{ github.repository }}/main/install.ps1
           {
             if [ "$PRERELEASE" = true ]; then
               echo "$RANGE · **Pre-release**"
               echo
               echo "> A pre-release: it may have faults a release would not. A host gets it only by following the beta channel (\`-beta.N\`, \`-rc.N\`) or by naming this version. The plugin follows releases and does not move for it."
               INSTALL="curl -fsSL $RAW | HYPHA_VERSION=$VERSION sh"
+              INSTALL_WINDOWS="\$env:HYPHA_VERSION = '$VERSION'; irm $RAW_WINDOWS | iex"
               UPDATE="hypha-host update --channel beta"
             else
               echo "$RANGE"
               INSTALL="curl -fsSL $RAW | sh"
+              INSTALL_WINDOWS="irm $RAW_WINDOWS | iex"
               UPDATE="hypha-host update"
             fi
             echo
@@ -277,10 +314,11 @@ jobs:
             echo
             echo '```sh'
             echo "$INSTALL     # a machine that has no host yet (macOS, Linux)"
+            echo "$INSTALL_WINDOWS     # the same on Windows, in PowerShell"
             echo "$UPDATE     # a host that is installed"
             echo '```'
             echo
-            echo "One file per machine, which needs no Bun and no checkout; the macOS ones are signed and notarized. Checksums are in \`SHA256SUMS\`. After either command, \`hypha-host install\` restarts a host that is kept running, which interrupts a task running on it at that moment. The hub and the plugin are updated as [the setup guide](https://github.com/${{ github.repository }}/blob/$TAG/docs/setup.md) says."
+            echo "One file per machine, which needs no Bun and no checkout; the macOS ones are signed and notarized, the Windows ones are not signed. Checksums are in \`SHA256SUMS\`. After either command, \`hypha-host install\` restarts a host that is kept running, which interrupts a task running on it at that moment. The hub and the plugin are updated as [the setup guide](https://github.com/${{ github.repository }}/blob/$TAG/docs/setup.md) says."
             echo
             cat "docs/releases/$TAG.md"
             echo

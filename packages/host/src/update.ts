@@ -50,9 +50,10 @@ export function pick(releases: unknown, channel: Channel): string | null {
 
 /** The file a release holds for this kind of machine. Null: there is none. */
 export function asset(platform: string = process.platform, arch: string = process.arch): string | null {
-  const os = platform === "darwin" ? "darwin" : platform === "linux" ? "linux" : null;
+  const os =
+    platform === "darwin" ? "darwin" : platform === "linux" ? "linux" : platform === "win32" ? "windows" : null;
   const cpu = arch === "arm64" ? "arm64" : arch === "x64" ? "x64" : null;
-  return os && cpu ? `hypha-host-${os}-${cpu}` : null;
+  return os && cpu ? `hypha-host-${os}-${cpu}${os === "windows" ? ".exe" : ""}` : null;
 }
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -91,6 +92,8 @@ export interface Want {
   fetchFn?: Fetch;
   /** Where a release's files are, by version. Tests give another. */
   base?: (version: string) => string;
+  /** The kind of machine this is. Tests name another. */
+  platform?: string;
 }
 
 async function sha256(file: string): Promise<string> {
@@ -133,9 +136,9 @@ export async function update(w: Want): Promise<Outcome> {
       note: `${found} is out${on}; this host is ${w.current}. Run: hypha-host update`,
     };
 
-  const name = asset();
-  if (!name)
-    return { ok: false, updated: false, note: `No release is built for ${process.platform} on ${process.arch}.` };
+  const platform = w.platform ?? process.platform,
+    name = asset(platform);
+  if (!name) return { ok: false, updated: false, note: `No release is built for ${platform} on ${process.arch}.` };
   const from = (w.base ?? ((v) => `https://github.com/${REPO}/releases/download/v${v}`))(found);
   // Beside the host's own file, so putting it in place is one rename: the file is the old one or the new one.
   const next = join(dirname(w.self), `.${basename(w.self)}.${process.pid}.new`);
@@ -152,6 +155,12 @@ export async function update(w: Want): Promise<Outcome> {
     if (!want || (await sha256(next)) !== want)
       throw new Error(`${name} is not the file release ${found} lists in its checksums`);
     chmodSync(next, 0o755);
+    // Windows will not replace a program that is running, and this one is. It lets it be renamed, so the old
+    // file is moved aside first; the next update, or the next run of the host, removes it.
+    if (platform === "win32") {
+      rmSync(`${w.self}.old`, { force: true });
+      renameSync(w.self, `${w.self}.old`);
+    }
     renameSync(next, w.self);
   } catch (e) {
     rmSync(next, { force: true });

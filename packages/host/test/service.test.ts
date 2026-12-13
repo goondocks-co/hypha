@@ -60,6 +60,50 @@ describe("keeping a host going", () => {
 
   it("refuses a setting that would break out of its line, and says so where it has no way", () => {
     expect(() => unit({ ...want, platform: "linux", env: { PATH: "/usr/bin\nExecStartPre=/bin/evil" } })).toThrow();
-    expect(unit({ ...want, platform: "win32" })).toBeNull();
+    expect(unit({ ...want, platform: "freebsd" })).toBeNull();
+  });
+
+  it("on Windows: a task of the owner's own, started at sign-in with no window and no administrator", () => {
+    const state = "C:\\Users\\Pat Example\\.local\\state\\hypha";
+    const u = unit({
+      platform: "win32",
+      home: "C:\\Users\\Pat Example",
+      uid: -1,
+      user: "S-1-5-21-1-2-3-1001",
+      program: ["C:\\Users\\Pat Example\\.local\\bin\\hypha-host.exe", "run"],
+      env: { PATH: "C:\\Windows;C:\\100% <odd> & co", HYPHA_HOME: "D:\\hypha" },
+      log: `${state}\\host.log`,
+    })!;
+    expect(u.path).toBe(`${state}\\${LABEL}.xml`);
+    expect(u.encoding).toBe("utf16le");
+    expect(u.text).toContain("<UserId>S-1-5-21-1-2-3-1001</UserId>");
+    expect(u.text).toContain("<LogonType>InteractiveToken</LogonType>");
+    expect(u.text).toContain("<RunLevel>LeastPrivilege</RunLevel>");
+    expect(u.text).toContain("<Command>conhost.exe</Command>");
+    expect(u.text).toContain(`<Arguments>--headless cmd.exe /d /s /c ""${state}\\${LABEL}.cmd""</Arguments>`);
+    // The script holds the settings and where the lines go; a percent sign is made plain, as a script needs.
+    expect(u.also!.path).toBe(`${state}\\${LABEL}.cmd`);
+    const lines = u.also!.text.split("\r\n");
+    expect(lines).toContain('set "PATH=C:\\Windows;C:\\100%% <odd> & co"');
+    expect(lines).toContain('set "HYPHA_HOME=D:\\hypha"');
+    expect(lines).toContain('set "HYPHA_SERVICE=1"');
+    expect(lines).toContain(`"C:\\Users\\Pat Example\\.local\\bin\\hypha-host.exe" "run" >> "${state}\\host.log" 2>&1`);
+    // Started at sign-in, and again within five minutes of stopping: a start while it runs does nothing.
+    expect(u.text).toContain("<LogonTrigger>");
+    expect(u.text).toContain("<Interval>PT5M</Interval>");
+    expect(u.text).toContain("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>");
+    expect(u.start.map((s) => s.run[1])).toEqual(["/End", "/Create", "/Run"]);
+    expect(u.stop.map((s) => s.run[1])).toEqual(["/End", "/Delete"]);
+    expect(u.note).toContain("not confined");
+    // Task Scheduler says a task is absent in the reader's language, so only that the question failed is read.
+    const result = (exitCode: number) => ({ exitCode, stdout: Buffer.from(""), stderr: Buffer.from("") });
+    expect(stepFailure(u.stop[1]!, result(1), () => result(1))).toBeNull();
+    expect(stepFailure(u.stop[1]!, result(1), () => result(0))).toBe("exit 1");
+  });
+
+  it("on Windows: refuses a setting a script would read as its own, and needs to know who is signed in", () => {
+    const w = { ...want, platform: "win32", user: "S-1-5-21-1-2-3-1001", log: "C:\\state\\host.log" };
+    expect(() => unit({ ...w, env: { PATH: 'C:\\a" & calc & "' } })).toThrow("quotation mark");
+    expect(() => unit({ ...w, user: "" })).toThrow("who is signed in");
   });
 });

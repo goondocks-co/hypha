@@ -7,6 +7,15 @@ release they lead to.
 
 ## Unreleased
 
+- The host runs on Windows, on Intel and Arm processors: `install.ps1` installs it, a task of your own in
+  Task Scheduler keeps it running, and `hypha-host update` moves it to later releases. A Windows host
+  confines nothing (Windows has no sandbox Hypha can use), so it takes only its owner's own work and refuses
+  other people's and a pool's.
+- On Windows a harness installed with npm (`codex.cmd`) is started as the Node program it is, never through
+  a shell.
+- The Claude Code plugin's hook that keeps a claimed task no longer depends on a `ps` option that Git's
+  shell on Windows lacks.
+
 ## v0.1.0 — 2026-12-13
 
 [Full notes](docs/releases/v0.1.0.md)

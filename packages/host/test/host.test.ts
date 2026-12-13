@@ -39,7 +39,14 @@ function setup(over: Partial<Deps> = {}, cfg: Partial<Config> = {}, tasks: Recor
   const starts = new Map<string, () => void>(),
     declared = new Map<number, () => void>();
   const d: Deps = {
-    cfg: { ...defaults(), name: "mac", available: true, ...cfg },
+    // Confinement on, as it starts on a machine that can confine (not Windows).
+    cfg: {
+      ...defaults(),
+      name: "mac",
+      available: true,
+      ...cfg,
+      confine: { ...defaults().confine, on: true, ...cfg.confine },
+    },
     hub: {
       close: async () => {},
       call: async (tool: string, args: any = {}): Promise<Result<any>> => {

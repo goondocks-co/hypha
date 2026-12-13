@@ -17,6 +17,8 @@ describe("the store", () => {
   it("keeps secrets in a file only the owner can read, and puts that right if it was widened", () => {
     const d = dir();
     put(d, s());
+    // Windows keeps who may read a file in its own lists, which the home folder's already close to others.
+    if (process.platform === "win32") return;
     expect(statSync(d).mode & 0o777).toBe(0o700);
     expect(statSync(join(d, "secrets.json")).mode & 0o777).toBe(0o600);
     chmodSync(join(d, "secrets.json"), 0o644);

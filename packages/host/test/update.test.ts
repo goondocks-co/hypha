@@ -43,7 +43,9 @@ it("picks the newest release on a channel, leaving out drafts and what the chann
 it("names a release's file for each machine a host runs on, and none for any other", () => {
   expect(asset("darwin", "arm64")).toBe("hypha-host-darwin-arm64");
   expect(asset("linux", "x64")).toBe("hypha-host-linux-x64");
-  expect(asset("win32", "x64")).toBeNull();
+  expect(asset("win32", "x64")).toBe("hypha-host-windows-x64.exe");
+  expect(asset("win32", "arm64")).toBe("hypha-host-windows-arm64.exe");
+  expect(asset("freebsd", "x64")).toBeNull();
   expect(asset("linux", "riscv64")).toBeNull();
 });
 
@@ -80,14 +82,14 @@ const want = (self: string, more: Partial<Want>): Want => ({
 
 it("replaces the host's file with the release's, once it matches the release's checksum", async () => {
   const at = installed(),
-    name = asset()!,
+    name = asset("linux")!,
     next = "#!/bin/sh\necho new host\n";
   try {
     const { fetchFn, asked } = releases(["v0.1.0", "v0.2.0", "v0.3.0-beta.1"], {
       [name]: next,
       SHA256SUMS: `${sha("something else")}  hypha-host-other\n${sha(next)}  ${name}\n`,
     });
-    const r = await update(want(at.self, { fetchFn }));
+    const r = await update(want(at.self, { fetchFn, platform: "linux" }));
     expect(r).toMatchObject({ ok: true, updated: true });
     expect(r.note).toContain("is now 0.2.0 (it was 0.1.0)");
     expect(r.note).toContain("hypha-host install");
@@ -95,6 +97,22 @@ it("replaces the host's file with the release's, once it matches the release's c
     // By the version it compared, never "latest": the file and the checksums are that release's.
     expect(asked).toContain(`https://files.test/v0.2.0/${name}`);
     expect(readdirSync(at.dir)).toEqual(["hypha-host"]);
+  } finally {
+    at.done();
+  }
+});
+
+it("on Windows moves the running file aside, since Windows will not replace it, and clears the last one", async () => {
+  const at = installed("old host"),
+    name = asset("win32")!,
+    next = "new host";
+  try {
+    writeFileSync(`${at.self}.old`, "the one before");
+    const { fetchFn } = releases(["v0.2.0"], { [name]: next, SHA256SUMS: `${sha(next)}  ${name}\n` });
+    expect(await update(want(at.self, { fetchFn, platform: "win32" }))).toMatchObject({ ok: true, updated: true });
+    expect(readFileSync(at.self, "utf8")).toBe(next);
+    expect(readFileSync(`${at.self}.old`, "utf8")).toBe("old host");
+    expect(readdirSync(at.dir).sort()).toEqual(["hypha-host", "hypha-host.old"]);
   } finally {
     at.done();
   }

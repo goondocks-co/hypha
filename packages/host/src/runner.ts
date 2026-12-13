@@ -37,6 +37,7 @@ import { lead as startLead, type Finished, type Lead } from "./lead";
 import { start as startProxy, type Proxy, type ProxyEvent } from "./proxy";
 import type { Running, Sandbox } from "./sandbox";
 import { PRESETS, forProject, lend } from "./secrets";
+import { endTree, program } from "./tree";
 
 export interface Settings {
   hub: Hub;
@@ -653,7 +654,7 @@ async function setUpLead(
     return {
       why: `\`${s.host}\` runs other people's work only on a key lent for ${s.driver.name}, and has none for ${s.project.name}.`,
     };
-  const home = key ? join(leadDir, "home") : (s.env.HOME ?? "");
+  const home = key ? join(leadDir, "home") : (s.env.HOME ?? s.env.USERPROFILE ?? "");
   if (key) mkdirSync(home, { recursive: true, mode: 0o700 });
   const token = await s.hub.call<"task_token", { token: string }>("task_token", { ...held, lead: s.lead });
   if (!token.ok) return { why: `This host could not get the lead its own access to the task: ${token.message}` };
@@ -718,8 +719,18 @@ async function setUpLead(
     }
     const own = key ? { read: [], write: [home] } : s.driver.folders(home);
     const start = async (command: string[]): Promise<Subprocess<"ignore" | "pipe", "pipe", "pipe">> => {
-      if (!s.sandbox)
-        return (bare = Bun.spawn(command, { cwd: work.dir, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }));
+      if (!s.sandbox) {
+        // By its full path: on Windows a bare name could be a script of that name, which a shell would run (see tree.ts).
+        const first = program(command[0]!, env.PATH);
+        if (!first) throw new Error(`${command[0]} is not a program this host can start.`);
+        return (bare = Bun.spawn([...first, ...command.slice(1)], {
+          cwd: work.dir,
+          env,
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "pipe",
+        }));
+      }
       inside = await s.sandbox.start({
         work: work.dir,
         read: [leadDir, ...own.read, ...s.read],
@@ -755,7 +766,7 @@ async function setUpLead(
       closeProxy,
       restrictProxy: () => proxy?.restrict(),
       async end() {
-        bare?.kill("SIGKILL");
+        if (bare) endTree(bare, "SIGKILL");
         await clear().catch(() => {});
       },
     };

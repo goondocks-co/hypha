@@ -3,7 +3,7 @@
 From nothing to a first finished task. Three parts, in this order: the hub (once per Slack workspace),
 a host (once per machine that takes work), and the sessions and other clients that take part.
 
-The steps come from what the people who built Hypha ran on their own macOS and Linux machines. The hub
+The steps come from what the people who built Hypha ran on their own macOS, Linux and Windows machines. The hub
 and Slack steps, a first task and taking it all down again were also run from a fresh copy of this
 repository against a new Slack app and a new Worker. Nobody new to Hypha has followed them on a clean machine
 yet. "Not run" means checked against the code and the platform's documentation only.
@@ -32,8 +32,8 @@ yet. "Not run" means checked against the code and the platform's documentation o
   been run on a particular plan here.
 - **Slack**: a workspace where you may add an app. Slack's free plan allows 10 apps; the hub has not been
   run on a free workspace here.
-- **A machine for each host**: macOS or Linux. Windows and other systems are not supported: the host
-  refuses to start there.
+- **A machine for each host**: macOS, Linux or Windows, on an Intel or Arm processor. A Windows host does
+  not confine tasks, so it takes only its owner's own work: see "On Windows" in part 2.
 - **Claude Code or Codex**, installed on each host and signed in for the host's owner's own work.
 - **A model API key** from the provider, required for work that is not the owner's own: other people's tasks
   and pools run on a key the host lends, never on the owner's sign-in. The owner's own confined tasks use a
@@ -130,7 +130,8 @@ https://api.slack.com/apps: the app, Basic Information, Delete App at the foot o
 A host is a machine that says "I take work on these projects" and runs an agent on each task, in a copy
 of the project of its own, in a sandbox that limits what it can write and reach ([safety.md](safety.md) says
 what it can read). Other people's tasks and every task on a pool's host are always confined; the owner's own
-can be left unconfined (**Confine my own tasks too**). It runs on macOS and Linux only.
+can be left unconfined (**Confine my own tasks too**). What follows is for macOS and Linux; a Windows host
+is set up the same way with the differences "On Windows" lists, the largest being that it confines nothing.
 
 It needs:
 
@@ -208,6 +209,55 @@ when you signed it in. It is listed once it has declared, before you tick
 the host's page says so. To call the host something else, set `name` in `~/.config/hypha/host.json` and run
 `hypha-host install` again. The old name stays listed as away until you take it off:
 `/hypha forget <old name> <old name>-lead` (refused while it has open work).
+
+### On Windows
+
+A host runs on Windows 11, on an Intel or an Arm processor; both were run. Windows 10 was not run. **It does
+not confine tasks.** Windows has
+no sandbox Hypha can use, so a lead there runs as you, with every file and sign-in you can reach, and nothing
+limits what it reaches on the network. Because of that a Windows host takes only your own work: a task you
+opened, or one an agent of yours opened. It refuses other people's work and cannot serve a pool, and says why
+when it is offered either. The keys the page can keep are lent only to confined tasks, so on Windows none
+is used. Read [safety.md](safety.md) before you run one on a machine that holds things an agent should not reach.
+
+It needs:
+
+- Git for Windows (`winget install --id Git.Git -e`);
+- Claude Code or Codex, installed and signed in as you. A harness installed with npm (`codex.cmd`) works:
+  the host starts Node on the file npm's script names. It starts no other kind of script.
+
+In PowerShell, in any folder, with no administrator:
+
+    irm https://raw.githubusercontent.com/goondocks-co/hypha/main/install.ps1 | iex
+    hypha-host link <hub>           # prints a line to type in Slack; typing it signs this machine in as you
+    hypha-host install              # keeps it running, now and whenever you sign in to Windows
+
+The first line downloads the newest release's file for this machine's processor, checks it against the
+release's checksums and writes one file, `%USERPROFILE%\.local\bin\hypha-host.exe` (`$env:HYPHA_BIN` names
+another folder). The Windows files are not signed. If it says the folder is not on your PATH, add it (Settings,
+"Edit environment variables for your account"), open a new window, and run the last two lines there:
+`hypha-host install` gives the host the PATH of the window it is typed in, which is how the host finds your
+harnesses.
+
+What differs from the rest of this guide:
+
+- **Where things are.** Settings and the sign-in: `%USERPROFILE%\.config\hypha`. The log and task folders:
+  `%USERPROFILE%\.local\state\hypha`. Windows keeps who may read a file in the folder's own list, which for
+  your profile is you and the machine's administrators.
+- **What keeps it running** is a task of your own in Task Scheduler, `hypha-host`, with your ordinary rights
+  and no window. It starts when you sign in and is started again within five minutes if it stops. It runs
+  while you are signed in. To look at it: `schtasks /Query /TN hypha-host`.
+- **Stop it with `hypha-host uninstall`**, not from Task Scheduler: ending the task there leaves the host
+  running. `hypha-host install` over a running host asks it to stop, waits for its tasks to end, and starts
+  the new one.
+- **The page** opens with **Confine my own tasks too** unticked, since ticking it would leave the host taking
+  nothing, and says the machine cannot confine tasks.
+- **A version by name**, a beta included: `$env:HYPHA_VERSION = "0.2.0-beta.1"` on a line before the install line.
+- **Lent keys are not used**: a key the page keeps goes only to a confined task. Your own work runs on your
+  own sign-ins, the one to GitHub included.
+
+Updating and removing are as below. `hypha-host update` moves the old file aside as `hypha-host.exe.old`,
+since Windows will not replace a program that is running; the host removes it the next time it starts.
 
 ### Updating a host
 
@@ -561,7 +611,8 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 **`/hypha` does not list the host, or lists it "not taking work"**
 
 - The host is not running. On a Mac: `launchctl print gui/$(id -u)/hypha-host`. On Linux:
-  `systemctl --user status hypha-host`. If it is not there, run `hypha-host install`.
+  `systemctl --user status hypha-host`. On Windows: `schtasks /Query /TN hypha-host`. If it is not there, run
+  `hypha-host install`.
 - **Take work** is unticked, or you did not click **Save**. Open `http://127.0.0.1:7878`.
 - The page shows in red "This machine is not listed in Hypha: the name ... is already someone else's agent
   there". Set `name` in `~/.config/hypha/host.json` and run `hypha-host install`.
@@ -570,7 +621,7 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 - The page says the machine cannot confine tasks. Install what is missing (bubblewrap, Apple's command line
   tools); it can fail with them installed (Linux may refuse the namespaces bubblewrap needs, or the macOS
   helper may not build). Until then it takes only your own work, with **Confine my own tasks too** unticked,
-  and a pool's host takes none.
+  and a pool's host takes none. On Windows that is how a host always is.
 - The page did not open: the log says "no settings page: port 7878 could not be used", most often because
   another program has the port. Set `port` in `host.json`.
 

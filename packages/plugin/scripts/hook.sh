@@ -95,11 +95,14 @@ keep)
   lock="${TMPDIR:-/tmp}/hypha-keep-$(printf '%s' "$who-$task" | tr -cd 'A-Za-z0-9-').pid"
   [ -f "$lock" ] && kill -0 "$(cat "$lock" 2>/dev/null)" 2>/dev/null && exit 0   # one keeper per task
   echo $$ > "$lock"; trap 'rm -f "$lock" "$out" "$hdr"' EXIT
-  session=$(ps -o ppid= -p $$ | tr -d ' ')
+  # What started this keeper: it changes when the session that did has gone. Git's shell on Windows has
+  # another `ps`, which takes no -o and gives the same number in its second column.
+  parent() { { ps -o ppid= -p $$ 2>/dev/null || ps -p $$ 2>/dev/null | awk 'NR==2{print $2}'; } | tr -d ' '; }
+  session=$(parent)
   end=$(( $(date +%s) + ${HYPHA_KEEP_MIN:-120} * 60 ))
   while [ "$(date +%s)" -lt "$end" ]; do
     sleep "${HYPHA_KEEP_S:-30}"
-    [ "$(ps -o ppid= -p $$ | tr -d ' ')" = "$session" ] || exit 0
+    [ "$(parent)" = "$session" ] || exit 0
     code=$(hypha_curl -m 10 -o /dev/null -w '%{http_code}' -X POST "$HYPHA_URL/hook/renew" --data-urlencode "agent=$who" --data-urlencode "task=$task" --data-urlencode "epoch=$epoch")
     case "$code" in 200|000|5*) ;; *) exit 0 ;; esac   # unreachable is tried again; a refusal ends it
   done

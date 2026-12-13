@@ -12,6 +12,7 @@ import { masked, meter, run, type Settings } from "../src/runner";
 import { pick, type Sandbox } from "../src/sandbox";
 import * as proxy from "../src/proxy";
 import { PRESETS, put } from "../src/secrets";
+import { SH, windows } from "./shell";
 
 const sh = (cwd: string, ...args: string[]) => {
   const r = Bun.spawnSync(["git", "-C", cwd, ...args]);
@@ -34,7 +35,7 @@ function harness(turns: string[], onLine?: (line: string) => void): Driver & { p
     prepare: () => ({}),
     turn(_s, prompt) {
       prompts.push(prompt);
-      return ["/bin/sh", "-c", turns[prompts.length - 1] ?? "exit 9"];
+      return [SH, "-c", turns[prompts.length - 1] ?? "exit 9"];
     },
     read(line, turn) {
       onLine?.(line);
@@ -335,7 +336,7 @@ describe("a partitioned task", () => {
       await ready.promise;
       writeFileSync(join(w.settings.tasksDir, "T-1", "work", "finish-turn"), "");
       // These waits run outside the fake clock so Git can reach its hook without expiring the lease.
-      const pause = () => Bun.spawn(["/bin/sleep", "0.01"]).exited;
+      const pause = () => Bun.spawn(windows ? [SH, "-c", "sleep 0.01"] : ["/bin/sleep", "0.01"]).exited;
       for (let i = 0; i < 200 && !existsSync(pushing); i++) await pause();
       expect(existsSync(pushing)).toBe(true);
       await tick(100);
@@ -745,17 +746,23 @@ describe("a task on a host", () => {
     expect(masked("a **bold** word and a rule ****** stay")).toBe("a **bold** word and a rule ****** stay");
   });
 
-  it("reports the task as failed, with the reason, when something of the host's own stops it starting", async () => {
-    const { h, of } = hub(),
-      w = world(harness(["printf '%s\\n' 'SAY never run'"]), h);
-    const o = await run({ ...w.settings, sandbox: pick(join(w.top, "state")), read: ["not/a/whole/path"] }, "T-1").done;
-    expect(o.ended).toBe("failed");
-    expect(of("complete")[0]).toMatchObject({ state: "failed" });
-    expect(of("complete")[0].result).toContain("This host could not run the task");
-    expect(of("complete")[0].result).toContain("not/a/whole/path");
-  });
+  // From here the tests need a real sandbox, which Windows does not have.
+  it.skipIf(windows)(
+    "reports the task as failed, with the reason, when something of the host's own stops it starting",
+    async () => {
+      const { h, of } = hub(),
+        w = world(harness(["printf '%s\\n' 'SAY never run'"]), h);
+      const o = await run({ ...w.settings, sandbox: pick(join(w.top, "state")), read: ["not/a/whole/path"] }, "T-1")
+        .done;
+      expect(o.ended).toBe("failed");
+      expect(of("complete")[0]).toMatchObject({ state: "failed" });
+      expect(of("complete")[0].result).toContain("This host could not run the task");
+      expect(of("complete")[0].result).toContain("not/a/whole/path");
+    },
+  );
 
-  it.each([
+  // A lent key goes by the proxy, which makes its certificates with openssl.
+  (windows ? it.skip : it).each([
     { enabled: false, stored: true, only: undefined },
     { enabled: true, stored: false, only: undefined },
     { enabled: true, stored: true, only: undefined },
@@ -816,7 +823,7 @@ describe("a task on a host", () => {
     }
   });
 
-  it("fails a guest's task when no key is lent for the harness, whatever else is", async () => {
+  it.skipIf(windows)("fails a guest's task when no key is lent for the harness, whatever else is", async () => {
     const { h, of } = hub(),
       w = world(harness(["printf '%s\\n' 'SAY never run'"]), h);
     const o = await run({ ...w.settings, guest: true, sandbox: pick(join(w.top, "state")) }, "T-1").done;
@@ -824,29 +831,33 @@ describe("a task on a host", () => {
     expect(of("complete")[0].result).toContain("only on a key lent for stand-in");
   });
 
-  it("runs on a lent key in a home folder of its own, holding a stand-in and never the key", async () => {
-    const { h, of } = hub(),
-      driver = harness([
-        `printf 'SAY %s %s %s\\\\nVERDICT: done\\n' "$EXAMPLE_KEY" "$HOME" "$(ls -a "$HOME" | wc -l | tr -d ' ')"`,
-      ]),
-      w = world(driver, h);
-    put(w.settings.secretsDir, {
-      name: "EXAMPLE_API_KEY",
-      host: "api.example.test",
-      value: "made-up-key-value",
-      projects: null,
-    });
-    const box = pick(join(w.top, "state"));
-    if (await box.missing()) return; // this machine cannot confine: nothing to see here
-    const o = await run(
-      { ...w.settings, guest: true, sandbox: box, env: { PATH: process.env.PATH!, HOME: process.env.HOME! } },
-      "T-1",
-    ).done;
-    expect(o.ended).toBe("completed");
-    const [standIn, home, entries] = String(of("complete")[0].result).split("\n")[0]!.split(" ");
-    expect(standIn).toMatch(/^hy_cred_[0-9a-f]{32}$/);
-    expect(home).toEndWith("/tasks/T-1/lead/home");
-    expect(entries).toBe("2"); // only . and ..: nothing of the owner's is in it
-    expect(JSON.stringify(of("complete"))).not.toContain("made-up-key-value");
-  }, 30_000);
+  it.skipIf(windows)(
+    "runs on a lent key in a home folder of its own, holding a stand-in and never the key",
+    async () => {
+      const { h, of } = hub(),
+        driver = harness([
+          `printf 'SAY %s %s %s\\\\nVERDICT: done\\n' "$EXAMPLE_KEY" "$HOME" "$(ls -a "$HOME" | wc -l | tr -d ' ')"`,
+        ]),
+        w = world(driver, h);
+      put(w.settings.secretsDir, {
+        name: "EXAMPLE_API_KEY",
+        host: "api.example.test",
+        value: "made-up-key-value",
+        projects: null,
+      });
+      const box = pick(join(w.top, "state"));
+      if (await box.missing()) return; // this machine cannot confine: nothing to see here
+      const o = await run(
+        { ...w.settings, guest: true, sandbox: box, env: { PATH: process.env.PATH!, HOME: process.env.HOME! } },
+        "T-1",
+      ).done;
+      expect(o.ended).toBe("completed");
+      const [standIn, home, entries] = String(of("complete")[0].result).split("\n")[0]!.split(" ");
+      expect(standIn).toMatch(/^hy_cred_[0-9a-f]{32}$/);
+      expect(home).toEndWith("/tasks/T-1/lead/home");
+      expect(entries).toBe("2"); // only . and ..: nothing of the owner's is in it
+      expect(JSON.stringify(of("complete"))).not.toContain("made-up-key-value");
+    },
+    30_000,
+  );
 });

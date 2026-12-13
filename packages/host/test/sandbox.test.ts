@@ -7,6 +7,8 @@ import { basename, dirname, join } from "node:path";
 import { pick, type Running, type Sandbox, type Spec } from "../src/sandbox";
 
 const mac = process.platform === "darwin";
+// Windows has no sandbox Hypha can use: there is nothing here to test on it.
+const none = process.platform === "win32";
 const home = homedir();
 const SECRET = "made-up-text-a-task-must-not-see";
 
@@ -76,6 +78,7 @@ const detached = (
 while true; do (/bin/sleep ${n} &); sleep 0.05; done`;
 
 beforeAll(async () => {
+  if (none) return;
   state = mkdtempSync(join(tmpdir(), "hypha-state-"));
   // Under the home folder, because that is where a work copy lives and where the things to keep from it are.
   fixture = mkdtempSync(join(home, ".hypha-sandbox-test-"));
@@ -88,6 +91,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (none) return;
   for (const r of started) await r.end();
   proxy.stop(true);
   other.stop(true);
@@ -97,12 +101,16 @@ afterAll(async () => {
 
 // On a Mac this is the first thing to build the helper, and the first run of `cc` on a machine that has just
 // started (a CI runner) can take longer than a test's five seconds.
-test("this machine can confine a task", async () => {
-  expect(box.name).toBe(mac ? "seatbelt" : "bubblewrap");
-  expect(await box.missing()).toBeNull();
-}, 60_000);
+test.skipIf(none)(
+  "this machine can confine a task",
+  async () => {
+    expect(box.name).toBe(mac ? "seatbelt" : "bubblewrap");
+    expect(await box.missing()).toBeNull();
+  },
+  60_000,
+);
 
-describe("files", () => {
+describe.skipIf(none)("files", () => {
   test("it works in its work copy, with temp files and a home of its own", async () => {
     const r = await inside(
       'pwd -P; echo one > f && cat f; echo two > "$TMPDIR/t" && cat "$TMPDIR/t"; echo three > "$HOME/h" && cat "$HOME/h"; echo "$HYPHA_CONFINED"',
@@ -188,7 +196,7 @@ describe("files", () => {
   });
 });
 
-describe("network", () => {
+describe.skipIf(none)("network", () => {
   test("it reaches its proxy, and through it by the usual settings", async () => {
     const r = await inside(
       `curl -s -m 5 http://127.0.0.1:${proxy.port}/; echo; curl -s -m 5 http://example.com/; echo; echo "$HTTPS_PROXY"`,
@@ -213,7 +221,7 @@ describe("network", () => {
   });
 });
 
-describe("real tools run inside", () => {
+describe.skipIf(none)("real tools run inside", () => {
   const git = {
     GIT_AUTHOR_NAME: "t",
     GIT_AUTHOR_EMAIL: "t@example.com",
@@ -264,7 +272,7 @@ describe("real tools run inside", () => {
   }
 });
 
-describe("the task as one unit", () => {
+describe.skipIf(none)("the task as one unit", () => {
   test("a process outside cannot be signalled from inside", async () => {
     const outside = Bun.spawn(["/bin/sleep", "60"]);
     const r = await inside(`kill -KILL ${outside.pid} 2>/dev/null; echo "rc=$?"`);

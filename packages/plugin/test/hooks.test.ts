@@ -4,6 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// Git's shell on Windows starts each small program many times more slowly than a shell elsewhere does.
+const SLOW = process.platform === "win32" ? 120_000 : 20_000;
+
 const scripts = join(import.meta.dir, "..", "scripts"),
   TOKEN = `TTEST.hyp_${"a".repeat(64)}`;
 const seen: { path: string; auth: string | null; form: Record<string, string> }[] = [];
@@ -157,66 +160,77 @@ describe("a session in a project", () => {
     expect(since(n, "/hook/ack")[0]!.form).toEqual({ agent: "app-pat", ids: "7,8" });
   });
 
-  it("is woken when something arrives while it is idle, by one waiter only", async () => {
-    const m = machine(),
-      n = seen.length;
-    await m.run("join.sh", ["reachable"]);
-    const first = m.hook("wake");
-    await appears(join(m.top, "hypha-wake-app-pat.pid"));
-    const second = await m.hook("wake");
-    expect([second.code, second.err]).toEqual([0, ""]);
-    waiting = { ids: "9", text: "bob-session wrote to you in T-4.\n> Are you there?" };
-    const r = await first;
-    expect(r.code).toBe(2);
-    expect(r.err).toContain("> Are you there?");
-    expect(since(n, "/hook/ack")).toHaveLength(1);
-  }, 20_000);
+  it(
+    "is woken when something arrives while it is idle, by one waiter only",
+    async () => {
+      const m = machine(),
+        n = seen.length;
+      await m.run("join.sh", ["reachable"]);
+      const first = m.hook("wake");
+      await appears(join(m.top, "hypha-wake-app-pat.pid"));
+      const second = await m.hook("wake");
+      expect([second.code, second.err]).toEqual([0, ""]);
+      waiting = { ids: "9", text: "bob-session wrote to you in T-4.\n> Are you there?" };
+      const r = await first;
+      expect(r.code).toBe(2);
+      expect(r.err).toContain("> Are you there?");
+      expect(since(n, "/hook/ack")).toHaveLength(1);
+    },
+    SLOW,
+  );
 
-  it("keeps a task it claimed, every so often, until the hub says the task is no longer its own", async () => {
-    const m = machine(),
-      n = seen.length;
-    await m.run("join.sh", ["reachable"]);
-    // What Claude Code gives a hook after the claim tool: what was asked, and the hub's answer as the tool gave it.
-    const claimed = JSON.stringify({
-      session_id: "abcd1234-ef",
-      tool_name: "mcp__plugin_hypha_hypha__claim",
-      tool_input: { agent: "lead-app", task_id: "T-7" },
-      tool_response: [
-        { type: "text", text: JSON.stringify({ ok: true, epoch: 3, expires: 1, resume: false, task: { id: "T-7" } }) },
-      ],
-    });
-    renewals = 2;
-    const r = await m.hook("keep", { stdin: claimed, env: { HYPHA_KEEP_S: "1" } });
-    expect([r.code, r.out, r.err]).toEqual([0, "", ""]);
-    const sent = since(n, "/hook/renew");
-    expect(sent).toHaveLength(3); // two kept, the third refused, and no more
-    expect(sent[0]).toMatchObject({ auth: `Bearer ${TOKEN}`, form: { agent: "lead-app", task: "T-7", epoch: "3" } });
-    // Words in the task that look like the lease's number do not change it: the number is read from its own field.
-    const ask = 'Why did epoch: 99 and "epoch": 98 fail? \\"epoch\\": 97';
-    const tricky = JSON.stringify({
-      session_id: "abcd1234-ef",
-      tool_input: { agent: "lead-app", task_id: "T-9" },
-      tool_response: [
-        {
-          type: "text",
-          text: JSON.stringify({ ok: true, epoch: 4, expires: 1, resume: false, task: { id: "T-9", ask } }),
-        },
-      ],
-    });
-    renewals = 0;
-    await m.hook("keep", { stdin: tricky, env: { HYPHA_KEEP_S: "1" } });
-    expect(since(n, "/hook/renew")[3]!.form).toMatchObject({ task: "T-9", epoch: "4" });
-    // A claim the hub refused has nothing to keep.
-    const refused = JSON.stringify({
-      session_id: "abcd1234-ef",
-      tool_input: { agent: "lead-app", task_id: "T-8" },
-      tool_response: [
-        { type: "text", text: JSON.stringify({ ok: false, error: "wrong_state", message: "T-8 is taken." }) },
-      ],
-    });
-    await m.hook("keep", { stdin: refused, env: { HYPHA_KEEP_S: "1" } });
-    expect(since(n, "/hook/renew")).toHaveLength(4); // none more
-  }, 20_000);
+  it(
+    "keeps a task it claimed, every so often, until the hub says the task is no longer its own",
+    async () => {
+      const m = machine(),
+        n = seen.length;
+      await m.run("join.sh", ["reachable"]);
+      // What Claude Code gives a hook after the claim tool: what was asked, and the hub's answer as the tool gave it.
+      const claimed = JSON.stringify({
+        session_id: "abcd1234-ef",
+        tool_name: "mcp__plugin_hypha_hypha__claim",
+        tool_input: { agent: "lead-app", task_id: "T-7" },
+        tool_response: [
+          {
+            type: "text",
+            text: JSON.stringify({ ok: true, epoch: 3, expires: 1, resume: false, task: { id: "T-7" } }),
+          },
+        ],
+      });
+      renewals = 2;
+      const r = await m.hook("keep", { stdin: claimed, env: { HYPHA_KEEP_S: "1" } });
+      expect([r.code, r.out, r.err]).toEqual([0, "", ""]);
+      const sent = since(n, "/hook/renew");
+      expect(sent).toHaveLength(3); // two kept, the third refused, and no more
+      expect(sent[0]).toMatchObject({ auth: `Bearer ${TOKEN}`, form: { agent: "lead-app", task: "T-7", epoch: "3" } });
+      // Words in the task that look like the lease's number do not change it: the number is read from its own field.
+      const ask = 'Why did epoch: 99 and "epoch": 98 fail? \\"epoch\\": 97';
+      const tricky = JSON.stringify({
+        session_id: "abcd1234-ef",
+        tool_input: { agent: "lead-app", task_id: "T-9" },
+        tool_response: [
+          {
+            type: "text",
+            text: JSON.stringify({ ok: true, epoch: 4, expires: 1, resume: false, task: { id: "T-9", ask } }),
+          },
+        ],
+      });
+      renewals = 0;
+      await m.hook("keep", { stdin: tricky, env: { HYPHA_KEEP_S: "1" } });
+      expect(since(n, "/hook/renew")[3]!.form).toMatchObject({ task: "T-9", epoch: "4" });
+      // A claim the hub refused has nothing to keep.
+      const refused = JSON.stringify({
+        session_id: "abcd1234-ef",
+        tool_input: { agent: "lead-app", task_id: "T-8" },
+        tool_response: [
+          { type: "text", text: JSON.stringify({ ok: false, error: "wrong_state", message: "T-8 is taken." }) },
+        ],
+      });
+      await m.hook("keep", { stdin: refused, env: { HYPHA_KEEP_S: "1" } });
+      expect(since(n, "/hook/renew")).toHaveLength(4); // none more
+    },
+    SLOW,
+  );
 
   it("stays silent inside a task a host is running, and for a helper inside a session", async () => {
     const m = machine(),
@@ -254,18 +268,23 @@ describe("a session in a project", () => {
     declareStatus = 200;
   });
 
-  it("signs the machine in by a code, keeping the sign-in where only its owner can read it and never showing it", async () => {
-    const m = machine(false);
-    polls = 0; // the first poll finds it not yet approved; the next finds it approved
-    const r = await m.run("link.sh", [`http://127.0.0.1:${hub.port}/`]);
-    expect(r.out.split("\n")[0]).toBe("/hypha-test link ABCD-EFGH");
-    expect(r.out).toContain("Signed in.");
-    expect(r.out + r.err).not.toContain("hyp_");
-    expect(readFileSync(join(m.home, "token"), "utf8").trim()).toBe(TOKEN);
-    expect(statSync(join(m.home, "token")).mode & 0o777).toBe(0o600);
-    expect(readFileSync(join(m.home, "url"), "utf8").trim()).toBe(`http://127.0.0.1:${hub.port}`);
-    expect(existsSync(join(m.home, "projects"))).toBe(false);
-  }, 20_000);
+  it(
+    "signs the machine in by a code, keeping the sign-in where only its owner can read it and never showing it",
+    async () => {
+      const m = machine(false);
+      polls = 0; // the first poll finds it not yet approved; the next finds it approved
+      const r = await m.run("link.sh", [`http://127.0.0.1:${hub.port}/`]);
+      expect(r.out.split("\n")[0]).toBe("/hypha-test link ABCD-EFGH");
+      expect(r.out).toContain("Signed in.");
+      expect(r.out + r.err).not.toContain("hyp_");
+      expect(readFileSync(join(m.home, "token"), "utf8").trim()).toBe(TOKEN);
+      // Windows keeps who may read a file in its own lists, which the home folder's already close to others.
+      if (process.platform !== "win32") expect(statSync(join(m.home, "token")).mode & 0o777).toBe(0o600);
+      expect(readFileSync(join(m.home, "url"), "utf8").trim()).toBe(`http://127.0.0.1:${hub.port}`);
+      expect(existsSync(join(m.home, "projects"))).toBe(false);
+    },
+    SLOW,
+  );
 
   it("does not replace a sign-in for another hub unless told to", async () => {
     const m = machine();
