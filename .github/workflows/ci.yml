@@ -70,8 +70,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version-file: package.json }
       - run: bun install --frozen-lockfile
-      - run: bun run --filter @hypha/protocol --filter @hypha/host check
-      - run: bun run --filter @hypha/host --filter @hypha/plugin test
+      - run: bun run --filter @hypha/protocol --filter @hypha/host --filter @hypha/codex check
+      - run: bun run --filter @hypha/host --filter @hypha/plugin --filter @hypha/codex test
       - name: The host compiles to one file, which runs
         run: |
           scripts/build-host.sh 0.0.0-rc.0 "$RUNNER_TEMP/hypha-host.exe"

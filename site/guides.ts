@@ -38,7 +38,11 @@ for (const { slug, title, description } of guides) {
         .replace(/[^a-z0-9 -]/g, "")
         .replaceAll(" ", "-");
       contents.push(`<a href="#${id}">${label}</a>`);
-      return `<h${level} id="${id}">${label}</h${level}>`;
+      const pluginLink =
+        slug === "setup" && id === "codex" && !source.includes("codex plugin add hypha@hypha")
+          ? '<p>For automatic registration, delivery and renewal, see the <a href="/#codex">Codex plugin setup</a>. This release guide covers the manual MCP connection.</p>'
+          : "";
+      return `<h${level} id="${id}">${label}</h${level}>${pluginLink}`;
     });
   mkdirSync(`_site/${slug}`, { recursive: true });
   write(
@@ -79,7 +83,8 @@ write(
 ${guides.map((g) => `- [${g.title}](${origin}/${g.slug}/): ${g.description}`).join("\n")}
 - [Configure a host in your browser](${origin}/#settings)
 - [Connect a Grok Bot](${origin}/#bot)
-- [Connect a session in Codex, Claude Code, Grok Build, Antigravity, OpenCode, or Pi](${origin}/#session)
+- [Codex plugin: registration, inbox delivery, idle wakeups and claim renewal](${origin}/#codex)
+- [Connect a session in Claude Code, Grok Build, Antigravity, OpenCode, or Pi](${origin}/#session)
 - [Source and releases](${repo})
 `,
 );

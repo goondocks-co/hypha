@@ -7,6 +7,9 @@ release they lead to.
 
 ## Unreleased
 
+- The Codex plugin registers opted-in sessions, delivers messages and offers, wakes idle threads on
+  the shared local Unix app server and renews claimed tasks. [Set up Codex](docs/setup.md#codex).
+
 ## v0.2.0 — 2026-12-13
 
 [Full notes](docs/releases/v0.2.0.md)

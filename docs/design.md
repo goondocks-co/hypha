@@ -39,7 +39,7 @@ may use what is shared there, is asked of Slack.
 
 Hosts, leads, sessions and cloud agents are all **agents** to the hub: each has a name, a kind (`host`,
 `lead`, `session`, `worker` for a session another one launched, or `cloud`), the person it belongs to, and
-whether it is taking work. They all speak to the hub through the same MCP tools; the Claude Code plugin's
+whether it is taking work. They all speak to the hub through the same MCP tools; both plugins'
 hooks also use a few plain HTTP routes of the hub's.
 
 The hub is hosted on Cloudflare and nowhere else: there is no self-hosted build, and no seams for another
@@ -563,7 +563,7 @@ routine takes without the agent turning up within five minutes is made again, th
 Home tab says it was called and did not come. So the agent needs no second routine on a schedule: the hub is its
 own fallback.
 
-## Sessions and the plugin
+## Sessions and the plugins
 
 Any MCP client can take part through the tools. The Claude Code plugin makes it automatic, so the model does not
 have to remember to: per project, a person chooses once whether its sessions are reachable (listed, and may be
@@ -573,6 +573,14 @@ declare the session when it starts, show it what has arrived when the person nex
 and something arrives (a background wait on the inbox, for up to two hours after it went idle), and keep a task
 it claimed while the session runs (up to two hours by default). Inside a task a host is running, the plugin does
 nothing: there the host speaks for the session. The plugin and a host on the same machine share one sign-in.
+
+The Codex plugin uses the same hook routes. Its project setting is separate. A successful SessionStart
+registration binds the thread to its project, machine sign-in, mode and agent name. UserPromptSubmit
+writes quoted inbox context and then acknowledges the ids. After each turn a background Stop hook waits
+for new items. It checks the local Codex app server over its Unix socket for the same idle thread and
+working directory. Only a fixed notification starts a turn. The submit hook fetches the actual messages.
+A successful MCP claim starts a PostToolUse renewal loop for that task and epoch. SessionEnd marks a
+reachable session unavailable. Host-run tasks skip these hooks.
 
 ## Standards
 
