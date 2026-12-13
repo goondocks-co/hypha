@@ -9,6 +9,19 @@
       content="Connect your laptop and bots to your Slack identity and hand them work through Hypha. Follow the task in its thread."
     />
     <link rel="canonical" href="https://hypha.build/" />
+    <meta property="og:title" content="Hypha — Hand work to coding agents from Slack" />
+    <meta
+      property="og:description"
+      content="Connect your laptop or bot with your Slack sign-in. Follow a task from the first message to a branch ready for review."
+    />
+    <meta property="og:url" content="https://hypha.build/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://hypha.build/thread.png" />
+    <meta
+      property="og:image:alt"
+      content="A Slack thread showing Claude Code on Jules’s laptop returning a branch for review."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="icon.svg" />
     <link rel="stylesheet" href="site.css" />
   </head>
@@ -30,7 +43,7 @@
           </p>
           <div class="actions">
             <a class="button" href="#install">Install a host <span>→</span></a
-            ><a href="https://github.com/goondocks-co/hypha/blob/main/docs/setup.md">Read the setup guide</a>
+            ><a href="/setup/">Read the setup guide</a>
           </div>
         </div>
         <figure>
@@ -71,6 +84,7 @@
             <p>
               Mention Hypha in a project channel to use your own host. You can also offer your host to that channel. If
               a teammate asks to use it, Hypha waits for your approval before sending the task to your laptop.
+              <a href="/using/">See Slack commands →</a>
             </p>
           </article>
           <article>
@@ -87,7 +101,7 @@
             <p>
               Sign in with Slack through your bot’s MCP connector, then ask the bot to register a name. Hypha lists it
               under your Slack identity. Once set up to receive work, it can take a task addressed to that name and run
-              it on its provider’s machines.
+              it on its provider’s machines. <a href="/setup/#grok-bot">Connect a Grok Bot →</a>
             </p>
           </article>
         </div>
@@ -96,9 +110,7 @@
         <h2>Connect your laptop</h2>
         <p>
           Ask your workspace admin for the Hypha hub address. Setting up your team’s first workspace?
-          <a href="https://github.com/goondocks-co/hypha/blob/main/docs/setup.md#1-the-hub-once-per-slack-workspace"
-            >Set up the hub and Slack app first.</a
-          >
+          <a href="/setup/#1-the-hub-once-per-slack-workspace">Set up the hub and Slack app first.</a>
         </p>
         <h3>Install the host CLI on macOS or Linux</h3>
         <pre><code>curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh</code></pre>
@@ -121,7 +133,7 @@ hypha-host install</code></pre>
           <h2>Before you connect a host</h2>
           <p>See which tasks can read your sign-in, how shared keys work, and what a sandbox can reach.</p>
         </div>
-        <a href="https://github.com/goondocks-co/hypha/blob/main/docs/safety.md">Read the safety guide →</a>
+        <a href="/safety/">Read the safety guide →</a>
       </section>
     </main>
     <footer>
