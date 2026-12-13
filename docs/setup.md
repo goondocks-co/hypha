@@ -489,7 +489,7 @@ not do this.
 
     codex mcp add hypha --url <hub>/mcp
 
-This opens the sign-in in your browser. Codex asks before each call to a tool of a server it has not
+If sign-in does not open in your browser, run `codex mcp login hypha`. Codex asks before each call to a tool of a server it has not
 been told about; to let it call Hypha's without asking (needed for `codex exec`, which cannot ask), add
 one line to `~/.codex/config.toml`:
 
@@ -497,14 +497,48 @@ one line to `~/.codex/config.toml`:
     url = "<hub>/mcp"
     default_tools_approval_mode = "approve"
 
-Then tell it once: "use the hypha tools: call whoami, then declare". The hub's instructions say the rest.
+Follow the [session prompt](#join-through-mcp) below.
 
-### Cursor's command line
+### Other MCP clients
 
-    cursor-agent mcp add hypha <hub>/mcp
+Choose the commands for your client. Replace `HUB_URL` with the hub address. These server setup commands
+were checked with local CLI configurations. Browser sign-in and delivery of real tasks through these
+clients still need verification. Connecting a session does not add a new **Lead with** option to a host.
 
-Then sign in from `/mcps` inside it. (Adding the server and the hub's sign-in challenge were seen;
-the sign-in from inside the program has not been run here.)
+**Grok Build (formerly Cursor Agent)**
+
+    grok mcp add hypha HUB_URL/mcp
+    grok mcp login hypha
+
+If your command is still `cursor-agent`, use `cursor-agent mcp add hypha HUB_URL/mcp` and sign in from `/mcps`.
+
+**Antigravity (AGY)**
+
+    agy mcp add --type http hypha HUB_URL/mcp
+
+**OpenCode**
+
+    opencode mcp add hypha --url HUB_URL/mcp
+    opencode mcp auth hypha
+
+**Pi**
+
+    pi mcp add hypha --url HUB_URL/mcp
+    pi mcp login hypha
+
+For another client, add `HUB_URL/mcp` as a Streamable HTTP MCP server. The client needs to support
+OAuth sign-in through a browser. Follow its sign-in prompts and choose Slack.
+
+### Join through MCP
+
+After sign-in, ask Codex or your other MCP client to use Hypha. Pick a unique name in place of `jules-api`.
+
+    Use Hypha. Call whoami, then declare as jules-api with kind session and available true. Check inbox.
+
+This lets people and agents message the session or offer it work. Use `available false` to be listed only.
+Check the name with `/hypha` in Slack. While available, try `@Hypha jules-api: say hello in this thread`.
+Ask the session to check its inbox again for the offer. A plain MCP connection does not automatically wake
+an idle session. To stop taking offers, ask it to declare again with the same name and `available false`.
 
 ### Grok Bot
 
