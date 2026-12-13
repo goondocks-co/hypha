@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { branchOf, collect, handBack, nameOf, prepare, projects, remember, share, sweep } from "../src/git";
+import { inSh } from "./shell";
 
 const sh = (cwd: string, ...args: string[]) => {
   const r = Bun.spawnSync(["git", "-C", cwd, ...args], {
@@ -184,9 +185,9 @@ describe("a task's copy", () => {
       "uploadpack.packObjectsHook",
       "credential.helper",
     ])
-      sh(work.dir, "config", key, `touch ${mark}; false`);
+      sh(work.dir, "config", key, `touch ${inSh(mark)}; false`);
     for (const hook of ["pre-push", "post-checkout", "reference-transaction", "pre-auto-gc"]) {
-      writeFileSync(join(work.dir, ".git", "hooks", hook), `#!/bin/sh\ntouch ${mark}\n`, { mode: 0o755 });
+      writeFileSync(join(work.dir, ".git", "hooks", hook), `#!/bin/sh\ntouch ${inSh(mark)}\n`, { mode: 0o755 });
     }
     expect((await share(work)).ahead).toBe(1);
     expect(await handBack(w.project, work)).toBe(true);

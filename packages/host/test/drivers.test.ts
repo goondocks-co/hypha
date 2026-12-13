@@ -6,6 +6,7 @@ import { claude } from "../src/drivers/claude";
 import { codex } from "../src/drivers/codex";
 import type { Setup, Turn } from "../src/drivers";
 import { lead } from "../src/lead";
+import { SH } from "./shell";
 
 const setup = (): Setup => ({
   cwd: "/work/copy",
@@ -130,7 +131,7 @@ describe("Codex", () => {
 describe("a lead", () => {
   // A stand-in harness: a shell script that prints what a harness would.
   const fake = (script: string) => () =>
-    Bun.spawn(["/bin/sh", "-c", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    Bun.spawn([SH, "-c", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const out = (o: unknown) => `echo '${JSON.stringify(o)}'`;
   it("runs a turn and keeps the session for the next", async () => {
     const s = setup(),

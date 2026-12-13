@@ -14,7 +14,12 @@ const fresh = () => (process.env.HYPHA_HOME = mkdtempSync(join(tmpdir(), "hypha-
 describe("a host's settings", () => {
   it("start from defaults that take no work, and keep what was saved over them", () => {
     fresh();
-    expect(load()).toMatchObject({ format: 1, available: false, confine: { on: true }, limits: { tasks: 2 } });
+    expect(load()).toMatchObject({
+      format: 1,
+      available: false,
+      confine: { on: process.platform !== "win32" },
+      limits: { tasks: 2 },
+    });
     save({ ...defaults(), hub: "https://hub.example.test", limits: { ...defaults().limits, tasks: 5 } });
     expect(load()).toMatchObject({ hub: "https://hub.example.test", limits: { tasks: 5, keepDays: 7 } });
   });
@@ -76,7 +81,8 @@ describe("a host's settings", () => {
     expect([token(), signedInAt()]).toEqual([null, null]);
     saveToken(`TTEST.hyp_${"a".repeat(64)}`, "https://hub.example.test");
     expect(token()).toMatchObject({ workspace: "TTEST" });
-    expect(statSync(join(home, "token")).mode & 0o777).toBe(0o600);
+    // Windows keeps who may read a file in its own lists, which the home folder's already close to others.
+    if (process.platform !== "win32") expect(statSync(join(home, "token")).mode & 0o777).toBe(0o600);
     expect(signedInAt()).toBe("https://hub.example.test");
   });
 });

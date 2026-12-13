@@ -1,6 +1,6 @@
 # Contributing
 
-Changes arrive as pull requests to `main`. The checks must pass on Linux and macOS, and the maintainer (see
+Changes arrive as pull requests to `main`. The checks must pass on Linux, macOS and Windows, and the maintainer (see
 `.github/CODEOWNERS`) reviews each one.
 
     bun install
@@ -44,8 +44,8 @@ only then:**
     git tag v0.2.0-beta.1 && git push origin v0.2.0-beta.1    # a pre-release: -alpha.N, -beta.N or -rc.N
 
 `.github/workflows/release.yml` then checks the tag, runs every check a pull request passes on the tagged
-commit (and the dependency audit, which a pull request may fail and a release may not), builds the host's four files (each Linux one on a runner with that processor; the macOS ones signed
-with the maintainer's Developer ID under the hardened runtime and notarized by Apple), and publishes the
+commit (and the dependency audit, which a pull request may fail and a release may not), builds the host's six files (each Linux and Windows one on a runner with that processor; the macOS ones signed
+with the maintainer's Developer ID under the hardened runtime and notarized by Apple; the Windows ones not signed), and publishes the
 GitHub release: the files, `SHA256SUMS`, the install and update commands, the notes written for the release,
 and a list of every commit subject since the release before. Write a commit subject a user can read: it
 becomes a line of that list. The signing secrets are in the repository's `release` environment, which only a

@@ -1,8 +1,19 @@
 // Keeping a host going: started when its owner signs in to the machine, and started again if it stops.
-// launchd on macOS, the owner's own systemd on Linux. Nothing here needs an administrator.
-import { join } from "node:path";
+// launchd on macOS, the owner's own systemd on Linux, a task of the owner's own in Task Scheduler on Windows.
+// Nothing here needs an administrator.
+import { posix, win32 } from "node:path";
+
+// A macOS or Linux unit is written the same whatever machine writes it.
+const { join } = posix;
 
 export const LABEL = "hypha-host";
+/**
+ * Windows has no signal that asks a program to stop, and ending a task in Task Scheduler leaves the host it
+ * started running. So a host there is asked with a file of this name in its state folder: it ends its tasks
+ * and goes when the file appears, as it does for a signal elsewhere. `install` and `uninstall` ask this way
+ * before they touch the task (see main.ts).
+ */
+export const STOP = "host.stop";
 
 export interface Want {
   platform: string;
@@ -15,6 +26,8 @@ export interface Want {
   env: Record<string, string>;
   /** The file the host's own lines go to. */
   log: string;
+  /** Windows: who the owner is to Task Scheduler (their security identifier, or DOMAIN\\name). */
+  user?: string;
 }
 
 interface CommandResult {
@@ -42,6 +55,10 @@ export function stepFailure(
 export interface Unit {
   path: string;
   text: string;
+  /** Windows: Task Scheduler reads its definitions as UTF-16. */
+  encoding?: "utf16le";
+  /** Another file the unit needs beside it. */
+  also?: { path: string; text: string };
   /**
    * Commands that put it in place and start it, and that stop and remove it. One that fails with `ok` set is no
    * failure. One with `tries` is run again, a second apart, until it works or that many have failed.
@@ -154,6 +171,95 @@ WantedBy=default.target
         { run: ["systemctl", "--user", "daemon-reload"] },
       ],
       note: "It runs while you are signed in to this machine. To keep it running when you are not: loginctl enable-linger",
+    };
+  }
+
+  if (w.platform === "win32") {
+    if (!w.user) throw new Error("Windows did not say who is signed in, so no task could be written for them.");
+    // Task Scheduler starts one program and gives it no settings and no file for its lines, so it starts a
+    // small script that has them and runs the host.
+    const dir = win32.dirname(w.log),
+      script = win32.join(dir, `${LABEL}.cmd`),
+      path = win32.join(dir, `${LABEL}.xml`);
+    const values = [...w.program, ...Object.values(env), w.log, script];
+    if (values.some((v) => v.includes('"'))) throw new Error("A path or setting has a quotation mark in it.");
+    // In a script a percent sign starts a variable; a doubled one is the character itself.
+    const lit = (s: string) => s.replace(/%/g, "%%");
+    const also = {
+      path: script,
+      text: [
+        "@echo off",
+        "chcp 65001 >nul",
+        ...Object.entries(env).map(([k, v]) => `set "${k}=${lit(v)}"`),
+        `${w.program.map((a) => `"${lit(a)}"`).join(" ")} >> "${lit(w.log)}" 2>&1`,
+        "",
+      ].join("\r\n"),
+    };
+    // The owner's own task, with their ordinary rights (never an administrator's) and no window:
+    // `conhost --headless` is Windows' own way to run a console program without one. It is started when they
+    // sign in, and every five minutes after; a start while the host is running does nothing, so the second is
+    // what starts a host again that has stopped. Task Scheduler has nothing nearer to "keep this running".
+    const text = `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Hypha host: takes work for this machine's owner</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>${xml(w.user)}</UserId>
+    </LogonTrigger>
+    <TimeTrigger>
+      <Enabled>true</Enabled>
+      <StartBoundary>2020-01-01T00:00:00</StartBoundary>
+      <Repetition>
+        <Interval>PT5M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>${xml(w.user)}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>conhost.exe</Command>
+      <Arguments>${xml(`--headless cmd.exe /d /s /c ""${script}""`)}</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+`;
+    // Task Scheduler says in the reader's own language that a task is not there, so only the failure is read.
+    const absent = {
+      run: ["schtasks", "/Query", "/TN", LABEL],
+      matches: (r: CommandResult) => r.exitCode !== 0,
+    };
+    return {
+      path,
+      text,
+      encoding: "utf16le",
+      also,
+      start: [
+        { run: ["schtasks", "/End", "/TN", LABEL], ok: true },
+        { run: ["schtasks", "/Create", "/TN", LABEL, "/XML", path, "/F"] },
+        { run: ["schtasks", "/Run", "/TN", LABEL] },
+      ],
+      stop: [
+        { run: ["schtasks", "/End", "/TN", LABEL], absent },
+        { run: ["schtasks", "/Delete", "/TN", LABEL, "/F"], absent },
+      ],
+      note: "It runs while you are signed in to Windows.\nWindows has no sandbox Hypha can use, so tasks here are not confined: a lead runs as you, with what you can reach. This host takes only your own work.",
     };
   }
   return null;

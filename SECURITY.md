@@ -67,6 +67,7 @@ These are not maintained here. Report a problem in one to its own maintainers:
 - Slack, Cloudflare Workers and GitHub.
 - The coding agents a host runs (Claude Code, Codex) and the models behind them.
 - The sandboxes a host confines tasks with: `sandbox-exec` on macOS and bubblewrap on Linux. How Hypha
-  _uses_ them is in scope.
+  _uses_ them is in scope. A host on Windows confines nothing and says so; that a task there reaches what
+  its owner can is how it is documented to work, not a fault.
 - What an agent writes in a task. A task's result is a branch for a person to review, as
   [docs/safety.md](docs/safety.md) says.

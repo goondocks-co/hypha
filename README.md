@@ -18,7 +18,7 @@ reply `stop` to stop it.
 flowchart LR
   you["People, in Slack"] -- "ask, answer, stop" --> hub["Hub<br>a Cloudflare Worker you deploy"]
   hub -- "card, thread, result" --> you
-  hub <-- "tasks, progress, questions" --> host["Host<br>your Mac or Linux machine"]
+  hub <-- "tasks, progress, questions" --> host["Host<br>your Mac, Linux or Windows machine"]
   host --> lead["Agent in a sandbox<br>Claude Code or Codex"]
   lead --> work["Branch or pull request"]
   sessions["Open sessions<br>Claude Code, Codex, any MCP client"] <-- "MCP" --> hub
@@ -52,8 +52,8 @@ flowchart LR
 
 - A Slack workspace where you may add an app.
 - A Cloudflare account, for the hub.
-- A Mac or Linux machine for each host, with Claude Code or Codex installed and signed in. A host does not
-  run on Windows.
+- A Mac, Linux or Windows machine for each host, with Claude Code or Codex installed and signed in. A
+  Windows host confines nothing, so it takes only its owner's own work.
 - A model API key from the provider for any work that is not the host owner's own.
 
 ## Start
@@ -80,7 +80,7 @@ what to do when something is not right.
 | | |
 |---|---|
 | `packages/hub` | The hub: a Cloudflare Worker, deployed once per Slack workspace. A workspace's tasks, people and pools are in one Durable Object (one more holds sign-in codes; a KV namespace, browser sign-ins). MCP over HTTP for agents, Slack for people. |
-| `packages/host` | The host: takes work, runs the agent in a sandbox (Seatbelt on macOS, bubblewrap on Linux; off for the owner's own tasks if they choose), pushes its branch. A release publishes it as one file per kind of machine; from a checkout it runs on Bun. |
+| `packages/host` | The host: takes work, runs the agent in a sandbox (Seatbelt on macOS, bubblewrap on Linux; off for the owner's own tasks if they choose, and always on Windows, which has none), pushes its branch. A release publishes it as one file per kind of machine; from a checkout it runs on Bun. |
 | `packages/plugin` | The Claude Code plugin: lists a session once its project has joined, shows a reachable one what arrives, wakes it when idle. |
 | `packages/protocol` | Shared task and inbox types, and the MCP tool definitions the hub serves and the host uses to type its calls. |
 
@@ -92,7 +92,8 @@ what to do when something is not right.
 
 You need git and Bun 1.4.0 or newer (the repository is made with 1.4.3). With shellcheck installed the
 plugin's check lints its scripts; without it they are only parsed.
-On Linux the host's tests need bubblewrap, and on macOS Apple's command line tools. No Cloudflare or
+On Linux the host's tests need bubblewrap, and on macOS Apple's command line tools. On Windows they need Git
+for Windows, whose shell stands in for a harness, and the tests of the sandbox and of the proxy do not run. No Cloudflare or
 Slack account is needed: the hub's tests run in a local Workers runtime, and the host's and plugin's tests use
 stand-ins on this machine. To run one package's tests, go into it and run `bun run test`.
 

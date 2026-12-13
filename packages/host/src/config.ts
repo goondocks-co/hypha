@@ -105,7 +105,9 @@ export const defaults = (): Config => ({
   lead: "claude",
   models: {},
   limits: { tasks: 2, budgetUsd: 0, answerMinutes: 30, unreachableMinutes: 15, keepDays: 7 },
-  confine: { on: true, reach: [], read: [], write: [], sockets: [] },
+  // A machine that cannot confine (Windows) starts with the owner's own tasks unconfined: with it on, such a
+  // host would take nothing at all. Other people's work is confined whatever this says.
+  confine: { on: process.platform !== "win32", reach: [], read: [], write: [], sockets: [] },
   pool: false,
   share: true,
   pullRequests: false,

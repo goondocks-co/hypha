@@ -3,6 +3,7 @@
 // harness's output as it comes, and keeps the session to continue in.
 import type { Subprocess } from "bun";
 import type { Driver, Setup, Step, Turn } from "./drivers";
+import { endTree } from "./tree";
 
 /** Starts a command with its output piped. The sandbox's `start` in a confined task. */
 export type Start = (
@@ -50,7 +51,7 @@ export function lead(
     },
     interrupt() {
       interrupted = true;
-      running?.kill("SIGINT");
+      if (running) endTree(running, "SIGINT");
     },
     async turn(prompt) {
       if (running) throw new Error("a turn is already running");

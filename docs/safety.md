@@ -32,6 +32,11 @@ an agent of the owner's opens for the owner counts as the owner's. If a host can
 missing tool, see the host's page), it takes no task that needs one: only your own, and only with the box
 above unticked.
 
+**A Windows host is always that host.** Windows has no sandbox Hypha can use, so nothing on this page about a
+confined task holds there: a lead on Windows runs as you, reads and writes what you can, reaches any place on
+the network, and uses your sign-ins. Such a host takes only your own work, and its page starts with the box
+unticked. Run one only on a machine where you would let the agent work unattended anyway.
+
 ## What a confined task can reach
 
 The limits are built differently on macOS and Linux, and differ where this says so.
@@ -223,7 +228,8 @@ By running a host you trust:
   who is in a channel;
 - the model providers, whose services see the work;
 - the sandbox: macOS Seatbelt or Linux bubblewrap and the kernel under it. A flaw in either is a way out;
-- yourself, when you lend a key or tick "Confine my own tasks too" off.
+- yourself, when you lend a key, tick "Confine my own tasks too" off, or run a host on Windows, where no
+  task is confined.
 
 Not protected against:
 

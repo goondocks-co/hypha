@@ -58,7 +58,7 @@ export const nameOf = (remote: string) =>
     .trim()
     .replace(/\/+$/, "")
     .replace(/\.git$/, "")
-    .split(/[/:]/)
+    .split(/[/:\\]/) // a remote that is a folder on Windows is written with backslashes
     .slice(-2)
     .join("/");
 
