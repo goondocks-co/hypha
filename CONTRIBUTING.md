@@ -11,6 +11,12 @@ Changes arrive as pull requests to `main`. The checks must pass on Linux and mac
 What you need for these is in "Working on it" in the [README](README.md). No Cloudflare or Slack account is
 needed: the tests run against stand-ins on your machine.
 
+To run a host from your checkout instead of from a release: `./install`, which checks for git, Bun and the
+platform's tools and makes `hypha-host` a command that runs this checkout's source. Then `hypha-host link
+<hub>` and `hypha-host install`, as [the setup guide](docs/setup.md) says. Update it with `git pull`,
+`./install`, `hypha-host install`. Such a host says its version as `0.1.0+checkout`, and `hypha-host update`
+leaves it alone. `scripts/build-host.sh <version> <outfile>` compiles the one file a release publishes.
+
 ## What a change should hold to
 
 - **The documents say what the code does.** [docs/safety.md](docs/safety.md), [docs/design.md](docs/design.md)
@@ -28,5 +34,51 @@ A bug or an idea starts as an issue, on one of the two forms. A security problem
 
 Dependency updates arrive from Dependabot, grouped: one pull request a week for minor and patch versions,
 one for majors, and one a month for the GitHub Actions the checks use.
+
+## Releasing
+
+Merging to `main` runs the checks and nothing else. **A release happens when a version tag is pushed, and
+only then:**
+
+    git tag v0.2.0 && git push origin v0.2.0                  # a release
+    git tag v0.2.0-beta.1 && git push origin v0.2.0-beta.1    # a pre-release: -alpha.N, -beta.N or -rc.N
+
+`.github/workflows/release.yml` then checks the tag, runs every check a pull request passes on the tagged
+commit, builds the host's four files (each Linux one on a runner with that processor; the macOS ones signed
+with the maintainer's Developer ID under the hardened runtime and notarized by Apple), and publishes the
+GitHub release: the files, `SHA256SUMS`, the install and update commands, the notes written for the release,
+and a list of every commit subject since the release before. Write a commit subject a user can read: it
+becomes a line of that list. The signing secrets are in the repository's `release` environment, which only a
+`v*` tag can use; without them the release fails and never carries an unsigned macOS file.
+
+**Channels.** A release (`vX.Y.Z`) is marked latest: the install script installs it and every host's
+`hypha-host update` moves to it. A `-beta.N` or `-rc.N` is a pre-release: it reaches the hosts whose owners
+chose the beta channel, so publishing one is shipping to them and gets the same review and notes. An
+`-alpha.N` reaches nobody: it is installed only by naming it in `HYPHA_VERSION`. The plugin has no beta
+channel. To try a pre-release's plugin, start Claude Code with `--plugin-dir` on `packages/plugin` in a
+checkout of its tag.
+
+**Before any tag**, merge `docs/releases/<tag>.md` (for example `docs/releases/v0.2.0-beta.1.md`): what the
+release is for someone who installs it, what to do when updating (and say so when nothing needs doing), what
+works with what when the protocol or a stored format changed, and what was not checked. The workflow puts
+it on the release's page as written. It does not infer any of this from commit titles, and refuses a tag
+without it.
+
+**Before a release tag**, the same pull request also:
+
+1. sets the new version in `package.json` and `packages/plugin/.claude-plugin/plugin.json`. The versions kept
+   in the repository name the newest release; a pre-release changes neither, which is why it does not move
+   the plugin (Claude Code gives a plugin's users a new copy only when its version changes);
+2. sets the tag as the plugin's `ref` in `.claude-plugin/marketplace.json`, so the plugin people install is
+   the release's and not whatever `main` holds that day. Tag as soon as that pull request is merged: until
+   the tag exists, a new install of the plugin finds no such ref;
+3. moves the lines under Unreleased in `CHANGELOG.md` into a new `## vX.Y.Z — YYYY-MM-DD` section that links
+   the notes file, and leaves an empty Unreleased above it.
+
+The workflow refuses a release tag when any of the three is missing, and a test holds the changelog's
+headings and the two versions to that shape. A pull request with a change a user would notice adds one line
+for it under Unreleased, written for that user.
+
+A tag is never moved or reused. If a release is wrong, the next version fixes it.
 
 Contributions are under the project's licence, [Apache-2.0](LICENSE).

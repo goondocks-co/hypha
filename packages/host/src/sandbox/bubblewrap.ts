@@ -16,8 +16,11 @@ import { connect, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import type { Running, Sandbox, Spec } from "./index";
 import { environment, paths, real, sleep, type Paths } from "./shared";
+import { BUILT } from "../version";
 
-const RELAY = join(import.meta.dir, "relay.ts");
+// What starts the relay inside the sandbox. From a checkout it is bun and the relay's file; a release binary
+// has no such file, and runs itself with its own `relay` command.
+const RELAY = BUILT ? [] : [join(import.meta.dir, "relay.ts")];
 
 // The system's own folders, each for a reason. Nothing else of the machine exists inside: no /home, /root,
 // /var, /run, /mnt, /media, /srv or /sys, so a path there is simply not found.
@@ -54,7 +57,7 @@ function args(p: Paths, socketDir: string, bun: string): string[] {
     else a.push("--ro-bind", s, s);
   }
   const mounts = [
-    ...[...p.read, bun, RELAY, socketDir].map((path) => ({ path, how: "--ro-bind-try" })), // -try: a named path that is not there is left out
+    ...[...p.read, bun, ...RELAY, socketDir].map((path) => ({ path, how: "--ro-bind-try" })), // -try: a named path that is not there is left out
     ...[...p.write, ...p.sockets].map((path) => ({ path, how: "--bind-try" })),
     { path: p.tmp, how: "--bind" },
     { path: p.work, how: "--bind" },
@@ -168,7 +171,7 @@ export function bubblewrap(_state: string): Sandbox {
           ...args(p, socketDir, bun),
           "--",
           bun,
-          RELAY,
+          ...(BUILT ? ["relay"] : RELAY),
           String(spec.proxyPort),
           join(socketDir, "proxy"),
           "--",

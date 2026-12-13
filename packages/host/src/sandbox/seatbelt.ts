@@ -1,12 +1,13 @@
 // macOS: a Seatbelt profile, applied by sandbox-exec. Everything the command starts inherits it and cannot
 // shed it. Apple marks sandbox-exec deprecated; it works on macOS 27 and nothing replaces it for this.
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Running, Sandbox, Spec } from "./index";
 import { above, environment, paths, real, sleep, type Paths } from "./shared";
+// The helper's source travels inside the host, so a release binary, which has no source folder, can build it too.
+import source from "./unit.c" with { type: "text" };
 
 const EXEC = "/usr/bin/sandbox-exec";
-const SOURCE = join(import.meta.dir, "unit.c");
 
 // Where people's own things are. Nothing under these is read unless it was given. What stays readable is
 // the system: /System, /usr, /bin, /sbin, /Library, /Applications, /opt, /private/etc, /dev.
@@ -90,20 +91,27 @@ const developerDir = () =>
     r.code === 0 && existsSync(r.out.trim()) ? r.out.trim() : null,
   ));
 
-/** The helper that lists a task's processes, built from its source when the built file is missing or older. */
+/** The helper that lists a task's processes, built from its source when the built file is missing or was built from another source. */
 async function helper(state: string): Promise<string> {
-  const built = join(state, "bin", "unit");
-  if (existsSync(built) && statSync(built).mtimeMs >= statSync(SOURCE).mtimeMs) return built;
+  const built = join(state, "bin", "unit"),
+    from = join(state, "bin", "unit.c");
+  if (existsSync(built) && existsSync(from) && readFileSync(from, "utf8") === source) return built;
   if (!(await developerDir()))
     throw new Error(
       "Apple's command line tools are not installed, so the part of Hypha that ends a task cannot be built. Install them with `xcode-select --install`.",
     );
   mkdirSync(join(state, "bin"), { recursive: true, mode: 0o700 });
+  // The source is kept beside what was built from it, and written only once the build has worked: a helper
+  // with no source beside it, or another one, is built again.
   const next = `${built}.${process.pid}`;
-  const cc = await run(["/usr/bin/cc", "-O2", "-o", next, SOURCE]);
-  if (cc.code !== 0)
+  writeFileSync(`${next}.c`, source);
+  const cc = await run(["/usr/bin/cc", "-O2", "-o", next, `${next}.c`]);
+  if (cc.code !== 0) {
+    rmSync(`${next}.c`, { force: true });
     throw new Error(`The part of Hypha that ends a task did not build: ${cc.err.trim().slice(0, 500)}`);
+  }
   renameSync(next, built);
+  renameSync(`${next}.c`, from);
   return built;
 }
 
