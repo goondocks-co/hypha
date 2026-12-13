@@ -1,13 +1,15 @@
 name: ci
 
 # Every pull request and push to main runs all of it. It also runs once a week, so a fault that arrives
-# without a change here (an advisory against a locked package, a new runner image) still shows.
+# without a change here (an advisory against a locked package, a new runner image) still shows. A release
+# runs it too, on the commit its tag names, before it builds anything (release.yml).
 on:
   push: { branches: [main] }
   pull_request:
   schedule:
     - cron: "23 7 * * 1"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -44,6 +46,12 @@ jobs:
         run: |
           ./install
           "$HYPHA_BIN/hypha-host" --help
+      # What a release publishes, built the way a release builds it: one file with no source beside it.
+      - name: The host compiles to one file, which runs
+        run: |
+          scripts/build-host.sh 0.0.0-rc.0 "$RUNNER_TEMP/hypha-host"
+          test "$("$RUNNER_TEMP/hypha-host" --version)" = 0.0.0-rc.0
+          "$RUNNER_TEMP/hypha-host" relay 18999 "$RUNNER_TEMP/none" -- true
 
   lint:
     runs-on: ubuntu-latest
@@ -54,8 +62,8 @@ jobs:
         with: { bun-version-file: package.json }
       - run: bun install --frozen-lockfile
       - run: bun run format:check
-      - name: The install script is clean shell
-        run: shellcheck -S style install
+      - name: The scripts are clean shell
+        run: shellcheck -S style install install.sh scripts/build-host.sh
       - name: The hub builds as it deploys
         working-directory: packages/hub
         run: bunx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/hub"

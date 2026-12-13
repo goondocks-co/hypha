@@ -54,6 +54,8 @@ export interface Config {
   pullRequests: boolean;
   /** The port, on this machine only, of the host's own page. */
   port: number;
+  /** The releases `hypha-host update` follows: stable ones, or betas and release candidates as well. */
+  channel: "stable" | "beta";
 }
 
 /** Where the host keeps its settings and sign-in, and where it keeps what it makes. Both can be moved, to run a second host on one machine. */
@@ -108,6 +110,7 @@ export const defaults = (): Config => ({
   share: true,
   pullRequests: false,
   port: 7878,
+  channel: "stable",
 });
 
 const file = () => join(home(), "host.json");
@@ -123,6 +126,7 @@ export function load(): Config {
       `${file()} was written by an earlier Hypha, which may still be using it.\nTo run this one beside it, keep its files elsewhere: set HYPHA_HOME and HYPHA_STATE to other folders.\nTo replace the earlier one, move ${home()} aside first.`,
     );
   const merged = { ...d, ...c, limits: { ...d.limits, ...c.limits }, confine: { ...d.confine, ...c.confine } };
+  if (merged.channel !== "beta") merged.channel = "stable";
   // A folder is read as the person meant it: `~/code` is under their home.
   const meant = (l: string[]) =>
     l.map((p) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p));

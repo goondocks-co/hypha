@@ -20,8 +20,29 @@ it.each(["", "-h", "--help"])("'%s' lists the commands before loading settings, 
   const [code, out] = await command("{}", ...(flag ? [flag] : []));
   expect(code).toBe(0);
   // Every command is named with what it does, and the options a person needs are there.
-  for (const line of ["link [hub address] [--replace]", "install", "uninstall", "run", "wake <agent> [--off]"])
-    expect(out).toContain(`\n  ${line} `);
+  for (const line of [
+    "link [hub address] [--replace]",
+    "install",
+    "uninstall",
+    "run",
+    "update [--check] [--channel stable|beta] [--force]\n",
+    "wake <agent> [--off]",
+    "--version",
+  ])
+    expect(out).toContain(`\n  ${line}${line.endsWith("\n") ? "" : " "}`);
+});
+
+it("says which Hypha it is: the repository's version, marked as a checkout, when run from one", async () => {
+  const [code, out] = await command("{}", "--version");
+  expect(code).toBe(0);
+  const root = (await Bun.file(join(import.meta.dir, "../../../package.json")).json()) as { version: string };
+  expect(out.trim()).toBe(`${root.version}+checkout`);
+});
+
+it("refuses an update channel it does not know, before asking anything", async () => {
+  const [code, , err] = await command('{"format":1}', "update", "--channel", "nightly");
+  expect(code).toBe(2);
+  expect(err).toContain("hypha-host update [--check] [--channel stable|beta] [--force]");
 });
 
 it("reports the link endpoint and status when the address is wrong", async () => {

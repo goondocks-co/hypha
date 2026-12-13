@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// The host's command.   hypha-host link <hub address>   |   run   |   install   |   uninstall   |   wake <agent>
+// The host's command.   hypha-host link <hub address>   |   run   |   install   |   uninstall   |   update   |   wake <agent>
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -12,20 +12,36 @@ import { connect } from "./hub";
 import { run } from "./runner";
 import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
+import { relay } from "./sandbox/relay";
 import { stepFailure, unit } from "./service";
 import { other } from "./single";
+import { isChannel, update } from "./update";
+import { BUILT, VERSION } from "./version";
 
 const log = (text: string) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${text}`);
 const [cmd, ...rest] = process.argv.slice(2);
+// Inside a task's sandbox on Linux, a release binary is its own relay (see sandbox/relay.ts). Not a command
+// for a person, so it is not in the list below. It runs until the task's command ends, and ends with its code.
+if (cmd === "relay") {
+  relay(rest);
+  await new Promise(() => {});
+}
 const usage = `hypha-host <command>
 
   link [hub address] [--replace]   sign this machine in as you; the address may be left out once it is signed in
   install                          keep the host running, now and whenever you sign in to this machine
   uninstall                        stop it and remove its start-up file; settings and the sign-in stay
   run                              run the host here, in the foreground (what install starts)
-  wake <agent> [--off]             give Hypha the address that starts a cloud agent of yours, or take it away`;
+  update [--check] [--channel stable|beta] [--force]
+                                   move to the newest release; --channel says which releases to follow from now on
+  wake <agent> [--off]             give Hypha the address that starts a cloud agent of yours, or take it away
+  --version                        which Hypha this is`;
 if (!cmd || cmd === "-h" || cmd === "--help") {
   console.log(usage);
+  process.exit(0);
+}
+if (cmd === "--version" || cmd === "-v") {
+  console.log(VERSION);
   process.exit(0);
 }
 try {
@@ -117,7 +133,8 @@ if (cmd === "install" || cmd === "uninstall") {
     platform: process.platform,
     home: homedir(),
     uid: userInfo().uid,
-    program: [process.execPath, join(import.meta.dir, "main.ts"), "run"],
+    // A release binary is the whole host in one file; from a checkout it is bun and this file.
+    program: BUILT ? [process.execPath, "run"] : [process.execPath, join(import.meta.dir, "main.ts"), "run"],
     env: keep,
     log: join(state(), "host.log"),
   });
@@ -158,6 +175,30 @@ if (cmd === "install" || cmd === "uninstall") {
     `The host is running, and starts whenever you sign in to this machine.\nIts lines go to ${join(state(), "host.log")}. Its settings: http://127.0.0.1:${load().port}${u.note ? `\n${u.note}` : ""}`,
   );
   process.exit(0);
+}
+
+if (cmd === "update") {
+  const cfg = load(),
+    at = rest.indexOf("--channel"),
+    named = at < 0 ? undefined : rest[at + 1],
+    known = ["--check", "--force", "--channel"];
+  if ((at >= 0 && !isChannel(named)) || rest.some((arg, i) => !known.includes(arg) && i !== at + 1)) {
+    console.error("hypha-host update [--check] [--channel stable|beta] [--force]");
+    process.exit(2);
+  }
+  // The channel named is the one this host follows from now on, whatever this run then finds to do.
+  const channel = isChannel(named) ? named : cfg.channel;
+  if (channel !== cfg.channel) save({ ...cfg, channel });
+  const r = await update({
+    channel,
+    check: rest.includes("--check"),
+    force: rest.includes("--force"),
+    current: VERSION,
+    self: process.execPath,
+    built: BUILT,
+  });
+  (r.ok ? console.log : console.error)(r.note);
+  process.exit(r.ok ? 0 : 1);
 }
 
 if (cmd === "wake") {
@@ -306,7 +347,7 @@ if (cmd === "run") {
     );
   }
   log(
-    `host ${cfg.name} (protocol ${PROTOCOL_VERSION}) signed in as ${me.person}; ${cfg.available ? "taking work" : "listed, not taking work"}`,
+    `host ${cfg.name} ${VERSION} (protocol ${PROTOCOL_VERSION}) signed in as ${me.person}; ${cfg.available ? "taking work" : "listed, not taking work"}`,
   );
   // Now and every hour: take off the remotes what this host put there and nobody needs any more.
   const tidy = async () => {

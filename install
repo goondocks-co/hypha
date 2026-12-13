@@ -1,7 +1,8 @@
 #!/bin/sh
-# Put the Hypha host on this machine: check what it needs, fetch what it is built from, and make `hypha-host`
-# a command. Run it again after `git pull` to update. It changes nothing outside this checkout except the one
-# command file it writes (in $HYPHA_BIN, or ~/.local/bin).
+# Run the Hypha host from this checkout, for working on Hypha itself: check what it needs, fetch what it is
+# built from, and make `hypha-host` a command that runs this checkout's source. To install a release instead,
+# which needs no checkout and no Bun, use install.sh. Run this again after `git pull` to update. It changes
+# nothing outside this checkout except the one command file it writes (in $HYPHA_BIN, or ~/.local/bin).
 set -eu
 missing=0
 need() { printf 'Missing: %s\n    %s\n' "$1" "$2" >&2; missing=1; }

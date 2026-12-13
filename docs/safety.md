@@ -47,8 +47,9 @@ The limits are built differently on macOS and Linux, and differ where this says 
   (`/System`, `/usr`, `/bin`, `/Library`, `/Applications`, `/opt`, `/private/etc`) and any path not on the list
   above, as far as ordinary file permissions allow.
 - Linux (bubblewrap): the task starts in an empty root. It is given `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`
-  and `/opt` (those that exist) read-only, its own `/proc` and `/dev`, an empty `/tmp`, Bun and Hypha's
-  relay read-only, and what it is given as above. There is no `/home`, `/root`, `/var`, `/run`, `/mnt`,
+  and `/opt` (those that exist) read-only, its own `/proc` and `/dev`, an empty `/tmp`, the host's own
+  program file read-only (which starts the task's way to its proxy and holds no secret; for a host run from a
+  checkout, Bun and Hypha's relay file), and what it is given as above. There is no `/home`, `/root`, `/var`, `/run`, `/mnt`,
   `/media`, `/srv` or `/sys`; a path there is not found, unless a folder given to the task lies there.
 
 **Files it can write**: its work copy, its own temp folder, the folders you named under "More folders a task

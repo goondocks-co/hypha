@@ -7,12 +7,14 @@ as an issue.
 
 ## Supported Versions
 
-| Version                   | Supported |
-| ------------------------- | --------- |
-| Newest commit on `main`   | Yes       |
-| Anything older            | No        |
+| Version                        | Supported |
+| ------------------------------ | --------- |
+| The newest release             | Yes       |
+| The newest commit on `main`    | Yes       |
+| Earlier releases, pre-releases | No        |
 
-There are no numbered releases yet. A hub and its hosts are updated from `main`, and a fix lands there.
+A fix lands on `main` and goes out in the next release. There are no fixes for an earlier release: update to
+the newest (`hypha-host update` for a host; the setup guide says how for the hub and the plugin).
 
 ## Reporting a Vulnerability
 

@@ -59,10 +59,10 @@ body:
       render: text
 
   - type: input
-    id: commit
+    id: version
     attributes:
-      label: Commit
-      description: "`git rev-parse --short HEAD` in the checkout the hub was deployed from, and the host's if it differs."
+      label: Version
+      description: "What `hypha-host --version` says, and the release (or `git rev-parse --short HEAD`) the hub was deployed from if it differs."
     validations:
       required: true
 

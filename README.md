@@ -59,8 +59,8 @@ flowchart LR
 ## Start
 
 1. **The hub**, once per Slack workspace: deploy the Worker and make the Slack app.
-2. **A host**, once per machine that takes work: install `hypha-host`, sign it in, and tell it which
-   projects it has.
+2. **A host**, once per machine that takes work: install `hypha-host` (one file from the newest
+   [release](https://github.com/goondocks-co/hypha/releases)), sign it in, and tell it which projects it has.
 3. **Sessions**: add the Claude Code plugin, or point any MCP client at the hub.
 
 [docs/setup.md](docs/setup.md) takes you through all three, from nothing to a first finished task, and says
@@ -80,7 +80,7 @@ what to do when something is not right.
 | | |
 |---|---|
 | `packages/hub` | The hub: a Cloudflare Worker, deployed once per Slack workspace. A workspace's tasks, people and pools are in one Durable Object (one more holds sign-in codes; a KV namespace, browser sign-ins). MCP over HTTP for agents, Slack for people. |
-| `packages/host` | The host: takes work, runs the agent in a sandbox (Seatbelt on macOS, bubblewrap on Linux; off for the owner's own tasks if they choose), pushes its branch. Runs on Bun. |
+| `packages/host` | The host: takes work, runs the agent in a sandbox (Seatbelt on macOS, bubblewrap on Linux; off for the owner's own tasks if they choose), pushes its branch. A release publishes it as one file per kind of machine; from a checkout it runs on Bun. |
 | `packages/plugin` | The Claude Code plugin: lists a session once its project has joined, shows a reachable one what arrives, wakes it when idle. |
 | `packages/protocol` | Shared task and inbox types, and the MCP tool definitions the hub serves and the host uses to type its calls. |
 

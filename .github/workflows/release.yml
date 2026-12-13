@@ -1,0 +1,308 @@
+name: release
+
+# Pushing a version tag is the only thing that makes a release:
+#   git tag v0.2.0 && git push origin v0.2.0                  a release, which the stable channel follows
+#   git tag v0.2.0-beta.1 && git push origin v0.2.0-beta.1    a pre-release (-alpha.N, -beta.N or -rc.N)
+# Merging to main runs the checks (ci.yml) and nothing else. CONTRIBUTING.md says what a tag needs first.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Everything that can be wrong with a tag is found here, before anything is built.
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.read.outputs.tag }}
+      version: ${{ steps.read.outputs.version }}
+      prerelease: ${{ steps.read.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - name: The tag is a release this repository is ready for
+        id: read
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"; VERSION="${TAG#v}"
+          no() { echo "::error::$1"; exit 1; }
+          N='(0|[1-9][0-9]*)'
+          [[ "$VERSION" =~ ^$N\.$N\.$N(-(alpha|beta|rc)\.$N)?$ ]] ||
+            no "$TAG is not a release tag: want vX.Y.Z, or vX.Y.Z-alpha.N, -beta.N or -rc.N"
+          # A release is cut from main, never from a branch that has not been reviewed into it.
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || no "$TAG is not a commit on main"
+          # What the release is, for the people who install it: written and reviewed before the tag, not inferred from commit titles.
+          grep -q '[^[:space:]]' "docs/releases/$TAG.md" 2>/dev/null ||
+            no "docs/releases/$TAG.md is missing or empty: merge it before tagging (see CONTRIBUTING.md)"
+          if [[ "$VERSION" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            # The versions kept in the repository name the newest release. A pre-release changes none of them,
+            # so the plugin, which follows releases, does not move for one.
+            for f in package.json packages/plugin/.claude-plugin/plugin.json; do
+              [ "$(jq -r .version "$f")" = "$VERSION" ] || no "$f says $(jq -r .version "$f"), not $VERSION"
+            done
+            [ "$(jq -r '.plugins[0].source | if type == "object" then .ref // "" else "" end' .claude-plugin/marketplace.json)" = "$TAG" ] ||
+              no ".claude-plugin/marketplace.json does not give the plugin from $TAG"
+            grep -q "^## $TAG — " CHANGELOG.md ||
+              no "CHANGELOG.md has no '## $TAG — YYYY-MM-DD' section: move the Unreleased lines into one before tagging"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  # The same checks a pull request passes, on the commit the tag names.
+  checks:
+    needs: tag
+    uses: ./.github/workflows/ci.yml
+
+  # Each Linux file is built and tried on a runner with that processor.
+  build-linux:
+    name: build ${{ matrix.target }}
+    needs: [tag, checks]
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: linux-x64 }
+          - { os: ubuntu-24.04-arm, target: linux-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      BIN: hypha-host-${{ matrix.target }}
+      VERSION: ${{ needs.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version-file: package.json }
+      - run: bun install --frozen-lockfile
+      - run: scripts/build-host.sh "$VERSION" "$BIN" "${{ matrix.target }}"
+      - name: The file runs, and says the version it was built as
+        run: |
+          set -euo pipefail
+          test "$(./"$BIN" --version)" = "$VERSION"
+          ./"$BIN" --help >/dev/null
+          # What a task's sandbox starts first: it must still be there in a file with no source beside it.
+          ./"$BIN" relay 18999 "$RUNNER_TEMP/none" -- true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.BIN }}
+          path: ${{ env.BIN }}
+          if-no-files-found: error
+
+  # The macOS files are built on macOS, signed with the maintainer's Developer ID under the hardened runtime,
+  # and notarized by Apple. An ad-hoc signature is not enough: Gatekeeper refuses such a file once a browser
+  # has downloaded it, and macOS updates have started ending ad-hoc binaries. Only this job sees the signing
+  # secrets: they are in the `release` environment, which only a `v*` tag can use. A release never carries an
+  # unsigned macOS file: without the secrets this job fails.
+  build-macos:
+    name: build ${{ matrix.target }} (signed, notarized)
+    needs: [tag, checks]
+    environment: release
+    strategy:
+      matrix:
+        target: [darwin-arm64, darwin-x64]
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      BIN: hypha-host-${{ matrix.target }}
+      VERSION: ${{ needs.tag.outputs.version }}
+      IDENTIFIER: co.goondocks.hypha-host
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version-file: package.json }
+      - run: bun install --frozen-lockfile
+      - run: scripts/build-host.sh "$VERSION" "$BIN" "${{ matrix.target }}"
+      - name: Sign with Developer ID (hardened runtime)
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          for v in MACOS_CERT_P12 MACOS_CERT_PASSWORD MACOS_TEAM_ID; do
+            [ -n "${!v}" ] || { echo "::error::$v is not set in the release environment: refusing to publish an unsigned macOS file"; exit 1; }
+          done
+          KEYCHAIN="$RUNNER_TEMP/hypha-signing.keychain-db"
+          # A keychain of its own, in the search list (or the intermediate is not found and the chain does not
+          # build), with codesign in the key's partition list (without it codesign fails with errSecInternalComponent).
+          KP="$(openssl rand -hex 24)"
+          security create-keychain -p "$KP" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KP" "$KEYCHAIN"
+          printf %s "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KP" "$KEYCHAIN" >/dev/null
+          # shellcheck disable=SC2046 # one word per keychain the runner already searches
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          # The identity by its hash, and only the one for this team.
+          ID="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -v t="($MACOS_TEAM_ID)" 'index($0, "Developer ID Application:") && index($0, t) { print $2; exit }')"
+          [ -n "$ID" ] || { echo "::error::no Developer ID Application identity for team $MACOS_TEAM_ID in the certificate"; exit 1; }
+          codesign --force --sign "$ID" --keychain "$KEYCHAIN" --options runtime --timestamp \
+            --identifier "$IDENTIFIER" --entitlements .github/macos-entitlements.plist "$BIN"
+          codesign --verify --strict --verbose=2 "$BIN"
+          codesign -dv --verbose=2 "$BIN" 2>&1 | tee "$RUNNER_TEMP/sig.txt"
+          grep -qx "TeamIdentifier=$MACOS_TEAM_ID" "$RUNNER_TEMP/sig.txt"
+          grep -qx "Identifier=$IDENTIFIER" "$RUNNER_TEMP/sig.txt"
+          grep -q "flags=0x10000(runtime)" "$RUNNER_TEMP/sig.txt"
+          grep -q "^Timestamp=" "$RUNNER_TEMP/sig.txt"
+      - name: The signed file runs under the hardened runtime
+        if: matrix.target == 'darwin-arm64'
+        run: |
+          set -euo pipefail
+          test "$(./"$BIN" --version)" = "$VERSION"
+          ./"$BIN" --help >/dev/null
+      - name: Notarize with Apple
+        env:
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          for v in MACOS_NOTARY_KEY MACOS_NOTARY_KEY_ID MACOS_NOTARY_ISSUER_ID; do
+            [ -n "${!v}" ] || { echo "::error::$v is not set in the release environment: refusing to publish a macOS file Apple has not notarized"; exit 1; }
+          done
+          KEY="$RUNNER_TEMP/notary.p8"
+          printf %s "$MACOS_NOTARY_KEY" | base64 --decode > "$KEY"
+          auth=(--key "$KEY" --key-id "$MACOS_NOTARY_KEY_ID" --issuer "$MACOS_NOTARY_ISSUER_ID")
+          # A bare file is sent in a zip; notarizing does not change it, so SHA256SUMS still matches what is published.
+          ditto -c -k --keepParent "$BIN" "$RUNNER_TEMP/$BIN.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/$BIN.zip" "${auth[@]}" --wait --timeout 30m --output-format json | tee "$RUNNER_TEMP/notary.json"
+          SUB="$(jq -r .id "$RUNNER_TEMP/notary.json")"; STATUS="$(jq -r .status "$RUNNER_TEMP/notary.json")"
+          xcrun notarytool log "$SUB" "${auth[@]}" "$RUNNER_TEMP/notary-log.json" || true
+          cat "$RUNNER_TEMP/notary-log.json" 2>/dev/null || true
+          rm -f "$KEY"
+          [ "$STATUS" = "Accepted" ] || { echo "::error::notarization: $STATUS"; exit 1; }
+      # Required for a release; a pre-release reports it and carries on, so one can be downloaded and looked at.
+      - name: Gatekeeper accepts a downloaded copy
+        continue-on-error: ${{ needs.tag.outputs.prerelease == 'true' }}
+        run: |
+          set -euo pipefail
+          # A bare file cannot carry its ticket (nothing to staple it to): Gatekeeper fetches it from Apple by
+          # the code's hash. Wait until Apple publishes it, then assess a copy marked as a browser download.
+          CDHASH="$(codesign -dvvv "$BIN" 2>&1 | sed -n 's/^CDHash=//p')"
+          for i in $(seq 1 30); do
+            if curl -fsS -X POST https://api.apple-cloudkit.com/database/1/com.apple.gk.ticket-delivery/production/public/records/lookup \
+                 -H 'Content-Type: application/json' -d "{\"records\":[{\"recordName\":\"2/2/$CDHASH\"}]}" \
+               | jq -e '.records[0].fields.signedTicket' >/dev/null; then echo "ticket published for $CDHASH"; break; fi
+            [ "$i" = 30 ] && { echo "::error::Apple has not published the ticket for $CDHASH after 5 minutes"; exit 1; }
+            sleep 10
+          done
+          cp "$BIN" "$RUNNER_TEMP/downloaded"
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" "$RUNNER_TEMP/downloaded"
+          spctl --assess --type install -vv "$RUNNER_TEMP/downloaded" 2>&1 | tee "$RUNNER_TEMP/gk.txt"
+          grep -q "source=Notarized Developer ID" "$RUNNER_TEMP/gk.txt"
+          # And run it, as a person would: Gatekeeper ends a marked file it refuses (no dialog on a runner).
+          # Only where it runs natively: the runner is Apple Silicon, and the x64 file would need Rosetta.
+          if [ "${{ matrix.target }}" = darwin-arm64 ]; then
+            chmod +x "$RUNNER_TEMP/downloaded"
+            RAN="$("$RUNNER_TEMP/downloaded" --version)" # its own line, so set -e sees the exit status
+            test "$RAN" = "$VERSION"
+          fi
+      # Whatever failed above: the keychain and any key file are gone before the job ends.
+      - name: Remove the signing keychain and key files
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/hypha-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/notary.p8"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.BIN }}
+          path: ${{ env.BIN }}
+          if-no-files-found: error
+
+  publish:
+    name: GitHub release
+    needs: [tag, build-linux, build-macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
+      VERSION: ${{ needs.tag.outputs.version }}
+      PRERELEASE: ${{ needs.tag.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-files
+          merge-multiple: true
+      - name: Checksums
+        run: cd release-files && sha256sum hypha-host-* > SHA256SUMS && cat SHA256SUMS
+      - name: Write the release's page
+        run: |
+          set -euo pipefail
+          # A tag sort that knows versions: a release ranks above its own pre-releases.
+          SORT=(-c versionsort.suffix=-alpha -c versionsort.suffix=-beta -c versionsort.suffix=-rc)
+          # A release is compared with the release before it, so its list covers everything since then and not
+          # only since its last release candidate. A pre-release is compared with the tag before it of any kind.
+          if [ "$PRERELEASE" = true ]; then
+            PREVIOUS=$(git "${SORT[@]}" tag --list 'v*' --sort=-version:refname | grep -Fxv "$TAG" | head -1 || true)
+          else
+            PREVIOUS=$(git "${SORT[@]}" tag --list 'v*' --sort=-version:refname | grep -Fxv "$TAG" | grep -Ev -- '-(alpha|beta|rc)\.' | head -1 || true)
+          fi
+          # `git log -n`, not `| head`: with pipefail, head closing the pipe would fail the step.
+          if [ -n "$PREVIOUS" ]; then
+            COMMITS=$(git log -n 100 "$PREVIOUS..$TAG" --pretty=format:'- %s' --no-merges)
+            RANGE="$(git rev-list --count --no-merges "$PREVIOUS..$TAG") commits since $PREVIOUS"
+          else
+            COMMITS=$(git log -n 100 "$TAG" --pretty=format:'- %s' --no-merges)
+            RANGE="The first release"
+          fi
+          RAW=https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh
+          {
+            if [ "$PRERELEASE" = true ]; then
+              echo "$RANGE · **Pre-release**"
+              echo
+              echo "> A pre-release: it may have faults a release would not. A host gets it only by following the beta channel (\`-beta.N\`, \`-rc.N\`) or by naming this version. The plugin follows releases and does not move for it."
+              INSTALL="curl -fsSL $RAW | HYPHA_VERSION=$VERSION sh"
+              UPDATE="hypha-host update --channel beta"
+            else
+              echo "$RANGE"
+              INSTALL="curl -fsSL $RAW | sh"
+              UPDATE="hypha-host update"
+            fi
+            echo
+            echo "## Install or update a host"
+            echo
+            echo '```sh'
+            echo "$INSTALL     # a machine that has no host yet (macOS, Linux)"
+            echo "$UPDATE     # a host that is installed"
+            echo '```'
+            echo
+            echo "One file per machine, which needs no Bun and no checkout; the macOS ones are signed and notarized. Checksums are in \`SHA256SUMS\`. After either command, \`hypha-host install\` restarts a host that is kept running, which interrupts a task running on it at that moment. The hub and the plugin are updated as [the setup guide](https://github.com/${{ github.repository }}/blob/$TAG/docs/setup.md) says."
+            echo
+            cat "docs/releases/$TAG.md"
+            echo
+            echo "## Every change"
+            echo
+            echo "$COMMITS"
+          } > release-notes.md
+          cat release-notes.md
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$PRERELEASE" = true ]; then
+            flags=(--title "Hypha $VERSION · Pre-release" --notes-file release-notes.md --prerelease)
+          else
+            flags=(--title "Hypha $VERSION" --notes-file release-notes.md --latest)
+          fi
+          # Running this again for the same tag brings the release up to date instead of failing.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" "${flags[@]}"
+            gh release upload "$TAG" release-files/* --clobber
+          else
+            gh release create "$TAG" release-files/* "${flags[@]}"
+          fi

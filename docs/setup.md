@@ -43,20 +43,25 @@ Before you let anyone else's work run on a host, read [safety.md](safety.md).
 
 ## 1. The hub, once per Slack workspace
 
-The hub is a Cloudflare Worker. It needs a Cloudflare account, git, [Bun](https://bun.sh) 1.4.0 or
-newer, and [Node.js](https://nodejs.org) 22.12 or newer with npm (`npx` comes with it): Wrangler, the
-tool that deploys the Worker, runs on Node.js.
+The hub is a Cloudflare Worker, deployed from a checkout of this repository at a release. It needs a
+Cloudflare account, git, [Bun](https://bun.sh) 1.4.0 or newer, and [Node.js](https://nodejs.org) 22.12 or
+newer with npm (`npx` comes with it): Wrangler, the tool that deploys the Worker, runs on Node.js.
 
 One hub serves one Slack workspace. Work on one repository from one workspace only: task branches are named by
 the task's number (`hypha/t-12`), and two hubs would both use the same names. The Worker holds one set of the app's secrets (bot token for Slack's API,
 client ID and secret for signing in, signing secret), so a second workspace needs its own.
 
     git clone https://github.com/goondocks-co/hypha.git hypha && cd hypha
+    git checkout "$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-*' origin/main)"
     bun install
     cd packages/hub
     npx wrangler --version          # prints a version: Node.js and npm are in order
     npx wrangler login              # opens a browser to sign in to Cloudflare
     npx wrangler deploy
+
+The second line moves the checkout to the newest release: `main` also holds work that no release has yet.
+(`--exclude '*-*'` leaves pre-releases out; without it the line gives the newest tag of any kind.) Git says
+"detached HEAD", which is what is meant: the checkout is at that release and not on a branch.
 
 `npx wrangler login` can be left out if `CLOUDFLARE_API_TOKEN` holds an API token for your account. Not run:
 `wrangler login`.
@@ -108,9 +113,11 @@ Optional settings in `packages/hub/wrangler.jsonc` under `vars`:
 - `SLASH_COMMAND`: the command's name when it is not `/hypha` (a second app beside a first). Change the
   manifest's command to match.
 
-To update the hub: `git pull`, `bun install`, then from `packages/hub` run `npx wrangler deploy` again. Its
+To update the hub to a newer release: from the top of the checkout, `git fetch --tags origin`, the
+`git checkout` line above again, `bun install`, then from `packages/hub` run `npx wrangler deploy` again. Its
 data is kept and brought up to date when the workspace's object starts. A call that fails at the restart is
-made again by the host's next poll or renewal.
+made again by the host's next poll or renewal. Each release's notes say when hosts or the plugin must be
+updated with it.
 
 To remove the hub: take every host off first (see "Removing a host"). Then from `packages/hub` run
 `npx wrangler delete` and say yes. That removes the Worker and its Durable Objects, and leaves the KV
@@ -127,32 +134,35 @@ can be left unconfined (**Confine my own tasks too**). It runs on macOS and Linu
 
 It needs:
 
-- git, and [Bun](https://bun.sh) 1.4.0 or newer (`bun upgrade`).
+- git, and `curl` to install it.
 - Claude Code or Codex, installed and signed in as you. The host runs your own work on your own sign-in,
   unless the task is confined and you lend a key for that harness to the project.
 - macOS: Apple's command line tools (`xcode-select --install`), for one small helper built on first use.
-  `./install` checks that they are installed, not only that a compiler's name answers.
+  The install script checks that they are installed, not only that a compiler's name answers.
 - Linux: bubblewrap (`sudo apt install bubblewrap`, or `sudo dnf install bubblewrap`).
 - `openssl`, to lend any secret to a task (a model key, a pull-request key). macOS has it. A small Linux image
-  may not: install the `openssl` package. `./install` only notes when it is missing (as for Claude Code
+  may not: install the `openssl` package. The install script only notes when it is missing (as for Claude Code
   and Codex). Without it a confined task that needs a lent secret fails with "This host needs the openssl command".
 - Read access to each project's remote from this machine without anyone at the keyboard (see "A first
   task" below).
 - For pull requests, the GitHub CLI, `gh` (see "Pull requests").
 
-Then, from the top of the checkout (if you did step 1 on this machine, you are in `packages/hub`: `cd ../..`
-first):
+Then, in any folder (a host needs no checkout):
 
-    ./install                       # checks git, Bun and the platform's tools; makes the hypha-host command
+    curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh
     hypha-host link <hub>           # prints a line to type in Slack; typing it signs this machine in as you
     hypha-host install              # keeps it running, now and whenever you sign in to the machine
 
-`./install` prints `hypha-host is installed.` It puts the command in `~/.local/bin` and remembers where
-it found Bun, so the command needs nothing else on your PATH. If `./install` says `~/.local/bin` is not on
-your PATH, add it to your shell's startup file (`export PATH="$HOME/.local/bin:$PATH"` in `~/.zshrc` or
-`~/.bashrc`) and open a new terminal, or type the command's full path, in quotes if the path has a space. A
-shell that SSH or a script starts may not read that file, and then `./install` says Bun is missing: run it
-from a shell where `bun --version` works.
+The first line checks for what is listed above and stops, naming what is missing, before it downloads
+anything. Then it downloads the newest release's file for this machine (one file, which carries what it runs
+on: no Bun is needed), checks it against the release's checksums, and prints `hypha-host <version> is
+installed.` The macOS files are signed and notarized. It writes one file, `~/.local/bin/hypha-host`, and
+nothing else; `HYPHA_BIN` names another folder. If it says `~/.local/bin` is not on your PATH, add it to your
+shell's startup file (`export PATH="$HOME/.local/bin:$PATH"` in `~/.zshrc` or `~/.bashrc`) and open a new
+terminal, or type the command's full path, in quotes if the path has a space. To read the script before
+running it, open the address in a browser, or download it and run `sh install.sh`.
+
+To work on Hypha itself, a host can run from a checkout instead: see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 `hypha-host link <hub>` prints
 
@@ -201,7 +211,10 @@ the host's page says so. To call the host something else, set `name` in `~/.conf
 
 ### Updating a host
 
-`git pull`, `./install`, `hypha-host install`. The last one restarts the host, and that interrupts a task
+`hypha-host update`, then `hypha-host install`. The first replaces the command's file with the newest
+release's, after checking it against that release's checksums; `hypha-host update --check` only says whether
+there is one, and `hypha-host --version` says which this is. A host does not update by itself. The second
+restarts the host, and that interrupts a task
 running on it at that moment. Update when none is: `/hypha pipeline` shows what is in flight. An
 interrupted task is offered again once its lease has run out, up to two minutes later; after the third
 time it is not offered again and fails. Another host takes it only if Hypha chose the host: a task that
@@ -210,12 +223,21 @@ the project's remote (a host does that every 20 seconds while it works, when sha
 also brings back what it had committed, unless the remote's branch has moved on. What the agent had not
 committed is lost.
 
+A host follows releases. To try betas and release candidates before they are releases:
+`hypha-host update --channel beta`. It then follows those as well, and moves to a release once one is newer
+than its beta. `hypha-host update --channel stable` goes back to releases only: a host on a beta stays on it
+until a release is newer, and `hypha-host update --force` installs the newest release at once. The channel is
+kept in `~/.config/hypha/host.json` (`channel`). A version can also be installed by name, pre-releases
+included: the install line with `HYPHA_VERSION=0.2.0-beta.1` before `sh`.
+
+A host that runs from a checkout is updated with git, as [CONTRIBUTING.md](../CONTRIBUTING.md) says;
+`hypha-host update` there only says so.
+
 ### Removing a host
 
 `hypha-host uninstall` stops the service and removes its start-up file. It keeps everything else:
 
 - the `hypha-host` command (`~/.local/bin/hypha-host`: delete the file);
-- this checkout and its dependencies (delete the folder);
 - the host's settings and sign-in (`~/.config/hypha`) and its log and task folders
   (`~/.local/state/hypha`).
 
@@ -236,7 +258,7 @@ deleting that folder, signs the plugin out too.
 
 Not run. Do not copy the folders: a sign-in and its secrets belong to one machine.
 
-1. On the new machine, do everything in this part: `./install`, `hypha-host link <hub>`, `hypha-host install`.
+1. On the new machine, do everything in this part: the install line, `hypha-host link <hub>`, `hypha-host install`.
    Name its folders on the page and tick **Take work**. Lend the secrets again: they are not carried over.
 2. Do not run two machines under one name. The name belongs to a person, so the hub cannot tell two of your
    machines apart, and another person's machine cannot take it until the owner has run `/hypha forget`. Give
@@ -392,7 +414,8 @@ minutes, default 120). A task it claims is renewed every 30 seconds (`HYPHA_KEEP
 (`HYPHA_KEEP_MIN`, default 120) while the session runs and the hub accepts it. Then the lease lapses within
 two minutes and the task is offered again.
 
-To take a new release of the plugin, in a shell, refresh its marketplace and update the plugin:
+The plugin's version changes only with a release, so a pre-release does not move it. To take a new release
+of the plugin, in a shell, refresh its marketplace and update the plugin:
 
     claude plugin marketplace update hypha
     claude plugin update hypha@hypha
@@ -508,6 +531,7 @@ home folder):
 | `models` | none | A model per harness: `{"claude": "<model>"}` |
 | `limits.keepDays` | 7 | How long a failed or stopped task's branch stays on the remote |
 | `confine.sockets` | none | Folders of local sockets a task may connect to (on Linux, bound into the task read-write) |
+| `channel` | `stable` | The releases `hypha-host update` follows: `stable`, or `beta` for betas and release candidates as well. `hypha-host update --channel` sets it |
 
 `hub` and `format` are the host's own: leave them.
 
@@ -517,7 +541,8 @@ home folder):
 |---|---|---|
 | `HYPHA_HOME` | host, plugin | `~/.config/hypha`: settings, sign-in, secrets. For a second host also set `HYPHA_STATE` and `port` |
 | `HYPHA_STATE` | host | `~/.local/state/hypha`: the log and task folders. One host runs per folder: a second `hypha-host run` there is refused |
-| `HYPHA_BIN` | `./install` | `~/.local/bin`: where the `hypha-host` command is written |
+| `HYPHA_BIN` | the install script | `~/.local/bin`: where the `hypha-host` command is written |
+| `HYPHA_VERSION` | the install script | The newest release: a version to install instead, such as `0.2.0-beta.1` |
 | `HYPHA_AGENT` | plugin | The name a session is listed by. Default: the project and your user name; one another session started is `<its name>-w-<id>` |
 | `HYPHA_MODE` | plugin | `reachable`, `listed` or `off` for one session, over what `/hypha:join` chose |
 | `HYPHA_URL` | plugin | The hub's address, over the plugin's Hub address setting and the saved one |

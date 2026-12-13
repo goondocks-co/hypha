@@ -4,3 +4,5 @@
 # What runs in CI, and what lands on a person's machine.
 /.github/       @sirkirby
 /install        @sirkirby
+/install.sh     @sirkirby
+/scripts/       @sirkirby
