@@ -7,12 +7,21 @@ release they lead to.
 
 ## Unreleased
 
-- Slack rejects unknown or unavailable destinations addressed with a colon. A named session uses its
-  registered repository ahead of the channel default and rejects a conflicting known project.
-- Codex plugin 0.1.1 reports both listed and reachable sessions away on SessionEnd with an updated hub.
+## v0.3.0 — 2026-12-13
 
-- The Codex plugin registers opted-in sessions, delivers messages and offers, wakes idle threads on
-  the shared local Unix app server and renews claimed tasks. [Set up Codex](docs/setup.md#codex).
+[Full notes](docs/releases/v0.3.0.md)
+
+- A Codex plugin, with its own version (0.1.1): an interactive Codex session you opt in is listed, is given
+  its messages and offers, is woken while idle where Codex runs its shared local server (macOS and Linux),
+  and keeps a task it claimed by renewing it. [Set up Codex](docs/setup.md#codex).
+- In Slack, a name followed by a colon is a destination: when no agent has that name, or the agent is not
+  taking work, Hypha declines the request and says why. It no longer gives the request to a host instead.
+- A request addressed to a session is filed under the repository that session is working in, ahead of the
+  channel's default. Naming a different project in the same request is declined.
+- A Codex session is shown as away as soon as Codex ends it, whether it was listed or reachable. A listed
+  one used to stay shown as present for up to two minutes.
+- The README, the setup guide and the site walk through finishing a host's setup on its own settings page,
+  connecting a Grok Bot, and connecting sessions that are already open (Codex, Claude Code, any MCP client).
 
 ## v0.2.0 — 2026-12-13
 
