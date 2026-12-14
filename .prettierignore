@@ -5,3 +5,5 @@ packages/hub/worker-configuration.d.ts
 bun.lock
 node_modules
 .wrangler
+# The site as built locally.
+_site
