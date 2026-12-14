@@ -7,6 +7,9 @@ release they lead to.
 
 ## Unreleased
 
+- A confined task can be led by a harness that was installed with npm, Bun or pnpm under your home folder.
+  Codex installed that way could not start: the task failed at once with "Missing optional dependency".
+
 ## v0.3.0 — 2026-12-13
 
 [Full notes](docs/releases/v0.3.0.md)
