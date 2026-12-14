@@ -725,6 +725,9 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   "A first task"; otherwise it names the local checkout or the disk.
 - "runs other people's work only on a key": no key for that harness is lent to the project. See "Other people".
 - "needs the openssl command" or "cannot confine": install what is named (`openssl`, bubblewrap, Apple's command line tools).
+- "has no harness installed that Hypha can lead with": the host's own `PATH` holds neither `claude` nor
+  `codex`. The service keeps the `PATH` of the terminal `hypha-host install` was run in. Run it again from a
+  terminal where `claude --version` or `codex --version` answers.
 - "The lead (claude) stopped with an error": its own message follows. If it is about a login, sign in to
   Claude Code or Codex again on that machine, as you did at first. On a lent key, check the key is good.
 - A build that needs the network fails inside the task: add the host to **More places a task may reach**.
