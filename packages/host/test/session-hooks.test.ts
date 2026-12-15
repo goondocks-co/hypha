@@ -1,8 +1,8 @@
 // The line a harness's hook runs, in the shells that run it. A hook cannot be given a program's place: its
 // line has to find the program, say so in one line when it is missing or too old, pass the hook's input and
 // output through, and never end with a code that stops a prompt or wakes a session by mistake. Run here
-// against a stand-in for the program, in every shell this machine has: a POSIX shell (which is Git's on
-// Windows) and PowerShell (Windows PowerShell 5.1, PowerShell 7, or both).
+// against a stand-in for the program, in every shell this machine has that a harness would use: a POSIX
+// shell (which is Git's on Windows) and, on Windows, PowerShell (Windows PowerShell 5.1, PowerShell 7, or both).
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -55,7 +55,8 @@ type Shell = {
   line: (event: string, harness: string, rewake?: number) => string;
 };
 const posix: Shell[] = Bun.which("sh") ? [{ name: "sh", run: (l) => ["sh", "-c", l], line: sh }] : [];
-const power: Shell[] = ["powershell", "pwsh"]
+// No harness runs a hook in PowerShell anywhere but on Windows, and its line is written for Windows alone.
+const power: Shell[] = (windows ? ["powershell", "pwsh"] : [])
   .filter((p) => Bun.which(p))
   .map((p) => ({ name: p, run: (l) => [p, "-NoProfile", "-NonInteractive", "-Command", l], line: powershell }));
 // Each shell with its own line (as Codex is given them), and with the one line that is both (as Claude Code is).
@@ -124,18 +125,14 @@ describe.each(shells.map((s) => [s.name, s] as const))("a hook's line in %s", (_
       });
   });
 
-  // PowerShell joins a folder to PATH with the mark Windows uses, so this is its case on Windows only.
-  it.skipIf(s.line !== sh && s.run("")[0] !== "sh" && !windows)(
-    "finds the program where its installer puts it, when that folder is not on PATH",
-    async () => {
-      program(bin, false);
-      program(join(home, ".local", "bin"));
-      expect((await hook(s, s.line("context", "claude"), "new", PATH)).out).toBe(
-        'ran session context --harness claude with {"session_id":"one"}',
-      );
-      program(join(home, ".local", "bin"), false);
-    },
-  );
+  it("finds the program where its installer puts it, when that folder is not on PATH", async () => {
+    program(bin, false);
+    program(join(home, ".local", "bin"));
+    expect((await hook(s, s.line("context", "claude"), "new", PATH)).out).toBe(
+      'ran session context --harness claude with {"session_id":"one"}',
+    );
+    program(join(home, ".local", "bin"), false);
+  });
 });
 
 it("has a shell to run a hook's line in, and words for it that no shell reads as its own", () => {

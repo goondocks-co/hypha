@@ -105,9 +105,14 @@ export function sh(event: string, harness: string, rewake?: number): string {
   return `PATH="$PATH:$HOME/.local/bin"; ${does}; exit 0`;
 }
 
-/** The same for PowerShell, in what both Windows PowerShell 5.1 and PowerShell 7 read. */
+/**
+ * The same for PowerShell on Windows, in what both Windows PowerShell 5.1 and PowerShell 7 read. The program
+ * is looked for with Windows's own `where`: PowerShell, asked whether a command exists, goes through every
+ * module the machine has before it says no, which is a second or more of every prompt where the program is
+ * not installed.
+ */
 export function powershell(event: string, harness: string, rewake?: number): string {
-  const found = "if (Get-Command hypha-host -ErrorAction Ignore)",
+  const found = "where.exe /q hypha-host; if (-not $LASTEXITCODE)",
     run = call(event, harness);
   const does =
     event === "declare"
