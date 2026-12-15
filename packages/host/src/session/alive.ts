@@ -3,7 +3,7 @@
 // process that started it. That is not always its parent: a hook line is run by a shell, and a shell may
 // stay between the two for as long as the hook runs (PowerShell always does; Git's shell on Windows does
 // even after `exec`). So the session is taken to be the first process above this one that is not a shell.
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
 
 const SHELL = /^-?(sh|bash|dash|zsh|ksh|ash|fish|busybox|env|cmd|powershell|pwsh|conhost)(\.exe)?$/i;
@@ -64,6 +64,28 @@ export const exists = (pid: number) => {
     return (e as { code?: string }).code === "EPERM"; // there, and someone else's
   }
 };
+
+/**
+ * Is the program this hook was started from still the one at its path? `hypha-host update` puts a new file
+ * there while hooks of the old one may be running for hours (a waiter, a keeper). Returns a test that is
+ * false once the file at the path is another: such a hook ends, and the next one the session starts is the
+ * new program. A path that cannot be read just now (an update is between its two steps) says nothing.
+ */
+export function program(path = process.execPath): () => boolean {
+  const which = () => {
+    try {
+      const s = statSync(path);
+      return `${s.ino}:${s.size}:${s.mtimeMs}`;
+    } catch {
+      return null;
+    }
+  };
+  const first = which();
+  return () => {
+    const now = which();
+    return first === null || now === null || now === first;
+  };
+}
 
 /** The processes from the one that started this hook up to the session's own, on a system that says cheaply. */
 function chain(first: number): number[] {

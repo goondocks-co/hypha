@@ -1,6 +1,6 @@
 // Moving a host to a newer release. A release binary replaces its own file with the one a release published,
 // after checking it against that release's checksums. A host run from a checkout is updated with git instead.
-import { chmodSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 export const REPO = "goondocks-co/hypha";
@@ -68,6 +68,26 @@ export async function latest(channel: Channel, fetchFn: Fetch = fetch): Promise<
   const v = pick(await r.json(), channel);
   if (!v) throw new Error(`There is no release on the ${channel} channel yet`);
   return v;
+}
+
+/**
+ * Remove what updates on Windows moved aside (`<program>.old`, `<program>.2.old`, ...), where nothing runs
+ * from it any more. One that something still runs from cannot be removed: it stays, and is tried the next
+ * time. Called by every update, by a host as it starts and by a session's first hook.
+ */
+export function clearOld(self: string): void {
+  const name = basename(self);
+  try {
+    for (const f of readdirSync(dirname(self)))
+      if (f.startsWith(`${name}.`) && /^(\.\d+)?\.old$/.test(f.slice(name.length)))
+        try {
+          rmSync(join(dirname(self), f), { force: true });
+        } catch {
+          // still running
+        }
+  } catch {
+    // no such folder
+  }
 }
 
 export interface Outcome {
@@ -155,11 +175,16 @@ export async function update(w: Want): Promise<Outcome> {
     if (!want || (await sha256(next)) !== want)
       throw new Error(`${name} is not the file release ${found} lists in its checksums`);
     chmodSync(next, 0o755);
-    // Windows will not replace a program that is running, and this one is. It lets it be renamed, so the old
-    // file is moved aside first; the next update, or the next run of the host, removes it.
+    // Windows will not replace a program that is running, and this one is: and so, for hours at a time, are
+    // the hooks of open sessions (a waiter, a keeper). It lets a running file be renamed, so the old file is
+    // moved aside first, to a name nothing has: what an earlier update moved aside may still be running too,
+    // and then it can be neither removed nor renamed over. Whatever is no longer running is removed here and
+    // at later starts (clearOld), and a hook that finds its program replaced ends by itself (session/alive.ts).
     if (platform === "win32") {
-      rmSync(`${w.self}.old`, { force: true });
-      renameSync(w.self, `${w.self}.old`);
+      clearOld(w.self);
+      let aside = `${w.self}.old`;
+      for (let n = 2; existsSync(aside); n++) aside = `${w.self}.${n}.old`;
+      renameSync(w.self, aside);
     }
     renameSync(next, w.self);
   } catch (e) {
@@ -169,6 +194,6 @@ export async function update(w: Want): Promise<Outcome> {
   return {
     ok: true,
     updated: true,
-    note: `${w.self} is now ${found} (it was ${w.current}).\nA host kept running on this machine is still the old one until it is restarted: hypha-host install. That interrupts a task running on it at that moment.`,
+    note: `${w.self} is now ${found} (it was ${w.current}).\nA host kept running on this machine is still the old one until it is restarted: hypha-host install. That interrupts a task running on it at that moment.\nSessions open in a harness go on as they are; what waits in the background for them is the new program from their next turn.`,
   };
 }

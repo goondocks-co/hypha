@@ -4,6 +4,8 @@
 // record does not hold fails the test. The hub's own tests prove the real hub gives those same answers.
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import {
+  chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,6 +19,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { CORE_AGENT, HOOK_EXCHANGES, PROTOCOL_VERSION } from "@hypha/protocol";
 import { SESSION_DRIVERS, WOKE } from "../src/drivers/session";
+import { asset, clearOld, update } from "../src/update";
 import { MAIN, TOKEN, around as system, remove, standIn, type StandIn } from "./standin";
 
 let top: string, home: string, state: string, app: string;
@@ -57,9 +60,9 @@ const around = (): Record<string, string | undefined> => ({
 /** Start the command. `input`: what the hook is given on stdin. */
 function start(
   what: string[],
-  o: { harness?: string; input?: string; env?: Record<string, string>; cwd?: string } = {},
+  o: { harness?: string; input?: string; env?: Record<string, string>; cwd?: string; program?: string } = {},
 ) {
-  const p = Bun.spawn([process.execPath, MAIN, "session", ...what, "--harness", o.harness ?? "claude"], {
+  const p = Bun.spawn([o.program ?? process.execPath, MAIN, "session", ...what, "--harness", o.harness ?? "claude"], {
     cwd: o.cwd ?? app,
     env: { ...around(), ...o.env },
     stdin: new Blob([o.input ?? stdin()]),
@@ -147,8 +150,25 @@ it("does nothing in a project that is off, in a task a host runs, or for a helpe
     expect(await run([event], { input: "not json" })).toEqual([0, "", ""]);
     expect(await run([event], { input: "{}" })).toEqual([0, "", ""]);
   }
-  expect(await run(["an-event-of-a-later-plugin"])).toEqual([0, "", ""]);
   expect(hub.calls).toEqual([]);
+});
+
+// A plugin's hooks file is written once, and the program under it is updated on its own: either may be the
+// newer. What a later plugin's line says that this program does not know is not for it: it does nothing, says
+// nothing, and ends with 0, so the session is neither stopped nor shown words it cannot use.
+it("does nothing and says nothing for a hook line of a later plugin: an event, a flag or a harness it does not know", async () => {
+  for (const later of [
+    ["an-event-of-a-later-plugin"],
+    ["declare", "--a-later-flag"],
+    ["context", "--a-later-flag", "its value"],
+    ["wake", "more"],
+    ["end", "--quietly"],
+  ])
+    expect(await run(later)).toEqual([0, "", ""]);
+  expect(await run(["declare"], { harness: "a-later-harness" })).toEqual([0, "", ""]);
+  expect(await run(["headers"], { harness: "a-later-harness" })).toEqual([0, "{}\n", ""]);
+  expect(hub.calls).toEqual([]);
+  expect(records()).toEqual([]);
 });
 
 it("tells a machine that is not signed in how to sign in, and lists the session at the next prompt once it is", async () => {
@@ -613,6 +633,96 @@ it("keeps nothing for a claim that was refused, and ends a keeper with its sessi
     await run(["keep"], { env: { ...env, HYPHA_KEEP_MIN: "0.005" }, input: claim({ ok: true, epoch: 1 }) }),
   ).toEqual([0, "", ""]);
 });
+
+// What waits in the background for an open session is this program, for up to two hours: so the program's
+// file is in use whenever it is updated, and on Windows a file in use can be renamed but not replaced or
+// removed. Here the program is one file of its own, as a release installs it (a copy of the runtime that runs
+// this checkout), and the update is the real one, given a release to find.
+it("is updated while a waiter and a keeper of an open session run from it, and both end so that the next are the new program", async () => {
+  const windows = process.platform === "win32",
+    bin = join(top, "bin"),
+    self = join(bin, windows ? "hypha-host.exe" : "hypha-host");
+  mkdirSync(bin);
+  copyFileSync(process.execPath, self);
+  chmodSync(self, 0o755);
+  const sum = new Bun.CryptoHasher("sha256").update(readFileSync(process.execPath)).digest("hex");
+  // A release whose file is the same program again: another file all the same.
+  const release = (version: string) => ({
+    channel: "stable" as const,
+    current: "0.0.1",
+    self,
+    built: true,
+    base: () => "https://files.test",
+    fetchFn: async (url: string) =>
+      url.startsWith("https://api.github.com/")
+        ? Response.json([{ tag_name: `v${version}` }])
+        : url.endsWith("/SHA256SUMS")
+          ? new Response(`${sum}  ${asset()}\n`)
+          : new Response(Bun.file(process.execPath)),
+  });
+  await run(["declare"]);
+  hub.given = ["nothing waiting", "a claim held"];
+  const waiter = start(["wake"], { program: self }),
+    keeper = start(["keep"], { program: self, env: { HYPHA_KEEP_S: "0.2" }, input: claim({ ok: true, epoch: 1 }) });
+  await until(() => routes().includes("inbox") && routes().includes("renew"), 30_000);
+  // And something run from it that does not end by itself, as a host kept running does not.
+  const stays = Bun.spawn([self, "-e", "await Bun.sleep(300000)"], { stdout: "ignore", stderr: "ignore" });
+  await Bun.sleep(500);
+
+  expect(await update(release("0.0.2"))).toMatchObject({ ok: true, updated: true });
+  // Both find the program replaced and end, with nothing shown and nothing woken.
+  expect(await waiter.done).toEqual([0, "", ""]);
+  expect(await keeper.done).toEqual([0, "", ""]);
+  // The next ones are the new file, and it runs.
+  const next = start(["wake"], { program: self }),
+    asked = routes().filter((r) => r === "inbox").length;
+  await until(() => routes().filter((r) => r === "inbox").length > asked, 30_000);
+  if (windows) expect(readdirSync(bin).sort()).toEqual(["hypha-host.exe", "hypha-host.exe.old"]);
+  else expect(readdirSync(bin)).toEqual(["hypha-host"]);
+
+  // Updated again while the first file still runs (it can be neither removed nor renamed over on Windows)
+  // and a waiter runs from the second: nothing holds the update up.
+  expect(await update(release("0.0.3"))).toMatchObject({ ok: true, updated: true });
+  expect(await next.done).toEqual([0, "", ""]);
+  if (windows)
+    expect(readdirSync(bin).sort()).toEqual(["hypha-host.exe", "hypha-host.exe.2.old", "hypha-host.exe.old"]);
+  // Once nothing runs from them, what was moved aside is cleared at the next start of anything.
+  stays.kill();
+  await stays.exited;
+  for (let n = 0; n < 50 && readdirSync(bin).length > 1; n++) {
+    clearOld(self);
+    await Bun.sleep(200);
+  }
+  expect(readdirSync(bin)).toEqual([basename(self)]);
+}, 180_000);
+
+// `hypha-host uninstall` stops the host, and ends what waits in the background for open sessions too: nothing
+// of Hypha is left running on a machine it was removed from.
+it("ends every waiter and keeper when the program is uninstalled, and says for each session that it has gone", async () => {
+  await run(["declare"]);
+  hub.given = ["nothing waiting", "a claim held"];
+  const waiter = start(["wake"]),
+    keeper = start(["keep"], { input: claim({ ok: true, epoch: 1 }) }); // renewing at its usual half minute
+  await until(() => routes().includes("inbox"));
+  await Bun.sleep(300);
+  hub.given = ["a session listed", "nothing waiting"];
+  hub.calls = [];
+  writeFileSync(
+    join(top, "leave.ts"),
+    `import { leave } from ${JSON.stringify(join(import.meta.dir, "../src/session"))};\nconsole.log(JSON.stringify(await leave(process.env)));\n`,
+  );
+  const left = Bun.spawn([process.execPath, join(top, "leave.ts")], { env: around(), stdout: "pipe", stderr: "pipe" });
+  expect([(await new Response(left.stdout).text()).trim(), await new Response(left.stderr).text()]).toEqual([
+    '{"sessions":1,"told":1}',
+    "",
+  ]);
+  expect(hub.calls.find((c) => c.route === "declare")!.fields).toMatchObject({ ended: "1", available: "0" });
+  expect(records()).toEqual([]);
+  const t = Date.now();
+  expect(await waiter.done).toEqual([0, "", ""]);
+  expect(await keeper.done).toEqual([0, "", ""]);
+  expect(Date.now() - t).toBeLessThan(10_000);
+}, 60_000);
 
 it("says that a session has ended, under the name it had, and forgets it", async () => {
   await run(["declare"]);
