@@ -1,6 +1,18 @@
 // The routes a harness's hooks call: forms in, plain words out, and nothing a tool call could not do.
 import { env, SELF } from "cloudflare:test";
-import { PROTOCOL_VERSION } from "@hypha/protocol";
+import {
+  CORE_AGENT,
+  GIVEN_NAME,
+  HOOK_EXCHANGES,
+  HOOK_SITUATIONS,
+  PROTOCOL_VERSION,
+  SAID_PROTOCOL,
+  SESSION_ONE,
+  SESSION_TWO,
+  hookCall,
+  recorded,
+  type HookSituation,
+} from "@hypha/protocol";
 import { describe, expect, it } from "vitest";
 
 let n = 0;
@@ -21,7 +33,14 @@ async function world() {
     call: (tool: string, args: unknown) => hub.call(bearer.split(".")[1]!, tool, args) as Promise<any>,
   });
   const ann = await signIn("U1");
-  return { ann: as(ann), bob: as(await signIn("U2")), as, ws, plugin: (said: Record<string, string>) => as(ann, said) };
+  return {
+    ann: as(ann),
+    annBearer: ann,
+    bob: as(await signIn("U2")),
+    as,
+    ws,
+    plugin: (said: Record<string, string>) => as(ann, said),
+  };
 }
 
 describe("what hooks call", () => {
@@ -131,7 +150,9 @@ describe("what hooks call", () => {
       await old("curl/8").post("/hook/renew", { agent: "lead-app", task: "T-1", epoch: "1" }),
     ]) {
       expect(r.status).toBe(426);
-      expect(await r.text()).toMatch(/For Claude Code run .*; for Codex run /);
+      expect(await r.text()).toMatch(
+        /^.*Run `hypha-host update`. With a plugin of 0\.4\.0 or earlier: for Claude Code run .*; for Codex run .*, and start a new session\.$/,
+      );
     }
     // A number that is not one is no protocol at all.
     expect((await plugin({ "hypha-protocol": "soon" }).post("/hook/declare", form)).status).toBe(426);
@@ -147,6 +168,27 @@ describe("what hooks call", () => {
     expect([old.status, await old.text()]).toEqual([426, expect.stringContaining("claude plugin update hypha@hypha")]);
   });
 
+  it("tells a session core older than the hub the one command that updates it, on every route", async () => {
+    const { plugin } = await world();
+    const core = plugin({
+      [SAID_PROTOCOL]: String(PROTOCOL_VERSION - 1),
+      "user-agent": `${CORE_AGENT}0.4.0 (session; codex)`,
+    });
+    for (const r of [
+      await core.get("/hook/whoami"),
+      await core.get("/hook/inbox?agent=app-ann"),
+      await core.post("/hook/declare", { session: SESSION_ONE, kind: "session" }),
+      await core.post("/hook/renew", { agent: "app-ann", task: "T-1", epoch: "1" }),
+    ]) {
+      const words = await r.text();
+      expect([r.status, words]).toEqual([
+        426,
+        expect.stringContaining("Run `hypha-host update`, and start a new session."),
+      ]);
+      expect(words).not.toContain("plugin");
+    }
+  });
+
   it("tells a signed-in task lead that setting a wake address is outside its scope", async () => {
     const { ann, as, ws } = await world();
     const made = await ann.call("create_task", { agent: "host-a", ask: "One" });
@@ -154,5 +196,199 @@ describe("what hooks call", () => {
     const { token } = await ann.call("task_token", { agent: "host-a", task_id: made.task.id, epoch, lead: "lead-a" });
     const response = await as(`${ws}.${token}`).post("/hook/wake", { agent: "lead-a" });
     expect(response.status).toBe(403);
+  });
+});
+
+// packages/protocol/src/hook.ts records what these routes answer, and the session core is tested against a
+// stand-in that can only replay that record. Here each recorded exchange is asked of the real hub, in the
+// situation it names, and must be answered exactly so.
+describe("the recorded exchanges", () => {
+  const listed = HOOK_EXCHANGES.find((x) => x.given === "signed in" && x.route === "declare")!.fields;
+
+  /** Put a fresh workspace in the situation. Ann is U1, Bob is U2; both sign-ins are labelled "test". */
+  async function build(given: HookSituation, w: Awaited<ReturnType<typeof world>>): Promise<void> {
+    const { ann, bob } = w;
+    const session = () => ann.post("/hook/declare", listed);
+    const offer = async () => {
+      await session();
+      await bob.call("declare", { agent: "bob-session", kind: "session" });
+      await bob.call("create_task", { agent: "bob-session", ask: "Is the build green?", assignee: "app-ann" });
+    };
+    switch (given) {
+      case "signed in":
+      case "signed out":
+      case "an older core":
+      case "an older Claude Code plugin":
+      case "an older Codex plugin":
+        return;
+      case "a session listed":
+      case "nothing waiting":
+        return void (await session());
+      case "the name is held":
+        return void (await ann.post("/hook/declare", { ...listed, session: SESSION_TWO }));
+      case "the name went to another session":
+      case "named again":
+        await session();
+        await ann.post("/hook/declare", { ...listed, available: "0", ended: "1" });
+        await ann.post("/hook/declare", { ...listed, session: SESSION_TWO });
+        return given === "named again" ? void (await session()) : undefined;
+      case "the name is someone else's":
+        return void (await bob.call("declare", { agent: "night-shift", kind: "session" }));
+      case "an offer waiting":
+        return offer();
+      case "a claim held":
+        await offer();
+        return void (await ann.call("claim", { agent: "app-ann", task_id: "T-1" }));
+      case "a claim ended": {
+        await offer();
+        const { epoch } = await ann.call("claim", { agent: "app-ann", task_id: "T-1" });
+        return void (await ann.call("complete", { agent: "app-ann", task_id: "T-1", epoch, result: "Green." }));
+      }
+    }
+  }
+
+  it("cover every situation, and name each call once", () => {
+    for (const s of HOOK_SITUATIONS) expect(HOOK_EXCHANGES.some((x) => x.given === s)).toBe(true);
+    for (const x of HOOK_EXCHANGES) expect(recorded(x.route, x.fields, [x.given])).toBe(x);
+  });
+
+  it.each(HOOK_EXCHANGES.map((x) => [`${x.given}: ${x.shows}`, x] as const))("%s", async (_, x) => {
+    const w = await world();
+    await build(x.given, w);
+    const bearer = x.given === "signed out" ? `${w.ws}.hyp_${"0".repeat(64)}` : w.annBearer;
+    const call = hookCall(x.route, x.fields);
+    const r = await SELF.fetch(`https://hub.example.test${call.path}`, {
+      method: call.method,
+      headers: {
+        authorization: `Bearer ${bearer}`,
+        [SAID_PROTOCOL]: x.says?.protocol ?? String(PROTOCOL_VERSION),
+        "user-agent": x.says?.agent ?? `${CORE_AGENT}0.0.0 (session; claude)`,
+        ...(call.body !== undefined && { "content-type": "application/x-www-form-urlencoded" }),
+      },
+      ...(call.body !== undefined && { body: call.body }),
+    });
+    expect([r.status, await r.text()]).toEqual([x.status, x.body]);
+    for (const [k, v] of Object.entries(x.headers ?? {})) expect(r.headers.get(k)).toBe(v);
+  });
+});
+
+describe("a name that went to another session", () => {
+  const one = { session: SESSION_ONE, login: "ann", harness: "claude", kind: "session", project: "acme/app" },
+    two = { ...one, session: SESSION_TWO };
+
+  it("is the second session's alone: the first is refused under it, reads and acknowledges nothing, and is named anew", async () => {
+    const { ann, bob } = await world();
+    await ann.post("/hook/declare", { ...one, available: "1" });
+    await ann.post("/hook/declare", { ...one, available: "0", ended: "1" });
+    expect((await ann.post("/hook/declare", { ...two, available: "1" })).headers.get(GIVEN_NAME)).toBe("app-ann");
+    await bob.call("declare", { agent: "bob-session", kind: "session" });
+    await bob.call("create_task", { agent: "bob-session", ask: "Is the build green?", assignee: "app-ann" });
+    const asked = (session: string) => ann.get(`/hook/inbox?agent=app-ann&session=${session}`);
+    // The first, which did not go after all, asks under the name it had.
+    const first = await asked(SESSION_ONE);
+    expect([first.status, await first.text()]).toEqual([
+      409,
+      "The name app-ann is another of your sessions' now. This session is given a name of its own when it next says it is here.",
+    ]);
+    expect(first.headers.get("x-hypha-ack")).toBeNull();
+    expect((await ann.post("/hook/ack", { agent: "app-ann", session: SESSION_ONE, ids: "1" })).status).toBe(409);
+    expect(
+      (await ann.post("/hook/renew", { agent: "app-ann", session: SESSION_ONE, task: "T-1", epoch: "1" })).status,
+    ).toBe(409);
+    // Nothing of it was read or marked: the second is given it, and says so.
+    const second = await asked(SESSION_TWO);
+    expect([second.status, second.headers.get("x-hypha-ack")]).toEqual([200, "1"]);
+    expect((await ann.post("/hook/ack", { agent: "app-ann", session: SESSION_TWO, ids: "1" })).status).toBe(200);
+    expect((await asked(SESSION_TWO)).status).toBe(204);
+    // The first says it is here again, is given the next name, and asks under that.
+    expect((await ann.post("/hook/declare", { ...one, available: "1" })).headers.get(GIVEN_NAME)).toBe("app-ann-2");
+    expect((await ann.get(`/hook/inbox?agent=app-ann-2&session=${SESSION_ONE}`)).status).toBe(204);
+  });
+
+  it("is found out by a hook that was waiting under it when it went, which is given nothing", async () => {
+    const { ann, bob } = await world();
+    await ann.post("/hook/declare", { ...one, available: "1" });
+    const waiting = ann.get(`/hook/inbox?agent=app-ann&session=${SESSION_ONE}&wait=20`);
+    // The machine saw the session's process go and said so, while a hook of it was still waiting; the next
+    // session took the name; and then something arrived under it.
+    await ann.post("/hook/declare", { ...one, available: "0", ended: "1" });
+    await ann.post("/hook/declare", { ...two, available: "1" });
+    await bob.call("declare", { agent: "bob-session", kind: "session" });
+    await bob.call("create_task", { agent: "bob-session", ask: "Is the build green?", assignee: "app-ann" });
+    const r = await waiting;
+    expect(r.status).toBe(409);
+    expect(r.headers.get("x-hypha-ack")).toBeNull();
+    expect((await ann.get(`/hook/inbox?agent=app-ann&session=${SESSION_TWO}`)).status).toBe(200);
+  }, 30_000);
+
+  it("is asked under as before by a caller that says no session, as the plugins of 0.4.0 do", async () => {
+    const { ann } = await world();
+    await ann.post("/hook/declare", { ...one, available: "1" });
+    await ann.post("/hook/declare", { ...one, available: "0", ended: "1" });
+    await ann.post("/hook/declare", { ...two, available: "1" });
+    expect((await ann.get("/hook/inbox?agent=app-ann")).status).toBe(204);
+    expect((await ann.post("/hook/ack", { agent: "app-ann", ids: "1" })).status).toBe(200);
+    // And a name no session was given is nobody else's, whatever session is said with it.
+    await ann.post("/hook/declare", { agent: "lead-app", kind: "session", available: "1" });
+    expect((await ann.get(`/hook/inbox?agent=lead-app&session=${SESSION_ONE}`)).status).toBe(204);
+  });
+});
+
+describe("a session's name", () => {
+  const first = { session: SESSION_ONE, login: "ann", harness: "claude", kind: "session", project: "acme/app" };
+  const named = async (who: { post: (p: string, f: Record<string, string>) => Promise<Response> }, form: object) => {
+    const r = await who.post("/hook/declare", { available: "1", ...form } as Record<string, string>);
+    return r.ok ? r.headers.get(GIVEN_NAME) : `${r.status} ${await r.text()}`;
+  };
+
+  it("is free for the next session once its session says it ended, and is its own again on resume", async () => {
+    const { ann } = await world();
+    const second = { ...first, session: SESSION_TWO };
+    expect(await named(ann, first)).toBe("app-ann");
+    expect(await named(ann, second)).toBe("app-ann-2");
+    expect(await named(ann, first)).toBe("app-ann"); // said again: the same
+    await ann.post("/hook/declare", { ...first, available: "0", ended: "1" });
+    expect((await ann.call("agents", {})).agents.map((a: any) => [a.name, a.here])).toEqual([
+      ["app-ann", false],
+      ["app-ann-2", true],
+    ]);
+    expect(await named(ann, second)).toBe("app-ann-2"); // a session keeps its name for its life
+    // The session that ended comes back (a resume): its name is still its own.
+    expect(await named(ann, first)).toBe("app-ann");
+    // It ends again, and a third session starts: the freed name is the third's now, and the first's when it
+    // comes back is the next one.
+    await ann.post("/hook/declare", { ...first, available: "0", ended: "1" });
+    expect(await named(ann, { ...first, session: "cccc3333cccc3333" })).toBe("app-ann");
+    expect(await named(ann, first)).toBe("app-ann-3");
+  });
+
+  it("is never another person's, an agent's that is not a session, or longer than a name may be", async () => {
+    const { ann, bob } = await world();
+    expect(await named(bob, { ...first, session: SESSION_TWO })).toBe("app-ann"); // Bob's login is ann too
+    expect(await named(ann, first)).toBe("app-ann-2");
+    await ann.call("declare", { agent: "notes-ann", kind: "host" });
+    expect(await named(ann, { ...first, session: "dddd4444dddd4444", project: "acme/notes" })).toBe("notes-ann-2");
+    expect(await named(ann, { ...first, session: "eeee5555eeee5555", agent: "notes-ann" })).toBe(
+      "403 The name notes-ann is your host's. Ask for another for this session.",
+    );
+    expect((await ann.call("agents", {})).agents.find((a: any) => a.name === "notes-ann").kind).toBe("host");
+    const long = await named(ann, { ...first, session: "ffff6666ffff6666", project: "acme/" + "x".repeat(60) });
+    expect(long).toMatch(/^x{33}-ann$/);
+    // What a project or a login may hold that a name may not.
+    expect(await named(ann, { ...first, session: "aaaa7777aaaa7777", project: "Acme/My_App.js", login: "Ann.B" })).toBe(
+      "my-app-js-ann-b",
+    );
+    expect(await named(ann, { session: "aaaa8888aaaa8888", kind: "session" })).toBe("me");
+  });
+
+  it("is asked for by a session's own id, which is all a caller may bring in its place", async () => {
+    const { ann } = await world();
+    expect(await named(ann, { ...first, session: "short" })).toMatch(/^400 session: /);
+    expect(await named(ann, { ...first, kind: "host" })).toMatch(/^400 kind: /);
+    expect(await named(ann, { ...first, kind: "worker", lead: "app-ann", session: SESSION_TWO })).toBe(
+      "app-ann-w-bbbb",
+    );
+    const [worker] = (await ann.call("agents", {})).agents;
+    expect(worker).toMatchObject({ kind: "worker", card: { lead: "app-ann", harness: "claude", project: "acme/app" } });
   });
 });

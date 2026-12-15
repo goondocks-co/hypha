@@ -221,12 +221,33 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** A tool call from a signed-in caller. `token` is the part of the bearer after the workspace. */
-  async call(token: string, tool: string, args: unknown, version?: number): Promise<Result<Record<string, unknown>>> {
+  /**
+   * `session`: what a session's hook says it is, when it asks under its name (hook.ts). The name may have
+   * gone to another session since; then the call is refused before it does anything, and after a wait too,
+   * so that what arrives under a name is given to one session only.
+   */
+  async call(
+    token: string,
+    tool: string,
+    args: unknown,
+    version?: number,
+    session?: string,
+  ): Promise<Result<Record<string, unknown>>> {
     let who = await people.whoIs(this.c, token);
     if (!who) return { ok: false, error: "signed_out", message: "This sign-in is not valid here. Sign in again." };
+    const a = (args ?? {}) as { wait_s?: number; agent?: string; task_id?: string };
+    const renamed = (person: string): Result<Record<string, unknown>> | null =>
+      session && typeof a.agent === "string" && people.elsewhere(this.c, person, a.agent, session)
+        ? {
+            ok: false,
+            error: "renamed",
+            message: `The name ${a.agent.toLowerCase()} is another of your sessions' now. This session is given a name of its own when it next says it is here.`,
+          }
+        : null;
+    const gone = renamed(who.person);
+    if (gone) return gone;
     let r = await api.call(this.c, who, tool, args, version, this.read);
     // The two tools that wait: for something in an inbox, or for a task to end or need a person.
-    const a = (args ?? {}) as { wait_s?: number; agent?: string; task_id?: string };
     const ms = Math.min(MAX_WAIT_MS, Math.max(0, (a.wait_s ?? 0) * 1000));
     if (
       r.ok &&
@@ -236,11 +257,28 @@ export class Hub extends DurableObject<Env> {
       await this.wait(tool === "inbox" ? `agent:${String(a.agent).toLowerCase()}` : `task:${a.task_id}`, ms);
       who = await people.whoIs(this.c, token);
       if (!who) return { ok: false, error: "signed_out", message: "This sign-in is not valid here. Sign in again." };
+      const since = renamed(who.person);
+      if (since) return since;
       r = await api.call(this.c, who, tool, tool === "inbox" ? { ...a, ack: [] } : args, version, this.read);
     }
     // Saying what an agent is, or naming a lead, changes the list on that person's Home.
     if (r.ok && (tool === "declare" || tool === "task_token")) slack.stale(this.c, who.person);
     return this.finish(r);
+  }
+
+  /** A session's hook says the session is here, or has ended, and is told its name (api.enter). */
+  async enter(token: string, s: Parameters<typeof api.enter>[2], version?: number) {
+    const who = await people.whoIs(this.c, token);
+    if (!who)
+      return {
+        ok: false as const,
+        error: "signed_out" as const,
+        message: "This sign-in is not valid here. Sign in again.",
+      };
+    const r = api.enter(this.c, who, s, version);
+    if (!r.ok) return this.finish(r);
+    slack.stale(this.c, who.person);
+    return this.finish({ ok: true as const, name: r.agent.name });
   }
 
   /** Where an agent is called to start it, set from a machine signed in as its person. Not a tool: the key must not pass through a model. */

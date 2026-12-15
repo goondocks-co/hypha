@@ -67,4 +67,32 @@ describe("agents", () => {
       expect(people.mayActAs(c, mine!, "host-a")).toBe(true);
       expect(people.mayActAs(c, theirs!, "host-a")).toBe(false);
     }));
+
+  it("keeps a session's name from the next session for a while after it went without saying so, and no longer", () =>
+    world((c, clock) => {
+      // What a session's hook does: ask for the name, list under it, and have it kept for this session.
+      const start = (session: string) => {
+        const name = people.nameFor(c, "U1", { session, project: "acme/app", login: "ann" });
+        people.declare(c, "U1", { name, kind: "session", available: true });
+        people.bind(c, "U1", name, session);
+        return name;
+      };
+      expect(start("session-one")).toBe("app-ann");
+      // Not heard from for longer than "here" lasts, as a session deep in a long turn is not. Still its name.
+      clock.at += people.PRESENT_MS * 3;
+      expect(people.agent(c, "app-ann")!.here).toBe(false);
+      expect(start("session-two")).toBe("app-ann-2");
+      // Gone for good without having said so (it crashed): after the wait its name is the next session's, and
+      // what was left unread under it is given to that one.
+      clock.at += people.NAME_KEPT_MS;
+      people.touch(c, "app-ann-2"); // the second is at work all the while
+      expect(start("session-three")).toBe("app-ann");
+      // The name is the third's alone now: the first, if it asks under it again, is told it is another's.
+      expect(people.elsewhere(c, "U1", "app-ann", "session-one")).toBe(true);
+      expect(people.elsewhere(c, "U1", "App-Ann", "session-three")).toBe(false);
+      expect(people.elsewhere(c, "U1", "app-ann-2", "session-two")).toBe(false);
+      // The one that crashed is, after all, still there: it is named anew, and never shares.
+      expect(start("session-one")).toBe("app-ann-3");
+      expect(people.agentsOf(c, "U1")).toEqual(["app-ann", "app-ann-2", "app-ann-3"]);
+    }));
 });
