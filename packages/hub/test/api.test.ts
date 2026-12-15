@@ -69,6 +69,52 @@ describe("who may do what", () => {
       });
     }));
 
+  it("says nothing of a task the caller may not see, whichever tool asks", () =>
+    world(async ({ c, as }) => {
+      const ann = await as("U1"),
+        bob = await as("U2");
+      await ann("declare", { agent: "ann-s", kind: "session", available: true });
+      await ann("create_task", { agent: "ann-s", ask: "One Ann holds", assignee: "ann-s" });
+      await ann("create_task", { agent: "ann-s", ask: "One offered to Ann", assignee: "ann-s" });
+      const { epoch } = await ann("claim", { agent: "ann-s", task_id: "T-1" });
+
+      // Bob guesses the ids, and even the epoch. Every answer is the one for a task that is not there.
+      const held = { agent: "bob-s", task_id: "T-1", epoch };
+      const tries: [string, Record<string, unknown> & { task_id: string }][] = [
+        ["get_task", { task_id: "T-1" }],
+        ["wait_task", { task_id: "T-1" }],
+        ["claim", { agent: "bob-s", task_id: "T-1" }],
+        ["claim", { agent: "bob-s", task_id: "T-2" }],
+        ["renew", held],
+        ["post", { ...held, text: "Hello." }],
+        ["ask_human", { ...held, question: "May I?" }],
+        ["complete", { ...held, result: "Mine now." }],
+        ["decline", { agent: "bob-s", task_id: "T-2", reason: "No." }],
+        ["task_token", { ...held, lead: "bob-lead" }],
+        ["renew", { ...held, task_id: "T-9" }],
+      ];
+      for (const [tool, args] of tries)
+        expect(await bob(tool, args), `${tool} ${args.task_id}`).toEqual({
+          ok: false,
+          error: "not_found",
+          message: `There is no task ${args.task_id}.`,
+        });
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "working", lease: { holder: "ann-s", epoch } });
+      expect(tasks.get(c, "T-2")).toMatchObject({ state: "submitted", assignee: "ann-s", lease: null });
+
+      // Whoever may see a task is still told why a call on it is refused.
+      expect(await ann("renew", { agent: "ann-other", task_id: "T-1", epoch })).toEqual({
+        ok: false,
+        error: "not_yours",
+        message: "T-1 is held by ann-s.",
+      });
+      expect(await ann("claim", { agent: "ann-other", task_id: "T-2" })).toEqual({
+        ok: false,
+        error: "not_yours",
+        message: "T-2 is offered to ann-s.",
+      });
+    }));
+
   it("gives a host that is not taking work none, though it is named", () =>
     world(async ({ as }) => {
       const ann = await as("U1");
@@ -218,7 +264,12 @@ describe("a task's own token", () => {
         bob = await as("U2");
       await ann("create_task", { agent: "host-a", ask: "One" });
       const { epoch } = await ann("claim", { agent: "host-a", task_id: "T-1" });
+      // Someone who may not see the task is told only that it is not there. Someone who may, that it is not theirs.
       expect(await bob("task_token", { agent: "host-b", task_id: "T-1", epoch, lead: "lead-x" })).toMatchObject({
+        ok: false,
+        error: "not_found",
+      });
+      expect(await ann("task_token", { agent: "ann-s", task_id: "T-1", epoch, lead: "lead-x" })).toMatchObject({
         ok: false,
         error: "not_yours",
       });

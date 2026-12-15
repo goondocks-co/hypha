@@ -150,7 +150,12 @@ describe("a personal host", () => {
       });
       const open = await say("U2", "C2", "fix the build");
       expect(open).toMatchObject({ state: "submitted", assignee: null }); // no project, nothing attached: it waits to be taken
-      expect(await u1("claim", { agent: "host-a", task_id: open.id })).toMatchObject({ ok: false, error: "not_yours" }); // and a host cannot help itself to it
+      // And a host cannot help itself to it: offered to nobody, it is U2's own to take, and to U1's host it is not there.
+      expect(await u1("claim", { agent: "host-a", task_id: open.id })).toEqual({
+        ok: false,
+        error: "not_found",
+        message: `There is no task ${open.id}.`,
+      });
       // Taken back: refused again.
       cmd("U1", "C1", "withdraw host-a");
       expect((await say("U2", "C1", "fix the build")).state).toBe("rejected");
@@ -344,6 +349,72 @@ async function run(w: World, taskId: string, host = "pool-1", owner = "UP") {
       a("complete", { agent: host, task_id: taskId, epoch: claimed.epoch, state: "canceled", result: "Stopped." }),
   };
 }
+
+describe("work offered to nobody", () => {
+  /** What a caller is told of a task that does not exist. */
+  const gone = (id: string) => ({ ok: false, error: "not_found", message: `There is no task ${id}.` });
+
+  it("is its person's own to take: to anyone else's agent, whatever it says it is, it is not there", () =>
+    world(async (w) => {
+      const { c, as, get } = w;
+      // U1 asks in a direct message with no host of theirs here: the task waits, offered to nobody.
+      slack.onEvent(c, {
+        event_id: "EvDM",
+        api_app_id: "A1",
+        event: { type: "message", channel_type: "im", user: "U1", channel: "D1", text: "tidy my notes", ts: "50.0" },
+      });
+      expect(get("T-1")).toMatchObject({ state: "submitted", assignee: null, channel: null, createdBy: "person:U1" });
+
+      const u1 = await as("U1"),
+        u2 = await as("U2");
+      for (const [agent, kind] of [
+        ["u2-session", "session"],
+        ["u2-cloud", "cloud"],
+        ["u2-host", "host"],
+      ]) {
+        await u2("declare", { agent, kind, available: true });
+        expect(await u2("claim", { agent, task_id: "T-1" }), kind).toEqual(gone("T-1"));
+      }
+      expect(await u2("claim", { agent: "u2-session", task_id: "T-9" })).toEqual(gone("T-9")); // the same words as for no task at all
+      expect(get("T-1")).toMatchObject({ state: "submitted", lease: null });
+
+      await u1("declare", { agent: "u1-session", kind: "session" });
+      expect(await u1("claim", { agent: "u1-session", task_id: "T-1" })).toMatchObject({
+        ok: true,
+        epoch: 1,
+        task: { state: "working", lease: { holder: "u1-session" } },
+      });
+    }));
+
+  it("is not another person's to take even where they can see it", () =>
+    world(async (w) => {
+      inChannel(w, "C2", "U2", "U3");
+      const open = await w.say("U2", "C2", "fix the build");
+      expect(open).toMatchObject({ state: "submitted", assignee: null, channel: "C2" });
+      await w.learn("C2", "U3");
+      const u2 = await w.as("U2"),
+        u3 = await w.as("U3");
+      // U3 is in the channel, so sees the task. It is still U2's work, and nobody offered it to U3.
+      expect(await u3("get_task", { task_id: open.id })).toMatchObject({ ok: true, task: { id: open.id } });
+      expect(await u3("claim", { agent: "u3-session", task_id: open.id })).toEqual(gone(open.id));
+      expect(await u2("claim", { agent: "u2-session", task_id: open.id })).toMatchObject({ ok: true, epoch: 1 });
+    }));
+
+  it("opened by an agent is taken only by an agent of the same person, a host of theirs included", () =>
+    world(async (w) => {
+      const u1 = await w.as("U1"),
+        u2 = await w.as("U2");
+      const { task } = await u1("create_task", { agent: "u1-session", ask: "Whole" });
+      expect(task).toMatchObject({ state: "submitted", assignee: null, createdBy: "agent:u1-session" });
+      await u2("declare", { agent: "u2-session", kind: "session", available: true });
+      expect(await u2("claim", { agent: "u2-session", task_id: task.id })).toEqual(gone(task.id));
+      w.host("U2", "host-u2");
+      expect(await u2("claim", { agent: "host-u2", task_id: task.id })).toEqual(gone(task.id));
+      expect(w.get(task.id)).toMatchObject({ state: "submitted", lease: null });
+      w.host("U1", "host-a");
+      expect(await u1("claim", { agent: "host-a", task_id: task.id })).toMatchObject({ ok: true, epoch: 1 });
+    }));
+});
 
 describe("a pool", () => {
   it("takes work from the people on its list, in the channels it is attached to, with nobody to ask", () =>
