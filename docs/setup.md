@@ -271,8 +271,10 @@ What differs from the rest of this guide:
 - **Lent keys are not used**: a key the page keeps goes only to a confined task. Your own work runs on your
   own sign-ins, the one to GitHub included.
 
-Updating and removing are as below. `hypha-host update` moves the old file aside as `hypha-host.exe.old`,
-since Windows will not replace a program that is running; the host removes it the next time it starts.
+Updating and removing are as below. `hypha-host update` moves the old file aside as `hypha-host.exe.old`
+(`hypha-host.exe.2.old` when that one is still running, and so on), since Windows will not replace a program
+that is running. Each is removed once nothing runs from it: by the next update, the next start of the host or
+the next session that starts.
 
 ### Updating a host
 
@@ -280,7 +282,8 @@ since Windows will not replace a program that is running; the host removes it th
 release's, after checking it against that release's checksums; `hypha-host update --check` only says whether
 there is one, and `hypha-host --version` says which this is. A host does not update by itself. The second
 restarts the host, and that interrupts a task
-running on it at that moment. Update when none is: `/hypha pipeline` shows what is in flight. An
+running on it at that moment. Sessions open in Claude Code or Codex are not interrupted: what waits in the
+background for one ends within seconds of the update, and from the session's next turn it is the new program. Update when none is: `/hypha pipeline` shows what is in flight. An
 interrupted task is offered again once its lease has run out, up to two minutes later; after the third
 time it is not offered again and fails. Another host takes it only if Hypha chose the host: a task that
 named this host waits for it. The host that takes it starts from the task's branch as it was last put on
@@ -300,7 +303,9 @@ A host that runs from a checkout is updated with git, as [CONTRIBUTING.md](../CO
 
 ### Removing a host
 
-`hypha-host uninstall` stops the service and removes its start-up file. It keeps everything else:
+`hypha-host uninstall` stops the service and removes its start-up file. It also ends what waits in the
+background for sessions open on this machine and says for each that it has gone; a session whose harness
+still has the plugin is listed again at its next prompt. It keeps everything else:
 
 - the `hypha-host` command (`~/.local/bin/hypha-host`: delete the file);
 - the host's settings and sign-in (`~/.config/hypha`) and its log and task folders
@@ -316,8 +321,9 @@ To take the host off for good, in this order:
    be answered as "running now": it is off the list, and stays off once it is stopped.
 4. Delete the two folders.
 
-`~/.config/hypha` is shared with the Claude Code plugin on this machine. Taking back the sign-in, or
-deleting that folder, signs the plugin out too.
+`~/.config/hypha` is shared with the sessions on this machine. Taking back the sign-in, or deleting that
+folder, signs them out too. To take Hypha off the machine altogether, see
+[Removing Hypha from a machine](#removing-hypha-from-a-machine).
 
 ### Moving a host to a new machine
 
@@ -676,6 +682,41 @@ and the task is offered again.
 
 What a Bot spends is its vendor's to count; Hypha's host meter does not see it. Its work is not confined
 by Hypha: it runs on its own machines, with what its person has connected there.
+
+## Removing Hypha from a machine
+
+Hypha puts five things on a machine, and removing them leaves nothing of it: the plugin in each harness, the
+host's start-up file, the `hypha-host` program, and two folders. It changes no shell profile and no PATH, and
+writes nothing into a project. In this order, so that nothing left running puts a part back:
+
+1. **The plugin, in each harness that has it**, and close the sessions that were open with it.
+
+        claude plugin uninstall hypha@hypha
+        claude plugin marketplace remove hypha
+
+        codex plugin remove hypha@hypha
+        codex plugin marketplace remove hypha
+        codex mcp remove hypha               # the connection you added with `codex mcp add`
+
+   Claude Code keeps a removed plugin's files for a while in its own cache, `~/.claude/plugins/cache/hypha`,
+   and a note in its own settings that the plugin was removed. Both are Claude Code's; the folder can be
+   deleted.
+2. **`hypha-host uninstall`.** It stops the host, removes its start-up file (`~/Library/LaunchAgents/hypha-host.plist`
+   on macOS, `~/.config/systemd/user/hypha-host.service` on Linux, the `hypha-host` task in Task Scheduler on
+   Windows), ends what waits in the background for open sessions, and tells the hub they have gone.
+3. **The program**: delete `~/.local/bin/hypha-host`. On Windows, `%USERPROFILE%\.local\bin\hypha-host.exe`
+   and any `hypha-host.exe*.old` beside it. The installer made the folder if it was not there; other programs
+   may use it.
+4. **The two folders**: `~/.config/hypha` (settings, the sign-in, lent secrets, each project's choice) and
+   `~/.local/state/hypha` (the log, task folders, session records). On Windows they are under `%USERPROFILE%`.
+   If you set `HYPHA_HOME`, `HYPHA_STATE` or `HYPHA_BIN`, they are where you said.
+
+What you changed yourself for a host is yours to undo: `loginctl enable-linger`, or the AppArmor setting on
+Ubuntu ("On macOS and Linux" in part 2).
+
+**What stays on the hub.** The machine's sign-in, until you take it back with `/hypha unlink <label>`; and
+the names the machine's host and sessions had, which stay yours until `/hypha forget <name>`. Tasks, their threads in Slack and their branches on a project's remote are the
+workspace's and the project's, and stay.
 
 ## Reference: settings, files and variables
 

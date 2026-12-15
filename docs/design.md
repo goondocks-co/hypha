@@ -613,6 +613,29 @@ reads one file, and in a project that does not take part it stops there, with no
 speaks to is the one its machine signed in to and no other: a harness's own setting of an address is used for
 that harness's connection alone, and the sign-in is never given to another hub.
 
+A name is one session's at a time. The hub keeps a name for the session that had it for half an hour after it
+last heard from it, and not for two minutes as it does a host's: a session in a long turn says nothing to the
+hub, and two minutes would hand a working session's name to the next one started in the project. Two things
+follow. A session that was quiet for longer can find its name given to another, so every call a session makes
+about what arrives says which session it is, the hub refuses one whose name is another session's by now, and
+the session is listed again at its next prompt and told its new name once. And a session whose window was
+closed runs no hook to say so, which would keep its name from the next one for that half hour; but its machine
+can see what the hub cannot, that the session's process has gone. So a session's record holds its process's
+number, and a session's first hook says for every such record on the machine that the session ended.
+
+A plugin's hooks file is a contract across versions: it is written when the plugin is installed, and the
+program under it is updated on its own. So the hooks files a release ships are kept as fixed text and run
+against the program in its tests from then on, and the program does nothing and says nothing for an event, a
+flag or a harness it does not know, which is what a later plugin's line looks like to an earlier program. What
+waits in the background for a session is the program too, for hours, so an update finds its own file in use:
+on Windows the running file is moved aside under a name nothing has and removed once nothing runs from it,
+and a background hook that finds the program at its path replaced ends, so the next one is the new program.
+
+On a person's machine Hypha touches only what it added. Everything the session core keeps is in Hypha's own
+two folders; the one file of a harness's own it writes is the one Claude Code hands a session's first hook
+for the session's environment. `hypha-host uninstall` ends what waits in the background for open sessions as
+well as the host, so nothing of Hypha runs on after it.
+
 A hook's line has to find the program without being told where it is, in whichever shell the harness runs it
 (a POSIX shell, Git's shell on Windows, or PowerShell), and must never stop or fail a session: it ends with 0
 whatever happened, says once when the program is missing or too old, and only the waiter's own "woke the

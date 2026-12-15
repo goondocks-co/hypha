@@ -22,6 +22,15 @@ release they lead to.
   and the session say so when the plugin's Hub address is another.
 - On Windows, Claude Code's connection to Hypha's tools is given the machine's sign-in. Claude Code runs that
   step in `cmd`, where the plugin's shell script could not run.
+- A session that was quiet for more than half an hour and finds its name given to another of your sessions
+  is given a new one and told so once, at its next prompt. Two sessions could go on under one name before,
+  and either be shown what was meant for the other.
+- A session whose window was closed no longer keeps its name for half an hour: the next session started on
+  that machine says for it that it ended.
+- `hypha-host uninstall` also ends what waits in the background for open sessions, and says for each that it
+  has gone. `hypha-host update` works on Windows while sessions are open, however many updates their
+  background hooks have outlived, and those hooks end by themselves so that the next are the new program.
+- The setup guide says how to remove Hypha from a machine, and what stays where.
 - The prompt hook is quicker: about half the time on macOS, and about a tenth on Windows.
 - The Codex plugin is the newest release's, like the Claude Code plugin: its marketplace names the release's
   tag, where it used to give whatever `main` held.
