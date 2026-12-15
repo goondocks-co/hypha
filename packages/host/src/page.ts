@@ -18,6 +18,8 @@ export interface PageDeps {
     harnesses: string[];
     /** Harnesses installed here that could not start inside this machine's sandbox, and what was said. */
     unfit: { harness: string; why: string }[];
+    /** Projects whose remote this machine could not read with nobody present, and git's last line. */
+    unreached: { project: string; why: string }[];
     cannotConfine: string | null;
     unlisted: string | null;
     running: string[];
@@ -165,6 +167,7 @@ code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;c
 <h2>What this machine takes</h2>
 <label class="check"><input type="checkbox" id="available"> Take work. Unticked, the machine is listed and given nothing.</label>
 <label for="folders">Folders to look in for projects</label><textarea id="folders" placeholder="/Users/you/code"></textarea><small>One per line. A project is a checkout with a remote, in the folder or one level down.</small><div class="warn" id="unread"></div>
+<div class="warn" id="unreached"></div>
 <label>Projects found</label><div id="projects"></div><small>Untick a project to take no work on it.</small>
 <div class="row"><div><label for="lead">Lead with</label><select id="lead"></select></div><div><label for="tasks">Tasks at once</label><input type="number" id="tasks" min="1" max="16"></div><div><label for="budget">Stop a lead past (US$, Claude Code only; 0 for no limit)</label><input type="number" id="budget" min="0" step="1"></div></div>
 <div class="warn" id="unfit"></div>
@@ -209,6 +212,7 @@ async function fill() {
   $("warn").textContent = [state.unlisted, state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work with confinement off: " + state.cannotConfine : ""].filter(Boolean).join(" ");
   $("available").checked = c.available; $("folders").value = c.folders.join("\\n");
   $("unread").replaceChildren(...state.unread.map((x) => el("div", "Not looked in: " + x.folder + " (" + x.why + ")")));
+  $("unreached").replaceChildren(...state.unreached.map((x) => el("div", x.project + ": this machine could not read its remote with nobody at the keyboard, so a task for it would fail. git said: " + x.why)));
   $("projects").replaceChildren(...(state.projects.length ? state.projects.map((p) => { const l = el("label", null, { class: "check" }), i = el("input", null, { type: "checkbox", value: p }); i.checked = !c.projects || c.projects.some((name) => name.toLowerCase() === p.toLowerCase()); l.append(i, el("code", p)); return l; }) : [el("small", "None found yet. Add a folder above and save.")]));
   $("unfit").replaceChildren(...state.unfit.map((x) => el("div", x.harness + " could not start inside this machine's sandbox, so it leads no confined task: " + x.why)));
   // The harness chosen stays the choice while it cannot lead here (not installed, or shut out by the sandbox): shown as such, so a save does not quietly choose another.

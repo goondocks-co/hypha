@@ -333,10 +333,23 @@ Not run. Do not copy the folders: a sign-in and its secrets belong to one machin
 
 ## 3. A first task
 
-The host must be able to read the project's remote on its own: it runs `git` with no terminal to ask
-anything on, and as a service it has the service manager's own settings and only these copied from your shell when set
-(`PATH`, `LANG`, `HYPHA_HOME` and `HYPHA_STATE`), not, for example, an SSH agent that exists only in your terminal.
-Use a key that needs no passphrase, or a credential helper. Check from your checkout in PowerShell on Windows:
+The host must be able to read the project's remote on its own. It runs `git` so that nothing can ask a
+question: no prompt at a terminal, no credential manager's window, and `ssh` in batch mode (unless you chose
+your own `ssh` with `GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`, which is left as it is). As a service
+it has the service manager's own settings and only these copied from the shell `hypha-host install` ran in,
+when set there: `PATH`, `LANG`, `HYPHA_HOME`, `HYPHA_STATE`; the proxy settings `HTTPS_PROXY`, `HTTP_PROXY`
+and `NO_PROXY` (in either case) with `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`, which the connection to the
+hub and `git` both use; `GIT_SSH_COMMAND`; and on Linux `SSH_AUTH_SOCK`, the address of your SSH agent (macOS
+gives a service its own agent's address). Run `hypha-host install` again after changing any of them. An agent
+that exists only in one terminal, or one forwarded from another machine, is gone when that terminal is. Use a
+key that needs no passphrase, an agent that lasts as long as you are signed in, or a credential helper.
+
+When it starts, the host asks each project's remote once whether it can be read this way. One that cannot is
+shown in red on the host's page under the folders, with git's own last line, and saving the page asks again.
+A call to a remote that gets no answer is ended and reported as "timed out after 120 s waiting for
+github.com", with the remote's own name.
+
+To check by hand, from your checkout in PowerShell on Windows:
 
     git -c credential.interactive=false ls-remote origin HEAD
 
@@ -750,8 +763,9 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 **A task fails at once** (the card says "failed" or "declined")
 
 - Read the reason in the thread, then the log and `~/.local/state/hypha/tasks/T-n.lead.jsonl`.
-- "could not make a copy" and git's own error: if it names the remote, run the `env -i ... ls-remote` check in
-  "A first task"; otherwise it names the local checkout or the disk.
+- "could not make a copy" and git's own error: if it names the remote or says "timed out ... waiting for" one,
+  the host's page shows the same under the folders; run the `env -i ... ls-remote` check in "A first task".
+  Otherwise it names the local checkout or the disk.
 - "runs other people's work only on a key": no key for that harness is lent to the project. See "Other people".
 - "needs the openssl command" or "cannot confine": install what is named (`openssl`, bubblewrap, Apple's command line tools).
 - "cannot start claude inside its sandbox" in the thread, or "could not start inside this machine's sandbox"

@@ -69,18 +69,110 @@ export function remove(path: string): void {
   rmSync(path, { recursive: true, force: true });
 }
 
-async function git(cwd: string | null, args: string[], ms = 120_000): Promise<string> {
+/**
+ * What host-side git runs with. Nobody is there to answer a question, so nothing may ask one: git itself
+ * (GIT_TERMINAL_PROMPT), a credential manager's window (GCM_INTERACTIVE) or ssh, which asks at the terminal
+ * for a passphrase or whether to trust a new server and otherwise waits for an answer until the call is killed.
+ * ssh is told through GIT_SSH_COMMAND, which stands in place of whatever ssh the owner chose: so where the
+ * owner chose one (that variable, GIT_SSH, or `core.sshCommand` in their git settings, given here as
+ * `chosen`), theirs is left as it is and nothing is added.
+ */
+export function unattended(
+  env: Record<string, string | undefined>,
+  chosen: string,
+): Record<string, string | undefined> {
+  const ssh = env.GIT_SSH_COMMAND || env.GIT_SSH || chosen ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes" };
+  return { ...env, ...ssh, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+}
+
+/** The machine a remote is on, for saying which one did not answer. Null for a folder on this machine. */
+export function hostOf(remote: string): string | null {
+  const m =
+    /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?(\[[^\]]+\]|[^:/]+)/i.exec(remote) ??
+    // user@host:path, as ssh writes it. One letter before the colon is a Windows drive.
+    /^(?:[^@/\\:]+@)?([^:/\\]{2,}):(?!\/\/)/.exec(remote);
+  return m && !/^file:/i.test(remote) ? m[1]! : null;
+}
+
+interface Ran {
+  out: string;
+  err: string;
+  code: number;
+  /** It was ended because it had not finished in time. */
+  late: boolean;
+}
+
+async function spawned(
+  cwd: string | null,
+  args: string[],
+  ms: number,
+  env: Record<string, string | undefined>,
+): Promise<Ran> {
   const p = Bun.spawn(["git", ...(cwd ? ["-C", cwd] : []), ...args], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    env,
   });
-  const timer = setTimeout(() => p.kill(), ms);
-  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  clearTimeout(timer);
-  if (code !== 0) throw new GitError(`git ${args[0]}: ${err.trim().split("\n").slice(-3).join(" ") || `exit ${code}`}`);
-  return out.trim();
+  const read = Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]).then(
+    ([out, err, code]): Ran => ({ out, err, code, late: false }),
+  );
+  read.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Ended for time, it is not waited for: an ssh it started can hold its output open long after git is gone.
+  const late = new Promise<Ran>((done) => {
+    timer = setTimeout(() => {
+      p.kill();
+      done({ out: "", err: "", code: -1, late: true });
+    }, ms);
+  });
+  try {
+    return await Promise.race([read, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The owner's own choice of ssh, from their git settings. Asked of git at most once a minute.
+let chosen: { at: number; value: Promise<string> } | undefined;
+function sshChosen(): Promise<string> {
+  if (!chosen || Date.now() - chosen.at > 60_000)
+    chosen = {
+      at: Date.now(),
+      value: spawned(null, ["config", "--get", "core.sshCommand"], 10_000, process.env).then(
+        (r) => (r.code === 0 ? r.out.trim() : ""),
+        () => "",
+      ),
+    };
+  return chosen.value;
+}
+
+const run = async (cwd: string | null, args: string[], ms: number): Promise<Ran> =>
+  spawned(cwd, args, ms, unattended(process.env, await sshChosen()));
+
+/** Which machine a call was talking to: a remote named in it, or the `origin` of the copy it ran in. */
+async function asked(cwd: string | null, args: string[]): Promise<string | null> {
+  for (const a of args) {
+    const host = hostOf(a);
+    if (host) return host;
+  }
+  if (!cwd || !args.includes("origin")) return null;
+  const r = await run(cwd, ["remote", "get-url", "origin"], 10_000).catch(() => null);
+  return r && r.code === 0 ? hostOf(r.out.trim()) : null;
+}
+
+/** Run git for the host, in a folder or in none. Its tests call it too, to see what a call that runs out of time says. */
+export async function git(cwd: string | null, args: string[], ms = 120_000): Promise<string> {
+  const r = await run(cwd, args, ms);
+  if (r.late) {
+    const host = await asked(cwd, args);
+    throw new GitError(
+      `git ${args[0]}: timed out after ${Math.round(ms / 1000)} s${host ? ` waiting for ${host}` : ""}`,
+    );
+  }
+  if (r.code !== 0)
+    throw new GitError(`git ${args[0]}: ${r.err.trim().split("\n").slice(-3).join(" ") || `exit ${r.code}`}`);
+  return r.out.trim();
 }
 const tryGit = (cwd: string | null, args: string[], ms?: number) => git(cwd, args, ms).catch(() => "");
 
@@ -142,6 +234,21 @@ export async function found(roots: string[]): Promise<{ projects: Project[]; unr
     }
   }
   return { projects, unread };
+}
+
+/**
+ * Can this machine read a project's remote with nobody at the keyboard, as a task's first step must? Null
+ * when it can; otherwise git's own last line, or that it did not answer in time and which machine that was.
+ */
+export async function reachable(p: Project, ms = 20_000): Promise<string | null> {
+  const args = ["ls-remote", "--symref", p.remote, "HEAD"];
+  const r = await run(null, args, ms).catch((e): Ran => ({ out: "", err: String(e), code: -1, late: false }));
+  if (r.late) {
+    const host = hostOf(p.remote);
+    return `it did not answer within ${Math.round(ms / 1000)} seconds${host ? ` (${host})` : ""}`;
+  }
+  if (r.code === 0) return null;
+  return r.err.trim().split("\n").pop()?.trim().slice(0, 240) || `git ls-remote ended with code ${r.code}`;
 }
 
 /** The checkouts under these folders. A folder that cannot be looked in is left out: `found` says which. */
