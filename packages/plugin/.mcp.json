@@ -3,7 +3,7 @@
     "hypha": {
       "type": "http",
       "url": "${user_config.hub}/mcp",
-      "headersHelper": "\"${CLAUDE_PLUGIN_ROOT}/scripts/headers.sh\" \"${CLAUDE_PROJECT_DIR}\""
+      "headersHelper": "hypha-host session headers --harness claude \"${CLAUDE_PROJECT_DIR}\" || \"$HOME/.local/bin/hypha-host\" session headers --harness claude \"${CLAUDE_PROJECT_DIR}\" || \"%USERPROFILE%\\.local\\bin\\hypha-host.exe\" session headers --harness claude \"${CLAUDE_PROJECT_DIR}\" || echo {}"
     }
   }
 }

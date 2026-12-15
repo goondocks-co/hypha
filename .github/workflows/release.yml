@@ -45,12 +45,14 @@ jobs:
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
           else
             # The versions kept in the repository name the newest release. A pre-release changes none of them,
-            # so the plugin, which follows releases, does not move for one.
-            for f in package.json packages/plugin/.claude-plugin/plugin.json; do
+            # so the plugins, which follow releases, do not move for one.
+            for f in package.json packages/plugin/.claude-plugin/plugin.json packages/codex/.codex-plugin/plugin.json; do
               [ "$(jq -r .version "$f")" = "$VERSION" ] || no "$f says $(jq -r .version "$f"), not $VERSION"
             done
-            [ "$(jq -r '.plugins[0].source | if type == "object" then .ref // "" else "" end' .claude-plugin/marketplace.json)" = "$TAG" ] ||
-              no ".claude-plugin/marketplace.json does not give the plugin from $TAG"
+            for f in .claude-plugin/marketplace.json .agents/plugins/marketplace.json; do
+              [ "$(jq -r '.plugins[0].source | if type == "object" then .ref // "" else "" end' "$f")" = "$TAG" ] ||
+                no "$f does not give the plugin from $TAG"
+            done
             grep -q "^## $TAG — " CHANGELOG.md ||
               no "CHANGELOG.md has no '## $TAG — YYYY-MM-DD' section: move the Unreleased lines into one before tagging"
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
