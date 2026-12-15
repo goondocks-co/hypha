@@ -29,11 +29,7 @@ fi
 [ "$mode" = reachable ] && avail=1 || avail=0
 [ "$avail" = 0 ] && [ "$1" != declare ] && [ "$1" != keep ] && exit 0   # listed only: nothing is fetched
 
-# A name that says what and whose: the project and the person, or the launcher's name and this session.
-clean() { tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-' | sed -E 's/-+/-/g; s/^[^a-z]+//; s/-$//' | cut -c1-40; }
-if [ -n "$parent" ]; then kind=worker; name=$(printf '%s' "${HYPHA_AGENT:-$parent-w-$sid}" | clean)
-else kind=session; name=$(printf '%s' "${HYPHA_AGENT:-$(basename "$hypha_project")-${USER:-me}}" | clean); fi
-[ ${#name} -ge 2 ] || name="session-$sid"
+hypha_name "$sid"   # sets name and kind
 
 out=$(mktemp "${TMPDIR:-/tmp}/hypha.XXXXXX") || exit 0; hdr="$out.h"; trap 'rm -f "$out" "$hdr"' EXIT
 # What arrived, into $out; the ids to say were read, into $ids; the hub's answer, into $code. $1: seconds to

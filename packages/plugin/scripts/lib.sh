@@ -46,6 +46,17 @@ hypha_mode() {
   local m; m=$(hypha_saved_mode); echo "${m:-unset}"
 }
 
+# A name that says what and whose: the project and the person, or the launcher's name and this session.
+# $1: this session's short id. Sets name and kind.
+hypha_clean() { tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-' | sed -E 's/-+/-/g; s/^[^a-z]+//; s/-$//' | cut -c1-40; }
+# shellcheck disable=SC2034 # kind is read by hook.sh
+hypha_name() {
+  local parent; parent=$(hypha_parent "${1:-}")
+  if [ -n "$parent" ]; then kind=worker; name=$(printf '%s' "${HYPHA_AGENT:-$parent-w-${1:-}}" | hypha_clean)
+  else kind=session; name=$(printf '%s' "${HYPHA_AGENT:-$(basename "$hypha_project")-${USER:-me}}" | hypha_clean); fi
+  [ ${#name} -ge 2 ] || name="session-${1:-}"
+}
+
 hypha_set_mode() {  # $1: reachable | listed | off | asked
   umask 077; mkdir -p "$HYPHA_HOME"; touch "$HYPHA_PROJECTS"
   local tmp="$HYPHA_PROJECTS.$$.tmp"  # one per process: two sessions starting together do not share it

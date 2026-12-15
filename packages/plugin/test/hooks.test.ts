@@ -37,6 +37,8 @@ const hub = Bun.serve({
       form,
     });
     if (refusal && u.pathname.startsWith("/hook/")) return new Response(refusal.text, { status: refusal.status });
+    if (u.pathname === "/health") return Response.json({ ok: true });
+    if (u.pathname === "/hook/whoami") return new Response("pat@laptop");
     if (u.pathname === "/hook/declare")
       return new Response(declareStatus === 200 ? "ok" : "The name belongs to someone else's agent.", {
         status: declareStatus,
@@ -410,6 +412,81 @@ describe("a session in a project", () => {
       refusal = null;
     }
   });
+
+  it(
+    "says in a line each what has to be right for a session to be in Hypha, and never the sign-in",
+    async () => {
+      const m = machine(),
+        n = seen.length,
+        address = `http://127.0.0.1:${hub.port}`;
+      // As the command runs it: the plugin's hub address and the session's id, with no HYPHA_URL in the way.
+      const status = (o: Parameters<typeof m.run>[2] = {}, args = [address, "abcd1234-ef"]) =>
+        m.run("status.sh", args, { ...o, env: { HYPHA_URL: "", ...o.env } }).then((r) => r.out.split("\n"));
+      expect(await status()).toEqual([
+        "Tools: bash, curl, git, sed, awk, ps, mktemp (all found)",
+        `Hub: ${address} (answers)`,
+        "Sign-in: accepted (it is the one labelled pat@laptop)",
+        "Project: acme/app",
+        "Mode: not chosen yet, so nothing is shared. /hypha:join chooses.",
+        "Name: app-pat",
+        `Plugin: ${manifest.version}, protocol ${PROTOCOL_VERSION}`,
+      ]);
+      // Asking says nothing about the project or the session, and lists nothing.
+      expect(seen.slice(n).map((s) => [s.path, s.form])).toEqual([
+        ["/health", {}],
+        ["/hook/whoami", {}],
+      ]);
+      expect(existsSync(join(m.home, "projects"))).toBe(false);
+
+      await m.run("join.sh", ["listed"]);
+      expect((await status())[4]).toBe("Mode: listed (a choice takes effect in sessions started after it)");
+      // In a session's own shell its mark is its own name; in one it launched, the mark is the launcher's.
+      const own = await status({ env: { BAGGAGE: "hypha.agent=app-pat,hypha.sid=abcd" } });
+      expect(own.slice(4, 6)).toEqual([
+        "Mode: listed (a choice takes effect in sessions started after it)",
+        "Name: app-pat",
+      ]);
+      const launched = await status({ env: { BAGGAGE: "hypha.agent=app-pat,hypha.sid=wxyz" } });
+      expect(launched[4]).toStartWith("Mode: listed (launched by app-pat");
+      expect(launched[5]).toBe("Name: app-pat-w-abcd");
+      expect((await status({ env: { HYPHA_AGENT: "My Name", HYPHA_MODE: "off" } })).slice(4, 6)).toEqual([
+        "Mode: off (from HYPHA_MODE, for this session; the project's choice is: listed)",
+        "Name: my-name (from HYPHA_AGENT)",
+      ]);
+
+      // What is wrong is named, with what to do about it.
+      try {
+        refusal = { status: 401, text: "This sign-in is not valid here. Sign in again." };
+        expect((await status())[2]).toBe(
+          "Sign-in: refused. The hub said: This sign-in is not valid here. Sign in again. Run /hypha:link.",
+        );
+        refusal = { status: 426, text: "This hub speaks protocol 2; the caller speaks 1. Update it." };
+        expect((await status())[2]).toContain("refused. The hub said: This hub speaks protocol 2");
+        refusal = { status: 404, text: "Not found" };
+        expect((await status())[2]).toContain("this hub is older than the plugin");
+      } finally {
+        refusal = null;
+      }
+      writeFileSync(join(m.home, "url"), "https://other.example.test\n");
+      const calls = seen.length;
+      expect((await status())[2]).toStartWith(
+        "Sign-in: this machine is signed in to https://other.example.test, which is not",
+      );
+      expect(since(calls, "/hook/whoami")).toEqual([]); // and the sign-in is not sent to a hub it is not for
+      const away = await status({}, ["http://127.0.0.1:9", "abcd1234-ef"]);
+      expect(away.slice(1, 3)).toEqual([
+        "Hub: http://127.0.0.1:9 (does not answer: check the address and the network)",
+        "Sign-in: this machine is signed in to https://other.example.test, which is not the hub above. /hypha:link --replace signs in to the hub above instead.",
+      ]);
+      const none = machine(false);
+      const bare = await none.run("status.sh", [], { cwd: none.top, env: { HYPHA_URL: "" } });
+      expect(bare.out).toContain("Hub: no address is set.");
+      expect(bare.out).toContain("Sign-in: none on this machine. Run /hypha:link.");
+      expect(bare.out).toContain("has no git remote named origin");
+      for (const r of [...(await status()), bare.out]) expect(r).not.toContain("hyp_");
+    },
+    SLOW,
+  );
 
   it(
     "signs the machine in by a code, keeping the sign-in where only its owner can read it and never showing it",

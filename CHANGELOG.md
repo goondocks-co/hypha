@@ -25,6 +25,10 @@ release they lead to.
   what arrives for the session that follows it. What arrives is given to the session first, and only then
   marked read. A wait the hub refuses (a sign-in that was taken back) stops, where it asked again every two
   seconds for two hours.
+- A session that is not listed can say why. `/hypha:status` in Claude Code, and "Use the Hypha skill to show
+  this session's status" in Codex, print a line each for the tools the plugin needs, whether the hub answers,
+  whether the machine's sign-in is accepted, the project, the mode, the session's name and the plugin's
+  version. The setup guide says what each plugin needs installed, and what to do when a session is not listed.
 
 ## v0.3.1 — 2026-12-14
 

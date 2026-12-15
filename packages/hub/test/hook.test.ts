@@ -137,6 +137,16 @@ describe("what hooks call", () => {
     expect((await plugin({ "hypha-protocol": "soon" }).post("/hook/declare", form)).status).toBe(426);
   });
 
+  it("says whether a sign-in is good, by its label, and lists nothing for having been asked", async () => {
+    const { ann, plugin } = await world();
+    const r = await ann.get("/hook/whoami");
+    expect([r.status, await r.text()]).toEqual([200, "test"]);
+    expect((await ann.call("agents", {})).agents).toEqual([]);
+    expect((await SELF.fetch("https://hub.example.test/hook/whoami")).status).toBe(401);
+    const old = await plugin({ "hypha-protocol": String(PROTOCOL_VERSION - 1) }).get("/hook/whoami");
+    expect([old.status, await old.text()]).toEqual([426, expect.stringContaining("claude plugin update hypha@hypha")]);
+  });
+
   it("tells a signed-in task lead that setting a wake address is outside its scope", async () => {
     const { ann, as, ws } = await world();
     const made = await ann.call("create_task", { agent: "host-a", ask: "One" });

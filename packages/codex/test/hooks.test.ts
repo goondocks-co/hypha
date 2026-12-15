@@ -25,15 +25,18 @@ const hub = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   async fetch(req) {
-    if (req.headers.get("authorization") !== "Bearer W.fixture") return new Response(null, { status: 401 });
     const url = new URL(req.url),
       path = url.pathname;
+    if (path === "/health") return Response.json({ ok: true });
+    if (req.headers.get("authorization") !== "Bearer W.fixture")
+      return new Response("This sign-in is not valid here. Sign in again.", { status: 401 });
     calls.push({
       path,
       form: Object.fromEntries(req.method === "POST" ? new URLSearchParams(await req.text()) : url.searchParams),
     });
     said.push([req.headers.get("hypha-protocol"), req.headers.get("user-agent")]);
     if (refusal) return new Response(refusal.text, { status: refusal.status });
+    if (path === "/hook/whoami") return new Response("pat@laptop");
     if (path === "/hook/inbox") return new Response("> External text", { headers: { "x-hypha-ack": "11,14" } });
     if (path === "/hook/renew") return new Response(null, { status: calls.length === 1 ? 503 : 400 });
     return new Response(null, { status: deny ? 403 : 200 });
@@ -55,7 +58,7 @@ const run = async (action: string, data = {}, overrides = {}) => {
       process.execPath,
       "--no-env-file",
       join(import.meta.dir, "..", action.startsWith("join:") ? "session.ts" : "hook.ts"),
-      action.replace("join:", ""),
+      ...action.replace("join:", "").split(":"),
     ],
     {
       cwd,
@@ -163,6 +166,42 @@ it("passes on what the hub said when it refuses, and what to do where that is kn
   expect(shown).toContain(update);
   refusal = { status: 503, text: "down" };
   expect(await run("context")).toBe("");
+});
+it("says in a line each what has to be right for a session to be in Hypha, and never the sign-in", async () => {
+  const lines = async (overrides = {}, thread = "") =>
+    (await run("join:status" + (thread ? ":" + thread : ""), {}, overrides)).trim().split("\n");
+  const first = await lines();
+  expect(first[0]).toStartWith("Tools: ");
+  expect(first[0]).toContain(`bun ${Bun.version}`);
+  expect(first.slice(1)).toEqual([
+    `Hub: ${hub.url.origin} (answers)`,
+    "Sign-in: accepted (it is the one labelled pat@laptop)",
+    "Project: team/app",
+    "Mode: off, so nothing is shared. The Hypha skill joins this project.",
+    "Name: codex-app-<the last ten characters of the thread's id>",
+    "Idle wake: Codex's local server is not there, so what arrives is shown with the next prompt",
+    `Plugin: ${manifest.version}, protocol ${PROTOCOL_VERSION}`,
+  ]);
+  expect(calls).toEqual([{ path: "/hook/whoami", form: {} }]); // nothing about the project, and nothing listed
+  await run("join:reachable");
+  const joined = await lines({ HYPHA_MODE: "listed" }, input.session_id);
+  expect(joined[4]).toBe("Mode: listed (from HYPHA_MODE, for this session; the project's choice is: reachable)");
+  expect(joined[5]).toBe(`Name: ${agent}`);
+  writeFileSync(join(home, "token"), "W.taken-back");
+  const out = await lines();
+  expect(out[2]).toBe(
+    "Sign-in: refused. The hub said: This sign-in is not valid here. Sign in again. Run hypha-host link with your hub URL.",
+  );
+  expect(out.join("\n")).not.toContain("W.taken-back");
+  writeFileSync(join(home, "token"), "W.fixture");
+  refusal = { status: 426, text: "This hub speaks protocol 2; the caller speaks 1. Update it." };
+  expect((await lines())[2]).toContain("refused. The hub said: This hub speaks protocol 2");
+  refusal = null;
+  writeFileSync(join(home, "url"), "http://127.0.0.1:9");
+  expect((await lines()).slice(1, 3)).toEqual([
+    "Hub: http://127.0.0.1:9 (does not answer: check the address and the network)",
+    "Sign-in: not checked, because the hub did not answer.",
+  ]);
 });
 const held = {
   ...input,

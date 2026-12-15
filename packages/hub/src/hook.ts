@@ -70,6 +70,11 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
     f = (k: string) => form.get(k)?.trim() || undefined;
   const agent = f("agent") ?? "";
 
+  if (url.pathname === "/hook/whoami" && req.method === "GET") {
+    // What a plugin's status asks: is this sign-in good, and is this caller current. It lists nothing.
+    const r = await call("whoami", {});
+    return r.ok ? text(String((r as unknown as { sign_in?: string }).sign_in ?? "")) : refused(r);
+  }
   if (url.pathname === "/hook/declare" && req.method === "POST") {
     const kind = f("kind"),
       available = f("available");
