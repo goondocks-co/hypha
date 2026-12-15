@@ -60,8 +60,8 @@ describe.each(SHELLS.map((s) => [s.name, s] as const))(
     const line = (event: string, n = 0) => hooks[event]![0]!.hooks[n]!.command;
     let m: ReturnType<typeof machine>;
     beforeEach(() => void (m = machine()));
-    afterEach(() => {
-      m.gone();
+    afterEach(async () => {
+      await m.gone();
       expect(m.hub.unrecorded).toEqual([]);
     });
 

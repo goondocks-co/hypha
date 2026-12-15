@@ -96,6 +96,21 @@ export const around = (): Record<string, string | undefined> =>
       )
     : {};
 
+/**
+ * Removes a test's folder. Windows refuses for as long as anything has the folder open, and what a program
+ * started (the core's question to Windows, ended with it) can hold it a moment after the program's own end
+ * is told: so it is asked again for a while. A program that never ends still fails the test here, as it should.
+ */
+export async function remove(dir: string): Promise<void> {
+  for (const end = Date.now() + 10_000; ; await Bun.sleep(100)) {
+    try {
+      return rmSync(dir, { recursive: true, force: true });
+    } catch (e) {
+      if (Date.now() > end) throw e;
+    }
+  }
+}
+
 export interface Shell {
   name: string;
   kind: "sh" | "powershell" | "cmd";
@@ -176,9 +191,9 @@ export function machine(session = "0a1b2c3d-1111-2222-3333-444455556666") {
       for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) if (test()) return;
       throw new Error("waited too long");
     },
-    gone() {
+    async gone() {
       hub.stop();
-      rmSync(top, { recursive: true, force: true });
+      await remove(top);
     },
   };
 }

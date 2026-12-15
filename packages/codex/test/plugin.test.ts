@@ -44,8 +44,8 @@ describe.each(SHELLS.map((s) => [s.name, s] as const))("a thread's day, by the l
   const env = { CODEX_HOME: join(root, "no-such-codex-home") };
   let m: ReturnType<typeof machine>;
   beforeEach(() => void (m = machine("019f0000-aaaa-7bbb-8ccc-ddddeeeeffff")));
-  afterEach(() => {
-    m.gone();
+  afterEach(async () => {
+    await m.gone();
     expect(m.hub.unrecorded).toEqual([]);
   });
 

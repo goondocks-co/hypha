@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { CORE_AGENT, HOOK_EXCHANGES, PROTOCOL_VERSION } from "@hypha/protocol";
 import { SESSION_DRIVERS, WOKE } from "../src/drivers/session";
-import { MAIN, TOKEN, around as system, standIn, type StandIn } from "./standin";
+import { MAIN, TOKEN, around as system, remove, standIn, type StandIn } from "./standin";
 
 let top: string, home: string, state: string, app: string;
 let hub: StandIn;
@@ -33,9 +33,9 @@ beforeEach(() => {
   writeFileSync(join(home, "url"), hub.origin + "/\n");
   choose("reachable");
 });
-afterEach(() => {
+afterEach(async () => {
   hub.stop();
-  rmSync(top, { recursive: true, force: true });
+  await remove(top);
   expect(hub.unrecorded).toEqual([]); // the core asked the hub nothing the hub was not shown to answer
 });
 
