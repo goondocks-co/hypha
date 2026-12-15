@@ -52,6 +52,40 @@ describe.skipIf(windows)("what a confined lead may read of the programs it runs"
     expect(programs(join(h, ".bun/bin"), h, ["codex"])).toEqual([join(h, ".bun/bin"), tree]);
   });
 
+  // As Claude Code's own installer leaves it since 2.1.347: the name links to a version, and the version is
+  // itself a link into the application it came in. With the folder of the second link shut, the name led nowhere.
+  it("opens the folder of each link between a name and its program, and the application the program is in", () => {
+    const h = home(),
+      versions = join(h, ".local/share/claude/versions"),
+      app = join(versions, "bundles/2.0.0@abc/claude.app");
+    file(join(app, "Contents/MacOS/claude"));
+    link(join(app, "Contents/MacOS/claude"), join(versions, "2.0.0"));
+    link(join(versions, "2.0.0"), join(h, ".local/bin/claude"));
+    expect(programs(join(h, ".local/bin"), h, ["claude"])).toEqual([join(h, ".local/bin"), versions]);
+    // An application elsewhere is opened whole, not only the folder its program is in.
+    file(join(h, "Applications/Tool.app/Contents/MacOS/tool"));
+    file(join(h, "Applications/Tool.app/Contents/Resources/data"));
+    link(join(h, "Applications/Tool.app/Contents/MacOS/tool"), join(h, "bin/tool"));
+    expect(programs(join(h, "bin"), h, ["tool"])).toEqual([join(h, "bin"), join(h, "Applications/Tool.app")]);
+  });
+
+  it("opens no more than the links' own folders and the application: nothing above them, and never the home folder", () => {
+    // The version's link and the application it leads to in folders side by side, with other things above both.
+    const h = home(),
+      top = join(h, ".local/share/claude"),
+      app = join(top, "bundles/2.0.0@abc/claude.app");
+    file(join(top, "other-things/kept"));
+    file(join(app, "Contents/MacOS/claude"));
+    link(join(app, "Contents/MacOS/claude"), join(top, "versions/2.0.0"));
+    link(join(top, "versions/2.0.0"), join(h, ".local/bin/claude"));
+    expect(programs(join(h, ".local/bin"), h, ["claude"])).toEqual([join(h, ".local/bin"), join(top, "versions"), app]);
+    // A link in the chain that sits in the home folder itself opens nothing there.
+    file(join(h, "opt/tool/tool"));
+    link(join(h, "opt/tool/tool"), join(h, "tool-current"));
+    link(join(h, "tool-current"), join(h, "bin/tool"));
+    expect(programs(join(h, "bin"), h, ["tool"])).toEqual([join(h, "bin"), join(h, "opt/tool")]);
+  });
+
   it("never opens the home folder itself", () => {
     const h = home();
     file(join(h, "thing"));
