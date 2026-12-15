@@ -711,6 +711,10 @@ writes nothing into a project. In this order, so that nothing left running puts 
    `~/.local/state/hypha` (the log, task folders, session records). On Windows they are under `%USERPROFILE%`.
    If you set `HYPHA_HOME`, `HYPHA_STATE` or `HYPHA_BIN`, they are where you said.
 
+Each harness keeps its own history of the sessions it ran, and what Hypha showed a session (its name, what
+arrived for it) is part of that history. It is the harness's to keep or clear: Hypha neither wrote those files
+nor removes them.
+
 What you changed yourself for a host is yours to undo: `loginctl enable-linger`, or the AppArmor setting on
 Ubuntu ("On macOS and Linux" in part 2).
 
