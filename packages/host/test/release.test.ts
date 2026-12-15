@@ -10,11 +10,30 @@ const root = join(import.meta.dir, "../../..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 const TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(alpha|beta|rc)\.(0|[1-9]\d*))?$/;
 
-it("keeps one version in the repository: a release's, the same for the whole and for the plugin", () => {
-  const whole = JSON.parse(read("package.json")).version as string,
-    plugin = JSON.parse(read("packages/plugin/.claude-plugin/plugin.json")).version as string;
+it("keeps one version in the repository: a release's, the same for the whole and for each plugin", () => {
+  const whole = JSON.parse(read("package.json")).version as string;
   expect(whole).toMatch(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
-  expect(plugin).toBe(whole);
+  for (const manifest of ["packages/plugin/.claude-plugin/plugin.json", "packages/codex/.codex-plugin/plugin.json"])
+    expect(JSON.parse(read(manifest)).version, manifest).toBe(whole);
+});
+
+// Both harnesses' marketplaces are read from `main`, and each gives its plugin from a tag: so what a person
+// installs is a release's, with the program that release publishes, and never what `main` holds that day.
+it("gives each plugin from the tag of that release, in both marketplaces", () => {
+  const tag = `v${JSON.parse(read("package.json")).version}`;
+  for (const [file, path] of [
+    [".claude-plugin/marketplace.json", "packages/plugin"],
+    [".agents/plugins/marketplace.json", "./packages/codex"],
+  ] as const) {
+    const plugins = JSON.parse(read(file)).plugins as { name: string; source: unknown }[];
+    expect(plugins.map((p) => p.name)).toEqual(["hypha"]);
+    expect(plugins[0]!.source, file).toEqual({
+      source: "git-subdir",
+      url: "https://github.com/goondocks-co/hypha.git",
+      path,
+      ref: tag,
+    });
+  }
 });
 
 it("names every release's notes by its tag, and none is empty", () => {

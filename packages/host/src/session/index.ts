@@ -12,6 +12,7 @@
 //   status [session id] [hub address]   say why a session here is or is not in Hypha
 //   headers [project folder]            the sign-in for the harness's connection to the hub's tools
 //   hooks                               the harness's hooks file, as its plugin ships it
+//   connector                           the file that gives the harness its connection to the hub's tools
 //
 // Nothing here may stop or fail a session: a hook that cannot do its work says so in one line or says
 // nothing, and ends with 0. (The one other code is the waiter's, when it has woken an idle session: see WOKE.)
@@ -606,6 +607,7 @@ const USAGE = `hypha-host session <what> --harness <${Object.keys(SESSION_DRIVER
   join [reachable|listed|off]         choose whether sessions in this project take part in Hypha
   status [session id] [hub address]   say why a session here is or is not in Hypha
   hooks                               print the harness's hooks file, as its plugin ships it
+  connector                           print the file that gives the harness its connection to the hub's tools
   ${EVENTS.join(", ")}, headers
                                       what the plugin's hooks and its connection call; not for a person
 `;
@@ -615,7 +617,7 @@ export async function session(argv: string[], io: Io): Promise<number> {
   const at = argv.indexOf("--harness"),
     d = at >= 0 ? SESSION_DRIVERS[argv[at + 1] ?? ""] : undefined,
     [what, ...args] = at >= 0 ? [...argv.slice(0, at), ...argv.slice(at + 2)] : argv;
-  const person = ["join", "status", "hooks"].includes(what ?? "");
+  const person = ["join", "status", "hooks", "connector"].includes(what ?? "");
   if (!what || (person && !d)) {
     io.out(USAGE);
     return what ? 2 : 0;
@@ -626,6 +628,12 @@ export async function session(argv: string[], io: Io): Promise<number> {
   if (what === "join") return join(d, args, io);
   if (what === "status") return status(d, args, io);
   if (what === "hooks") return (io.out(JSON.stringify(d.hooks(), null, 2) + "\n"), 0);
+  if (what === "connector") {
+    // A harness that keeps its own connection (Codex: its person adds the hub's address and signs in) has none.
+    if (d.connector) io.out(JSON.stringify(d.connector(), null, 2) + "\n");
+    else io.out(`${d.title} is given its connection to the hub's tools by its person, not by a file of the plugin.\n`);
+    return d.connector ? 0 : 1;
+  }
   if (what === "headers") {
     try {
       return headers(d, args, io);
