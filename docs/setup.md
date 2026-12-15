@@ -142,7 +142,15 @@ It needs:
   unless the task is confined and you lend a key for that harness to the project.
 - macOS: Apple's command line tools (`xcode-select --install`), for one small helper built on first use.
   The install script checks that they are installed, not only that a compiler's name answers.
-- Linux: bubblewrap (`sudo apt install bubblewrap`, or `sudo dnf install bubblewrap`).
+- Linux: bubblewrap (`sudo apt install bubblewrap`, or `sudo dnf install bubblewrap`). Installed is not
+  always allowed: Ubuntu 24.04 and later let a program make the namespaces a sandbox needs only when AppArmor
+  has a profile that says it may, and bubblewrap there may have none. The install script and the host's page
+  say when that is so. Ubuntu's [24.04 release notes](https://documentation.ubuntu.com/release-notes/24.04/)
+  ("Unprivileged user namespace restrictions") give two ways out: lift the limit for the whole machine by
+  putting the line `kernel.apparmor_restrict_unprivileged_userns=0` in a new file
+  `/etc/sysctl.d/60-apparmor-namespace.conf` and restarting it, or give the one program an AppArmor profile
+  that allows `userns` (their example is for Chrome; Ubuntu 25.04 and later bring such a profile for
+  bubblewrap, `bwrap-userns-restrict`).
 - `openssl`, to lend any secret to a task (a model key, a pull-request key). macOS has it. A small Linux image
   may not: install the `openssl` package. The install script only notes when it is missing (as for Claude Code
   and Codex). Without it a confined task that needs a lent secret fails with "This host needs the openssl command".
@@ -653,7 +661,7 @@ by Hypha: it runs on its own machines, with what its person has connected there.
 | Take work | off | Unticked, the machine is listed and given nothing: Hypha does not pick it, and work that names it is refused |
 | Folders to look in for projects | none | One per line, by its full path; `~/` is read as your home folder. A folder and the folders directly inside it. One the host cannot look in is named under the box, with the reason, and the others are still looked in |
 | Projects found | all ticked | Untick one to take no work on it |
-| Lead with | `claude` | `claude` or `codex`. Another is used if it is not installed or, for other people's tasks, has no lent key |
+| Lead with | `claude` | `claude` or `codex`. Another is used if it is not installed, cannot start inside the sandbox (the page says so, and why) or, for other people's tasks, has no lent key |
 | Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: the page's status line lists them under "Waiting", and the log says "T-n waits" |
 | Stop a lead past (US$) | 0, no limit | Claude Code only: Codex ignores it. 0 to 10000 |
 | Minutes a question waits for a person | 30 | 1 to 1440. After this the host fails the task |
@@ -714,8 +722,8 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 - The log says "This machine's sign-in is no longer good" or "The hub ... could not be reached". See the next
   entries.
 - The page says the machine cannot confine tasks. Install what is missing (bubblewrap, Apple's command line
-  tools); it can fail with them installed (Linux may refuse the namespaces bubblewrap needs, or the macOS
-  helper may not build). Until then it takes only your own work, with **Confine my own tasks too** unticked,
+  tools); it can fail with them installed (Linux may refuse the namespaces bubblewrap needs: see "Linux"
+  under what a host needs, above; or the macOS helper may not build). Until then it takes only your own work, with **Confine my own tasks too** unticked,
   and a pool's host takes none. On Windows that is how a host always is.
 - The page did not open: the log says "no settings page: port 7878 could not be used", most often because
   another program has the port. Set `port` in `host.json`.
@@ -746,6 +754,14 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   "A first task"; otherwise it names the local checkout or the disk.
 - "runs other people's work only on a key": no key for that harness is lent to the project. See "Other people".
 - "needs the openssl command" or "cannot confine": install what is named (`openssl`, bubblewrap, Apple's command line tools).
+- "cannot start claude inside its sandbox" in the thread, or "could not start inside this machine's sandbox"
+  on the page: when it starts, and whenever a harness's program or what a task may read changes, the host
+  starts each harness once inside the sandbox and asks its version. One that cannot answer is not said to
+  lead while your own tasks are confined; the line after the colon is the harness's or the sandbox's own.
+  Most often the harness, or the `node` its name starts, is kept in a folder under your home that is not on
+  `PATH` (a version manager's shims do this): name that folder under **More folders a task may read**, or
+  install the harness another way. On Linux, a program outside the system's folders and your home folder
+  (`/snap`, `/home/linuxbrew`, `/nix`) is not inside the sandbox at all: name its folder the same way.
 - "has no harness installed that Hypha can lead with": the host's own `PATH` holds neither `claude` nor
   `codex`. The service keeps the `PATH` of the terminal `hypha-host install` was run in. Run it again from a
   terminal where `claude --version` or `codex --version` answers.

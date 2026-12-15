@@ -16,6 +16,8 @@ export interface PageDeps {
     /** Folders it was told to look in for projects and could not, and why. */
     unread: { folder: string; why: string }[];
     harnesses: string[];
+    /** Harnesses installed here that could not start inside this machine's sandbox, and what was said. */
+    unfit: { harness: string; why: string }[];
     cannotConfine: string | null;
     unlisted: string | null;
     running: string[];
@@ -165,6 +167,7 @@ code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;c
 <label for="folders">Folders to look in for projects</label><textarea id="folders" placeholder="/Users/you/code"></textarea><small>One per line. A project is a checkout with a remote, in the folder or one level down.</small><div class="warn" id="unread"></div>
 <label>Projects found</label><div id="projects"></div><small>Untick a project to take no work on it.</small>
 <div class="row"><div><label for="lead">Lead with</label><select id="lead"></select></div><div><label for="tasks">Tasks at once</label><input type="number" id="tasks" min="1" max="16"></div><div><label for="budget">Stop a lead past (US$, Claude Code only; 0 for no limit)</label><input type="number" id="budget" min="0" step="1"></div></div>
+<div class="warn" id="unfit"></div>
 <div class="row"><div><label for="answer">Minutes a question waits for a person</label><input type="number" id="answer" min="1"></div><div><label for="unreachable">Minutes to keep working without the hub</label><input type="number" id="unreachable" min="1"></div></div>
 <label class="check"><input type="checkbox" id="pool"> This is a pool's host. Every task, mine included, runs confined and only on a key kept here; never on my sign-in. A pool takes only a host that says this.</label>
 <label class="check"><input type="checkbox" id="share"> Put each task's branch on the project's remote as it grows, so the work outlives this machine.</label>
@@ -207,7 +210,9 @@ async function fill() {
   $("available").checked = c.available; $("folders").value = c.folders.join("\\n");
   $("unread").replaceChildren(...state.unread.map((x) => el("div", "Not looked in: " + x.folder + " (" + x.why + ")")));
   $("projects").replaceChildren(...(state.projects.length ? state.projects.map((p) => { const l = el("label", null, { class: "check" }), i = el("input", null, { type: "checkbox", value: p }); i.checked = !c.projects || c.projects.some((name) => name.toLowerCase() === p.toLowerCase()); l.append(i, el("code", p)); return l; }) : [el("small", "None found yet. Add a folder above and save.")]));
-  $("lead").replaceChildren(...state.harnesses.map((h) => { const o = el("option", h, { value: h }); o.selected = h === c.lead; return o; }));
+  $("unfit").replaceChildren(...state.unfit.map((x) => el("div", x.harness + " could not start inside this machine's sandbox, so it leads no confined task: " + x.why)));
+  // The harness chosen stays the choice while it cannot lead here (not installed, or shut out by the sandbox): shown as such, so a save does not quietly choose another.
+  $("lead").replaceChildren(...(state.harnesses.includes(c.lead) ? state.harnesses : [c.lead, ...state.harnesses]).map((h) => { const o = el("option", state.harnesses.includes(h) ? h : h + " (cannot lead here now)", { value: h }); o.selected = h === c.lead; return o; }));
   $("tasks").value = c.limits.tasks; $("budget").value = c.limits.budgetUsd; $("answer").value = c.limits.answerMinutes; $("unreachable").value = c.limits.unreachableMinutes;
   $("pool").checked = c.pool; $("share").checked = c.share; $("prs").checked = c.pullRequests; $("confine").checked = c.confine.on;
   $("reach").value = c.confine.reach.join("\\n"); $("read").value = c.confine.read.join("\\n"); $("write").value = c.confine.write.join("\\n");

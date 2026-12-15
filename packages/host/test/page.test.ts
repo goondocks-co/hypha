@@ -33,6 +33,7 @@ const facts = {
   projects: ["acme/app", "acme/site"],
   unread: [{ folder: "/code/notes.txt", why: "it is a file, not a folder" }],
   harnesses: ["claude"],
+  unfit: [{ harness: "codex", why: "made-up reason" }],
   cannotConfine: null,
   unlisted: null,
   running: ["T-1"],

@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { PROTOCOL_VERSION, type Task } from "@hypha/protocol";
 import { home, isToken, load, save, saveToken, signedInAt, state, token } from "./config";
 import { installed } from "./drivers";
+import { fitness } from "./fit";
 import { found, projects, sweep } from "./git";
 import { folders, host, serve } from "./host";
 import { connect } from "./hub";
@@ -382,6 +383,17 @@ if (cmd === "run") {
       process.env[k] ? [[k, process.env[k]!]] : [],
     ),
   );
+  // Each harness is started once inside the sandbox before any work is read: one that cannot start there is
+  // not said to lead. Tried again when its program or what a task is given changes.
+  const fit = fitness({
+    sandbox: cannotConfine ? null : sandbox,
+    cfg,
+    env: { ...env, TERM: "dumb" },
+    installed,
+    dir: join(state(), "trial"),
+    changed: () => h.changed(),
+    log,
+  });
   const h = host({
     cfg,
     hub,
@@ -392,6 +404,7 @@ if (cmd === "run") {
     cannotConfine,
     projects: () => projects(cfg.folders),
     leads: installed,
+    unfit: fit.why,
     start: run,
     ...at,
     env: { ...env, TERM: "dumb" },
@@ -404,14 +417,18 @@ if (cmd === "run") {
         cfg,
         save,
         secretsDir: at.secretsDir,
-        changed: h.changed,
+        changed: () => {
+          h.changed();
+          void fit.check(true); // a save is also how the owner says "look again"
+        },
         facts: async () => {
           const here = await found(cfg.folders);
           return {
             signedInAs: me.person,
             projects: here.projects.map((p) => p.name),
             unread: here.unread,
-            harnesses: installed().map((l) => l.name),
+            harnesses: h.harnesses(),
+            unfit: fit.unfit(),
             cannotConfine,
             unlisted: h.unlisted(),
             running: h.running(),
@@ -469,6 +486,9 @@ if (cmd === "run") {
     await hub.close().catch(() => {});
     process.exit(0);
   });
+  // Bounded: a harness that does not answer is ended after a few seconds, so this cannot keep the host from starting.
+  await fit.check();
+  setInterval(() => void fit.check(), 60_000).unref();
   await serve(h, { hub, cfg, log }, stop.signal);
   // Stopped: what ends the tasks here and closes the line is still at work, and ends the process when it is done.
   await new Promise(() => {});
