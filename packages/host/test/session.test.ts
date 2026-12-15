@@ -387,8 +387,8 @@ it("ends a waiter with its session, with a refusal, and at the end of its life",
         "& $env:BUN $env:MAIN session wake --harness claude; $LASTEXITCODE | Set-Content $env:MARKS",
       ]
     : ["sh", "-c", `"$BUN" "$MAIN" session wake --harness claude; echo $? > "$MARKS"`];
-  // On Windows a harness may take the shell with it as it goes (Bun and node do, as Claude Code does) or
-  // leave it behind (as python does, and Codex): the hook is left in both, and must end in both.
+  // On Windows a program may take the shell with it as it goes (Bun and node do) or leave it behind (python
+  // does). Which of the two a harness is, is its own affair: the hook is left in both, and must end in both.
   const python = windows ? Bun.which("python") : null,
     sessions = [
       {
