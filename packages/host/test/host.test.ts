@@ -201,6 +201,32 @@ describe("a host", () => {
     expect(s.declined()[0]).toContain("no harness");
   });
 
+  it("does not say it leads with a harness that cannot start inside its sandbox, and leads confined work with another", async () => {
+    const unfit = (name: string) =>
+      name === "claude" ? "made-up: its program is in a folder the sandbox shuts" : null;
+    const s = setup({ unfit });
+    await s.h.declare();
+    expect(s.calls[0]!.args.card.harnesses).toEqual(["codex"]);
+    expect(s.h.harnesses()).toEqual(["codex"]);
+    await s.h.take([offer("T-1")]);
+    expect(s.started[0]!.settings.driver.name).toBe("codex"); // not the default lead, which cannot start there
+
+    // With none that can, the task is refused with what the harness or the sandbox said.
+    const none = setup({ unfit, leads: () => [driver("claude")] });
+    await none.h.take([offer("T-2")]);
+    expect(none.started).toHaveLength(0);
+    expect(none.declined()[0]).toBe(
+      "`mac` cannot start claude inside its sandbox, so it can lead no confined task: made-up: its program is in a folder the sandbox shuts",
+    );
+
+    // The owner's own work, unconfined, starts it outside any sandbox, where it runs: it still leads that.
+    const off = setup({ unfit }, { confine: { ...defaults().confine, on: false } });
+    await off.h.declare();
+    expect(off.calls[0]!.args.card.harnesses).toEqual(["claude", "codex"]);
+    await off.h.take([offer("T-3")]);
+    expect(off.started[0]!.settings).toMatchObject({ driver: { name: "claude" }, sandbox: null });
+  });
+
   it("runs its owner's work unconfined when the owner turned confinement off, and nobody else's", async () => {
     const s = setup(
       { secretsDir: keys(["claude"]) },

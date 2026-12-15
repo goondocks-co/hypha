@@ -823,6 +823,41 @@ describe("a task on a host", () => {
     }
   });
 
+  it.skipIf(windows)(
+    "keeps what a confined task's package managers download in the task's own folder, from turn to turn, and removes it with the task",
+    async () => {
+      const names = [
+        "XDG_CACHE_HOME",
+        "npm_config_cache",
+        "BUN_INSTALL_CACHE_DIR",
+        "PIP_CACHE_DIR",
+        "GOCACHE",
+        "GOMODCACHE",
+      ];
+      const { h, of } = hub(),
+        driver = harness([
+          // A first turn that downloads something, and leaves a folder shut to writing as Go does. No verdict: it is asked for one.
+          `mkdir -p "$npm_config_cache" "$GOMODCACHE/shut" && echo kept > "$npm_config_cache/made" && chmod 555 "$GOMODCACHE/shut" "$GOMODCACHE" && printf '%s\n' 'SAY still working'`,
+          `printf 'SAY %s${" %s".repeat(names.length)}\\\\nVERDICT: done\\n' "$(cat "$npm_config_cache/made")" ${names.map((n) => `"$${n}"`).join(" ")}`,
+        ]),
+        w = world(driver, h);
+      const box = pick(join(w.top, "state"));
+      if (await box.missing()) return; // this machine cannot confine: nothing to see here
+      const o = await run(
+        { ...w.settings, sandbox: box, env: { PATH: process.env.PATH!, HOME: process.env.HOME! } },
+        "T-1",
+      ).done;
+      expect(o.ended).toBe("completed");
+      const [kept, ...at] = String(of("complete")[0].result).split("\n")[0]!.split(" ");
+      expect(kept).toBe("kept"); // the second turn found what the first left
+      const cache = join(w.settings.tasksDir, "T-1", "cache");
+      expect(at).toHaveLength(names.length);
+      for (const path of at) expect(path === cache || path.startsWith(`${cache}/`)).toBe(true);
+      expect(existsSync(join(w.settings.tasksDir, "T-1"))).toBe(false); // gone with the task, shut folders and all
+    },
+    30_000,
+  );
+
   it.skipIf(windows)("fails a guest's task when no key is lent for the harness, whatever else is", async () => {
     const { h, of } = hub(),
       w = world(harness(["printf '%s\\n' 'SAY never run'"]), h);

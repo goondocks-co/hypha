@@ -111,6 +111,25 @@ async function numbering(outer: number, alive: () => boolean): Promise<string | 
   return null;
 }
 
+/**
+ * Ubuntu, since 24.04, lets a program make a user namespace with rights inside it only when AppArmor has a
+ * profile that says it may, and bubblewrap as packaged there may have none: it is installed and cannot make a
+ * sandbox. The kernel says whether that limit is on in this file. What to do about it is Ubuntu's own, from
+ * its 24.04 release notes ("Unprivileged user namespace restrictions").
+ */
+const APPARMOR_LIMIT = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+export function namespaceRemedy(limit = APPARMOR_LIMIT): string {
+  let on = false;
+  try {
+    on = readFileSync(limit, "utf8").trim() === "1";
+  } catch {
+    // No such setting: not a system that has this limit.
+  }
+  return on
+    ? ' This system (Ubuntu 24.04 or later, or one set up like it) lets only programs AppArmor has a profile for make the namespaces a sandbox needs. To lift that limit, put the line `kernel.apparmor_restrict_unprivileged_userns=0` in a new file /etc/sysctl.d/60-apparmor-namespace.conf (as an administrator) and restart the machine. The setup guide (docs/setup.md, "On macOS and Linux") gives a narrower way.'
+    : "";
+}
+
 async function run(cmd: string[]): Promise<{ code: number; err: string }> {
   try {
     const p = Bun.spawn(cmd, { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
@@ -132,7 +151,7 @@ export function bubblewrap(_state: string): Sandbox {
       const r = await run([found, "--unshare-pid", "--unshare-net", "--ro-bind", "/", "/", "/bin/true"]);
       return r.code === 0
         ? null
-        : `bubblewrap is installed but may not make a sandbox on this machine: ${r.err.trim().slice(0, 300)}`;
+        : `bubblewrap is installed but may not make a sandbox on this machine: ${r.err.trim().slice(0, 300)}.${namespaceRemedy()}`;
     },
 
     // Nothing to do: a task here dies with the host process that started it.

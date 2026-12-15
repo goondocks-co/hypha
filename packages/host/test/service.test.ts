@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { LABEL, stepFailure, unit } from "../src/service";
+import { LABEL, kept, stepFailure, unit } from "../src/service";
 
 const want = {
   home: "/home/owner",
@@ -8,6 +8,48 @@ const want = {
   env: { PATH: "/usr/bin:/home/owner/.local/bin", HYPHA_HOME: "/home/owner/a&b <c>" },
   log: "/home/owner/.local/state/hypha/host.log",
 };
+
+describe("what a host kept going is given from the shell it was installed in", () => {
+  const shell = {
+    PATH: "/usr/bin",
+    LANG: "en_GB.UTF-8",
+    HYPHA_HOME: "/home/owner/.config/hypha",
+    HTTPS_PROXY: "http://proxy.example.test:3128",
+    http_proxy: "http://proxy.example.test:3128",
+    NO_PROXY: "localhost,.example.test",
+    SSL_CERT_FILE: "/etc/ssl/example-ca.pem",
+    NODE_EXTRA_CA_CERTS: "/etc/ssl/example-ca.pem",
+    GIT_SSH_COMMAND: "ssh -i /home/owner/.ssh/work",
+    SSH_AUTH_SOCK: "/run/user/1000/ssh-agent.socket",
+    EDITOR: "vi",
+    MADE_UP_TOKEN: "not-for-the-unit",
+    HYPHA_STATE: "",
+  };
+  const { SSH_AUTH_SOCK, EDITOR, MADE_UP_TOKEN, HYPHA_STATE, ...common } = shell;
+
+  it("the way out of a network that has only a proxy, its certificates, and nothing it was not asked to keep", () => {
+    expect(kept("darwin", shell)).toEqual(common);
+    expect(kept("win32", shell)).toEqual(common);
+  });
+
+  it("on Linux the owner's ssh agent too, which macOS gives a host itself", () => {
+    expect(kept("linux", shell)).toEqual({ ...common, SSH_AUTH_SOCK });
+  });
+
+  it("on Windows, where a name is the same in either case, each once", () => {
+    // As Windows gives them: asked for in either case, the one value.
+    const env = { HTTPS_PROXY: "http://proxy.example.test:3128", https_proxy: "http://proxy.example.test:3128" };
+    expect(kept("win32", env)).toEqual({ HTTPS_PROXY: "http://proxy.example.test:3128" });
+    expect(Object.keys(kept("linux", env))).toEqual(["HTTPS_PROXY", "https_proxy"]);
+  });
+
+  it("is written into the unit", () => {
+    const u = unit({ ...want, platform: "linux", env: kept("linux", shell) })!;
+    expect(u.text).toContain('Environment="HTTPS_PROXY=http://proxy.example.test:3128"');
+    expect(u.text).toContain('Environment="SSH_AUTH_SOCK=/run/user/1000/ssh-agent.socket"');
+    expect(u.text).not.toContain("MADE_UP_TOKEN");
+  });
+});
 
 describe("keeping a host going", () => {
   it("on macOS: a launch agent of the owner's own, started at sign-in and again if it stops", () => {

@@ -3,7 +3,22 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { branchOf, collect, handBack, nameOf, prepare, projects, remember, share, sweep } from "../src/git";
+import {
+  branchOf,
+  collect,
+  found,
+  git,
+  handBack,
+  hostOf,
+  nameOf,
+  prepare,
+  projects,
+  reachable,
+  remember,
+  share,
+  sweep,
+  unattended,
+} from "../src/git";
 import { inSh } from "./shell";
 
 const sh = (cwd: string, ...args: string[]) => {
@@ -52,6 +67,93 @@ describe("projects", () => {
   it("finds the checkouts under a folder", async () => {
     const w = world();
     expect(await projects([join(w.top, "code")])).toEqual([w.project]);
+  });
+  it("says which folder it could not look in and why, and still finds the projects in the others", async () => {
+    const w = world(),
+      file = join(w.top, "notes.txt");
+    writeFileSync(file, "not a folder\n");
+    const r = await found([file, join(w.top, "gone"), "code", join(w.top, "code")]);
+    expect(r.projects).toEqual([w.project]);
+    expect(r.unread).toEqual([
+      { folder: file, why: "it is a file, not a folder" },
+      { folder: join(w.top, "gone"), why: "there is no such folder" },
+      { folder: "code", why: "give the folder's full path, from the top" },
+    ]);
+    expect(await projects([file, join(w.top, "code")])).toEqual([w.project]);
+  });
+});
+
+describe("git with nobody present", () => {
+  it("lets nothing ask a question, and leaves the owner's own choice of ssh as it is", () => {
+    expect(unattended({ PATH: "/usr/bin" }, "")).toEqual({
+      PATH: "/usr/bin",
+      GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
+      GIT_TERMINAL_PROMPT: "0",
+      GCM_INTERACTIVE: "never",
+    });
+    // Theirs, wherever they said it: nothing is put in its place or added to it.
+    expect(unattended({ GIT_SSH_COMMAND: "ssh -i ~/.ssh/work" }, "").GIT_SSH_COMMAND).toBe("ssh -i ~/.ssh/work");
+    expect(unattended({ GIT_SSH: "/usr/local/bin/my-ssh" }, "").GIT_SSH_COMMAND).toBeUndefined();
+    expect(unattended({}, "ssh -F ~/.ssh/other").GIT_SSH_COMMAND).toBeUndefined();
+    expect(unattended({ GIT_TERMINAL_PROMPT: "1", GCM_INTERACTIVE: "always" }, "x")).toMatchObject({
+      GIT_TERMINAL_PROMPT: "0",
+      GCM_INTERACTIVE: "never",
+    });
+  });
+
+  it("knows which machine a remote is on, and that a folder is on none", () => {
+    expect(hostOf("git@example.test:acme/app.git")).toBe("example.test");
+    expect(hostOf("example.test:acme/app.git")).toBe("example.test");
+    expect(hostOf("ssh://git@example.test:2222/acme/app.git")).toBe("example.test");
+    expect(hostOf("https://someone:made-up-password@example.test/acme/app.git")).toBe("example.test");
+    expect(hostOf("https://[2001:db8::1]:8443/acme/app.git")).toBe("[2001:db8::1]");
+    for (const folder of ["/code/app.git", "./app.git", "C:\\code\\app.git", "C:/code/app.git", "file:///code/app.git"])
+      expect(hostOf(folder)).toBeNull();
+  });
+
+  describe("when the remote never answers", () => {
+    // An ssh that waits, as a real one waits for a passphrase nobody is there to type. It outlives git, and
+    // holds git's output open while it does: a call that waited for that output would wait as long.
+    const waiting = { GIT_SSH_COMMAND: 'sh -c "sleep 6"' };
+    const withEnv = async <T>(vars: Record<string, string>, body: () => Promise<T>): Promise<T> => {
+      const before = Object.keys(vars).map((k) => [k, process.env[k]] as const);
+      Object.assign(process.env, vars);
+      try {
+        return await body();
+      } finally {
+        for (const [k, v] of before) {
+          if (v === undefined) delete process.env[k];
+          else process.env[k] = v;
+        }
+      }
+    };
+
+    it("says it ran out of time and which machine it was waiting for, not that git ended with a number", async () => {
+      const w = world();
+      sh(w.checkout, "remote", "set-url", "origin", "ssh://git@example.test/acme/app.git");
+      const began = Date.now();
+      const said = await withEnv(waiting, () =>
+        git(w.checkout, ["ls-remote", "--symref", "origin", "HEAD"], 1_000).then(
+          () => "it answered",
+          (e) => String(e.message),
+        ),
+      );
+      expect(said).toBe("git ls-remote: timed out after 1 s waiting for example.test");
+      expect(Date.now() - began).toBeLessThan(5_000); // not the six seconds its ssh went on for
+    }, 20_000);
+
+    it("says the same of a project whose remote is asked when the host starts, and nothing of one that answers", async () => {
+      const w = world();
+      expect(await reachable(w.project)).toBeNull();
+      const far = { ...w.project, remote: "git@example.test:acme/app.git" };
+      expect(await withEnv(waiting, () => reachable(far, 1_000))).toBe(
+        "it did not answer within 1 seconds (example.test)",
+      );
+      // One that answers no: git's own last line.
+      expect(await reachable({ ...w.project, remote: join(w.top, "no-such.git") })).toMatch(
+        /repository|does not exist|not found/i,
+      );
+    }, 20_000);
   });
 });
 

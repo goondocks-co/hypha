@@ -25,6 +25,8 @@ export interface Deps {
   projects(): Promise<Project[]>;
   /** The harnesses installed here that Hypha can lead with. */
   leads(): Driver[];
+  /** Why a harness cannot start inside this machine's sandbox, when it was tried and could not (see fit.ts); null otherwise. */
+  unfit?(harness: string): string | null;
   start(s: Settings, taskId: string): Run;
   /** Folders the host keeps: tasks' copies, and secrets. */
   tasksDir: string;
@@ -42,6 +44,8 @@ export interface Host {
   unlisted(): string | null;
   /** Deal with what has arrived for one of this machine's names. Returns the ids dealt with. */
   take(items: InboxItem[]): Promise<number[]>;
+  /** The harnesses this machine says it leads with, by name. */
+  harnesses(): string[];
   /** The tasks running here now, and those waiting for room. */
   running(): string[];
   waiting(): string[];
@@ -62,6 +66,11 @@ export function host(d: Deps): Host {
     unlisted: string | null = null;
 
   const usable = () => d.leads().filter((l) => !cfg.harnesses || cfg.harnesses.includes(l.name));
+  /** Can it lead a confined task? One that could not start inside the sandbox when tried cannot. */
+  const confinable = (l: Driver) => !d.unfit?.(l.name);
+  // What the machine says it leads with. While the owner's own tasks are confined every task here is, so a
+  // harness that cannot start confined leads nothing; with that off it still leads the owner's own.
+  const offered = () => usable().filter((l) => !(cfg.confine.on || cfg.pool) || confinable(l));
   const taken = async () =>
     (await d.projects()).filter(
       (p) => !cfg.projects || cfg.projects.some((name) => name.toLowerCase() === p.name.toLowerCase()),
@@ -69,7 +78,7 @@ export function host(d: Deps): Host {
 
   async function declare(): Promise<void> {
     const mine = await taken(),
-      leads = usable();
+      leads = offered();
     const r = await d.hub.call("declare", {
       agent: cfg.name,
       kind: "host",
@@ -175,9 +184,14 @@ export function host(d: Deps): Host {
     const confined = cfg.confine.on || !own;
     const kept = own ? [] : forProject(d.secretsDir, project.name);
     const all = usable(),
-      leads = own ? all : all.filter((l) => kept.some((x) => x.name === l.key.secret && x.host === l.key.host));
+      able = confined ? all.filter(confinable) : all,
+      leads = own ? able : able.filter((l) => kept.some((x) => x.name === l.key.secret && x.host === l.key.host));
     const driver = leads.find((l) => l.name === cfg.lead) ?? leads[0];
     if (!all.length) return no(`\`${cfg.name}\` has no harness installed that Hypha can lead with.`);
+    if (!able.length)
+      return no(
+        `\`${cfg.name}\` cannot start ${all.map((l) => l.name).join(" or ")} inside its sandbox, so it can lead no confined task: ${d.unfit?.(all[0]!.name) ?? "no reason given"}`,
+      );
     if (!driver)
       return no(
         `\`${cfg.name}\` runs ${cfg.pool ? "work only on a key kept here for its pool" : "other people's work only on a key its owner has lent"}, and keeps none for ${project.name}. Its owner can add one on the host's page: ${all.map((l) => `\`${l.key.secret}\` for ${l.key.host}`).join(", or ")}.`,
@@ -224,6 +238,7 @@ export function host(d: Deps): Host {
   }
 
   return {
+    harnesses: () => offered().map((l) => l.name),
     running: () => [...runs.keys()],
     waiting: () => queue.map((q) => q.taskId),
     idle: () => (runs.size || queue.length ? new Promise((r) => quiet.push(r)) : Promise.resolve()),

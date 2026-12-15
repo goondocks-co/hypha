@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaults } from "../src/config";
 import { serve } from "../src/page";
@@ -9,7 +9,8 @@ import { read } from "../src/secrets";
 const secretsDir = join(mkdtempSync(join(tmpdir(), "hypha-page-")), "secrets"),
   cfg = { ...defaults(), name: "mac", hub: "https://hub.example.test" };
 let saved = 0,
-  told = 0;
+  told = 0,
+  broken = false;
 const server = serve(
   {
     cfg,
@@ -20,18 +21,25 @@ const server = serve(
     changed: () => {
       told++;
     },
-    facts: async () => ({
-      signedInAs: "U1",
-      projects: ["acme/app", "acme/site"],
-      harnesses: ["claude"],
-      cannotConfine: null,
-      unlisted: null,
-      running: ["T-1"],
-      waiting: [],
-    }),
+    facts: async () => {
+      if (broken) throw new Error("made-up failure");
+      return facts;
+    },
   },
   0,
 );
+const facts = {
+  signedInAs: "U1",
+  projects: ["acme/app", "acme/site"],
+  unread: [{ folder: "/code/notes.txt", why: "it is a file, not a folder" }],
+  harnesses: ["claude"],
+  unfit: [{ harness: "codex", why: "made-up reason" }],
+  unreached: [{ project: "acme/app", why: "made-up last line" }],
+  cannotConfine: null,
+  unlisted: null,
+  running: ["T-1"],
+  waiting: [],
+};
 afterAll(() => server.stop(true));
 const at = `http://127.0.0.1:${server.port}`;
 const post = (path: string, body: unknown, headers: Record<string, string> = {}, method = "POST") =>
@@ -57,6 +65,7 @@ describe("the host's own page", () => {
       signedInAs: "U1",
       running: ["T-1"],
       projects: ["acme/app", "acme/site"],
+      unread: [{ folder: "/code/notes.txt", why: "it is a file, not a folder" }],
       secrets: [{ name: "EXAMPLE_KEY", host: "api.example.test", projects: null }],
     });
     expect(state).not.toContain("made-up-value");
@@ -104,6 +113,29 @@ describe("the host's own page", () => {
     });
     expect([cfg.name, cfg.hub]).toEqual(["mac", "https://hub.example.test"]); // not the page's to change
     expect([saved, told]).toEqual([1, 1]);
+  });
+
+  it("keeps a folder written with ~ as the one under the person's home, for the running host too", async () => {
+    await post("/api/config", {
+      folders: ["~/code", "~", "/srv/code"],
+      confine: { read: ["~/docs"], reach: ["~.example.test"] },
+    });
+    expect(cfg.folders).toEqual([join(homedir(), "code"), homedir(), "/srv/code"]);
+    expect(cfg.confine).toMatchObject({ read: [join(homedir(), "docs")], reach: ["~.example.test"] });
+  });
+
+  it("says why when it cannot say what the host is doing, and its Save starts shut", async () => {
+    broken = true;
+    const r = await fetch(at + "/api/state");
+    broken = false;
+    expect(r.status).toBe(500);
+    expect(await r.json()).toEqual({ ok: false, message: "made-up failure" });
+    // A form that was never filled from the host's settings must not be saved over them.
+    const html = await (await fetch(at + "/")).text();
+    expect(html).toContain('<button class="main" id="save" disabled>');
+    const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
+    expect(script).toContain('$("save").disabled = false');
+    expect(() => new Function(script)).not.toThrow(); // it is written inside a string here: this reads it as a browser would
   });
 
   it("keeps a secret that makes sense, refuses one that does not, and removes one", async () => {

@@ -57,8 +57,10 @@ The limits are built differently on macOS and Linux, and differ where this says 
   checkout, Bun and Hypha's relay file), and what it is given as above. There is no `/home`, `/root`, `/var`, `/run`, `/mnt`,
   `/media`, `/srv` or `/sys`; a path there is not found, unless a folder given to the task lies there.
 
-**Files it can write**: its work copy, its own temp folder, the folders you named under "More folders a task
-may write", the harness's own folders when it runs on your sign-in (`~/.claude` and `~/.claude.json`, or
+**Files it can write**: its work copy, its own temp folder, a folder in the task's own folder where its
+package managers keep what they download (npm, Bun, pip, Go and whatever goes by `XDG_CACHE_HOME` are pointed
+there; it lasts from the task's first turn to its last and is removed with the task), the folders you named
+under "More folders a task may write", the harness's own folders when it runs on your sign-in (`~/.claude` and `~/.claude.json`, or
 `~/.codex`), its own home folder when it runs on a lent key, on Linux its `/tmp` and the folders listed as
 sockets in `host.json`, and on macOS a few device files such as `/dev/null`.
 

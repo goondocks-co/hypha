@@ -142,7 +142,15 @@ It needs:
   unless the task is confined and you lend a key for that harness to the project.
 - macOS: Apple's command line tools (`xcode-select --install`), for one small helper built on first use.
   The install script checks that they are installed, not only that a compiler's name answers.
-- Linux: bubblewrap (`sudo apt install bubblewrap`, or `sudo dnf install bubblewrap`).
+- Linux: bubblewrap (`sudo apt install bubblewrap`, or `sudo dnf install bubblewrap`). Installed is not
+  always allowed: Ubuntu 24.04 and later let a program make the namespaces a sandbox needs only when AppArmor
+  has a profile that says it may, and bubblewrap there may have none. The install script and the host's page
+  say when that is so. Ubuntu's [24.04 release notes](https://documentation.ubuntu.com/release-notes/24.04/)
+  ("Unprivileged user namespace restrictions") give two ways out: lift the limit for the whole machine by
+  putting the line `kernel.apparmor_restrict_unprivileged_userns=0` in a new file
+  `/etc/sysctl.d/60-apparmor-namespace.conf` and restarting it, or give the one program an AppArmor profile
+  that allows `userns` (their example is for Chrome; Ubuntu 25.04 and later bring such a profile for
+  bubblewrap, `bwrap-userns-restrict`).
 - `openssl`, to lend any secret to a task (a model key, a pull-request key). macOS has it. A small Linux image
   may not: install the `openssl` package. The install script only notes when it is missing (as for Claude Code
   and Codex). Without it a confined task that needs a lent secret fails with "This host needs the openssl command".
@@ -325,10 +333,23 @@ Not run. Do not copy the folders: a sign-in and its secrets belong to one machin
 
 ## 3. A first task
 
-The host must be able to read the project's remote on its own: it runs `git` with no terminal to ask
-anything on, and as a service it has the service manager's own settings and only these copied from your shell when set
-(`PATH`, `LANG`, `HYPHA_HOME` and `HYPHA_STATE`), not, for example, an SSH agent that exists only in your terminal.
-Use a key that needs no passphrase, or a credential helper. Check from your checkout in PowerShell on Windows:
+The host must be able to read the project's remote on its own. It runs `git` so that nothing can ask a
+question: no prompt at a terminal, no credential manager's window, and `ssh` in batch mode (unless you chose
+your own `ssh` with `GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`, which is left as it is). As a service
+it has the service manager's own settings and only these copied from the shell `hypha-host install` ran in,
+when set there: `PATH`, `LANG`, `HYPHA_HOME`, `HYPHA_STATE`; the proxy settings `HTTPS_PROXY`, `HTTP_PROXY`
+and `NO_PROXY` (in either case) with `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`, which the connection to the
+hub and `git` both use; `GIT_SSH_COMMAND`; and on Linux `SSH_AUTH_SOCK`, the address of your SSH agent (macOS
+gives a service its own agent's address). Run `hypha-host install` again after changing any of them. An agent
+that exists only in one terminal, or one forwarded from another machine, is gone when that terminal is. Use a
+key that needs no passphrase, an agent that lasts as long as you are signed in, or a credential helper.
+
+When it starts, the host asks each project's remote once whether it can be read this way. One that cannot is
+shown in red on the host's page under the folders, with git's own last line, and saving the page asks again.
+A call to a remote that gets no answer is ended and reported as "timed out after 120 s waiting for
+github.com", with the remote's own name.
+
+To check by hand, from your checkout in PowerShell on Windows:
 
     git -c credential.interactive=false ls-remote origin HEAD
 
@@ -651,9 +672,9 @@ by Hypha: it runs on its own machines, with what its person has connected there.
 | Setting | Default | |
 |---|---|---|
 | Take work | off | Unticked, the machine is listed and given nothing: Hypha does not pick it, and work that names it is refused |
-| Folders to look in for projects | none | One per line. A folder and the folders directly inside it |
+| Folders to look in for projects | none | One per line, by its full path; `~/` is read as your home folder. A folder and the folders directly inside it. One the host cannot look in is named under the box, with the reason, and the others are still looked in |
 | Projects found | all ticked | Untick one to take no work on it |
-| Lead with | `claude` | `claude` or `codex`. Another is used if it is not installed or, for other people's tasks, has no lent key |
+| Lead with | `claude` | `claude` or `codex`. Another is used if it is not installed, cannot start inside the sandbox (the page says so, and why) or, for other people's tasks, has no lent key |
 | Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: the page's status line lists them under "Waiting", and the log says "T-n waits" |
 | Stop a lead past (US$) | 0, no limit | Claude Code only: Codex ignores it. 0 to 10000 |
 | Minutes a question waits for a person | 30 | 1 to 1440. After this the host fails the task |
@@ -662,7 +683,7 @@ by Hypha: it runs on its own machines, with what its person has connected there.
 | Put each task's branch on the project's remote as it grows | on | Sharing |
 | Let a lead open a pull request for its branch | off | See "Pull requests" |
 | Confine my own tasks too | on for macOS and Linux, off for Windows | Turning this on in Windows leaves the host unable to run tasks |
-| More places a task may reach | none | One per line: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages |
+| More places a task may reach | none | One per line: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages (what it fetches is kept in the task's own folder until the task ends, not in your `~/.npm` or `~/.cache`) |
 | More folders a task may read, write | none | One per line |
 | Secrets this machine lends | none | Name, For host, Value, Only for projects, Limit to. Values are never shown again |
 
@@ -714,8 +735,8 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 - The log says "This machine's sign-in is no longer good" or "The hub ... could not be reached". See the next
   entries.
 - The page says the machine cannot confine tasks. Install what is missing (bubblewrap, Apple's command line
-  tools); it can fail with them installed (Linux may refuse the namespaces bubblewrap needs, or the macOS
-  helper may not build). Until then it takes only your own work, with **Confine my own tasks too** unticked,
+  tools); it can fail with them installed (Linux may refuse the namespaces bubblewrap needs: see "Linux"
+  under what a host needs, above; or the macOS helper may not build). Until then it takes only your own work, with **Confine my own tasks too** unticked,
   and a pool's host takes none. On Windows that is how a host always is.
 - The page did not open: the log says "no settings page: port 7878 could not be used", most often because
   another program has the port. Set `port` in `host.json`.
@@ -732,15 +753,29 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   taking work is refused, and the reply says so.
 - It waits `CLOSE_AFTER_HOURS` (24 unless set), then the hub closes it as stopped with "Nobody took it".
 - The project is not found: on the host's page, check **Projects found** (folders one level deep only) and
-  that it is ticked.
+  that it is ticked. A folder the host could not look in is named under the folders box with the reason: a
+  path that is a file, one that is not there, or one this machine will not let the host list (on a Mac, allow
+  it under Files and Folders in Privacy & Security).
+- The page says it could not read the host's settings, and **Save** is greyed out: the page saves the whole
+  form, so it takes no save until it has shown the host's settings once. The reason is on the page; it tries
+  again every 15 seconds.
 
 **A task fails at once** (the card says "failed" or "declined")
 
 - Read the reason in the thread, then the log and `~/.local/state/hypha/tasks/T-n.lead.jsonl`.
-- "could not make a copy" and git's own error: if it names the remote, run the `env -i ... ls-remote` check in
-  "A first task"; otherwise it names the local checkout or the disk.
+- "could not make a copy" and git's own error: if it names the remote or says "timed out ... waiting for" one,
+  the host's page shows the same under the folders; run the `env -i ... ls-remote` check in "A first task".
+  Otherwise it names the local checkout or the disk.
 - "runs other people's work only on a key": no key for that harness is lent to the project. See "Other people".
 - "needs the openssl command" or "cannot confine": install what is named (`openssl`, bubblewrap, Apple's command line tools).
+- "cannot start claude inside its sandbox" in the thread, or "could not start inside this machine's sandbox"
+  on the page: when it starts, and whenever a harness's program or what a task may read changes, the host
+  starts each harness once inside the sandbox and asks its version. One that cannot answer is not said to
+  lead while your own tasks are confined; the line after the colon is the harness's or the sandbox's own.
+  Most often the harness, or the `node` its name starts, is kept in a folder under your home that is not on
+  `PATH` (a version manager's shims do this): name that folder under **More folders a task may read**, or
+  install the harness another way. On Linux, a program outside the system's folders and your home folder
+  (`/snap`, `/home/linuxbrew`, `/nix`) is not inside the sandbox at all: name its folder the same way.
 - "has no harness installed that Hypha can lead with": the host's own `PATH` holds neither `claude` nor
   `codex`. The service keeps the `PATH` of the terminal `hypha-host install` was run in. Run it again from a
   terminal where `claude --version` or `codex --version` answers.

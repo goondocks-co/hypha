@@ -15,6 +15,31 @@ export const LABEL = "hypha-host";
  */
 export const STOP = "host.stop";
 
+/**
+ * What a host kept running by the system is given from the shell `hypha-host install` ran in. The system
+ * starts it with almost nothing, so whatever the host needs to do unattended what its owner does at a
+ * terminal is written into its unit: where its harnesses are and where it keeps things; the way out of a
+ * network that has only a proxy, and the certificates that proxy answers with (the hub connection and git
+ * both read these); the owner's own choice of ssh for git; and on Linux the owner's ssh agent. macOS gives
+ * every program it starts for a signed-in person its own agent's address, and Windows' agent has no address
+ * to pass.
+ */
+export function kept(platform: string, env: Record<string, string | undefined>): Record<string, string> {
+  const names = [
+    ...["PATH", "LANG", "HYPHA_HOME", "HYPHA_STATE"],
+    ...["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"],
+    ...["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "GIT_SSH_COMMAND"],
+    ...(platform === "linux" ? ["SSH_AUTH_SOCK"] : []),
+  ];
+  const out: Record<string, string> = {};
+  for (const name of names) {
+    // Windows reads a name the same in either case: one line for each, not two.
+    const twice = platform === "win32" && Object.keys(out).some((k) => k.toLowerCase() === name.toLowerCase());
+    if (env[name] && !twice) out[name] = env[name]!;
+  }
+  return out;
+}
+
 export interface Want {
   platform: string;
   /** The owner's home folder and number on this machine. */

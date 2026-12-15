@@ -68,4 +68,19 @@ export function environment(spec: Spec, tmp: string): Record<string, string> {
   };
 }
 
+/**
+ * Where a task's package managers keep what they download: one folder of the task's own. Left alone they keep
+ * it under the home folder, which a confined task on its owner's sign-in may not write (on macOS each fails
+ * there; on Linux it lands in the sandbox's own memory and is gone at the end of the turn). The folder is the
+ * caller's to make, to give the task to write, and to remove with the task.
+ */
+export const caches = (dir: string): Record<string, string> => ({
+  XDG_CACHE_HOME: dir, // whatever goes by the common rule: uv, pnpm's metadata, many more
+  npm_config_cache: join(dir, "npm"),
+  BUN_INSTALL_CACHE_DIR: join(dir, "bun"),
+  PIP_CACHE_DIR: join(dir, "pip"),
+  GOCACHE: join(dir, "go-build"),
+  GOMODCACHE: join(dir, "go-mod"),
+});
+
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

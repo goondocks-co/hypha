@@ -1,19 +1,21 @@
 #!/usr/bin/env bun
 // The host's command.   hypha-host link <hub address>   |   run   |   install   |   uninstall   |   update   |   wake <agent>
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { PROTOCOL_VERSION, type Task } from "@hypha/protocol";
 import { home, isToken, load, save, saveToken, signedInAt, state, token } from "./config";
 import { installed } from "./drivers";
-import { projects, sweep } from "./git";
+import { fitness } from "./fit";
+import { found, projects, sweep } from "./git";
 import { folders, host, serve } from "./host";
 import { connect } from "./hub";
+import { remotes } from "./remotes";
 import { run } from "./runner";
 import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
 import { relay } from "./sandbox/relay";
-import { STOP, stepFailure, unit } from "./service";
+import { STOP, kept, stepFailure, unit } from "./service";
 import { holder, other } from "./single";
 import { isChannel, update } from "./update";
 import { BUILT, VERSION } from "./version";
@@ -148,16 +150,13 @@ if (cmd === "link") {
 
 if (cmd === "install" || cmd === "uninstall") {
   mkdirSync(state(), { recursive: true, mode: 0o700 });
-  const keep = Object.fromEntries(
-    ["PATH", "LANG", "HYPHA_HOME", "HYPHA_STATE"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])),
-  );
   const u = unit({
     platform: process.platform,
     home: homedir(),
     uid: userInfo().uid,
     // A release binary is the whole host in one file; from a checkout it is bun and this file.
     program: BUILT ? [process.execPath, "run"] : [process.execPath, join(import.meta.dir, "main.ts"), "run"],
-    env: keep,
+    env: kept(process.platform, process.env),
     log: join(state(), "host.log"),
     ...(windows && { user: windowsUser() }),
   });
@@ -173,8 +172,13 @@ if (cmd === "install" || cmd === "uninstall") {
   }
   if (cmd === "install") {
     mkdirSync(dirname(u.path), { recursive: true });
-    writeFileSync(u.path, u.encoding ? Buffer.from(`\ufeff${u.text}`, u.encoding) : u.text, { mode: 0o644 });
-    if (u.also) writeFileSync(u.also.path, u.also.text, { mode: 0o644 });
+    // The owner's alone to read: a proxy's address is kept in it, and one may carry a password.
+    const write = (path: string, data: string | Buffer) => {
+      writeFileSync(path, data, { mode: 0o600 });
+      chmodSync(path, 0o600); // one written by an earlier version was open to read
+    };
+    write(u.path, u.encoding ? Buffer.from(`\ufeff${u.text}`, u.encoding) : u.text);
+    if (u.also) write(u.also.path, u.also.text);
   }
   // Task Scheduler cannot stop a host: ending its task leaves the host running. So a host running on Windows
   // is asked to stop, given the 30 seconds a host has elsewhere to end its tasks and say so, and then ended
@@ -382,6 +386,25 @@ if (cmd === "run") {
       process.env[k] ? [[k, process.env[k]!]] : [],
     ),
   );
+  // Each harness is started once inside the sandbox before any work is read: one that cannot start there is
+  // not said to lead. Tried again when its program or what a task is given changes.
+  const fit = fitness({
+    sandbox: cannotConfine ? null : sandbox,
+    cfg,
+    env: { ...env, TERM: "dumb" },
+    installed,
+    dir: join(state(), "trial"),
+    changed: () => h.changed(),
+    log,
+  });
+  // And each project's remote is asked once, in the background, whether this machine can read it unattended.
+  const reach = remotes({
+    projects: async () =>
+      (await found(cfg.folders)).projects.filter(
+        (p) => !cfg.projects || cfg.projects.some((name) => name.toLowerCase() === p.name.toLowerCase()),
+      ),
+    log,
+  });
   const h = host({
     cfg,
     hub,
@@ -392,6 +415,7 @@ if (cmd === "run") {
     cannotConfine,
     projects: () => projects(cfg.folders),
     leads: installed,
+    unfit: fit.why,
     start: run,
     ...at,
     env: { ...env, TERM: "dumb" },
@@ -404,16 +428,27 @@ if (cmd === "run") {
         cfg,
         save,
         secretsDir: at.secretsDir,
-        changed: h.changed,
-        facts: async () => ({
-          signedInAs: me.person,
-          projects: (await projects(cfg.folders)).map((p) => p.name),
-          harnesses: installed().map((l) => l.name),
-          cannotConfine,
-          unlisted: h.unlisted(),
-          running: h.running(),
-          waiting: h.waiting(),
-        }),
+        changed: () => {
+          h.changed();
+          // A save is also how the owner says "look again".
+          void fit.check(true);
+          void reach.check(true);
+        },
+        facts: async () => {
+          const here = await found(cfg.folders);
+          return {
+            signedInAs: me.person,
+            projects: here.projects.map((p) => p.name),
+            unread: here.unread,
+            harnesses: h.harnesses(),
+            unfit: fit.unfit(),
+            unreached: reach.failing(),
+            cannotConfine,
+            unlisted: h.unlisted(),
+            running: h.running(),
+            waiting: h.waiting(),
+          };
+        },
       },
       cfg.port,
     );
@@ -465,6 +500,13 @@ if (cmd === "run") {
     await hub.close().catch(() => {});
     process.exit(0);
   });
+  // Bounded: a harness that does not answer is ended after a few seconds, so this cannot keep the host from starting.
+  await fit.check();
+  void reach.check();
+  setInterval(() => {
+    void fit.check();
+    void reach.check(); // only a project found since is asked
+  }, 60_000).unref();
   await serve(h, { hub, cfg, log }, stop.signal);
   // Stopped: what ends the tasks here and closes the line is still at work, and ends the process when it is done.
   await new Promise(() => {});

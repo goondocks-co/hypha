@@ -335,7 +335,10 @@ that names it. It is listed either way. The settings and the sign-in stay on the
 Every minute, and whenever how much it is running changes, the host declares itself to the hub: its projects
 (the checkouts it found, named `owner/name` from the last two parts of their `origin`), the harnesses it can
 lead with, how many tasks it is running and how many wait, and whether it can confine a task. The hub routes by
-its projects and how busy it is.
+its projects and how busy it is. A harness is found on the host's own `PATH`, outside any sandbox, and a
+confined lead starts inside one: so the host first starts each harness once through the sandbox, with what a
+task of its owner's would be given, and asks its version. While the owner's own tasks are confined, one that
+cannot answer is not declared, and the host's page says why in the harness's or the sandbox's own words.
 
 When an offer arrives the host looks at it once more. Work opened by anyone but its owner is always confined,
 and runs only on a key its owner keeps on the host and lends to the project (below): never on the owner's own
@@ -435,7 +438,7 @@ pools, and uses the owner’s sign-ins. It cannot lend keys to tasks.
 
 On macOS and Linux the operating system enforces the sandbox: Seatbelt on macOS (`sandbox-exec`),
 bubblewrap on Linux, unless it is the owner's own and the owner turned that off. It writes only its copy, a
-temp folder of its own, its harness's own folders on the owner's sign-in or a home of its own on a lent key,
+temp folder of its own, a folder of its own for what package managers download, its harness's own folders on the owner's sign-in or a home of its own on a lent key,
 folders the owner adds (on Linux, socket folders too), and
 reaches the network only through its own proxy and the local sockets the owner names. Everything it starts
 inherits the same limits and cannot shed them. [safety.md](safety.md) lists them in full.
