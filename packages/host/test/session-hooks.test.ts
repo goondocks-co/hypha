@@ -135,6 +135,29 @@ describe.each(shells.map((s) => [s.name, s] as const))("a hook's line in %s", (_
   });
 });
 
+// A harness may run a hook in whichever POSIX shell the person has, and the line for either shell opens with
+// words a shell has to read as nothing. Each such shell this machine has reads them so, and says nothing.
+it.each(["bash", "dash", "zsh", "ksh"].filter((name) => !windows && Bun.which(name)))(
+  "the line for either shell is read by %s as sh reads it",
+  async (name) => {
+    program(bin);
+    expect(
+      await hook({ name, run: (l) => [name, "-c", l], line: either }, either("wake", "claude", 2), "woke"),
+    ).toEqual({
+      code: 2,
+      out: "",
+      err: "arrived\n",
+    });
+    expect(await hook({ name, run: (l) => [name, "-c", l], line: either }, either("context", "claude"), "new")).toEqual(
+      {
+        code: 0,
+        out: 'ran session context --harness claude with {"session_id":"one"}',
+        err: "",
+      },
+    );
+  },
+);
+
 it("has a shell to run a hook's line in, and words for it that no shell reads as its own", () => {
   expect(shells.length).toBeGreaterThan(0);
   for (const words of [NOT_INSTALLED, TOO_OLD]) expect(words).toMatch(/^[A-Za-z0-9 .,:()/-]+$/);

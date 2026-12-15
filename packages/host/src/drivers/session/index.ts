@@ -124,10 +124,15 @@ export function powershell(event: string, harness: string, rewake?: number): str
 /**
  * One line for a harness that has a single command string and runs it in whichever of the two shells the
  * machine has (Claude Code: `sh`, Git's shell on Windows, or PowerShell where Git for Windows is absent).
- * Each shell reads its own half and takes the other for a comment: to a POSIX shell `# <#` inside backticks
- * is an empty command and everything after the last `#` is a comment, which it never reaches because its half
- * ends in `exit`; to PowerShell the backtick makes the first `#` an ordinary character, and `<#` to `#>` is a
+ * Each shell reads its own half and takes the other for a comment, and the opening that makes it so runs
+ * nothing in either. To a POSIX shell `${none+"} <# "}` is what to put there if a variable named `none` were
+ * set, which is nothing; its half follows and ends in `exit`, and what is after the `#` behind that is a
+ * comment. To PowerShell `${none+"}` is a variable with an odd name, which is nothing, and `<#` to `#>` is a
  * comment that holds the whole POSIX half.
+ *
+ * It opened with `echo` once. That is a command to PowerShell, which then goes through its modules for it:
+ * some tenths of a second on every hook, and most of a minute where a machine has many modules and Windows
+ * PowerShell has not listed them yet.
  */
 export const either = (event: string, harness: string, rewake?: number) =>
-  `echo \`# <#\` >/dev/null; ${sh(event, harness, rewake)} #> >$null; ${powershell(event, harness, rewake)}`;
+  `\${none+"} <# "}; ${sh(event, harness, rewake)} #>; ${powershell(event, harness, rewake)}`;
