@@ -14,6 +14,8 @@ const scripts = join(import.meta.dir, "..", "scripts"),
 const seen: { path: string; auth: string | null; said: (string | null)[]; form: Record<string, string> }[] = [];
 let waiting: { ids: string; text: string } | null = null,
   refusal: { status: number; text: string } | null = null, // what the hub answers every hook route with, when set
+  given = false, // the test has been given the words that are waiting
+  readAfterGiven: boolean | null = null, // whether they had been given when the hub was told they were read
   declareStatus = 200,
   approved = false,
   renewals = 0,
@@ -44,6 +46,8 @@ const hub = Bun.serve({
         ? new Response(waiting.text, { headers: { "x-hypha-ack": waiting.ids } })
         : new Response(null, { status: 204 });
     if (u.pathname === "/hook/ack") {
+      await Bun.sleep(300); // long enough for words printed before this call to have reached the test
+      readAfterGiven = given;
       waiting = null;
       return new Response("ok");
     }
@@ -79,9 +83,9 @@ function machine(signedIn = true) {
   const run = async (
     script: string,
     args: string[],
-    o: { stdin?: string; env?: Record<string, string>; cwd?: string } = {},
+    o: { stdin?: string; env?: Record<string, string>; cwd?: string; script?: string } = {},
   ) => {
-    const p = Bun.spawn(["bash", join(scripts, script), ...args], {
+    const p = Bun.spawn(["bash", o.script ?? join(scripts, script), ...args], {
       cwd: o.cwd ?? project,
       stdin: new Response(o.stdin ?? "{}").body!,
       stdout: "pipe",
@@ -187,6 +191,77 @@ describe("a session in a project", () => {
     },
     SLOW,
   );
+
+  it(
+    "gives the session what arrived before it tells the hub it was read, at a prompt and on waking",
+    async () => {
+      const m = machine();
+      await m.run("join.sh", ["reachable"]);
+      for (const [what, stream] of [
+        ["context", "stdout"],
+        ["wake", "stderr"],
+      ] as const) {
+        waiting = { ids: "3", text: "You are offered T-5.\n> Check the order" };
+        given = false;
+        readAfterGiven = null;
+        const p = Bun.spawn(["bash", join(scripts, "hook.sh"), what], {
+          cwd: m.project,
+          stdin: new Response('{"session_id":"abcd1234-ef"}').body!,
+          stdout: "pipe",
+          stderr: "pipe",
+          env: { PATH: process.env.PATH!, HOME: m.top, USER: "pat", TMPDIR: m.top, HYPHA_HOME: m.home, HYPHA_URL: `http://127.0.0.1:${hub.port}` }, // prettier-ignore
+        });
+        let text = "";
+        for await (const chunk of p[stream]) {
+          text += new TextDecoder().decode(chunk);
+          if (text.includes("> Check the order")) given = true;
+        }
+        await p.exited;
+        expect([what, given, readAfterGiven]).toEqual([what, true, true]);
+      }
+    },
+    SLOW,
+  );
+
+  it(
+    "stops waiting when the session that started the wait has gone, and leaves what arrives unread",
+    async () => {
+      const m = machine(),
+        lock = join(m.top, "hypha-wake-app-pat.pid");
+      await m.run("join.sh", ["reachable"]);
+      // A session that starts the waiter and then goes: a shell that leaves it running behind it.
+      writeFileSync(join(m.top, "input"), '{"session_id":"abcd1234-ef"}');
+      writeFileSync(
+        join(m.top, "session.sh"),
+        'bash "$1/hook.sh" wake < "$3/input" > "$3/wake.out" 2> "$3/wake.err" &\nwhile [ ! -f "$2" ]; do sleep 0.1; done\n',
+      );
+      const n = seen.length;
+      const session = await m.run("session.sh", [scripts, lock, m.top], { script: join(m.top, "session.sh") });
+      expect(session.code).toBe(0);
+      expect(existsSync(lock)).toBe(true); // the waiter is running, and its session is gone
+      waiting = { ids: "4", text: "You are offered T-6.\n> Nobody is here" };
+      for (let i = 0; i < 400 && existsSync(lock); i++) await Bun.sleep(50); // it ends, and takes its mark with it
+      expect(existsSync(lock)).toBe(false);
+      expect(since(n, "/hook/ack")).toEqual([]);
+      expect(readFileSync(join(m.top, "wake.err"), "utf8")).toBe("");
+      waiting = null;
+    },
+    SLOW,
+  );
+
+  it("stops waiting when the hub refuses it, instead of asking again and again", async () => {
+    const m = machine(),
+      n = seen.length;
+    await m.run("join.sh", ["reachable"]);
+    refusal = { status: 401, text: "This sign-in is not valid here. Sign in again." };
+    try {
+      const r = await m.hook("wake");
+      expect([r.code, r.out, r.err]).toEqual([0, "", ""]);
+      expect(since(n, "/hook/inbox")).toHaveLength(1);
+    } finally {
+      refusal = null;
+    }
+  });
 
   it(
     "keeps a task it claimed, every so often, until the hub says the task is no longer its own",

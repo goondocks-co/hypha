@@ -7,6 +7,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\" wake",
+            "timeout": 7500,
             "async": true,
             "asyncRewake": true
           }
@@ -30,6 +31,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\" wake",
+            "timeout": 7500,
             "async": true,
             "asyncRewake": true
           }
