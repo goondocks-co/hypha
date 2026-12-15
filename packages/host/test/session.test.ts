@@ -376,8 +376,7 @@ it("ends a waiter with its session, with a refusal, and at the end of its life",
   given = ["nothing waiting"];
   // The session: a process that starts the hook through a shell, as a harness does, and then goes. The shell
   // is the one a harness runs a hook's line in there, and it stays between the two for as long as the hook runs.
-  const marks = join(top, "waiter"),
-    windows = process.platform === "win32",
+  const windows = process.platform === "win32",
     lives = windows ? 10_000 : 2500;
   const shell = windows
     ? [
@@ -388,37 +387,49 @@ it("ends a waiter with its session, with a refusal, and at the end of its life",
         "& $env:BUN $env:MAIN session wake --harness claude; $LASTEXITCODE | Set-Content $env:MARKS",
       ]
     : ["sh", "-c", `"$BUN" "$MAIN" session wake --harness claude; echo $? > "$MARKS"`];
-  // Bun on Windows takes what it started with it when it goes, which a harness there does not: so there the
-  // session is played by a runtime that leaves its shell behind, where the machine has one.
-  const node = windows ? Bun.which("node") : null,
-    python = windows && !node ? Bun.which("python") : null,
-    outlived = !windows || !!node || !!python;
-  const harness = join(top, node ? "harness.cjs" : python ? "harness.py" : "harness.ts");
-  writeFileSync(
-    harness,
-    node
-      ? `const p = require("child_process").spawn(${JSON.stringify(shell[0])}, ${JSON.stringify(shell.slice(1))}, { stdio: ["pipe", "ignore", "ignore"] });
-         p.stdin.end(process.env.INPUT); p.unref(); setTimeout(() => process.exit(0), ${lives});`
-      : python
-        ? `import os, subprocess, time\np = subprocess.Popen(${JSON.stringify(shell)}, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\np.stdin.write(os.environ["INPUT"].encode()); p.stdin.close()\ntime.sleep(${lives / 1000})\nos._exit(0)\n`
-        : `Bun.spawn(${JSON.stringify(shell)}, { stdin: new Blob([process.env.INPUT]), stdout: "ignore", stderr: "ignore" });
-           await Bun.sleep(${lives}); process.exit(0);`,
-  );
-  const session = Bun.spawn([node ?? python ?? process.execPath, harness], {
-    env: { ...around(), BUN: process.execPath, MAIN, MARKS: marks, INPUT: stdin() },
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  await until(() => routes().includes("inbox"), 30_000); // it waits while its session is there
-  await session.exited;
-  // Its shell says how it ended, where the shell is left behind to say it.
-  if (outlived) {
-    await until(() => existsSync(marks) && readFileSync(marks, "utf8").trim() !== "", 30_000);
-    expect(readFileSync(marks, "utf8").trim()).toBe("0");
-  } else await Bun.sleep(4500);
-  const asked = calls.length;
-  await Bun.sleep(4500);
-  expect(calls.length).toBe(asked); // it asks no more
+  // On Windows a harness may take the shell with it as it goes (Bun and node do, as Claude Code does) or
+  // leave it behind (as python does, and Codex): the hook is left in both, and must end in both.
+  const python = windows ? Bun.which("python") : null,
+    sessions = [
+      {
+        program: process.execPath,
+        file: "harness.ts",
+        left: !windows,
+        does: `Bun.spawn(${JSON.stringify(shell)}, { stdin: new Blob([process.env.INPUT]), stdout: "ignore", stderr: "ignore" });
+               await Bun.sleep(${lives}); process.exit(0);`,
+      },
+      // (Not the name alone: Windows has a `python` that only offers to install one.)
+      ...(python && !python.includes("WindowsApps")
+        ? [
+            {
+              program: python,
+              file: "harness.py",
+              left: true,
+              does: `import os, subprocess, time\np = subprocess.Popen(${JSON.stringify(shell)}, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\np.stdin.write(os.environ["INPUT"].encode()); p.stdin.close()\ntime.sleep(${lives / 1000})\nos._exit(0)\n`,
+            },
+          ]
+        : []),
+    ];
+  for (const [n, harness] of sessions.entries()) {
+    const marks = join(top, `waiter-${n}`),
+      before = calls.length;
+    writeFileSync(join(top, harness.file), harness.does);
+    const session = Bun.spawn([harness.program, join(top, harness.file)], {
+      env: { ...around(), BUN: process.execPath, MAIN, MARKS: marks, INPUT: stdin() },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    await until(() => calls.length > before, 30_000); // it waits while its session is there
+    await session.exited;
+    // Its shell says how it ended, where the shell is left behind to say it.
+    if (harness.left) {
+      await until(() => existsSync(marks) && readFileSync(marks, "utf8").trim() !== "", 30_000);
+      expect(readFileSync(marks, "utf8").trim()).toBe("0");
+    } else await Bun.sleep(4500);
+    const asked = calls.length;
+    await Bun.sleep(4500);
+    expect(calls.length).toBe(asked); // it asks no more
+  }
   // Refused: asking again changes nothing.
   given = ["signed out"];
   calls = [];
@@ -434,7 +445,7 @@ it("ends a waiter with its session, with a refusal, and at the end of its life",
   given = ["a session listed", "nothing waiting"];
   await run(["end"]);
   expect(await waiter.done).toEqual([0, "", ""]);
-}, 90_000);
+}, 150_000);
 
 it("starts a waiter that was started together with the session's first hook, once that hook has the name", async () => {
   given = ["signed in", "an offer waiting"];
