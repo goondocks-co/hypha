@@ -384,7 +384,8 @@ it("ends a waiter with its session, with a refusal, and at the end of its life",
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "& $env:BUN $env:MAIN session wake --harness claude; $LASTEXITCODE | Set-Content $env:MARKS",
+        // (Written without a command of PowerShell's own, which it would go through its modules for.)
+        '& $env:BUN $env:MAIN session wake --harness claude; [IO.File]::WriteAllText($env:MARKS, "$LASTEXITCODE")',
       ]
     : ["sh", "-c", `"$BUN" "$MAIN" session wake --harness claude; echo $? > "$MARKS"`];
   // On Windows a program may take the shell with it as it goes (Bun and node do) or leave it behind (python

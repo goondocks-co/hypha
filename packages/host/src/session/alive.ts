@@ -15,9 +15,13 @@ type Process = { parent: number; name: string };
  * way to learn a process's parent than its management service, and PowerShell is what every Windows has to
  * ask it with. Only this line is asked for, not every process. `born` tells a parent from a later process
  * that was given the number of one that has gone.
+ *
+ * It is asked in PowerShell's language alone (`[wmi]`), with none of PowerShell's own commands. A command
+ * (`Get-CimInstance` was the one) has PowerShell go through its modules first: twice the time on an ordinary
+ * machine, and where there are many modules and it has never listed them, longer than this waits, every time.
  */
 async function windows(first: number): Promise<{ pid: number; parent: number; born: number; name: string }[]> {
-  const script = `$p=${first}; for($i=0;$i -lt 8;$i++){ $x=Get-CimInstance Win32_Process -Filter "ProcessId=$p" -Property ProcessId,ParentProcessId,CreationDate,Name; if(-not $x){ break }; '{0} {1} {2} {3}' -f $x.ProcessId,$x.ParentProcessId,$x.CreationDate.Ticks,$x.Name; $p=$x.ParentProcessId }`;
+  const script = `$p=${first}; for($i=0;$i -lt 8;$i++){ try { $x=[wmi]"Win32_Process.Handle='$p'" } catch { break }; '{0} {1} {2} {3}' -f $x.ProcessId,$x.ParentProcessId,[Management.ManagementDateTimeConverter]::ToDateTime($x.CreationDate).Ticks,$x.Name; $p=$x.ParentProcessId }`;
   const p = Bun.spawn(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], {
     stdin: "ignore",
     stdout: "pipe",
