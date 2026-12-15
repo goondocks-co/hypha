@@ -243,6 +243,21 @@ export class Hub extends DurableObject<Env> {
     return this.finish(r);
   }
 
+  /** A session's hook says the session is here, or has ended, and is told its name (api.enter). */
+  async enter(token: string, s: Parameters<typeof api.enter>[2], version?: number) {
+    const who = await people.whoIs(this.c, token);
+    if (!who)
+      return {
+        ok: false as const,
+        error: "signed_out" as const,
+        message: "This sign-in is not valid here. Sign in again.",
+      };
+    const r = api.enter(this.c, who, s, version);
+    if (!r.ok) return this.finish(r);
+    slack.stale(this.c, who.person);
+    return this.finish({ ok: true as const, name: r.agent.name });
+  }
+
   /** Where an agent is called to start it, set from a machine signed in as its person. Not a tool: the key must not pass through a model. */
   async setWake(token: string, agent: string, url: string | null, key: string | null) {
     const who = await people.whoIs(this.c, token);

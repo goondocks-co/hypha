@@ -1,0 +1,327 @@
+// What a harness's hooks and the hub say to each other: a form in, plain words out, the answer's status
+// saying which kind of answer it is. Written here once. The hub serves these routes (packages/hub/src/hook.ts)
+// and its tests prove each exchange recorded below is what it answers; the session core that every harness's
+// hooks call (packages/host/src/session) is tested against a stand-in hub that can only replay them. So a
+// change on either side that the other has not followed fails a test, and there is no third copy to forget.
+
+/** The routes. `fields` are the form's names: in the query for GET, in the body for POST. */
+export const HOOK = {
+  /** Is this sign-in good, and is this caller current? Answers the sign-in's label. Lists nothing. */
+  whoami: { method: "GET", path: "/hook/whoami", fields: [] },
+  /**
+   * Say that a session is here, what it is, or that it has ended. A session that brings `session` (an id of
+   * its own, the same on every call of its life) is given its name by the hub, in the `x-hypha-agent` header:
+   * `agent` is then only a name its person asked for. A caller that brings `agent` alone is listed under it.
+   */
+  declare: {
+    method: "POST",
+    path: "/hook/declare",
+    fields: ["agent", "session", "login", "harness", "kind", "project", "description", "lead", "available", "ended"],
+  },
+  /** What arrived, as words for a model, with the ids to acknowledge in `x-hypha-ack`. 204 when nothing did. */
+  inbox: { method: "GET", path: "/hook/inbox", fields: ["agent", "wait"] },
+  /** Say that what was given has been shown. Until then it is given again. */
+  ack: { method: "POST", path: "/hook/ack", fields: ["agent", "ids"] },
+  /** Keep a task a session holds. */
+  renew: { method: "POST", path: "/hook/renew", fields: ["agent", "task", "epoch"] },
+  /** Where to call an agent that runs only when called. No address takes the calling away. */
+  wake: { method: "POST", path: "/hook/wake", fields: ["agent", "url", "key"] },
+} as const satisfies Record<string, { method: "GET" | "POST"; path: string; fields: readonly string[] }>;
+
+export type HookRoute = keyof typeof HOOK;
+export type HookFields<R extends HookRoute> = Partial<Record<(typeof HOOK)[R]["fields"][number], string>>;
+
+/** The header a caller says its protocol in, as on the MCP route. One that says nothing is taken as current. */
+export const SAID_PROTOCOL = "hypha-protocol";
+/** The header the hub names a session in, answering `declare`. */
+export const GIVEN_NAME = "x-hypha-agent";
+/** The header that carries the ids of what `inbox` gave, to send back with `ack`. */
+export const TO_ACK = "x-hypha-ack";
+
+/** The status of a refusal, by what was refused. Its body is one line a person can be shown as it is. */
+export const REFUSED = { signed_out: 401, not_yours: 403, old_protocol: 426, other: 400 } as const;
+
+/** What the session core says it is, in its user-agent: the hub tells an old one how to update by this. */
+export const CORE_AGENT = "hypha-host/";
+
+/** A call of a route as its parts: what to ask for, and the form to send with it. */
+export function hookCall<R extends HookRoute>(
+  route: R,
+  fields: HookFields<R>,
+): { method: "GET" | "POST"; path: string; body?: string } {
+  const given = Object.entries(fields).filter((e): e is [string, string] => typeof e[1] === "string");
+  const form = new URLSearchParams(given).toString(),
+    { method, path } = HOOK[route];
+  return method === "GET" ? { method, path: form ? `${path}?${form}` : path } : { method, path, body: form };
+}
+
+/** The route a request is for. Null when it is none of them. */
+export function hookRoute(method: string, path: string): HookRoute | null {
+  for (const [name, r] of Object.entries(HOOK)) if (r.method === method && r.path === path) return name as HookRoute;
+  return null;
+}
+
+// ---------- recorded exchanges ----------
+
+/**
+ * The situations the recorded exchanges need. The people in them: Ann, whose machine is calling (its sign-in
+ * is labelled "test", her login is "ann", her project is acme/app), and Bob, someone else in the workspace.
+ */
+export const HOOK_SITUATIONS = [
+  "signed in", // Ann's machine is signed in; nothing else has happened
+  "signed out", // the sign-in the machine sends is one the hub does not know
+  "an older core", // the caller is the session core, and speaks an older protocol than the hub
+  "an older Claude Code plugin", // the caller is the 0.4.0 Claude Code plugin's script, speaking an older protocol
+  "an older Codex plugin", // the same, for Codex
+  "a session listed", // Ann's session is listed as app-ann
+  "the name is held", // another session of Ann's, still running, is app-ann
+  "the name is someone else's", // Bob's agent is night-shift
+  "nothing waiting", // Ann's session is listed and nothing has arrived for it
+  "an offer waiting", // Bob's agent has offered Ann's session a task, T-1
+  "a claim held", // Ann's session holds T-1, claimed at epoch 1
+  "a claim ended", // Ann's session held T-1 and has completed it
+] as const;
+export type HookSituation = (typeof HOOK_SITUATIONS)[number];
+
+export interface HookExchange {
+  /** What it shows. */
+  shows: string;
+  given: HookSituation;
+  route: HookRoute;
+  fields: Record<string, string>;
+  /** What the caller says of itself, where that decides the answer. Left out: the session core, current. */
+  says?: { protocol: string; agent: string };
+  status: number;
+  body: string;
+  /** Headers the answer must carry. */
+  headers?: Record<string, string>;
+}
+
+/** Ann's session, and another of hers, as the ids a session core sends. */
+export const SESSION_ONE = "aaaa1111aaaa1111aaaa1111aaaa1111";
+export const SESSION_TWO = "bbbb2222bbbb2222bbbb2222bbbb2222";
+
+const listed = {
+  session: SESSION_ONE,
+  login: "ann",
+  harness: "claude",
+  kind: "session",
+  project: "acme/app",
+  description: "Claude Code on laptop",
+  available: "1",
+};
+const OLD = "This hub speaks protocol 1; the caller speaks 0. Update it.";
+
+/**
+ * Each of these is asked of the real hub in its tests, in the situation named, and must be answered exactly
+ * so. A stand-in hub in that situation answers a call of the route that brings the same form with it.
+ */
+export const HOOK_EXCHANGES: HookExchange[] = [
+  {
+    shows: "a good sign-in is answered with its label",
+    given: "signed in",
+    route: "whoami",
+    fields: {},
+    status: 200,
+    body: "test",
+  },
+  {
+    shows: "a sign-in the hub does not know is refused, in words a person can act on",
+    given: "signed out",
+    route: "whoami",
+    fields: {},
+    status: REFUSED.signed_out,
+    body: "This sign-in is not valid here. Sign in again.",
+  },
+  {
+    shows: "a session is listed and told its name: its project and its person's login",
+    given: "signed in",
+    route: "declare",
+    fields: listed,
+    status: 200,
+    body: "ok",
+    headers: { [GIVEN_NAME]: "app-ann" },
+  },
+  {
+    shows: "a session that says it again keeps its name",
+    given: "a session listed",
+    route: "declare",
+    fields: listed,
+    status: 200,
+    body: "ok",
+    headers: { [GIVEN_NAME]: "app-ann" },
+  },
+  {
+    shows: "a second session at once is given the next name, not the first one's",
+    given: "the name is held",
+    route: "declare",
+    fields: listed,
+    status: 200,
+    body: "ok",
+    headers: { [GIVEN_NAME]: "app-ann-2" },
+  },
+  {
+    shows: "a session that another launched is named after its launcher, and is a worker",
+    given: "a session listed",
+    route: "declare",
+    fields: { ...listed, session: SESSION_TWO, kind: "worker", lead: "app-ann", available: "0" },
+    status: 200,
+    body: "ok",
+    headers: { [GIVEN_NAME]: "app-ann-w-bbbb" },
+  },
+  {
+    shows: "a session that ends says so under the name it had",
+    given: "a session listed",
+    route: "declare",
+    fields: { ...listed, available: "0", ended: "1" },
+    status: 200,
+    body: "ok",
+    headers: { [GIVEN_NAME]: "app-ann" },
+  },
+  {
+    shows: "a caller that brings a name and no session, as the plugins of 0.4.0 do, is listed under it",
+    given: "signed in",
+    route: "declare",
+    fields: {
+      agent: "app-ann",
+      kind: "session",
+      project: "acme/app",
+      description: "Claude Code on laptop",
+      available: "1",
+    },
+    status: 200,
+    body: "ok",
+  },
+  {
+    shows: "a name its person asked for is the one it is given, when it is theirs to use",
+    given: "signed in",
+    route: "declare",
+    fields: { ...listed, agent: "night-shift" },
+    status: 200,
+    body: "ok",
+    headers: { [GIVEN_NAME]: "night-shift" },
+  },
+  {
+    shows: "a name asked for that is someone else's is refused",
+    given: "the name is someone else's",
+    route: "declare",
+    fields: { ...listed, agent: "night-shift" },
+    status: REFUSED.not_yours,
+    body: "The name night-shift belongs to someone else's agent.",
+  },
+  {
+    shows: "a session without a sign-in the hub knows is not listed",
+    given: "signed out",
+    route: "declare",
+    fields: listed,
+    status: REFUSED.signed_out,
+    body: "This sign-in is not valid here. Sign in again.",
+  },
+  {
+    shows: "a core older than the hub is told the one command that updates it",
+    given: "an older core",
+    route: "declare",
+    fields: listed,
+    says: { protocol: "0", agent: `${CORE_AGENT}0.4.0 (session; claude)` },
+    status: REFUSED.old_protocol,
+    body: `${OLD} Run \`hypha-host update\`, and start a new session.`,
+  },
+  {
+    shows: "the Claude Code plugin of 0.4.0, grown old, is still told how to update itself",
+    given: "an older Claude Code plugin",
+    route: "declare",
+    fields: { agent: "app-ann", kind: "session", project: "acme/app", available: "1" },
+    says: { protocol: "0", agent: "hypha-plugin-claude/0.4.0" },
+    status: REFUSED.old_protocol,
+    body: `${OLD} Run \`claude plugin marketplace update hypha\`, then \`claude plugin update hypha@hypha\`, and start a new session.`,
+  },
+  {
+    shows: "and so is the Codex plugin of 0.4.0",
+    given: "an older Codex plugin",
+    route: "declare",
+    fields: { agent: "codex-app-0123456789", kind: "session", project: "acme/app", available: "1" },
+    says: { protocol: "0", agent: "hypha-plugin-codex/0.1.2" },
+    status: REFUSED.old_protocol,
+    body: `${OLD} Run \`codex plugin marketplace upgrade hypha\`, then \`codex plugin add hypha@hypha\`, and start a new session.`,
+  },
+  {
+    shows: "nothing arrived",
+    given: "nothing waiting",
+    route: "inbox",
+    fields: { agent: "app-ann", wait: "0" },
+    status: 204,
+    body: "",
+  },
+  {
+    shows: "what arrived is given as words for a model, with what to acknowledge",
+    given: "an offer waiting",
+    route: "inbox",
+    fields: { agent: "app-ann", wait: "0" },
+    status: 200,
+    body: "You are offered T-1. Take it with claim, or say no with decline and the reason:\n> Is the build green?",
+    headers: { [TO_ACK]: "1" },
+  },
+  {
+    shows: "what was shown is acknowledged",
+    given: "an offer waiting",
+    route: "ack",
+    fields: { agent: "app-ann", ids: "1" },
+    status: 200,
+    body: "ok",
+  },
+  {
+    shows: "nothing is given without a sign-in the hub knows",
+    given: "signed out",
+    route: "inbox",
+    fields: { agent: "app-ann", wait: "0" },
+    status: REFUSED.signed_out,
+    body: "This sign-in is not valid here. Sign in again.",
+  },
+  {
+    shows: "nor of a name that is someone else's",
+    given: "the name is someone else's",
+    route: "inbox",
+    fields: { agent: "night-shift", wait: "0" },
+    status: REFUSED.not_yours,
+    body: "The name night-shift belongs to someone else's agent.",
+  },
+  {
+    shows: "a claim is kept",
+    given: "a claim held",
+    route: "renew",
+    fields: { agent: "app-ann", task: "T-1", epoch: "1" },
+    status: 200,
+    body: "ok",
+  },
+  {
+    shows: "a task that has ended is not kept, and the answer tells a keeper to stop asking",
+    given: "a claim ended",
+    route: "renew",
+    fields: { agent: "app-ann", task: "T-1", epoch: "1" },
+    status: REFUSED.other,
+    body: "T-1 is completed.",
+  },
+];
+
+/** The fields a caller words for itself: whatever they hold, the answer is the same. */
+export const HOOK_FREE: readonly string[] = ["session", "description"];
+
+/**
+ * The exchange recorded for this call in one of these situations: the same route, the same fields, and the
+ * same value in each field that is not the caller's own wording. Undefined when none is, which a stand-in hub
+ * must treat as a call the real hub was never shown to answer.
+ */
+export function recorded(
+  route: HookRoute,
+  fields: Record<string, string>,
+  situations: readonly HookSituation[],
+): HookExchange | undefined {
+  const names = Object.keys(fields).sort().join();
+  return HOOK_EXCHANGES.find(
+    (x) =>
+      x.route === route &&
+      situations.includes(x.given) &&
+      Object.keys(x.fields).sort().join() === names &&
+      Object.entries(x.fields).every(([k, v]) => HOOK_FREE.includes(k) || fields[k] === v),
+  );
+}

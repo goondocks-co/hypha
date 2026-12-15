@@ -6,6 +6,7 @@ import {
   PROTOCOL_VERSION,
   TOOLS,
   isTerminal,
+  type AgentKind,
   type ErrorCode,
   type Result,
   type Task,
@@ -72,6 +73,40 @@ async function visible(c: Ctx, who: people.Who, taskId: string, read?: Read): Pr
   return task && pipeline.sees(c, who.person, task) ? task : undefined;
 }
 
+/**
+ * What a session's hooks ask at its start, when it resumes and when it ends: list it, and tell it its name
+ * (people.nameFor). Choosing the name and taking it are one step, with nothing in between, so two sessions
+ * that start together are not given one name. Not a tool: a model does not choose what its session is called.
+ */
+export function enter(
+  c: Ctx,
+  who: people.Who,
+  s: people.Session & { kind?: AgentKind; card?: Record<string, unknown>; available?: boolean },
+  version = PROTOCOL_VERSION,
+): Result<{ agent: people.Agent }> {
+  if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
+  if (version < PROTOCOL_VERSION) return no("old_protocol", old(version));
+  if (who.taskId) return no("not_yours", "A task's own token acts as that task's lead, and lists no session.");
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(s.session))
+    return no("invalid", "session: 8 to 80 letters, digits, hyphens and underscores, the same on every call.");
+  const name = people.nameFor(c, who.person, s),
+    was = people.agent(c, name);
+  // A name asked for may be one of this person's that is not a session: a host's, say. It stays that.
+  if (was && was.owner === who.person && was.kind !== "session" && was.kind !== "worker")
+    return no("not_yours", `The name ${name} is your ${was.kind}'s. Ask for another for this session.`);
+  const r = people.declare(c, who.person, {
+    name,
+    ...(s.kind && { kind: s.kind }),
+    ...(s.card && { card: s.card }),
+    ...(s.available !== undefined && { available: s.available }),
+  });
+  if (r.ok) people.bind(c, who.person, name, s.session);
+  return r;
+}
+
+const old = (version: number) =>
+  `This hub speaks protocol ${PROTOCOL_VERSION}; the caller speaks ${version}. Update it.`;
+
 export async function call(
   c: Ctx,
   who: people.Who,
@@ -81,8 +116,7 @@ export async function call(
   read?: Read,
 ): Promise<Result<Record<string, unknown>>> {
   if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
-  if (version < PROTOCOL_VERSION)
-    return no("old_protocol", `This hub speaks protocol ${PROTOCOL_VERSION}; the caller speaks ${version}. Update it.`);
+  if (version < PROTOCOL_VERSION) return no("old_protocol", old(version));
   if (!Object.hasOwn(TOOLS, tool)) return no("not_found", `There is no tool ${tool}.`);
   const parsed = TOOLS[tool as ToolName].input.safeParse(raw ?? {});
   if (!parsed.success)

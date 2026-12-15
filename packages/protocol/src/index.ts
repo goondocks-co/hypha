@@ -1,6 +1,8 @@
 // What the hub and everything that talks to it agree on. Shapes follow A2A 1.0 where it has one.
 import { z } from "zod";
 
+export * from "./hook";
+
 /** Sent on every call from a host or plugin. The hub refuses a caller older than it can serve. */
 export const PROTOCOL_VERSION = 1;
 

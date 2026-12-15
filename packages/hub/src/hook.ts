@@ -1,6 +1,17 @@
-// What a harness's hooks call. A hook is a shell script: it can send a form and read plain text, and should
-// not need a JSON tool to do either. Each route is one of the MCP tools said that way; none does more.
-import { MAX_WAIT_MS, PROTOCOL_VERSION, type InboxItem } from "@hypha/protocol";
+// What a harness's hooks call: a form in, plain text out. The routes, their fields and what each answers are
+// written once, in packages/protocol/src/hook.ts, with the exchanges this file is tested to give. Each route
+// is one of the MCP tools said that way; only a session's name is more (see `declare` below).
+import {
+  CORE_AGENT,
+  GIVEN_NAME,
+  hookRoute,
+  MAX_WAIT_MS,
+  PROTOCOL_VERSION,
+  REFUSED,
+  SAID_PROTOCOL,
+  TO_ACK,
+  type InboxItem,
+} from "@hypha/protocol";
 
 import { OWN } from "./people";
 
@@ -36,15 +47,21 @@ function words(i: InboxItem): string {
   }
 }
 
-/** What a person runs to take a plugin's newest release, by what the caller says it is (its user-agent). */
+/**
+ * What a person runs to take the newest release of what is calling, by what it says it is (its user-agent).
+ * That is the session core in the host program, for every harness. The plugins of 0.4.0 and before were
+ * scripts of their own, each updated its own way, and are still answered.
+ */
 function update(agent: string | null): string {
   const claude = "`claude plugin marketplace update hypha`, then `claude plugin update hypha@hypha`",
     codex = "`codex plugin marketplace upgrade hypha`, then `codex plugin add hypha@hypha`";
-  const how = agent?.startsWith("hypha-plugin-claude/")
-    ? `Run ${claude}`
-    : agent?.startsWith("hypha-plugin-codex/")
-      ? `Run ${codex}`
-      : `For Claude Code run ${claude}; for Codex run ${codex}`;
+  const how = agent?.startsWith(CORE_AGENT)
+    ? "Run `hypha-host update`"
+    : agent?.startsWith("hypha-plugin-claude/")
+      ? `Run ${claude}`
+      : agent?.startsWith("hypha-plugin-codex/")
+        ? `Run ${codex}`
+        : `Run \`hypha-host update\`. With a plugin of 0.4.0 or earlier: for Claude Code run ${claude}; for Codex run ${codex}`;
   return `${how}, and start a new session.`;
 }
 
@@ -56,50 +73,76 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
   if (!m) return text("Sign this machine in to Hypha first.", 401);
   // A plugin says which protocol it speaks, as a host does (mcp.ts), so an old one is told to update. One that
   // says nothing is taken as current: the first plugins said nothing.
-  const said = Number(req.headers.get("hypha-protocol") ?? PROTOCOL_VERSION),
+  const said = Number(req.headers.get(SAID_PROTOCOL) ?? PROTOCOL_VERSION),
     version = Number.isInteger(said) ? said : 0;
   const hub = env.HUB.getByName(m[1]!),
     call = (tool: string, args: unknown) => hub.call(m[2]!, tool, args, version);
   // Each refusal is one line a hook can show a person as it is.
   const refused = (r: { error: string; message: string }) =>
     r.error === "old_protocol"
-      ? text(`${r.message} ${update(req.headers.get("user-agent"))}`, 426)
-      : text(r.message, r.error === "signed_out" ? 401 : r.error === "not_yours" ? 403 : 400);
+      ? text(`${r.message} ${update(req.headers.get("user-agent"))}`, REFUSED.old_protocol)
+      : text(r.message, r.error === "signed_out" || r.error === "not_yours" ? REFUSED[r.error] : REFUSED.other);
+  const route = hookRoute(req.method, url.pathname);
+  if (!route) return text("Not found", 404);
   const form =
       req.method === "POST" ? new URLSearchParams(new TextDecoder().decode(await req.arrayBuffer())) : url.searchParams,
     f = (k: string) => form.get(k)?.trim() || undefined;
   const agent = f("agent") ?? "";
 
-  if (url.pathname === "/hook/whoami" && req.method === "GET") {
-    // What a plugin's status asks: is this sign-in good, and is this caller current. It lists nothing.
+  if (route === "whoami") {
+    // What a status asks: is this sign-in good, and is this caller current. It lists nothing.
     const r = await call("whoami", {});
     return r.ok ? text(String((r as unknown as { sign_in?: string }).sign_in ?? "")) : refused(r);
   }
-  if (url.pathname === "/hook/declare" && req.method === "POST") {
+  if (route === "declare") {
     const kind = f("kind"),
-      available = f("available");
+      available = f("available"),
+      session = f("session");
     const card: Record<string, unknown> = Object.fromEntries(
-      ["description", "project", "lead"].flatMap((k) => (f(k) ? [[k, cut(f(k), 300)]] : [])),
+      ["description", "project", "lead", "harness"].flatMap((k) => (f(k) ? [[k, cut(f(k), 300)]] : [])),
     );
     if (kind === "session" && f("ended") === "1" && available === "0") card.ended = true;
-    const r = await call("declare", {
-      agent,
-      ...(kind && { kind }),
+    const what = {
       ...(Object.keys(card).length && { card }),
       ...(available !== undefined && { available: available === "1" }),
-    });
-    return r.ok ? text("ok") : refused(r);
+    };
+    if (!session) {
+      // A caller that brings its own name: a plugin of 0.4.0, or anything else that speaks to these routes.
+      const r = await call("declare", { agent, ...(kind && { kind }), ...what });
+      return r.ok ? text("ok") : refused(r);
+    }
+    // A session of the core's: the hub says what it is called.
+    const as = kind === "session" || kind === "worker" ? kind : undefined;
+    if (kind && !as)
+      return text("kind: a session is a session, or a worker when another session launched it.", REFUSED.other);
+    const project = f("project"),
+      login = f("login"),
+      lead = f("lead");
+    const r = await hub.enter(
+      m[2]!,
+      {
+        session,
+        ...(project && { project }),
+        ...(login && { login }),
+        ...(lead && { lead }),
+        ...(agent && { wish: agent }),
+        ...(as && { kind: as }),
+        ...what,
+      },
+      version,
+    );
+    return r.ok ? text("ok", 200, { [GIVEN_NAME]: r.name }) : refused(r);
   }
-  if (url.pathname === "/hook/inbox" && req.method === "GET") {
+  if (route === "inbox") {
     const r = await call("inbox", { agent, wait_s: Math.min(MAX_WAIT_MS / 1000, Math.max(0, Number(f("wait")) || 0)) });
     if (!r.ok) return refused(r);
     const items = (r as unknown as { items: InboxItem[] }).items;
     // Nothing is marked read here: the hook says so with /hook/ack once the model has been given the words.
     return items.length
-      ? text(items.map(words).join("\n\n"), 200, { "x-hypha-ack": items.map((i) => i.id).join(",") })
+      ? text(items.map(words).join("\n\n"), 200, { [TO_ACK]: items.map((i) => i.id).join(",") })
       : new Response(null, { status: 204 });
   }
-  if (url.pathname === "/hook/ack" && req.method === "POST") {
+  if (route === "ack") {
     const ids = (f("ids") ?? "")
       .split(",")
       .map(Number)
@@ -107,12 +150,12 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
     const r = await call("inbox", { agent, ack: ids });
     return r.ok ? text("ok") : refused(r);
   }
-  if (url.pathname === "/hook/wake" && req.method === "POST") {
+  if (route === "wake") {
     // Where to call an agent that runs only when called. No address takes the calling away.
     const r = await hub.setWake(m[2]!, agent, f("url") ?? null, f("key") ?? null);
     return r.ok ? text(r.woken ? "on" : "off") : refused(r);
   }
-  if (url.pathname === "/hook/renew" && req.method === "POST") {
+  if (route === "renew") {
     // Keeps a task a session holds while the session works: its hook calls this, as a host's own loop calls renew.
     const r = await call("renew", { agent, task_id: f("task") ?? "", epoch: Number(f("epoch")) });
     return r.ok ? text("ok") : refused(r);
