@@ -651,7 +651,7 @@ by Hypha: it runs on its own machines, with what its person has connected there.
 | Setting | Default | |
 |---|---|---|
 | Take work | off | Unticked, the machine is listed and given nothing: Hypha does not pick it, and work that names it is refused |
-| Folders to look in for projects | none | One per line. A folder and the folders directly inside it |
+| Folders to look in for projects | none | One per line, by its full path; `~/` is read as your home folder. A folder and the folders directly inside it. One the host cannot look in is named under the box, with the reason, and the others are still looked in |
 | Projects found | all ticked | Untick one to take no work on it |
 | Lead with | `claude` | `claude` or `codex`. Another is used if it is not installed or, for other people's tasks, has no lent key |
 | Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: the page's status line lists them under "Waiting", and the log says "T-n waits" |
@@ -732,7 +732,12 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   taking work is refused, and the reply says so.
 - It waits `CLOSE_AFTER_HOURS` (24 unless set), then the hub closes it as stopped with "Nobody took it".
 - The project is not found: on the host's page, check **Projects found** (folders one level deep only) and
-  that it is ticked.
+  that it is ticked. A folder the host could not look in is named under the folders box with the reason: a
+  path that is a file, one that is not there, or one this machine will not let the host list (on a Mac, allow
+  it under Files and Folders in Privacy & Security).
+- The page says it could not read the host's settings, and **Save** is greyed out: the page saves the whole
+  form, so it takes no save until it has shown the host's settings once. The reason is on the page; it tries
+  again every 15 seconds.
 
 **A task fails at once** (the card says "failed" or "declined")
 

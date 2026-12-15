@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { PROTOCOL_VERSION, type Task } from "@hypha/protocol";
 import { home, isToken, load, save, saveToken, signedInAt, state, token } from "./config";
 import { installed } from "./drivers";
-import { projects, sweep } from "./git";
+import { found, projects, sweep } from "./git";
 import { folders, host, serve } from "./host";
 import { connect } from "./hub";
 import { run } from "./runner";
@@ -405,15 +405,19 @@ if (cmd === "run") {
         save,
         secretsDir: at.secretsDir,
         changed: h.changed,
-        facts: async () => ({
-          signedInAs: me.person,
-          projects: (await projects(cfg.folders)).map((p) => p.name),
-          harnesses: installed().map((l) => l.name),
-          cannotConfine,
-          unlisted: h.unlisted(),
-          running: h.running(),
-          waiting: h.waiting(),
-        }),
+        facts: async () => {
+          const here = await found(cfg.folders);
+          return {
+            signedInAs: me.person,
+            projects: here.projects.map((p) => p.name),
+            unread: here.unread,
+            harnesses: installed().map((l) => l.name),
+            cannotConfine,
+            unlisted: h.unlisted(),
+            running: h.running(),
+            waiting: h.waiting(),
+          };
+        },
       },
       cfg.port,
     );

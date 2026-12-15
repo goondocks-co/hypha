@@ -3,7 +3,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { branchOf, collect, handBack, nameOf, prepare, projects, remember, share, sweep } from "../src/git";
+import { branchOf, collect, found, handBack, nameOf, prepare, projects, remember, share, sweep } from "../src/git";
 import { inSh } from "./shell";
 
 const sh = (cwd: string, ...args: string[]) => {
@@ -52,6 +52,19 @@ describe("projects", () => {
   it("finds the checkouts under a folder", async () => {
     const w = world();
     expect(await projects([join(w.top, "code")])).toEqual([w.project]);
+  });
+  it("says which folder it could not look in and why, and still finds the projects in the others", async () => {
+    const w = world(),
+      file = join(w.top, "notes.txt");
+    writeFileSync(file, "not a folder\n");
+    const r = await found([file, join(w.top, "gone"), "code", join(w.top, "code")]);
+    expect(r.projects).toEqual([w.project]);
+    expect(r.unread).toEqual([
+      { folder: file, why: "it is a file, not a folder" },
+      { folder: join(w.top, "gone"), why: "there is no such folder" },
+      { folder: "code", why: "give the folder's full path, from the top" },
+    ]);
+    expect(await projects([file, join(w.top, "code")])).toEqual([w.project]);
   });
 });
 

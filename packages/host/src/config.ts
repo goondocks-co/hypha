@@ -117,6 +117,10 @@ export const defaults = (): Config => ({
 
 const file = () => join(home(), "host.json");
 
+/** A folder as the person meant it: `~/code` is under their home. Read this way from the file and from the page. */
+export const underHome = (p: string): string =>
+  p === "~" ? homedir() : /^~[/\\]/.test(p) ? join(homedir(), p.slice(2)) : p;
+
 export function load(): Config {
   const d = defaults();
   if (!existsSync(file())) return d;
@@ -129,9 +133,7 @@ export function load(): Config {
     );
   const merged = { ...d, ...c, limits: { ...d.limits, ...c.limits }, confine: { ...d.confine, ...c.confine } };
   if (merged.channel !== "beta") merged.channel = "stable";
-  // A folder is read as the person meant it: `~/code` is under their home.
-  const meant = (l: string[]) =>
-    l.map((p) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p));
+  const meant = (l: string[]) => l.map(underHome);
   return {
     ...merged,
     folders: meant(merged.folders),

@@ -62,27 +62,58 @@ export const nameOf = (remote: string) =>
     .slice(-2)
     .join("/");
 
-/** The checkouts under these folders (the folder itself, or one level down) that have a remote. */
-export async function projects(roots: string[]): Promise<Project[]> {
-  const found: Project[] = [];
+/** A folder the host was told to look in and could not: which, and why, in words for its owner. */
+export interface Unread {
+  folder: string;
+  why: string;
+}
+
+/** Why a folder cannot be listed, from what the system said when it was tried. */
+function unreadable(e: unknown): string {
+  const code = (e as NodeJS.ErrnoException)?.code;
+  if (code === "ENOENT") return "there is no such folder";
+  if (code === "ENOTDIR") return "it is a file, not a folder";
+  if (code === "EACCES" || code === "EPERM")
+    return `this host is not allowed to list it (${code}): check the folder's permissions and, on a Mac, Files and Folders under Privacy & Security`;
+  return `it could not be listed (${code ?? String((e as Error)?.message ?? e).slice(0, 120)})`;
+}
+
+/**
+ * The checkouts under these folders (the folder itself, or one level down) that have a remote, and the folders
+ * that could not be looked in. One folder that cannot be read never hides the projects in the others.
+ */
+export async function found(roots: string[]): Promise<{ projects: Project[]; unread: Unread[] }> {
+  const projects: Project[] = [],
+    unread: Unread[] = [];
   for (const root of roots) {
-    const dirs = [
-      root,
-      ...(existsSync(root)
-        ? readdirSync(root, { withFileTypes: true })
-            .filter((d) => d.isDirectory() && !d.name.startsWith("."))
-            .map((d) => join(root, d.name))
-        : []),
-    ];
-    for (const path of dirs) {
+    // Read against whatever folder the host happened to be started in, a short path would name a different
+    // folder from one start to the next.
+    if (!isAbsolute(root)) {
+      unread.push({ folder: root, why: "give the folder's full path, from the top" });
+      continue;
+    }
+    let inside: string[];
+    try {
+      inside = readdirSync(root, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && !d.name.startsWith("."))
+        .map((d) => join(root, d.name));
+    } catch (e) {
+      unread.push({ folder: root, why: unreadable(e) });
+      continue;
+    }
+    for (const path of [root, ...inside]) {
       if (!existsSync(join(path, ".git"))) continue;
       const remote = await tryGit(path, ["remote", "get-url", "origin"]);
       const name = nameOf(remote);
-      if (remote && !found.some((p) => p.name.toLowerCase() === name.toLowerCase())) found.push({ name, path, remote });
+      if (remote && !projects.some((p) => p.name.toLowerCase() === name.toLowerCase()))
+        projects.push({ name, path, remote });
     }
   }
-  return found;
+  return { projects, unread };
 }
+
+/** The checkouts under these folders. A folder that cannot be looked in is left out: `found` says which. */
+export const projects = async (roots: string[]): Promise<Project[]> => (await found(roots)).projects;
 
 export const branchOf = (task: string) => `hypha/${task.toLowerCase()}`;
 /** The task's own branch and its workers'. */
