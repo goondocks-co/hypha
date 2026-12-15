@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   CORE_AGENT,
   HOOK_EXCHANGES,
@@ -92,6 +92,23 @@ const SESSION = "0a1b2c3d-1111-2222-3333-444455556666";
 const stdin = (more: object = {}, cwd = app) =>
   JSON.stringify({ session_id: SESSION, cwd, hook_event_name: "X", ...more });
 
+/**
+ * What a session's hooks find around them: the throwaway home and nothing of the person's own. Windows cannot
+ * start much without what it keeps in the environment itself, so there only what Hypha and the harnesses read
+ * is left out.
+ */
+const around = (): Record<string, string | undefined> => ({
+  ...(process.platform === "win32"
+    ? Object.fromEntries(
+        Object.entries(process.env).filter(([k]) => !/^(HYPHA_|CLAUDE|CODEX|BAGGAGE$|USERNAME$)/i.test(k)),
+      )
+    : { PATH: process.env.PATH }),
+  HOME: top,
+  HYPHA_HOME: home,
+  HYPHA_STATE: state,
+  USER: "ann",
+});
+
 /** Start the command. `input`: what the hook is given on stdin. */
 function start(
   what: string[],
@@ -99,7 +116,7 @@ function start(
 ) {
   const p = Bun.spawn([process.execPath, MAIN, "session", ...what, "--harness", o.harness ?? "claude"], {
     cwd: o.cwd ?? app,
-    env: { PATH: process.env.PATH, HOME: top, HYPHA_HOME: home, HYPHA_STATE: state, USER: "ann", ...o.env },
+    env: { ...around(), ...o.env },
     stdin: new Blob([o.input ?? stdin()]),
     stdout: "pipe",
     stderr: "pipe",
@@ -357,34 +374,51 @@ it("keeps one waiter for a session: the newest, and the one before ends without 
 it("ends a waiter with its session, with a refusal, and at the end of its life", async () => {
   await run(["declare"]);
   given = ["nothing waiting"];
-  // The session: a process that starts the hook through a shell, as a harness does, and then goes.
-  const harness = join(top, "harness.ts"),
-    marks = join(top, "waiter");
+  // The session: a process that starts the hook through a shell, as a harness does, and then goes. The shell
+  // is the one a harness runs a hook's line in there, and it stays between the two for as long as the hook runs.
+  const marks = join(top, "waiter"),
+    windows = process.platform === "win32",
+    lives = windows ? 10_000 : 2500;
+  const shell = windows
+    ? [
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "& $env:BUN $env:MAIN session wake --harness claude; $LASTEXITCODE | Set-Content $env:MARKS",
+      ]
+    : ["sh", "-c", `"$BUN" "$MAIN" session wake --harness claude; echo $? > "$MARKS"`];
+  // Bun on Windows takes what it started with it when it goes, which a harness there does not: so there the
+  // session is played by a runtime that leaves its shell behind, where the machine has one.
+  const node = windows ? Bun.which("node") : null,
+    python = windows && !node ? Bun.which("python") : null,
+    outlived = !windows || !!node || !!python;
+  const harness = join(top, node ? "harness.cjs" : python ? "harness.py" : "harness.ts");
   writeFileSync(
     harness,
-    `const p = Bun.spawn(["sh", "-c", ${JSON.stringify(`"$BUN" "$MAIN" session wake --harness claude; echo $? > "$MARKS"`)}], { stdin: new Blob([process.env.INPUT]), stdout: "ignore", stderr: "ignore" });
-     await Bun.sleep(2500); process.exit(0);`,
+    node
+      ? `const p = require("child_process").spawn(${JSON.stringify(shell[0])}, ${JSON.stringify(shell.slice(1))}, { stdio: ["pipe", "ignore", "ignore"] });
+         p.stdin.end(process.env.INPUT); p.unref(); setTimeout(() => process.exit(0), ${lives});`
+      : python
+        ? `import os, subprocess, time\np = subprocess.Popen(${JSON.stringify(shell)}, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\np.stdin.write(os.environ["INPUT"].encode()); p.stdin.close()\ntime.sleep(${lives / 1000})\nos._exit(0)\n`
+        : `Bun.spawn(${JSON.stringify(shell)}, { stdin: new Blob([process.env.INPUT]), stdout: "ignore", stderr: "ignore" });
+           await Bun.sleep(${lives}); process.exit(0);`,
   );
-  if (process.platform !== "win32") {
-    Bun.spawn([process.execPath, harness], {
-      env: {
-        PATH: process.env.PATH,
-        HOME: top,
-        HYPHA_HOME: home,
-        HYPHA_STATE: state,
-        USER: "ann",
-        BUN: process.execPath,
-        MAIN,
-        MARKS: marks,
-        INPUT: stdin(),
-      },
-    });
-    await until(() => existsSync(marks), 15_000);
+  const session = Bun.spawn([node ?? python ?? process.execPath, harness], {
+    env: { ...around(), BUN: process.execPath, MAIN, MARKS: marks, INPUT: stdin() },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await until(() => routes().includes("inbox"), 30_000); // it waits while its session is there
+  await session.exited;
+  // Its shell says how it ended, where the shell is left behind to say it.
+  if (outlived) {
+    await until(() => existsSync(marks) && readFileSync(marks, "utf8").trim() !== "", 30_000);
     expect(readFileSync(marks, "utf8").trim()).toBe("0");
-    const asked = calls.length;
-    await Bun.sleep(2500);
-    expect(calls.length).toBe(asked); // it asks no more
-  }
+  } else await Bun.sleep(4500);
+  const asked = calls.length;
+  await Bun.sleep(4500);
+  expect(calls.length).toBe(asked); // it asks no more
   // Refused: asking again changes nothing.
   given = ["signed out"];
   calls = [];
@@ -400,7 +434,7 @@ it("ends a waiter with its session, with a refusal, and at the end of its life",
   given = ["a session listed", "nothing waiting"];
   await run(["end"]);
   expect(await waiter.done).toEqual([0, "", ""]);
-}, 40_000);
+}, 90_000);
 
 it("starts a waiter that was started together with the session's first hook, once that hook has the name", async () => {
   given = ["signed in", "an offer waiting"];
@@ -576,7 +610,7 @@ it("says why a session is or is not in Hypha, one line for each thing that has t
     "Hub: none, because this machine is not signed in. Sign it in with /hypha:link.",
     "Sign-in: none on this machine.",
   ]);
-  expect(none[5]).toStartWith(`Project: ${top.split("/").pop()} (this folder has no git remote named origin`);
+  expect(none[5]).toStartWith(`Project: ${basename(top)} (this folder has no git remote named origin`);
   expect(none[6]).toBe("Mode: not chosen yet, so nothing is shared. Choose with /hypha:join.");
   expect(routes().filter((r) => r !== "whoami")).toEqual(["declare"]); // it lists nothing for having been asked
 });

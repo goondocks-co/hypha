@@ -67,7 +67,14 @@ const shells = [...posix, ...power].flatMap((s) => [
 async function hook(s: Shell, line: string, standin: string, path = `${bin}${delimiter}${PATH}`) {
   const p = Bun.spawn(s.run(line), {
     cwd: top,
-    env: { ...process.env, PATH: path, HOME: home, USERPROFILE: home, STANDIN: standin },
+    // Windows writes the variable as Path, and a second one beside it would be the one a shell reads.
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== "PATH")),
+      PATH: path,
+      HOME: home,
+      USERPROFILE: home,
+      STANDIN: standin,
+    },
     stdin: new Blob(['{"session_id":"one"}\n']),
     stdout: "pipe",
     stderr: "pipe",

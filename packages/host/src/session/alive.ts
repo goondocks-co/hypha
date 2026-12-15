@@ -10,28 +10,29 @@ const SHELL = /^-?(sh|bash|dash|zsh|ksh|ash|fish|busybox|env|cmd|powershell|pwsh
 
 type Process = { parent: number; name: string };
 
-/** Every process on a Windows machine, asked once: Windows has no cheaper way to learn one process's parent. */
-function windows(): Map<number, Process> {
-  const all = new Map<number, Process>();
+/**
+ * The line of processes above this one on Windows, nearest first, asked of Windows once: it has no cheaper
+ * way to learn a process's parent than its management service, and PowerShell is what every Windows has to
+ * ask it with. Only this line is asked for, not every process. `born` tells a parent from a later process
+ * that was given the number of one that has gone.
+ */
+async function windows(first: number): Promise<{ pid: number; parent: number; born: number; name: string }[]> {
+  const script = `$p=${first}; for($i=0;$i -lt 8;$i++){ $x=Get-CimInstance Win32_Process -Filter "ProcessId=$p" -Property ProcessId,ParentProcessId,CreationDate,Name; if(-not $x){ break }; '{0} {1} {2} {3}' -f $x.ProcessId,$x.ParentProcessId,$x.CreationDate.Ticks,$x.Name; $p=$x.ParentProcessId }`;
+  const p = Bun.spawn(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+    windowsHide: true,
+  });
+  const late = setTimeout(() => p.kill(), 20_000);
   try {
-    const r = Bun.spawnSync(
-      [
-        "powershell",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.Name }",
-      ],
-      { stderr: "ignore", timeout: 20_000 },
-    );
-    for (const line of r.stdout.toString().split(/\r?\n/)) {
-      const m = /^(\d+) (\d+) (.+)$/.exec(line.trim());
-      if (m) all.set(Number(m[1]), { parent: Number(m[2]), name: m[3]! });
-    }
-  } catch {
-    // no answer: nothing is known, and the session is not watched this way
+    return (await new Response(p.stdout).text()).split(/\r?\n/).flatMap((line) => {
+      const m = /^(\d+) (\d+) (\d+) (.+)$/.exec(line.trim());
+      return m ? [{ pid: Number(m[1]), parent: Number(m[2]), born: Number(m[3]), name: m[4]! }] : [];
+    });
+  } finally {
+    clearTimeout(late);
   }
-  return all;
 }
 
 function unix(pid: number): Process | null {
@@ -67,12 +68,22 @@ export function session(platform = process.platform): () => boolean {
   const first = process.ppid;
   if (platform === "win32") {
     // A process that has gone keeps no trace in its children, whose parent number never changes: so the
-    // session's own process is found once, and looked for by its number from then on.
-    const all = windows();
-    let pid = first,
-      p = all.get(pid);
-    for (let i = 0; p && SHELL.test(p.name) && i < 8; i++) p = all.get((pid = p.parent));
-    return p ? () => exists(pid) : () => true;
+    // session's own process is found once, and looked for by its number from then on. Until Windows has
+    // answered, and if it never does, what is watched is the process that started this one.
+    let there = () => exists(first);
+    void windows(first)
+      .then((line) => {
+        if (line[0]?.pid !== first) return;
+        for (const [i, p] of line.entries()) {
+          if (!SHELL.test(p.name)) return void (there = () => exists(p.pid));
+          const above = line[i + 1];
+          // A shell whose own starter is not there, or is younger than it: the session went before it was found.
+          if (above ? above.pid !== p.parent || above.born > p.born : line.length < 8)
+            return void (there = () => false);
+        }
+      })
+      .catch(() => {});
+    return () => there();
   }
   // Elsewhere a process whose parent has gone is given another parent, so the chain from this process up to
   // the session's is unbroken only while every process in it lives.
