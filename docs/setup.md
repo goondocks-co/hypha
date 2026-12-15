@@ -670,7 +670,7 @@ by Hypha: it runs on its own machines, with what its person has connected there.
 | Put each task's branch on the project's remote as it grows | on | Sharing |
 | Let a lead open a pull request for its branch | off | See "Pull requests" |
 | Confine my own tasks too | on for macOS and Linux, off for Windows | Turning this on in Windows leaves the host unable to run tasks |
-| More places a task may reach | none | One per line: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages |
+| More places a task may reach | none | One per line: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages (what it fetches is kept in the task's own folder until the task ends, not in your `~/.npm` or `~/.cache`) |
 | More folders a task may read, write | none | One per line |
 | Secrets this machine lends | none | Name, For host, Value, Only for projects, Limit to. Values are never shown again |
 

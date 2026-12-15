@@ -5,7 +5,16 @@
 // programs for git to run (hooks, helpers, filters), and `work` is in the lead's hands. Work is instead
 // fetched from `work` into `host.git`, which is the one thing git is built to do safely with a repository it
 // does not trust, and shared with the remote from there, with the owner's own access to it.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { isTerminal, type TaskState } from "@hypha/protocol";
 
@@ -36,6 +45,29 @@ export interface Work {
 }
 
 export class GitError extends Error {}
+
+/**
+ * Remove a folder and everything in it. A task's tools may leave folders they have shut to writing (Go keeps
+ * the modules it downloads that way), which nothing can be taken out of: those are opened again first.
+ */
+export function remove(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+    return;
+  } catch {
+    // Something in it is shut: opened below, then tried once more.
+  }
+  const open = (dir: string) => {
+    try {
+      chmodSync(dir, 0o700);
+      for (const e of readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) open(join(dir, e.name));
+    } catch {
+      // Not ours to open, or gone: the removal below says so if it matters.
+    }
+  };
+  open(path);
+  rmSync(path, { recursive: true, force: true });
+}
 
 async function git(cwd: string | null, args: string[], ms = 120_000): Promise<string> {
   const p = Bun.spawn(["git", ...(cwd ? ["-C", cwd] : []), ...args], {
@@ -131,9 +163,9 @@ export async function prepare(p: Project, task: string, root: string, base?: str
   // aside, and what it has is brought into the new copy below.
   const before = existsSync(join(root, "work")) ? `${root}.before` : null;
   if (before) {
-    rmSync(before, { recursive: true, force: true });
+    remove(before);
     renameSync(root, before);
-  } else rmSync(root, { recursive: true, force: true });
+  } else remove(root);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   // From the person's checkout, which is on this machine and is the owner's: quick, and nothing is downloaded twice.
   // Copied, not linked: nothing in a task's folder shares a file with the checkout.
@@ -174,7 +206,7 @@ export async function prepare(p: Project, task: string, root: string, base?: str
       `refs/heads/${branch}:refs/heads/${branch}`,
       `refs/heads/${branch}.*:refs/heads/${branch}.*`,
     ]);
-    rmSync(before, { recursive: true, force: true });
+    remove(before);
     resumed ||= (await tryGit(hostGit, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])) !== "";
   }
   if (!(await tryGit(hostGit, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])))
@@ -301,7 +333,7 @@ export async function handBack(p: Project, w: Work): Promise<boolean> {
   );
 }
 
-export const discard = (w: Work) => rmSync(w.root, { recursive: true, force: true });
+export const discard = (w: Work) => remove(w.root);
 
 // ---------- clearing up ----------
 

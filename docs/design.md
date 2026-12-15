@@ -438,7 +438,7 @@ pools, and uses the owner’s sign-ins. It cannot lend keys to tasks.
 
 On macOS and Linux the operating system enforces the sandbox: Seatbelt on macOS (`sandbox-exec`),
 bubblewrap on Linux, unless it is the owner's own and the owner turned that off. It writes only its copy, a
-temp folder of its own, its harness's own folders on the owner's sign-in or a home of its own on a lent key,
+temp folder of its own, a folder of its own for what package managers download, its harness's own folders on the owner's sign-in or a home of its own on a lent key,
 folders the owner adds (on Linux, socket folders too), and
 reaches the network only through its own proxy and the local sockets the owner names. Everything it starts
 inherits the same limits and cannot shed them. [safety.md](safety.md) lists them in full.
