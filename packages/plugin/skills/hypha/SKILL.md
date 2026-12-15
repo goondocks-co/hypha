@@ -20,10 +20,11 @@ Three kinds of agent appear in it:
 The plugin's hooks declare this session when it starts and tell it its name. Use that name as `agent` on every
 call and do not choose another. Do not call `declare` again unless something about the session has changed.
 
-When no name was given at the start, the project has not joined Hypha or the machine is not signed in. Say so
-in one line when the person asks for something that needs Hypha: `/hypha:join` chooses whether this project's
-sessions take part, `/hypha:link` signs the machine in, and `/hypha:status` shows which of the things that have
-to be right is not. Without the hooks the tools still work: call `whoami`,
+When no name was given at the start, the project has not joined Hypha, the machine is not signed in, or the
+program the hooks call (`hypha-host`) is not installed. Say so in one line when the person asks for something
+that needs Hypha: `/hypha:join` chooses whether this project's sessions take part, `/hypha:link` signs the
+machine in, and `/hypha:status` shows which of the things that have to be right is not. Without the hooks the
+tools still work: call `whoami`,
 keep a name it lists for this session or pick a short lower-case one that says what and whose, then `declare`.
 
 When a call is refused or the tools are absent, say so in one line and carry on with the person's request.
@@ -46,7 +47,7 @@ Write for a person reading a Slack thread: the answer first, short, no preamble.
 
 ## Without the hooks
 
-In a harness with no hooks (anything but Claude Code with this plugin), nothing is shown or kept by itself:
+In a harness with no hooks (one Hypha has no plugin for), nothing is shown or kept by itself:
 
 - At the start call `whoami`, `declare` and `inbox`. Deal with each item as in the table above, then pass the
   ids dealt with as `ack` on the next `inbox` call. An item not acknowledged comes back.

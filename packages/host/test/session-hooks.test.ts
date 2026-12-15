@@ -7,7 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { NOT_INSTALLED, TOO_OLD, WOKE, either, powershell, sh } from "../src/drivers/session";
+import { NOT_INSTALLED, TOO_OLD, WOKE, either, headers, powershell, sh } from "../src/drivers/session";
+import { CONNECTOR_SHELLS } from "./standin";
 
 const windows = process.platform === "win32";
 let top: string, bin: string, home: string;
@@ -65,9 +66,15 @@ const shells = [...posix, ...power].flatMap((s) => [
   { ...s, name: `${s.name}, given the line for either shell`, line: either },
 ]);
 
-async function hook(s: Shell, line: string, standin: string, path = `${bin}${delimiter}${PATH}`) {
+async function hook(
+  s: { run: (line: string) => string[]; verbatim?: boolean },
+  line: string,
+  standin: string,
+  path = `${bin}${delimiter}${PATH}`,
+) {
   const p = Bun.spawn(s.run(line), {
     cwd: top,
+    windowsVerbatimArguments: !!s.verbatim,
     // Windows writes the variable as Path, and a second one beside it would be the one a shell reads.
     env: {
       ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== "PATH")),
@@ -141,22 +148,43 @@ it.each(["bash", "dash", "zsh", "ksh"].filter((name) => !windows && Bun.which(na
   "the line for either shell is read by %s as sh reads it",
   async (name) => {
     program(bin);
-    expect(
-      await hook({ name, run: (l) => [name, "-c", l], line: either }, either("wake", "claude", 2), "woke"),
-    ).toEqual({
+    expect(await hook({ run: (l) => [name, "-c", l] }, either("wake", "claude", 2), "woke")).toEqual({
       code: 2,
       out: "",
       err: "arrived\n",
     });
-    expect(await hook({ name, run: (l) => [name, "-c", l], line: either }, either("context", "claude"), "new")).toEqual(
-      {
-        code: 0,
-        out: 'ran session context --harness claude with {"session_id":"one"}',
-        err: "",
-      },
-    );
+    expect(await hook({ run: (l) => [name, "-c", l] }, either("context", "claude"), "new")).toEqual({
+      code: 0,
+      out: 'ran session context --harness claude with {"session_id":"one"}',
+      err: "",
+    });
   },
 );
+
+// The line that gives a connection its headers. Its answer is read as JSON, so it is always that: what the
+// program printed, or `{}` (no sign-in) when the program cannot say.
+describe.each(CONNECTOR_SHELLS.map((s) => [s.name, s] as const))("the connector's line in %s", (_, s) => {
+  const line = headers("claude", "proj"),
+    connect = (standin: string) => hook(s, line, standin);
+  it("gives what the program printed, and no sign-in when the program is too old or is not there", async () => {
+    program(bin);
+    expect(await connect("new")).toMatchObject({
+      code: 0,
+      out: 'ran session headers --harness claude proj with {"session_id":"one"}',
+    });
+    expect(await connect("old")).toMatchObject({ code: 0, out: "{}" });
+    program(bin, false);
+    expect(await connect("new")).toMatchObject({ code: 0, out: "{}" });
+  });
+
+  // Where its installer puts it: a file named for the system, so on Windows only a real program stands there.
+  it.skipIf(windows)("finds the program where its installer puts it, when that folder is not on PATH", async () => {
+    program(bin, false);
+    program(join(home, ".local", "bin"));
+    expect((await hook(s, line, "new", PATH)).out).toStartWith("ran session headers --harness claude proj");
+    program(join(home, ".local", "bin"), false);
+  });
+});
 
 it("has a shell to run a hook's line in, and words for it that no shell reads as its own", () => {
   expect(shells.length).toBeGreaterThan(0);

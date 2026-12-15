@@ -4,7 +4,7 @@ Changes arrive as pull requests to `main`. The checks must pass on Linux, macOS 
 `.github/CODEOWNERS`) reviews each one.
 
     bun install
-    bun run check          # types in every package; the plugin's scripts are linted
+    bun run check          # types in every package
     bun run test           # every package's tests
     bun run format:check   # `bun run format` rewrites what it names
 
@@ -66,17 +66,19 @@ without it.
 
 **Before a release tag**, the same pull request also:
 
-1. sets the new version in `package.json` and `packages/plugin/.claude-plugin/plugin.json`. The versions kept
-   in the repository name the newest release; a pre-release changes neither, which is why it does not move
-   the plugin (Claude Code gives a plugin's users a new copy only when its version changes);
-2. sets the tag as the plugin's `ref` in `.claude-plugin/marketplace.json`, so the plugin people install is
-   the release's and not whatever `main` holds that day. Tag as soon as that pull request is merged: until
-   the tag exists, a new install of the plugin finds no such ref;
+1. sets the new version in `package.json`, `packages/plugin/.claude-plugin/plugin.json` and
+   `packages/codex/.codex-plugin/plugin.json`. The versions kept in the repository name the newest release; a
+   pre-release changes none of them, which is why it does not move the plugins (a harness gives a plugin's
+   users a new copy only when its version changes);
+2. sets the tag as each plugin's `ref`, in `.claude-plugin/marketplace.json` and in
+   `.agents/plugins/marketplace.json`, so the plugins people install are the release's and not whatever
+   `main` holds that day. Tag as soon as that pull request is merged: until the tag exists, a new install of
+   a plugin finds no such ref;
 3. moves the lines under Unreleased in `CHANGELOG.md` into a new `## vX.Y.Z — YYYY-MM-DD` section that links
    the notes file, and leaves an empty Unreleased above it.
 
 The workflow refuses a release tag when any of the three is missing, and a test holds the changelog's
-headings and the two versions to that shape. A pull request with a change a user would notice adds one line
+headings, the three versions and the two refs to that shape. A pull request with a change a user would notice adds one line
 for it under Unreleased, written for that user.
 
 A tag is never moved or reused. If a release is wrong, the next version fixes it.
@@ -85,10 +87,16 @@ Contributions are under the project's licence, [Apache-2.0](LICENSE).
 
 ## Checking the Codex plugin
 
-The Codex marketplace at `.agents/plugins/marketplace.json` serves the plugin from this repository.
-Its own version in `packages/codex/.codex-plugin/plugin.json` is independent of the host release.
-Bump it when the installed plugin changes. For a local install, use `codex plugin marketplace add` with
-the absolute checkout path in place of the GitHub repository name. Review the new hooks in `/hooks`.
+The Codex marketplace at `.agents/plugins/marketplace.json` serves the plugin from the newest release's tag,
+as Claude Code's does, and the plugin carries the release's version. To try the plugin of a checkout, change
+its entry's `source` there to `{ "source": "local", "path": "./packages/codex" }` (and do not commit that),
+then give `codex plugin marketplace add` the checkout's absolute path. Review the new hooks in `/hooks`.
+
+Neither plugin holds anything that runs. Their hooks files, and the Claude Code plugin's `.mcp.json`, are
+what `hypha-host session hooks --harness <name>` and `hypha-host session connector --harness claude` print,
+and a test in each plugin holds the file to that: after changing a session driver
+(`packages/host/src/drivers/session`), write them again with those commands. To try a plugin against the
+program of your checkout, put a `hypha-host` that runs it first on the PATH the harness is started with.
 
 For live acceptance, use a test Slack channel and the [Codex setup](docs/setup.md#codex). Record the
 Codex version, OS, revision and observed result for each step. Omit private messages and credentials.

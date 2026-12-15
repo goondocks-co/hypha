@@ -3,7 +3,7 @@
 // on stderr; and the plugin's connection to the hub's tools signs in with this machine's sign-in, which the
 // `headers` action hands it.
 import { appendFileSync } from "node:fs";
-import { either, type Input, type SessionDriver } from "./index";
+import { either, headers, type Input, type SessionDriver } from "./index";
 
 /** The text of a tool's answer. Claude Code gives an MCP tool's answer as its list of parts, or as one string. */
 function text(response: unknown): string | undefined {
@@ -64,6 +64,18 @@ export const claude: SessionDriver = {
   setting: (env) => env.CLAUDE_PLUGIN_OPTION_HUB || undefined,
   // Claude Code says in the environment of a headers command which connection it is for.
   connectsTo: (env) => env.CLAUDE_CODE_MCP_SERVER_URL || undefined,
+
+  // The address is the person's setting, which Claude Code writes in before it connects, as it does the
+  // project's folder; the sign-in is this machine's, asked for each time a connection is made.
+  connector: () => ({
+    mcpServers: {
+      hypha: {
+        type: "http",
+        url: "${user_config.hub}/mcp",
+        headersHelper: headers("claude", '"${CLAUDE_PROJECT_DIR}"'),
+      },
+    },
+  }),
 
   hooks() {
     const run = (event: string, more: Record<string, unknown> = {}) => ({

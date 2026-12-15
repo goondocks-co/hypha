@@ -12,6 +12,7 @@
 //   status [session id] [hub address]   say why a session here is or is not in Hypha
 //   headers [project folder]            the sign-in for the harness's connection to the hub's tools
 //   hooks                               the harness's hooks file, as its plugin ships it
+//   connector                           the file that gives the harness its connection to the hub's tools
 //
 // Nothing here may stop or fail a session: a hook that cannot do its work says so in one line or says
 // nothing, and ends with 0. (The one other code is the waiter's, when it has woken an idle session: see WOKE.)
@@ -29,8 +30,9 @@ import {
   type HookRoute,
 } from "@hypha/protocol";
 import { EVENTS, SESSION_DRIVERS, WOKE, type Event, type Input, type SessionDriver } from "../drivers/session";
-import { VERSION } from "../version";
-import { exists, sessionProcess, session as watch } from "./alive";
+import { clearOld } from "../update";
+import { BUILT, VERSION } from "../version";
+import { exists, program, sessionProcess, session as alive } from "./alive";
 import * as place from "./place";
 
 /** What the command is run with. A test gives its own. */
@@ -222,7 +224,9 @@ async function bury(at: At, io: Io, but: string): Promise<void> {
   await Promise.all(
     gone.map(async ({ k, entry, harness }) => {
       // A name that went to another session is not this one's to say anything of.
-      const a = entry.lost ? { status: 200 } : await ask(at, harness, "declare", ended(k, entry, harness, io), 2300);
+      const a = entry.lost
+        ? { status: 200 }
+        : await ask(at, harness, "declare", ended(k, entry, harness, io.env), 2300);
       // Not reached: left for the next session's first hook to say.
       if (a && a.status < 500) place.forget(k);
     }),
@@ -230,9 +234,9 @@ async function bury(at: At, io: Io, but: string): Promise<void> {
 }
 
 /** What a session's end is said with. */
-const ended = (k: string, entry: place.Entry & { off?: never }, harness: string, io: Io) => ({
+const ended = (k: string, entry: place.Entry & { off?: never }, harness: string, env: NodeJS.ProcessEnv) => ({
   session: k,
-  login: place.login(io.env),
+  login: place.login(env),
   harness,
   kind: entry.kind,
   project: entry.project,
@@ -287,13 +291,26 @@ function remember(k: string, pid: number): void {
   if (e && !e.off && e.pid !== pid) place.record(k, { ...e, pid });
 }
 
+/**
+ * What a hook that runs in the background watches, to end when it should: its session's process, and the
+ * program it was started from (alive.ts). Returns a test that is false once either has gone.
+ */
+function watch(k: string): () => boolean {
+  const session = alive((pid) => remember(k, pid)),
+    same = program();
+  return () => session() && same();
+}
+
 // ---------- the hook events ----------
 
 async function declare(d: SessionDriver, input: Input, io: Io, quiet = false, ms = 8000): Promise<place.Entry | null> {
   const k = place.key(d.name, input.session),
     s = standing(d, input, io),
     say = (text: string) => io.out(d.say(quiet ? "context" : "declare", text));
-  if (!quiet) place.sweep();
+  if (!quiet) {
+    place.sweep();
+    if (BUILT && process.platform === "win32") clearOld(process.execPath);
+  }
   if (s.mode !== "reachable" && s.mode !== "listed") {
     if (s.mode === null && s.project.remote && !quiet) {
       // Not chosen for this project yet: say so once, and never again unprompted.
@@ -380,7 +397,7 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
   if (!now()) return 0;
   // One waiter for a session: this one, from now. An earlier one sees that and ends without showing anything.
   const mine = place.turn(k, "wait"),
-    there = watch((pid) => remember(k, pid));
+    there = watch(k);
   mine.take();
   const end = Date.now() + minutes(io.env, "HYPHA_WAKE_MIN", 120) * 60_000;
   let asked = "",
@@ -444,13 +461,17 @@ async function keep(d: SessionDriver, input: Input, io: Io): Promise<void> {
   // or for HYPHA_KEEP_MIN minutes at most. One keeper for a task: the newest claim's.
   const { agent, task } = input.claim,
     mine = place.turn(k, `keep-${task}`),
-    there = watch((pid) => remember(k, pid));
+    there = watch(k);
   mine.take();
   const every = Math.max(0.05, minutes(io.env, "HYPHA_KEEP_S", 30)) * 1000,
     end = Date.now() + minutes(io.env, "HYPHA_KEEP_MIN", 120) * 60_000;
   try {
     while (Date.now() < end) {
-      await Bun.sleep(every);
+      // Between two renewals it looks every two seconds whether it is still wanted, as a waiter does.
+      for (let left = every; left > 0; left -= 2000) {
+        await Bun.sleep(Math.min(left, 2000));
+        if (!mine.mine() || !there()) return;
+      }
       if (Date.now() >= end || !mine.mine() || !listed(d, input, io).holds || !there()) return;
       // Which session asks is said only of a claim made under the session's own name.
       const mineToo = agent === entry.agent && { session: k };
@@ -467,7 +488,25 @@ async function end(d: SessionDriver, input: Input, io: Io): Promise<void> {
   const { k, entry, at, holds } = listed(d, input, io);
   place.forget(k); // the waiter and the keepers see this and end
   if (!holds || !entry || entry.off || !at) return;
-  await ask(at, d.name, "declare", ended(k, entry, d.name, io), 2300);
+  await ask(at, d.name, "declare", ended(k, entry, d.name, io.env), 2300);
+}
+
+/**
+ * `hypha-host uninstall`: every session this machine has a record of is said to have ended, where the hub
+ * can be told, and forgotten. A waiter or a keeper of one sees its record gone within two seconds and ends,
+ * so nothing of Hypha is left running. Returns how many sessions were listed, and of how many the hub was told.
+ */
+export async function leave(env: NodeJS.ProcessEnv): Promise<{ sessions: number; told: number }> {
+  const at = place.signIn();
+  const told = await Promise.all(
+    place.entries().map(async ({ k, entry }) => {
+      const ours = at && !entry.off && !entry.lost && entry.harness && entry.hub === at.hub ? entry : null;
+      const a = at && ours ? await ask(at, ours.harness!, "declare", ended(k, ours, ours.harness!, env), 2300) : null;
+      place.forget(k);
+      return ours ? [!!a && a.status < 300] : [];
+    }),
+  );
+  return { sessions: told.flat().length, told: told.flat().filter(Boolean).length };
 }
 
 // ---------- what a person calls ----------
@@ -606,6 +645,7 @@ const USAGE = `hypha-host session <what> --harness <${Object.keys(SESSION_DRIVER
   join [reachable|listed|off]         choose whether sessions in this project take part in Hypha
   status [session id] [hub address]   say why a session here is or is not in Hypha
   hooks                               print the harness's hooks file, as its plugin ships it
+  connector                           print the file that gives the harness its connection to the hub's tools
   ${EVENTS.join(", ")}, headers
                                       what the plugin's hooks and its connection call; not for a person
 `;
@@ -615,7 +655,7 @@ export async function session(argv: string[], io: Io): Promise<number> {
   const at = argv.indexOf("--harness"),
     d = at >= 0 ? SESSION_DRIVERS[argv[at + 1] ?? ""] : undefined,
     [what, ...args] = at >= 0 ? [...argv.slice(0, at), ...argv.slice(at + 2)] : argv;
-  const person = ["join", "status", "hooks"].includes(what ?? "");
+  const person = ["join", "status", "hooks", "connector"].includes(what ?? "");
   if (!what || (person && !d)) {
     io.out(USAGE);
     return what ? 2 : 0;
@@ -626,6 +666,12 @@ export async function session(argv: string[], io: Io): Promise<number> {
   if (what === "join") return join(d, args, io);
   if (what === "status") return status(d, args, io);
   if (what === "hooks") return (io.out(JSON.stringify(d.hooks(), null, 2) + "\n"), 0);
+  if (what === "connector") {
+    // A harness that keeps its own connection (Codex: its person adds the hub's address and signs in) has none.
+    if (d.connector) io.out(JSON.stringify(d.connector(), null, 2) + "\n");
+    else io.out(`${d.title} is given its connection to the hub's tools by its person, not by a file of the plugin.\n`);
+    return d.connector ? 0 : 1;
+  }
   if (what === "headers") {
     try {
       return headers(d, args, io);
@@ -633,7 +679,10 @@ export async function session(argv: string[], io: Io): Promise<number> {
       return (io.out("{}\n"), 0); // signed out is what a connection without headers is
     }
   }
-  if (!EVENTS.includes(what as Event)) return 0;
+  // A hooks file is written once and the program under it is updated on its own, so either may be the newer.
+  // An event this program does not know, or one it knows said with more than it knows (a hook's line holds
+  // the event and the harness, nothing else), is a newer plugin's: nothing is done, and nothing said.
+  if (!EVENTS.includes(what as Event) || args.length) return 0;
   try {
     if (io.env.HYPHA_TASK_ID) return 0;
     const input = d.read(what as Event, await io.stdin(), io.env);

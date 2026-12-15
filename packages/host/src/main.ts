@@ -16,9 +16,9 @@ import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
 import { relay } from "./sandbox/relay";
 import { STOP, kept, stepFailure, unit } from "./service";
-import { session } from "./session";
+import { leave, session } from "./session";
 import { holder, other } from "./single";
-import { isChannel, update } from "./update";
+import { clearOld, isChannel, update } from "./update";
 import { BUILT, VERSION } from "./version";
 
 const log = (text: string) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${text}`);
@@ -229,7 +229,21 @@ if (cmd === "install" || cmd === "uninstall") {
         } catch {
           Bun.sleepSync(300);
         }
-    console.log("The host is stopped and will not start again by itself. Its settings and sign-in are kept.");
+    // What waits in the background for sessions open in a harness (a waiter, a keeper) is this program too,
+    // and would run on for up to two hours. Each is ended, and the hub told its session has gone.
+    const left = await leave(process.env),
+      one = left.sessions === 1;
+    console.log(
+      `The host is stopped and will not start again by itself. Its settings and sign-in are kept.${
+        left.sessions
+          ? `\n${one ? "One session" : `${left.sessions} sessions`} on this machine ${one ? "was" : "were"} listed in Hypha. What waited in the background for ${one ? "it" : "them"} ends within seconds${
+              left.told === left.sessions
+                ? `, and the hub is told ${one ? "it has" : "they have"} gone`
+                : ", but the hub could not be told just now"
+            }. A harness that still has the Hypha plugin lists its open sessions again at their next prompt: remove the plugin there to stop that.`
+          : ""
+      }`,
+    );
     process.exit(0);
   }
   console.log(
@@ -352,13 +366,14 @@ if (cmd === "run") {
   mkdirSync(state(), { recursive: true, mode: 0o700 });
   // What an update on Windows moved aside (see update.ts): it stays while the old host is still running.
   // And a request to stop that was never taken back, which would end this host as it started.
-  if (windows)
-    for (const left of [`${process.execPath}.old`, join(state(), STOP)])
-      try {
-        rmSync(left, { force: true });
-      } catch {
-        // Still in use: the next start removes it.
-      }
+  if (windows) {
+    if (BUILT) clearOld(process.execPath);
+    try {
+      rmSync(join(state(), STOP), { force: true });
+    } catch {
+      // Still in use: the next start removes it.
+    }
+  }
   const running = other(state());
   // Windows has no signal to ask a host to stop with, so it is asked with a file (see STOP in service.ts).
   // Until there are tasks to end, stopping is only going.

@@ -68,6 +68,8 @@ export interface SessionDriver {
   connectsTo?(env: NodeJS.ProcessEnv): string | undefined;
   /** The hooks file a plugin for this harness ships: each command one call of `hypha-host session`. */
   hooks(): unknown;
+  /** The file that gives the harness its connection to the hub's tools, where its plugin ships one. */
+  connector?(): unknown;
 }
 
 export const SESSION_DRIVERS: Record<string, SessionDriver> = { claude, codex };
@@ -124,6 +126,24 @@ export function powershell(event: string, harness: string, rewake?: number): str
       ? `${found} { ${run}; if ($LASTEXITCODE) { '${TOO_OLD}' } } else { '${NOT_INSTALLED}' }`
       : `${found} { ${run}${rewake === undefined ? "" : `; if ($LASTEXITCODE -eq ${WOKE}) { exit ${rewake} }`} }`;
   return `$env:PATH += ";$HOME\\.local\\bin"; ${does}; exit 0`;
+}
+
+/**
+ * The line a harness runs to be given the headers of its connection to the hub's tools. `arg` is the project's
+ * folder as the harness writes it. Claude Code runs this line in a POSIX shell, and on Windows in `cmd`,
+ * whatever its hooks run in: so it is written in the little those two share. Each place the program may be is
+ * tried in turn (PATH, then where its installer puts it on each system), and the first that answers is the
+ * answer. Where none does, because the program is missing or too old, the answer is `{}`: a connection with
+ * no sign-in, which is what the machine then has.
+ */
+export function headers(harness: string, arg: string): string {
+  const run = (program: string) => `${program} session headers --harness ${harness} ${arg}`;
+  return [
+    run("hypha-host"),
+    run('"$HOME/.local/bin/hypha-host"'),
+    run('"%USERPROFILE%\\.local\\bin\\hypha-host.exe"'),
+    "echo {}",
+  ].join(" || ");
 }
 
 /**

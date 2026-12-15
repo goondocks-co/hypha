@@ -53,7 +53,8 @@ jobs:
           test "$("$RUNNER_TEMP/hypha-host" --version)" = 0.0.0-rc.0
           "$RUNNER_TEMP/hypha-host" relay 18999 "$RUNNER_TEMP/none" -- true
 
-  # Windows, on both of its processors: the host, and the plugin's scripts under the shell Git brings. A
+  # Windows, on both of its processors: the host, and the plugins' hooks in the shell Git brings and in
+  # both PowerShells. A
   # host there confines nothing (it has no sandbox Hypha can use), so the tests of the sandbox and of what
   # stands between a confined task and the network do not run here. The hub is a Worker, the same wherever
   # it is built, and its tests stay on the two legs above.
@@ -70,7 +71,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version-file: package.json }
       - run: bun install --frozen-lockfile
-      - run: bun run --filter @hypha/protocol --filter @hypha/host --filter @hypha/codex check
+      - run: bun run --filter @hypha/protocol --filter @hypha/host --filter @hypha/plugin --filter @hypha/codex check
       - run: bun run --filter @hypha/host --filter @hypha/plugin --filter @hypha/codex test
       - name: The host compiles to one file, which runs
         run: |

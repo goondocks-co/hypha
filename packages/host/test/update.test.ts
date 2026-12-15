@@ -1,8 +1,8 @@
 import { expect, it } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { asset, follows, newer, pick, update, type Want } from "../src/update";
+import { asset, clearOld, follows, newer, pick, update, type Want } from "../src/update";
 
 it("orders releases: numbers first, then alpha, beta, rc, and the release itself last", () => {
   const order = ["0.9.9", "0.10.0-alpha.2", "0.10.0-beta.1", "0.10.0-beta.2", "0.10.0-rc.1", "0.10.0", "1.0.0"];
@@ -113,6 +113,40 @@ it("on Windows moves the running file aside, since Windows will not replace it, 
     expect(readFileSync(at.self, "utf8")).toBe(next);
     expect(readFileSync(`${at.self}.old`, "utf8")).toBe("old host");
     expect(readdirSync(at.dir).sort()).toEqual(["hypha-host", "hypha-host.old"]);
+  } finally {
+    at.done();
+  }
+});
+
+// A waiter or a keeper of an open session is this program too, running for hours: so what one update moved
+// aside is often still running at the next. Windows will neither remove nor rename over a running file.
+it("on Windows is not held up by an old file that is still running, and removes each once it no longer is", async () => {
+  const at = installed("the second"),
+    name = asset("win32")!,
+    next = "the third";
+  try {
+    // What cannot be removed, as a file that something runs from cannot: a folder that is not empty.
+    mkdirSync(`${at.self}.old`);
+    writeFileSync(join(`${at.self}.old`, "running"), "the first");
+    const { fetchFn } = releases(["v0.2.0"], { [name]: next, SHA256SUMS: `${sha(next)}  ${name}\n` });
+    expect(await update(want(at.self, { fetchFn, platform: "win32" }))).toMatchObject({ ok: true, updated: true });
+    expect(readFileSync(at.self, "utf8")).toBe("the third");
+    expect(readFileSync(`${at.self}.2.old`, "utf8")).toBe("the second");
+    expect(readdirSync(at.dir).sort()).toEqual(["hypha-host", "hypha-host.2.old", "hypha-host.old"]);
+    // Later, when nothing runs from them. What is not one of them is not touched.
+    rmSync(`${at.self}.old`, { recursive: true });
+    writeFileSync(`${at.self}.old`, "the first");
+    for (const other of ["hypha-host.older", "hypha-host.x.old", "hypha-hosts.old", "other.old"])
+      writeFileSync(join(at.dir, other), "someone else's");
+    clearOld(at.self);
+    expect(readdirSync(at.dir).sort()).toEqual([
+      "hypha-host",
+      "hypha-host.older",
+      "hypha-host.x.old",
+      "hypha-hosts.old",
+      "other.old",
+    ]);
+    clearOld(join(at.dir, "no-such-folder", "hypha-host")); // nothing there: nothing to do
   } finally {
     at.done();
   }
