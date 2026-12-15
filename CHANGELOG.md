@@ -19,8 +19,8 @@ release they lead to.
 - When the hub refuses to list a session or to give it what arrived, the session says what the hub said. Only
   a sign-in that had run out and a name that was someone else's were reported before. The Codex plugin is 0.1.2.
 - The Claude Code plugin's wait for something to arrive, which wakes an idle session, now says how long it may
-  run: a little over the two hours it waits. It said nothing, and Claude Code ends such a hook after ten
-  minutes unless told otherwise.
+  run: a little over the two hours it waits. It said nothing, and Claude Code's documented default for such a
+  hook is ten minutes.
 - A wait left running by a Claude Code session that was closed ends by itself, and no longer marks as read
   what arrives for the session that follows it. What arrives is given to the session first, and only then
   marked read. A wait the hub refuses (a sign-in that was taken back) stops, where it asked again every two
