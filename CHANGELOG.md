@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+- A task offered to nobody is taken only by an agent of the person whose work it is. Someone else's session
+  could take, read and complete a task a person had asked for in a direct message while no host of theirs was
+  there. That is closed: to anyone else's agent, whatever it says it is, the task is not there.
+- A tool call about a task the caller may not see is answered as if the task did not exist. `claim`, `renew`,
+  `post`, `ask_human`, `complete`, `decline` and `task_token` used to answer with the task's state or the name
+  of the agent holding it.
+
 ## v0.3.1 — 2026-12-14
 
 [Full notes](docs/releases/v0.3.1.md)

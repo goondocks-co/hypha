@@ -8,6 +8,7 @@ import {
   isTerminal,
   type ErrorCode,
   type Result,
+  type Task,
   type ToolArgs,
   type ToolName,
 } from "@hypha/protocol";
@@ -43,6 +44,34 @@ function inScope(c: Ctx, who: people.Who, taskId: string): boolean {
   return false;
 }
 
+/**
+ * The tools that answer about one task the caller names. Of a task the caller may not see they all say what
+ * they say of one that does not exist, so a guessed id learns nothing: not its state, not who holds it.
+ * (`message` has a wider rule of its own, below: an agent already written to in a thread may answer there.)
+ */
+const ABOUT_A_TASK: ReadonlySet<string> = new Set<ToolName>([
+  "get_task",
+  "wait_task",
+  "claim",
+  "renew",
+  "post",
+  "ask_human",
+  "complete",
+  "decline",
+  "task_token",
+]);
+
+/** The task, if this caller may see it. One rule (pipeline.sees); Slack is asked first when being in a channel could decide it. */
+async function visible(c: Ctx, who: people.Who, taskId: string, read?: Read): Promise<Task | undefined> {
+  let task = tasks.get(c, taskId);
+  if (who.taskId) return task; // a task's own token: its reach was settled by inScope
+  if (task && read) {
+    await pipeline.learnVisibility(c, read, who.person, task);
+    task = tasks.get(c, taskId);
+  }
+  return task && pipeline.sees(c, who.person, task) ? task : undefined;
+}
+
 export async function call(
   c: Ctx,
   who: people.Who,
@@ -68,6 +97,11 @@ export async function call(
   }
   if ("task_id" in a && typeof a.task_id === "string" && !inScope(c, who, a.task_id))
     return no("not_yours", `This token is for ${who.taskId} only.`);
+  let seen: Task | undefined;
+  if (ABOUT_A_TASK.has(tool) && "task_id" in a && typeof a.task_id === "string") {
+    seen = await visible(c, who, a.task_id, read);
+    if (!seen) return no("not_found", `There is no task ${a.task_id}.`);
+  }
 
   switch (tool as ToolName) {
     case "whoami":
@@ -117,14 +151,7 @@ export async function call(
     }
     case "get_task":
     case "wait_task": {
-      const { task_id } = a as ToolArgs<"get_task"> | ToolArgs<"wait_task">;
-      let task = tasks.get(c, task_id);
-      if (!who.taskId && task && read) {
-        await pipeline.learnVisibility(c, read, who.person, task);
-        task = tasks.get(c, task_id);
-      }
-      if (!task || (!who.taskId && !pipeline.sees(c, who.person, task)))
-        return no("not_found", `There is no task ${task_id}.`);
+      const task = seen!; // seen above, or the call ended there
       if (tool === "get_task") return { ok: true, task, events: tasks.events(c, task.id) };
       return {
         ok: true,
