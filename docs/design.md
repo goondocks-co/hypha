@@ -582,22 +582,42 @@ own fallback.
 
 ## Sessions and the plugins
 
-Any MCP client can take part through the tools. The Claude Code plugin makes it automatic, so the model does not
-have to remember to: per project, a person chooses once whether its sessions are reachable (listed, and may be
-messaged or offered work), only listed, or off (`/hypha:join`); until they choose, nothing is shared, except
-that a session launched by one that takes part is listed, and `HYPHA_MODE` overrides the choice. Its hooks
-declare the session when it starts, show it what has arrived when the person next types, wake it when it is idle
-and something arrives (a background wait on the inbox, for up to two hours after it went idle), and keep a task
-it claimed while the session runs (up to two hours by default). Inside a task a host is running, the plugin does
-nothing: there the host speaks for the session. The plugin and a host on the same machine share one sign-in.
+Any MCP client can take part through the tools. A plugin makes it automatic, so the model does not have to
+remember to: per project, a person chooses once whether its sessions are reachable (listed, and may be
+messaged or offered work), only listed, or off; until they choose, nothing is shared, except that a session
+launched by one that takes part is listed, and `HYPHA_MODE` overrides the choice. Hooks declare the session
+when it starts, show it what has arrived when the person next types, wake it when it is idle and something
+arrives (a background wait on the inbox, for up to two hours after it went idle), keep a task it claimed while
+the session runs (up to two hours by default), and say when it ends. Inside a task a host is running, they do
+nothing: there the host speaks for the session. Sessions and a host on the same machine share one sign-in.
 
-The Codex plugin uses the same hook routes. Its project setting is separate. A successful SessionStart
-registration binds the thread to its project, machine sign-in, mode and agent name. UserPromptSubmit
-writes quoted inbox context and then acknowledges the ids. After each turn a background Stop hook waits
-for new items. It checks the local Codex app server over its Unix socket for the same idle thread and
-working directory. Only a fixed notification starts a turn. The submit hook fetches the actual messages.
-A successful MCP claim starts a PostToolUse renewal loop for that task and epoch. SessionEnd marks both listed
-and reachable sessions away and unavailable. The daemon can delay that hook until it unloads the thread. Host-run tasks skip these hooks.
+All of that is one part of the host program, `hypha-host session <event> --harness <name>`, and not the
+plugins'. There were two plugins that each did it their own way, in bash for Claude Code and in TypeScript for
+Codex, and they had drifted apart in ways neither harness asked for: how a session was named, where a
+project's choice was kept, whether a session said that it had ended, whether what arrived was shown before it
+was acknowledged. With more harnesses coming, a third and a fourth copy were the alternative. So a plugin is
+now a hooks file whose every command is one call of that program, a skill, and whatever gives the harness its
+connection to the hub's tools; and what differs between harnesses is a small driver beside the lead drivers,
+which says only how a hook's input arrives, how text reaches the model, how an idle session is woken, how the
+harness's connection signs in, and what its hooks file looks like. Claude Code is woken by a background hook
+that ends with a code and writes what arrived; Codex by asking its own local server, over its Unix socket, to
+start a turn in the same idle thread with a fixed notification, after which the prompt hook shows what
+arrived. Claude Code's connection is given this machine's sign-in; Codex keeps its own.
+
+The hub's hook routes are written once, in the protocol package, with the answers the hub gives recorded
+beside them: the hub's tests prove it gives them, and the program is tested against a stand-in that can give
+nothing else. A session's name is the hub's to choose (the project and the person's login, numbered while
+another session of theirs has it; a launched session after its launcher), because only the hub knows which
+names are taken. A session's first hook leaves a small record on the machine, so the hook of every prompt
+reads one file, and in a project that does not take part it stops there, with no network. The hub a session
+speaks to is the one its machine signed in to and no other: a harness's own setting of an address is used for
+that harness's connection alone, and the sign-in is never given to another hub.
+
+A hook's line has to find the program without being told where it is, in whichever shell the harness runs it
+(a POSIX shell, Git's shell on Windows, or PowerShell), and must never stop or fail a session: it ends with 0
+whatever happened, says once when the program is missing or too old, and only the waiter's own "woke the
+session" is turned into the code that wakes Claude Code. A background hook ends with its session by watching
+the first process above it that is not a shell, since the shell that ran its line may stay between the two.
 
 ## Standards
 

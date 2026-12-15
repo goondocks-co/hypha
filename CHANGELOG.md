@@ -7,6 +7,25 @@ release they lead to.
 
 ## Unreleased
 
+- The plugins need `hypha-host` now, and nothing else. What a session does in Hypha moved out of the Claude
+  Code plugin's shell scripts and the Codex plugin's TypeScript into the host program, so the Claude Code
+  plugin no longer needs bash or curl (nor Git for Windows for its hooks), and the Codex plugin no longer
+  needs Bun. Install `hypha-host` before either plugin; a session started without it says so in one line.
+- The hub names a session: the project and your user name, such as `api-jules`, with `-2`, `-3` for further
+  sessions open at once, whichever harness they run in. Codex sessions were `codex-<project>-<suffix>`.
+  `HYPHA_AGENT` still asks for a name of your own.
+- A project's choice (`reachable`, `listed`, `off`) is one choice for every harness. A choice made for Codex
+  alone is still read until the project chooses again.
+- A Claude Code session says when it ends, as a Codex one did, so it leaves the list at once.
+- A session's hub is the one its machine is signed in to. `HYPHA_URL` is no longer read, and Claude Code's
+  connection to Hypha's tools is given the machine's sign-in only when it goes to that hub; `/hypha:status`
+  and the session say so when the plugin's Hub address is another.
+- On Windows, Claude Code's connection to Hypha's tools is given the machine's sign-in. Claude Code runs that
+  step in `cmd`, where the plugin's shell script could not run.
+- The prompt hook is quicker: about half the time on macOS, and about a tenth on Windows.
+- The Codex plugin is the newest release's, like the Claude Code plugin: its marketplace names the release's
+  tag, where it used to give whatever `main` held.
+
 ## v0.4.0 — 2026-12-15
 
 [Full notes](docs/releases/v0.4.0.md)

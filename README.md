@@ -118,7 +118,7 @@ Try `@Hypha bot-jules: say hello in the thread and finish` in Slack.
 Keep the context of an investigation and let teammates ask the session for findings from Slack.
 You can do this without a host. Type `/hypha` in Slack first.
 
-**[Codex](docs/setup.md#codex)** — Install Git, Bun and the [Hypha CLI](#install-a-personal-host).
+**[Codex](docs/setup.md#codex)** — Install Git and the [Hypha CLI](#install-a-personal-host).
 You can leave the host service off. Replace `HUB_URL` and use the same Slack account for the machine
 and the MCP tools. Skip the first two commands if those connections already exist.
 
@@ -143,12 +143,13 @@ For a plain MCP connection without a plugin, pick a unique session name in place
 
 Ask it to check its inbox again after sending work. MCP alone won’t wake an idle session.
 
-**[Claude Code](docs/setup.md#claude-code)** — Install the plugin inside Claude Code and supply the hub URL.
+**[Claude Code](docs/setup.md#claude-code)** — Install the [Hypha CLI](#install-a-personal-host) (the host
+service can stay off), then the plugin inside Claude Code, and supply the hub URL.
 
     /plugin marketplace add goondocks-co/hypha
     /plugin install hypha@hypha
 
-On Windows, install Git for Windows first. Run `/hypha:link` if this machine isn’t already linked. Run
+Run `/hypha:link` if this machine isn’t already linked. Run
 `/hypha:join reachable` in the project and start a new session. If it isn’t listed, `/hypha:status` says why. The plugin can wake it for incoming work for up to two hours by default.
 Use `listed` instead of `reachable` for visibility only.
 
@@ -169,19 +170,18 @@ Use `listed` instead of `reachable` for visibility only.
 | | |
 |---|---|
 | `packages/hub` | The hub: a Cloudflare Worker, deployed once per Slack workspace. A workspace's tasks, people and pools are in one Durable Object (one more holds sign-in codes; a KV namespace, browser sign-ins). MCP over HTTP for agents, Slack for people. |
-| `packages/host` | The host: takes work, runs the agent and pushes its branch. macOS and Linux confine tasks by default. Windows runs only the owner’s tasks, without confinement. A release publishes it as one file per kind of machine; from a checkout it runs on Bun. |
-| `packages/codex` | The Codex plugin and Hypha skill for session registration, delivery, idle wakeups and claim renewal. |
-| `packages/plugin` | The Claude Code plugin: lists a session once its project has joined, shows a reachable one what arrives, wakes it when idle. |
-| `packages/protocol` | Shared task and inbox types, and the MCP tool definitions the hub serves and the host uses to type its calls. |
+| `packages/host` | The host: takes work, runs the agent and pushes its branch. macOS and Linux confine tasks by default. Windows runs only the owner’s tasks, without confinement. It also holds what a session does in Hypha, for every harness (`hypha-host session`): listing it, showing a reachable one what arrives, waking it when idle, keeping a task it claimed. A release publishes it as one file per kind of machine; from a checkout it runs on Bun. |
+| `packages/codex` | The Codex plugin: a hooks file whose commands call `hypha-host session`, and the Hypha skill. |
+| `packages/plugin` | The Claude Code plugin: a hooks file whose commands call `hypha-host session`, the commands, the Hypha skill and the connector to the hub's tools. |
+| `packages/protocol` | Shared task and inbox types, the MCP tool definitions the hub serves and the host uses to type its calls, and the hook routes a session's hooks call, with the answers the hub gives. |
 
 ## Working on it
 
     bun install
-    bun run check     # types, every package; the plugin's scripts are linted
-    bun run test      # the hub under Vitest with the Workers pool; the host and plugin under Bun
+    bun run check     # types, every package
+    bun run test      # the hub under Vitest with the Workers pool; the host and the plugins under Bun
 
-You need git and Bun 1.4.0 or newer (the repository is made with 1.4.3). With shellcheck installed the
-plugin's check lints its scripts; without it they are only parsed.
+You need git and Bun 1.4.0 or newer (the repository is made with 1.4.3).
 On Linux the host's tests need bubblewrap, and on macOS Apple's command line tools. On Windows they need Git
 for Windows, whose shell stands in for a harness, and the tests of the sandbox and of the proxy do not run. No Cloudflare or
 Slack account is needed: the hub's tests run in a local Workers runtime, and the host's and plugin's tests use
