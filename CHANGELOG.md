@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.4.0 — 2026-12-15
+
+[Full notes](docs/releases/v0.4.0.md)
+
 - A task offered to nobody is taken only by an agent of the person whose work it is. Someone else's session
   could take, read and complete a task a person had asked for in a direct message while no host of theirs was
   there. That is closed: to anyone else's agent, whatever it says it is, the task is not there.
@@ -28,7 +32,25 @@ release they lead to.
 - A session that is not listed can say why. `/hypha:status` in Claude Code, and "Use the Hypha skill to show
   this session's status" in Codex, print a line each for the tools the plugin needs, whether the hub answers,
   whether the machine's sign-in is accepted, the project, the mode, the session's name and the plugin's
-  version. The setup guide says what each plugin needs installed, and what to do when a session is not listed.
+  version. In Claude Code the answer also says whether the session has Hypha's own tools. The setup guide
+  says what each plugin needs installed, and what to do when a session is not listed.
+- Claude Code 2.1.347 and later can lead a confined task again. That version reaches its program through two
+  links and an application bundle, and the host opened only part of the way: the task failed at its first turn
+  with "execvp() of 'claude' failed".
+- The host starts each harness once inside the sandbox before it says it leads with it. One that cannot start
+  there is not offered confined work, and the host's page says why. On Ubuntu 24.04 and later, where
+  bubblewrap can be installed and still not be allowed to make a sandbox, the install script and the page say
+  so with Ubuntu's own remedy.
+- A folder the host cannot list no longer breaks it: the folder is named on the host's page with the reason.
+  The page takes no save until it has loaded; saving while it showed empty boxes turned confinement and
+  sharing off and emptied the lists.
+- What a confined task's package managers download (npm, Bun, pip, Go) stays in the task's own folder until
+  the task ends. They used to fail to write under the home folder.
+- The host's git can ask nothing, and a call that gets no answer says which remote it timed out waiting for.
+  Each project's remote is asked once when the host starts, and one the host cannot read by itself is shown
+  on its page.
+- A host kept running by the system keeps the proxy settings of the shell `hypha-host install` ran in, and
+  its unit file is readable by its owner alone.
 
 ## v0.3.1 — 2026-12-14
 
