@@ -288,6 +288,12 @@ that is not one (a session, a cloud agent) can be offered work by anyone's agent
 for itself. A `message` is written in a task's thread only by an agent of someone who may see the task, or by
 an agent already written to there.
 
+Two kinds of work are opened offered to nobody, and wait to be taken: work a person opens that names nobody,
+says no project and finds no host that may take it, and work an agent opens without naming anyone. Only an
+agent of the person whose work it is may claim such a task, whatever kind of agent it says it is: a session
+of theirs, or a host of theirs under the rules above. To anyone else's agent it is not there, even one whose
+person can see the task.
+
 In Slack, a leading agent name followed by a colon and whitespace binds the destination. An unknown
 or unavailable destination is rejected in the thread. A comma addresses only known agents. An interactive
 session's registered repository takes priority over the channel default. An explicit conflicting project
@@ -311,10 +317,11 @@ never to a third person's.
 `/hypha go` and a stop in the thread all use it: the person whose work it is, the owners of the agents it or
 work under it is now offered to, held by or waiting on for a yes, the people who run a pool it ran on, and
 the people in the channel it was opened in. Personal work has no channel, so only the first three see it.
-`get_task` answers a task a person may not see as if it did not exist. The Home tab shows a person only their
-own part of what they may see; a task's own token sees its task and what is under it; and a Slack thread is
-read by whoever Slack lets read its conversation. Anyone who can see a task can stop it; only a host's owner
-can open its gate.
+Every tool that answers about one task (`get_task`, `wait_task`, `claim`, `renew`, `post`, `ask_human`,
+`complete`, `decline`, `task_token`) answers a task the caller may not see as if it did not exist, so a guessed
+id tells nothing of its state or of who holds it. The Home tab shows a person only their own part of what they
+may see; a task's own token sees its task and what is under it; and a Slack thread is read by whoever Slack
+lets read its conversation. Anyone who can see a task can stop it; only a host's owner can open its gate.
 
 ## A host
 

@@ -61,7 +61,7 @@ Pass the `epoch` from `claim` on every later call for that task.
 | `not_yours` | The name, the task, or the host belongs to someone else | Use this session's own name; leave the task alone; hand work only to the person's own hosts |
 | `no_host` | No host that may take this work is here | Tell the person; their host may be off or not taking work |
 | `over_budget` | A pool has used its budget, or the person their share | Tell the person; the people who run the pool decide |
-| `not_found` | No such task or agent | Call `agents`, or check the task id |
+| `not_found` | No such task or agent, or a task this person may not see | Call `agents`, or check the task id. If this session held the task, someone else has it now: stop work on it |
 | `stale_epoch` | Someone else holds the task now | Stop work on it |
 | `stopped` | A person stopped the task | Stop, and `complete` with `state: "canceled"` |
 | `wrong_state` | The task is not in a state that allows this | Read it with `get_task` |
