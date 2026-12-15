@@ -21,6 +21,13 @@ HYPHA_URL=${HYPHA_URL%/}
 HYPHA_TOKEN=$(cat "$HYPHA_HOME/token" 2>/dev/null)
 HYPHA_PROJECTS=$HYPHA_HOME/projects
 
+# What this plugin says of itself on every call, so that a hub it has grown too old for can say how to update
+# it. The number is PROTOCOL_VERSION in packages/protocol/src/index.ts: a script cannot read it from there once
+# it is installed, so it is written here too, and a test (test/version.test.ts) fails when the two differ.
+HYPHA_PROTOCOL=1
+hypha_version=$(sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' "$(dirname "$0")/../.claude-plugin/plugin.json" 2>/dev/null | head -1)
+HYPHA_SAYS="hypha-plugin-claude/${hypha_version:-unknown}"
+
 # owner/name from the git remote, whatever its form; a worktree has its repository's remote.
 hypha_remote=$(git remote get-url origin 2>/dev/null | sed -E 's#/+$##; s#\.git$##' | awk -F'[/:]' 'NF>1{print $(NF-1)"/"$NF}')
 hypha_project=${hypha_remote:-$(basename "$(pwd)")}
@@ -48,4 +55,6 @@ hypha_set_mode() {  # $1: reachable | listed | off | asked
 }
 
 # curl to the hub as this machine. The sign-in goes in by a pipe, so it never shows in a list of processes.
-hypha_curl() { printf 'header = "authorization: Bearer %s"\n' "$HYPHA_TOKEN" | curl -s --config - "$@"; }
+hypha_curl() {
+  printf 'header = "authorization: Bearer %s"\nheader = "hypha-protocol: %s"\nuser-agent = "%s"\n' "$HYPHA_TOKEN" "$HYPHA_PROTOCOL" "$HYPHA_SAYS" | curl -s --config - "$@"
+}

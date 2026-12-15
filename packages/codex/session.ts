@@ -2,8 +2,15 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import manifest from "./.codex-plugin/plugin.json";
 
 export const home = process.env.HYPHA_HOME || join(homedir(), ".config", "hypha");
+// What this plugin says of itself on every call, so that a hub it has grown too old for can say how to update
+// it. The number is PROTOCOL_VERSION in packages/protocol: the plugin is installed as this folder alone and
+// cannot import it, so it is written here too, and a test fails when the two differ.
+export const PROTOCOL = 1;
+export const version: string = manifest.version;
+export const said = { "hypha-protocol": String(PROTOCOL), "user-agent": `hypha-plugin-codex/${version}` };
 export function project(cwd: string) {
   const git = Bun.spawnSync(["git", "remote", "get-url", "origin"], { cwd, stderr: "ignore" });
   const remote = git.stdout

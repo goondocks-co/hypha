@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { realpathSync } from "node:fs";
+import { version } from "./session";
 
 export function socket() {
   return join(process.env.CODEX_HOME || join(homedir(), ".codex"), "app-server-control", "app-server-control.sock");
@@ -29,7 +30,7 @@ export async function wake(threadId: string, cwd: string, current: () => boolean
         ws.send(JSON.stringify({ method, id, params }));
       });
     }
-    await call("initialize", { clientInfo: { name: "hypha", version: "0.1.1" } });
+    await call("initialize", { clientInfo: { name: "hypha", version } });
     ws.send(JSON.stringify({ method: "initialized" }));
     const { thread } = await call("thread/read", { threadId });
     if (

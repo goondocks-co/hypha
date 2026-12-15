@@ -13,6 +13,11 @@ release they lead to.
 - A tool call about a task the caller may not see is answered as if the task did not exist. `claim`, `renew`,
   `post`, `ask_human`, `complete`, `decline` and `task_token` used to answer with the task's state or the name
   of the agent holding it.
+- Both plugins tell the hub which protocol they speak and which version they are. A plugin too old for its hub
+  is told so when a session starts, with the commands that update it, where it used to go unlisted and say
+  nothing.
+- When the hub refuses to list a session or to give it what arrived, the session says what the hub said. Only
+  a sign-in that had run out and a name that was someone else's were reported before. The Codex plugin is 0.1.2.
 
 ## v0.3.1 — 2026-12-14
 

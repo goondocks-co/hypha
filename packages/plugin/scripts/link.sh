@@ -13,7 +13,9 @@ if [ -s "$HYPHA_HOME/token" ] && [ -n "$other" ] && [ "$other" != "$HYPHA_URL" ]
 fi
 label=$(printf '%s@%s' "${USER:-me}" "$(hostname -s 2>/dev/null)" | tr -cd 'A-Za-z0-9@._-' | cut -c1-60)
 value() { sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" | head -1; }
-start=$(curl -s -m 10 -X POST "$HYPHA_URL/link/start" -H 'content-type: application/json' -d "{\"label\":\"$label\"}")
+# Not hypha_curl: there is no sign-in to send yet.
+ask() { curl -s -m 10 -A "$HYPHA_SAYS" -H "hypha-protocol: $HYPHA_PROTOCOL" -H 'content-type: application/json' -X POST "$@"; }
+start=$(ask "$HYPHA_URL/link/start" -d "{\"label\":\"$label\"}")
 device=$(printf '%s' "$start" | value device); say=$(printf '%s' "$start" | value say)
 [ -n "$device" ] && [ -n "$say" ] || { echo "Hypha did not answer at $HYPHA_URL." >&2; exit 1; }
 echo "$say"
@@ -21,7 +23,7 @@ echo "Type that in Slack. Waiting (10 minutes)…"
 umask 077; mkdir -p "$HYPHA_HOME"
 for _ in $(seq 200); do
   sleep 3
-  got=$(curl -s -m 10 -X POST "$HYPHA_URL/link/poll" -H 'content-type: application/json' -d "{\"device\":\"$device\"}")
+  got=$(ask "$HYPHA_URL/link/poll" -d "{\"device\":\"$device\"}")
   token=$(printf '%s' "$got" | value token)
   if [ -n "$token" ]; then
     printf '%s\n' "$token" > "$HYPHA_HOME/token"; printf '%s\n' "$HYPHA_URL" > "$HYPHA_HOME/url"

@@ -3,14 +3,17 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import manifest from "../.claude-plugin/plugin.json";
+import { PROTOCOL_VERSION } from "../../protocol/src/index";
 
 // Git's shell on Windows starts each small program many times more slowly than a shell elsewhere does.
 const SLOW = process.platform === "win32" ? 120_000 : 20_000;
 
 const scripts = join(import.meta.dir, "..", "scripts"),
   TOKEN = `TTEST.hyp_${"a".repeat(64)}`;
-const seen: { path: string; auth: string | null; form: Record<string, string> }[] = [];
+const seen: { path: string; auth: string | null; said: (string | null)[]; form: Record<string, string> }[] = [];
 let waiting: { ids: string; text: string } | null = null,
+  refusal: { status: number; text: string } | null = null, // what the hub answers every hook route with, when set
   declareStatus = 200,
   approved = false,
   renewals = 0,
@@ -25,7 +28,13 @@ const hub = Bun.serve({
           ? new URLSearchParams(await req.text())
           : u.searchParams,
       );
-    seen.push({ path: u.pathname, auth: req.headers.get("authorization"), form });
+    seen.push({
+      path: u.pathname,
+      auth: req.headers.get("authorization"),
+      said: [req.headers.get("hypha-protocol"), req.headers.get("user-agent")],
+      form,
+    });
+    if (refusal && u.pathname.startsWith("/hook/")) return new Response(refusal.text, { status: refusal.status });
     if (u.pathname === "/hook/declare")
       return new Response(declareStatus === 200 ? "ok" : "The name belongs to someone else's agent.", {
         status: declareStatus,
@@ -266,6 +275,65 @@ describe("a session in a project", () => {
     declareStatus = 403;
     expect((await m.hook("declare")).out).toContain("HYPHA_AGENT");
     declareStatus = 200;
+  });
+
+  it(
+    "says which protocol it speaks and what it is on every call, the sign-in's included",
+    async () => {
+      const m = machine(false),
+        n = seen.length;
+      polls = 0;
+      await m.run("link.sh", [`http://127.0.0.1:${hub.port}`]);
+      await m.run("join.sh", ["reachable"]);
+      await m.hook("declare");
+      waiting = { ids: "5", text: "You are offered T-2.\n> Say hello" };
+      await m.hook("context");
+      const claimed = JSON.stringify({
+        session_id: "abcd1234-ef",
+        tool_input: { agent: "app-pat", task_id: "T-2" },
+        tool_response: [{ type: "text", text: JSON.stringify({ ok: true, epoch: 1 }) }],
+      });
+      renewals = 0;
+      await m.hook("keep", { stdin: claimed, env: { HYPHA_KEEP_S: "1" } });
+      const calls = seen.slice(n);
+      expect([...new Set(calls.map((c) => c.path))].sort()).toEqual(
+        ["/hook/ack", "/hook/declare", "/hook/inbox", "/hook/renew", "/link/poll", "/link/start"].sort(),
+      );
+      for (const c of calls)
+        expect([c.path, ...c.said]).toEqual([
+          c.path,
+          String(PROTOCOL_VERSION),
+          `hypha-plugin-claude/${manifest.version}`,
+        ]);
+    },
+    SLOW,
+  );
+
+  it("passes on what the hub said when it refuses, whatever the refusal, and says nothing when it cannot be reached", async () => {
+    const m = machine();
+    await m.run("join.sh", ["reachable"]);
+    const update =
+      "This hub speaks protocol 2; the caller speaks 1. Update it. Run `claude plugin marketplace update hypha`, then `claude plugin update hypha@hypha`, and start a new session.";
+    try {
+      refusal = { status: 426, text: update };
+      const listed = (await m.hook("declare")).out;
+      expect(listed).toContain("Hypha would not list this session");
+      expect(listed).toContain(update);
+      const shown = (await m.hook("context")).out;
+      expect(shown).toContain("Hypha is not giving this session what arrives for it");
+      expect(shown).toContain(update);
+      // Words on two lines are passed on as one, so the line that says whose they are stays with them.
+      refusal = { status: 400, text: "An agent's name is 2 to 40 lower-case letters.\nChoose another." };
+      expect((await m.hook("declare")).out).toBe(
+        "Hypha would not list this session. Tell the person what it said: An agent's name is 2 to 40 lower-case letters. Choose another.",
+      );
+      refusal = { status: 401, text: "This sign-in is not valid here. Sign in again." };
+      expect((await m.hook("context")).out).toContain("/hypha:link");
+      refusal = { status: 503, text: "<html>upstream error</html>" };
+      expect([(await m.hook("declare")).out, (await m.hook("context")).out]).toEqual(["", ""]);
+    } finally {
+      refusal = null;
+    }
   });
 
   it(

@@ -483,7 +483,7 @@ plugin:
     claude plugin update hypha@hypha
 
 then `/reload-plugins` in a session that is open, or start a new one. Updating the host or the hub does
-not do this.
+not do this. A plugin too old for its hub says so when a session starts, with these two commands.
 
 ### Codex
 
@@ -529,6 +529,15 @@ See the [Codex configuration reference](https://developers.openai.com/codex/conf
 up to two hours while the session stays open. A refusal stops renewal. After renewal stops, an unfinished
 claim expires within two minutes. The timing settings below also apply to Codex. Codex limits each
 background hook to 7,500 seconds in this plugin.
+
+**Updating.** The plugin is served from this repository's `main` and has its own version. To take the
+newest, in a shell:
+
+    codex plugin marketplace upgrade hypha
+    codex plugin add hypha@hypha
+
+Codex then asks you to review the hooks again. Start a new session afterwards. Updating the host or the hub
+does not do this. A plugin too old for its hub says so when a session starts, with these two commands.
 
 **MCP only.** For manual participation, run just the `codex mcp add` command, then use the
 [session prompt](#join-through-mcp). There is no automatic delivery or renewal in that setup.

@@ -1,5 +1,6 @@
 // The routes a harness's hooks call: forms in, plain words out, and nothing a tool call could not do.
 import { env, SELF } from "cloudflare:test";
+import { PROTOCOL_VERSION } from "@hypha/protocol";
 import { describe, expect, it } from "vitest";
 
 let n = 0;
@@ -7,18 +8,20 @@ async function world() {
   const ws = `THOOK${++n}`,
     hub = env.HUB.getByName(ws);
   const signIn = async (person: string) => `${ws}.${await hub.issue(person, "test")}`;
-  const as = (bearer: string) => ({
+  /** `said`: what a plugin says of itself on every call (its protocol, and what it is). */
+  const as = (bearer: string, said: Record<string, string> = {}) => ({
     post: (path: string, form: Record<string, string>) =>
       SELF.fetch(`https://hub.example.test${path}`, {
         method: "POST",
-        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/x-www-form-urlencoded" },
+        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/x-www-form-urlencoded", ...said },
         body: new URLSearchParams(form),
       }),
     get: (path: string) =>
-      SELF.fetch(`https://hub.example.test${path}`, { headers: { authorization: `Bearer ${bearer}` } }),
+      SELF.fetch(`https://hub.example.test${path}`, { headers: { authorization: `Bearer ${bearer}`, ...said } }),
     call: (tool: string, args: unknown) => hub.call(bearer.split(".")[1]!, tool, args) as Promise<any>,
   });
-  return { ann: as(await signIn("U1")), bob: as(await signIn("U2")), as, ws };
+  const ann = await signIn("U1");
+  return { ann: as(ann), bob: as(await signIn("U2")), as, ws, plugin: (said: Record<string, string>) => as(ann, said) };
 }
 
 describe("what hooks call", () => {
@@ -101,6 +104,37 @@ describe("what hooks call", () => {
         })
       ).status,
     ).toBe(401);
+  });
+
+  it("tells a plugin older than the hub what to run to update it, and takes one that says nothing as current", async () => {
+    const { ann, plugin } = await world();
+    const form = { agent: "lead-app", kind: "session" };
+    expect((await ann.post("/hook/declare", form)).status).toBe(200); // says nothing: the first plugins
+    const now = { "hypha-protocol": String(PROTOCOL_VERSION), "user-agent": "hypha-plugin-claude/9.9.9" };
+    expect((await plugin(now).post("/hook/declare", form)).status).toBe(200);
+    const old = (agent: string) => plugin({ "hypha-protocol": String(PROTOCOL_VERSION - 1), "user-agent": agent });
+    const claude = await old("hypha-plugin-claude/0.3.1").post("/hook/declare", form),
+      words = await claude.text();
+    expect(claude.status).toBe(426);
+    expect(words).toContain(`This hub speaks protocol ${PROTOCOL_VERSION}; the caller speaks ${PROTOCOL_VERSION - 1}.`);
+    expect(words).toContain("Run `claude plugin marketplace update hypha`, then `claude plugin update hypha@hypha`");
+    expect(words).not.toContain("codex");
+    expect(words).not.toContain("\n"); // one line: a hook shows it to a person as it is
+    const codex = await old("hypha-plugin-codex/0.1.1").get("/hook/inbox?agent=lead-app");
+    expect(codex.status).toBe(426);
+    expect(await codex.text()).toContain(
+      "Run `codex plugin marketplace upgrade hypha`, then `codex plugin add hypha@hypha`",
+    );
+    // Every route refuses it, and a caller that does not say what it is is told both.
+    for (const r of [
+      await old("curl/8").post("/hook/ack", { agent: "lead-app", ids: "1" }),
+      await old("curl/8").post("/hook/renew", { agent: "lead-app", task: "T-1", epoch: "1" }),
+    ]) {
+      expect(r.status).toBe(426);
+      expect(await r.text()).toMatch(/For Claude Code run .*; for Codex run /);
+    }
+    // A number that is not one is no protocol at all.
+    expect((await plugin({ "hypha-protocol": "soon" }).post("/hook/declare", form)).status).toBe(426);
   });
 
   it("tells a signed-in task lead that setting a wake address is outside its scope", async () => {

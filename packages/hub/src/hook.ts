@@ -1,6 +1,6 @@
 // What a harness's hooks call. A hook is a shell script: it can send a form and read plain text, and should
 // not need a JSON tool to do either. Each route is one of the MCP tools said that way; none does more.
-import { MAX_WAIT_MS, type InboxItem } from "@hypha/protocol";
+import { MAX_WAIT_MS, PROTOCOL_VERSION, type InboxItem } from "@hypha/protocol";
 
 import { OWN } from "./people";
 
@@ -36,16 +36,35 @@ function words(i: InboxItem): string {
   }
 }
 
+/** What a person runs to take a plugin's newest release, by what the caller says it is (its user-agent). */
+function update(agent: string | null): string {
+  const claude = "`claude plugin marketplace update hypha`, then `claude plugin update hypha@hypha`",
+    codex = "`codex plugin marketplace upgrade hypha`, then `codex plugin add hypha@hypha`";
+  const how = agent?.startsWith("hypha-plugin-claude/")
+    ? `Run ${claude}`
+    : agent?.startsWith("hypha-plugin-codex/")
+      ? `Run ${codex}`
+      : `For Claude Code run ${claude}; for Codex run ${codex}`;
+  return `${how}, and start a new session.`;
+}
+
 /** The hook routes. Null when the path is not one. */
 export async function hook(req: Request, env: Env, url: URL): Promise<Response | null> {
   if (!url.pathname.startsWith("/hook/")) return null;
   const auth = req.headers.get("authorization");
   const m = auth?.startsWith("Bearer ") && OWN.exec(auth.slice("Bearer ".length));
   if (!m) return text("Sign this machine in to Hypha first.", 401);
+  // A plugin says which protocol it speaks, as a host does (mcp.ts), so an old one is told to update. One that
+  // says nothing is taken as current: the first plugins said nothing.
+  const said = Number(req.headers.get("hypha-protocol") ?? PROTOCOL_VERSION),
+    version = Number.isInteger(said) ? said : 0;
   const hub = env.HUB.getByName(m[1]!),
-    call = (tool: string, args: unknown) => hub.call(m[2]!, tool, args);
+    call = (tool: string, args: unknown) => hub.call(m[2]!, tool, args, version);
+  // Each refusal is one line a hook can show a person as it is.
   const refused = (r: { error: string; message: string }) =>
-    text(r.message, r.error === "signed_out" ? 401 : r.error === "not_yours" ? 403 : 400);
+    r.error === "old_protocol"
+      ? text(`${r.message} ${update(req.headers.get("user-agent"))}`, 426)
+      : text(r.message, r.error === "signed_out" ? 401 : r.error === "not_yours" ? 403 : 400);
   const form =
       req.method === "POST" ? new URLSearchParams(new TextDecoder().decode(await req.arrayBuffer())) : url.searchParams,
     f = (k: string) => form.get(k)?.trim() || undefined;
