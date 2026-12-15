@@ -3,14 +3,19 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import manifest from "../.claude-plugin/plugin.json";
+import { PROTOCOL_VERSION } from "../../protocol/src/index";
 
 // Git's shell on Windows starts each small program many times more slowly than a shell elsewhere does.
 const SLOW = process.platform === "win32" ? 120_000 : 20_000;
 
 const scripts = join(import.meta.dir, "..", "scripts"),
   TOKEN = `TTEST.hyp_${"a".repeat(64)}`;
-const seen: { path: string; auth: string | null; form: Record<string, string> }[] = [];
+const seen: { path: string; auth: string | null; said: (string | null)[]; form: Record<string, string> }[] = [];
 let waiting: { ids: string; text: string } | null = null,
+  refusal: { status: number; text: string } | null = null, // what the hub answers every hook route with, when set
+  given = false, // the test has been given the words that are waiting
+  readAfterGiven: boolean | null = null, // whether they had been given when the hub was told they were read
   declareStatus = 200,
   approved = false,
   renewals = 0,
@@ -25,7 +30,15 @@ const hub = Bun.serve({
           ? new URLSearchParams(await req.text())
           : u.searchParams,
       );
-    seen.push({ path: u.pathname, auth: req.headers.get("authorization"), form });
+    seen.push({
+      path: u.pathname,
+      auth: req.headers.get("authorization"),
+      said: [req.headers.get("hypha-protocol"), req.headers.get("user-agent")],
+      form,
+    });
+    if (refusal && u.pathname.startsWith("/hook/")) return new Response(refusal.text, { status: refusal.status });
+    if (u.pathname === "/health") return Response.json({ ok: true });
+    if (u.pathname === "/hook/whoami") return new Response("pat@laptop");
     if (u.pathname === "/hook/declare")
       return new Response(declareStatus === 200 ? "ok" : "The name belongs to someone else's agent.", {
         status: declareStatus,
@@ -35,6 +48,8 @@ const hub = Bun.serve({
         ? new Response(waiting.text, { headers: { "x-hypha-ack": waiting.ids } })
         : new Response(null, { status: 204 });
     if (u.pathname === "/hook/ack") {
+      await Bun.sleep(300); // long enough for words printed before this call to have reached the test
+      readAfterGiven = given;
       waiting = null;
       return new Response("ok");
     }
@@ -70,9 +85,9 @@ function machine(signedIn = true) {
   const run = async (
     script: string,
     args: string[],
-    o: { stdin?: string; env?: Record<string, string>; cwd?: string } = {},
+    o: { stdin?: string; env?: Record<string, string>; cwd?: string; script?: string } = {},
   ) => {
-    const p = Bun.spawn(["bash", join(scripts, script), ...args], {
+    const p = Bun.spawn(["bash", o.script ?? join(scripts, script), ...args], {
       cwd: o.cwd ?? project,
       stdin: new Response(o.stdin ?? "{}").body!,
       stdout: "pipe",
@@ -180,6 +195,77 @@ describe("a session in a project", () => {
   );
 
   it(
+    "gives the session what arrived before it tells the hub it was read, at a prompt and on waking",
+    async () => {
+      const m = machine();
+      await m.run("join.sh", ["reachable"]);
+      for (const [what, stream] of [
+        ["context", "stdout"],
+        ["wake", "stderr"],
+      ] as const) {
+        waiting = { ids: "3", text: "You are offered T-5.\n> Check the order" };
+        given = false;
+        readAfterGiven = null;
+        const p = Bun.spawn(["bash", join(scripts, "hook.sh"), what], {
+          cwd: m.project,
+          stdin: new Response('{"session_id":"abcd1234-ef"}').body!,
+          stdout: "pipe",
+          stderr: "pipe",
+          env: { PATH: process.env.PATH!, HOME: m.top, USER: "pat", TMPDIR: m.top, HYPHA_HOME: m.home, HYPHA_URL: `http://127.0.0.1:${hub.port}` }, // prettier-ignore
+        });
+        let text = "";
+        for await (const chunk of p[stream]) {
+          text += new TextDecoder().decode(chunk);
+          if (text.includes("> Check the order")) given = true;
+        }
+        await p.exited;
+        expect([what, given, readAfterGiven]).toEqual([what, true, true]);
+      }
+    },
+    SLOW,
+  );
+
+  it(
+    "stops waiting when the session that started the wait has gone, and leaves what arrives unread",
+    async () => {
+      const m = machine(),
+        lock = join(m.top, "hypha-wake-app-pat.pid");
+      await m.run("join.sh", ["reachable"]);
+      // A session that starts the waiter and then goes: a shell that leaves it running behind it.
+      writeFileSync(join(m.top, "input"), '{"session_id":"abcd1234-ef"}');
+      writeFileSync(
+        join(m.top, "session.sh"),
+        'bash "$1/hook.sh" wake < "$3/input" > "$3/wake.out" 2> "$3/wake.err" &\nwhile [ ! -f "$2" ]; do sleep 0.1; done\n',
+      );
+      const n = seen.length;
+      const session = await m.run("session.sh", [scripts, lock, m.top], { script: join(m.top, "session.sh") });
+      expect(session.code).toBe(0);
+      expect(existsSync(lock)).toBe(true); // the waiter is running, and its session is gone
+      waiting = { ids: "4", text: "You are offered T-6.\n> Nobody is here" };
+      for (let i = 0; i < 400 && existsSync(lock); i++) await Bun.sleep(50); // it ends, and takes its mark with it
+      expect(existsSync(lock)).toBe(false);
+      expect(since(n, "/hook/ack")).toEqual([]);
+      expect(readFileSync(join(m.top, "wake.err"), "utf8")).toBe("");
+      waiting = null;
+    },
+    SLOW,
+  );
+
+  it("stops waiting when the hub refuses it, instead of asking again and again", async () => {
+    const m = machine(),
+      n = seen.length;
+    await m.run("join.sh", ["reachable"]);
+    refusal = { status: 401, text: "This sign-in is not valid here. Sign in again." };
+    try {
+      const r = await m.hook("wake");
+      expect([r.code, r.out, r.err]).toEqual([0, "", ""]);
+      expect(since(n, "/hook/inbox")).toHaveLength(1);
+    } finally {
+      refusal = null;
+    }
+  });
+
+  it(
     "keeps a task it claimed, every so often, until the hub says the task is no longer its own",
     async () => {
       const m = machine(),
@@ -267,6 +353,140 @@ describe("a session in a project", () => {
     expect((await m.hook("declare")).out).toContain("HYPHA_AGENT");
     declareStatus = 200;
   });
+
+  it(
+    "says which protocol it speaks and what it is on every call, the sign-in's included",
+    async () => {
+      const m = machine(false),
+        n = seen.length;
+      polls = 0;
+      await m.run("link.sh", [`http://127.0.0.1:${hub.port}`]);
+      await m.run("join.sh", ["reachable"]);
+      await m.hook("declare");
+      waiting = { ids: "5", text: "You are offered T-2.\n> Say hello" };
+      await m.hook("context");
+      const claimed = JSON.stringify({
+        session_id: "abcd1234-ef",
+        tool_input: { agent: "app-pat", task_id: "T-2" },
+        tool_response: [{ type: "text", text: JSON.stringify({ ok: true, epoch: 1 }) }],
+      });
+      renewals = 0;
+      await m.hook("keep", { stdin: claimed, env: { HYPHA_KEEP_S: "1" } });
+      const calls = seen.slice(n);
+      expect([...new Set(calls.map((c) => c.path))].sort()).toEqual(
+        ["/hook/ack", "/hook/declare", "/hook/inbox", "/hook/renew", "/link/poll", "/link/start"].sort(),
+      );
+      for (const c of calls)
+        expect([c.path, ...c.said]).toEqual([
+          c.path,
+          String(PROTOCOL_VERSION),
+          `hypha-plugin-claude/${manifest.version}`,
+        ]);
+    },
+    SLOW,
+  );
+
+  it("passes on what the hub said when it refuses, whatever the refusal, and says nothing when it cannot be reached", async () => {
+    const m = machine();
+    await m.run("join.sh", ["reachable"]);
+    const update =
+      "This hub speaks protocol 2; the caller speaks 1. Update it. Run `claude plugin marketplace update hypha`, then `claude plugin update hypha@hypha`, and start a new session.";
+    try {
+      refusal = { status: 426, text: update };
+      const listed = (await m.hook("declare")).out;
+      expect(listed).toContain("Hypha would not list this session");
+      expect(listed).toContain(update);
+      const shown = (await m.hook("context")).out;
+      expect(shown).toContain("Hypha is not giving this session what arrives for it");
+      expect(shown).toContain(update);
+      // Words on two lines are passed on as one, so the line that says whose they are stays with them.
+      refusal = { status: 400, text: "An agent's name is 2 to 40 lower-case letters.\nChoose another." };
+      expect((await m.hook("declare")).out).toBe(
+        "Hypha would not list this session. Tell the person what it said: An agent's name is 2 to 40 lower-case letters. Choose another.",
+      );
+      refusal = { status: 401, text: "This sign-in is not valid here. Sign in again." };
+      expect((await m.hook("context")).out).toContain("/hypha:link");
+      refusal = { status: 503, text: "<html>upstream error</html>" };
+      expect([(await m.hook("declare")).out, (await m.hook("context")).out]).toEqual(["", ""]);
+    } finally {
+      refusal = null;
+    }
+  });
+
+  it(
+    "says in a line each what has to be right for a session to be in Hypha, and never the sign-in",
+    async () => {
+      const m = machine(),
+        n = seen.length,
+        address = `http://127.0.0.1:${hub.port}`;
+      // As the command runs it: the plugin's hub address and the session's id, with no HYPHA_URL in the way.
+      const status = (o: Parameters<typeof m.run>[2] = {}, args = [address, "abcd1234-ef"]) =>
+        m.run("status.sh", args, { ...o, env: { HYPHA_URL: "", ...o.env } }).then((r) => r.out.split("\n"));
+      expect(await status()).toEqual([
+        "Tools: bash, curl, git, sed, awk, ps, mktemp (all found)",
+        `Hub: ${address} (answers)`,
+        "Sign-in: accepted (it is the one labelled pat@laptop)",
+        "Project: acme/app",
+        "Mode: not chosen yet, so nothing is shared. /hypha:join chooses.",
+        "Name: app-pat",
+        `Plugin: ${manifest.version}, protocol ${PROTOCOL_VERSION}`,
+      ]);
+      // Asking says nothing about the project or the session, and lists nothing.
+      expect(seen.slice(n).map((s) => [s.path, s.form])).toEqual([
+        ["/health", {}],
+        ["/hook/whoami", {}],
+      ]);
+      expect(existsSync(join(m.home, "projects"))).toBe(false);
+
+      await m.run("join.sh", ["listed"]);
+      expect((await status())[4]).toBe("Mode: listed (a choice takes effect in sessions started after it)");
+      // In a session's own shell its mark is its own name; in one it launched, the mark is the launcher's.
+      const own = await status({ env: { BAGGAGE: "hypha.agent=app-pat,hypha.sid=abcd" } });
+      expect(own.slice(4, 6)).toEqual([
+        "Mode: listed (a choice takes effect in sessions started after it)",
+        "Name: app-pat",
+      ]);
+      const launched = await status({ env: { BAGGAGE: "hypha.agent=app-pat,hypha.sid=wxyz" } });
+      expect(launched[4]).toStartWith("Mode: listed (launched by app-pat");
+      expect(launched[5]).toBe("Name: app-pat-w-abcd");
+      expect((await status({ env: { HYPHA_AGENT: "My Name", HYPHA_MODE: "off" } })).slice(4, 6)).toEqual([
+        "Mode: off (from HYPHA_MODE, for this session; the project's choice is: listed)",
+        "Name: my-name (from HYPHA_AGENT)",
+      ]);
+
+      // What is wrong is named, with what to do about it.
+      try {
+        refusal = { status: 401, text: "This sign-in is not valid here. Sign in again." };
+        expect((await status())[2]).toBe(
+          "Sign-in: refused. The hub said: This sign-in is not valid here. Sign in again. Run /hypha:link.",
+        );
+        refusal = { status: 426, text: "This hub speaks protocol 2; the caller speaks 1. Update it." };
+        expect((await status())[2]).toContain("refused. The hub said: This hub speaks protocol 2");
+        refusal = { status: 404, text: "Not found" };
+        expect((await status())[2]).toContain("this hub is older than the plugin");
+      } finally {
+        refusal = null;
+      }
+      writeFileSync(join(m.home, "url"), "https://other.example.test\n");
+      const calls = seen.length;
+      expect((await status())[2]).toStartWith(
+        "Sign-in: this machine is signed in to https://other.example.test, which is not",
+      );
+      expect(since(calls, "/hook/whoami")).toEqual([]); // and the sign-in is not sent to a hub it is not for
+      const away = await status({}, ["http://127.0.0.1:9", "abcd1234-ef"]);
+      expect(away.slice(1, 3)).toEqual([
+        "Hub: http://127.0.0.1:9 (does not answer: check the address and the network)",
+        "Sign-in: this machine is signed in to https://other.example.test, which is not the hub above. /hypha:link --replace signs in to the hub above instead.",
+      ]);
+      const none = machine(false);
+      const bare = await none.run("status.sh", [], { cwd: none.top, env: { HYPHA_URL: "" } });
+      expect(bare.out).toContain("Hub: no address is set.");
+      expect(bare.out).toContain("Sign-in: none on this machine. Run /hypha:link.");
+      expect(bare.out).toContain("has no git remote named origin");
+      for (const r of [...(await status()), bare.out]) expect(r).not.toContain("hyp_");
+    },
+    SLOW,
+  );
 
   it(
     "signs the machine in by a code, keeping the sign-in where only its owner can read it and never showing it",

@@ -13,6 +13,22 @@ release they lead to.
 - A tool call about a task the caller may not see is answered as if the task did not exist. `claim`, `renew`,
   `post`, `ask_human`, `complete`, `decline` and `task_token` used to answer with the task's state or the name
   of the agent holding it.
+- Both plugins tell the hub which protocol they speak and which version they are. A plugin too old for its hub
+  is told so when a session starts, with the commands that update it, where it used to go unlisted and say
+  nothing.
+- When the hub refuses to list a session or to give it what arrived, the session says what the hub said. Only
+  a sign-in that had run out and a name that was someone else's were reported before. The Codex plugin is 0.1.2.
+- The Claude Code plugin's wait for something to arrive, which wakes an idle session, now says how long it may
+  run: a little over the two hours it waits. It said nothing, and Claude Code's documented default for such a
+  hook is ten minutes.
+- A wait left running by a Claude Code session that was closed ends by itself, and no longer marks as read
+  what arrives for the session that follows it. What arrives is given to the session first, and only then
+  marked read. A wait the hub refuses (a sign-in that was taken back) stops, where it asked again every two
+  seconds for two hours.
+- A session that is not listed can say why. `/hypha:status` in Claude Code, and "Use the Hypha skill to show
+  this session's status" in Codex, print a line each for the tools the plugin needs, whether the hub answers,
+  whether the machine's sign-in is accepted, the project, the mode, the session's name and the plugin's
+  version. The setup guide says what each plugin needs installed, and what to do when a session is not listed.
 
 ## v0.3.1 — 2026-12-14
 

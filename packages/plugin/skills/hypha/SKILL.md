@@ -22,7 +22,8 @@ call and do not choose another. Do not call `declare` again unless something abo
 
 When no name was given at the start, the project has not joined Hypha or the machine is not signed in. Say so
 in one line when the person asks for something that needs Hypha: `/hypha:join` chooses whether this project's
-sessions take part, `/hypha:link` signs the machine in. Without the hooks the tools still work: call `whoami`,
+sessions take part, `/hypha:link` signs the machine in, and `/hypha:status` shows which of the things that have
+to be right is not. Without the hooks the tools still work: call `whoami`,
 keep a name it lists for this session or pick a short lower-case one that says what and whose, then `declare`.
 
 When a call is refused or the tools are absent, say so in one line and carry on with the person's request.

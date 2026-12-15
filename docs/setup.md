@@ -456,12 +456,17 @@ second host runs with `hypha-host run`).
 
 ### Claude Code
 
+You need `bash`, `curl` and `git`, which macOS and most Linux systems already have. On Windows, install Git for
+Windows first (`winget install --id Git.Git -e`): the plugin's hooks are shell scripts, Claude Code runs them
+with the shell Git for Windows brings, and without it they do not run.
+
 Inside a Claude Code session, type:
 
     /plugin marketplace add goondocks-co/hypha
     /plugin install hypha@hypha          # asks for the hub's address
     /hypha:link                          # signs this machine in by a code typed in Slack
     /hypha:join                          # per project: reachable, listed or off
+    /hypha:status                        # when a session is not listed: what is and is not in order
 
 `/hypha:join` takes effect in sessions started after it: start a new session. `reachable` means the session
 is listed and people and agents may message it or offer it work; `listed` that it is listed and its hooks
@@ -483,15 +488,16 @@ plugin:
     claude plugin update hypha@hypha
 
 then `/reload-plugins` in a session that is open, or start a new one. Updating the host or the hub does
-not do this.
+not do this. A plugin too old for its hub says so when a session starts, with these two commands.
 
 ### Codex
 
 The Codex plugin runs in interactive sessions. A host running `codex exec` already handles the task
 itself. You do not need to install the plugin for a host to lead with Codex.
 
-1. Use a current Codex CLI with plugin hooks, Git, Bun on your PATH and the Hypha CLI. The host service
-   can stay off. Type `/hypha` in Slack first. Replace `HUB_URL` below. Skip the first line if this machine
+1. You need [Bun](https://bun.sh) and `hypha-host` (the Hypha CLI, installed as in part 2) on your PATH,
+   with Git and a current Codex CLI that has plugin hooks. Bun runs the plugin's hooks, and without it they do
+   not run; `hypha-host` signs the machine in. The host service can stay off. Type `/hypha` in Slack first. Replace `HUB_URL` below. Skip the first line if this machine
    is linked and the second if Codex already has the `hypha` MCP server for this hub. Use the same Slack
    identity for both. If the browser does not open for MCP, run `codex mcp login hypha`.
 
@@ -508,7 +514,8 @@ itself. You do not need to install the plugin for a host to lead with Codex.
    independently configured MCP connection.
 4. Start a fresh session and send a prompt. Look for `codex-<project>-<suffix>` in Slack with `/hypha`.
    The suffix distinguishes simultaneous sessions. Address that name directly, for example
-   `@Hypha codex-api-0123456789: say hello in this thread and finish`.
+   `@Hypha codex-api-0123456789: say hello in this thread and finish`. If it is not there, say
+   **Use the Hypha skill to show this session's status.**
 
 **Idle wakeups.** Start with plain `codex`. On our Mac and on Ubuntu 24.04, Codex 0.177.4 started the
 local daemon automatically. If needed on macOS or Linux, run `codex app-server daemon start` and open the
@@ -529,6 +536,15 @@ See the [Codex configuration reference](https://developers.openai.com/codex/conf
 up to two hours while the session stays open. A refusal stops renewal. After renewal stops, an unfinished
 claim expires within two minutes. The timing settings below also apply to Codex. Codex limits each
 background hook to 7,500 seconds in this plugin.
+
+**Updating.** The plugin is served from this repository's `main` and has its own version. To take the
+newest, in a shell:
+
+    codex plugin marketplace upgrade hypha
+    codex plugin add hypha@hypha
+
+Codex then asks you to review the hooks again. Start a new session afterwards. Updating the host or the hub
+does not do this. A plugin too old for its hub says so when a session starts, with these two commands.
 
 **MCP only.** For manual participation, run just the `codex mcp add` command, then use the
 [session prompt](#join-through-mcp). There is no automatic delivery or renewal in that setup.
@@ -731,6 +747,22 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 - "The lead (claude) stopped with an error": its own message follows. If it is about a login, sign in to
   Claude Code or Codex again on that machine, as you did at first. On a lent key, check the key is good.
 - A build that needs the network fails inside the task: add the host to **More places a task may reach**.
+
+**My session is not listed** (`/hypha` does not show it, or nothing that is sent to it arrives)
+
+- Ask the plugin. In Claude Code type `/hypha:status`; in Codex say **Use the Hypha skill to show this
+  session's status.** It prints a line each for the tools the plugin needs, the hub's address and whether it
+  answers, whether this machine's sign-in is accepted, the project, the mode, the name the session goes by,
+  and the plugin's version and protocol. The line that is wrong says what to do. The sign-in itself is never
+  shown.
+- Every line is in order: the session was started before the project joined or the machine was signed in.
+  Start a new one and send it a prompt. A session is listed for two minutes after it was last heard from, and
+  an idle one is heard from only while it waits to be woken (two hours after its last turn, by default).
+- Nothing is printed at all, or the command is not there. In Claude Code on Windows, Git for Windows is
+  missing, or the plugin is from before it had this command: update it as "Claude Code" above says. In Codex,
+  Bun is not on the `PATH` Codex was started with, or the hooks were not trusted in `/hooks`.
+- The session itself says "Hypha would not list this session" when it starts, with the hub's reason: a name
+  that is someone else's (set `HYPHA_AGENT`), or a plugin too old for the hub (run the two commands it names).
 
 **A sign-in has run out** (the log says "This sign-in is not valid here" or "This machine's sign-in is no longer good")
 

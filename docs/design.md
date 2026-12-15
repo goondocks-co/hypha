@@ -152,7 +152,9 @@ having done something it did not mean. The hub's own instructions, sent to every
 the start-up rule: `whoami`, then `declare`, then `inbox`.
 
 A host also says which protocol it speaks on every call, so an old host is told to update instead of failing
-in a strange way.
+in a strange way. The plugins' hooks say it too, with which plugin they are and its version, on the hook routes;
+a plugin older than the hub is answered with the commands that update it, and its hooks pass that on to the
+person. A caller that says nothing is taken as current.
 
 ## People, sign-ins and names
 

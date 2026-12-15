@@ -131,7 +131,8 @@ In Codex, review and trust Hypha’s hooks in `/hooks`. In your repository, say
 `Use the Hypha skill to join this project as reachable.` Start a new session and send a first prompt.
 The plugin registers the session, delivers inbox messages and renews claimed tasks. Try plain `codex`
 first. The [shared local Codex server](docs/setup.md#codex) enables idle wakeups on macOS or Linux.
-Otherwise messages arrive on the next prompt. Check the terminal for approvals.
+Otherwise messages arrive on the next prompt. Check the terminal for approvals. If the session isn’t
+listed, say `Use the Hypha skill to show this session's status.`
 
 **[Grok Build, Antigravity (AGY), OpenCode, Pi, and other MCP clients](docs/setup.md#other-mcp-clients)**
 can use the same endpoint. See the setup guide for commands and testing status.
@@ -147,8 +148,8 @@ Ask it to check its inbox again after sending work. MCP alone won’t wake an id
     /plugin marketplace add goondocks-co/hypha
     /plugin install hypha@hypha
 
-Run `/hypha:link` if this machine isn’t already linked. Run `/hypha:join reachable` in the project and
-start a new session. The plugin can wake it for incoming work for up to two hours by default.
+On Windows, install Git for Windows first. Run `/hypha:link` if this machine isn’t already linked. Run
+`/hypha:join reachable` in the project and start a new session. If it isn’t listed, `/hypha:status` says why. The plugin can wake it for incoming work for up to two hours by default.
 Use `listed` instead of `reachable` for visibility only.
 
 **Try it in Slack.** Type `/hypha` and substitute the available session’s exact name in
