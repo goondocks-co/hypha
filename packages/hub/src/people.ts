@@ -186,7 +186,10 @@ const plain = (s: string) =>
  * same name and none has to guess what is free:
  *  - the name its person asked for, when they did;
  *  - the name it already has, when it says it is here again;
- *  - a launched session: its launcher's name, `-w-` and the start of its own id (a worker, gone a day after it stops);
+ *  - a launched session: its launcher's name, `-w-` and the start of its own id (a worker, gone a day after it
+ *    stops). That name is not looked up to see that it is free, as it was not in 0.4.0: two sessions one lead
+ *    launched share one only if their ids begin with the same four letters, and then the later is listed over
+ *    the earlier;
  *  - otherwise the project and the person's login (`app-ann`), with a number when that is in use: by someone
  *    else, by an agent that is not a session, or by another session of this person's that has not ended and
  *    was heard from inside NAME_KEPT_MS.
@@ -218,6 +221,16 @@ export function nameFor(c: Ctx, person: string, s: Session): string {
 export function bind(c: Ctx, person: string, name: string, session: string): void {
   c.sql.exec("UPDATE agents SET session = NULL WHERE owner = ? AND session = ? AND name != ?", person, session, name);
   c.sql.exec("UPDATE agents SET session = ? WHERE owner = ? AND name = ?", session, person, name);
+}
+
+/**
+ * Whether a name is, by now, another session's than the one asking under it: it was this session's, the
+ * session was not heard from for longer than a name is kept (or said it had ended), and the next session was
+ * given it. A name that no session was given (a caller's own, as the plugins of 0.4.0 bring) is nobody else's.
+ */
+export function elsewhere(c: Ctx, person: string, name: string, session: string): boolean {
+  const r = first(c, "SELECT session FROM agents WHERE owner = ? AND name = ?", person, name.toLowerCase());
+  return typeof r?.session === "string" && r.session !== session;
 }
 
 export function agent(c: Ctx, name: string): Agent | undefined {

@@ -145,6 +145,18 @@ export type Entry =
       as: string;
       /** The batch an idle session was last nudged about, where waking carries no words. */
       nudged?: string;
+      /** The harness it runs in, as `--harness` names it. */
+      harness?: string;
+      /**
+       * The number of the session's own process, once a hook has learned it: so that a later session's first
+       * hook can say this one ended when its process has gone and it never said so.
+       */
+      pid?: number;
+      /**
+       * The hub said this name is another session's now. The session is listed again at its next prompt, and
+       * told the name it is given then.
+       */
+      lost?: true;
     };
 
 /** A session as the hub is told of it and as its record is filed: nothing of the harness's own id leaves the machine. */
@@ -166,6 +178,19 @@ export function entry(k: string): Entry | null {
 export function record(k: string, e: Entry): void {
   mkdirSync(folder(), { recursive: true, mode: 0o700 });
   write(file(k), JSON.stringify(e));
+}
+
+/** Every session this machine has a record of. */
+export function entries(): { k: string; entry: Entry }[] {
+  try {
+    return readdirSync(folder()).flatMap((f) => {
+      const k = /^([0-9a-f]{32})\.json$/.exec(f)?.[1],
+        e = k ? entry(k) : null;
+      return k && e ? [{ k, entry: e }] : [];
+    });
+  } catch {
+    return [];
+  }
 }
 
 export function forget(k: string): void {

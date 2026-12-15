@@ -226,6 +226,12 @@ describe("the recorded exchanges", () => {
         return void (await session());
       case "the name is held":
         return void (await ann.post("/hook/declare", { ...listed, session: SESSION_TWO }));
+      case "the name went to another session":
+      case "named again":
+        await session();
+        await ann.post("/hook/declare", { ...listed, available: "0", ended: "1" });
+        await ann.post("/hook/declare", { ...listed, session: SESSION_TWO });
+        return given === "named again" ? void (await session()) : undefined;
       case "the name is someone else's":
         return void (await bob.call("declare", { agent: "night-shift", kind: "session" }));
       case "an offer waiting":
@@ -263,6 +269,68 @@ describe("the recorded exchanges", () => {
     });
     expect([r.status, await r.text()]).toEqual([x.status, x.body]);
     for (const [k, v] of Object.entries(x.headers ?? {})) expect(r.headers.get(k)).toBe(v);
+  });
+});
+
+describe("a name that went to another session", () => {
+  const one = { session: SESSION_ONE, login: "ann", harness: "claude", kind: "session", project: "acme/app" },
+    two = { ...one, session: SESSION_TWO };
+
+  it("is the second session's alone: the first is refused under it, reads and acknowledges nothing, and is named anew", async () => {
+    const { ann, bob } = await world();
+    await ann.post("/hook/declare", { ...one, available: "1" });
+    await ann.post("/hook/declare", { ...one, available: "0", ended: "1" });
+    expect((await ann.post("/hook/declare", { ...two, available: "1" })).headers.get(GIVEN_NAME)).toBe("app-ann");
+    await bob.call("declare", { agent: "bob-session", kind: "session" });
+    await bob.call("create_task", { agent: "bob-session", ask: "Is the build green?", assignee: "app-ann" });
+    const asked = (session: string) => ann.get(`/hook/inbox?agent=app-ann&session=${session}`);
+    // The first, which did not go after all, asks under the name it had.
+    const first = await asked(SESSION_ONE);
+    expect([first.status, await first.text()]).toEqual([
+      409,
+      "The name app-ann is another of your sessions' now. This session is given a name of its own when it next says it is here.",
+    ]);
+    expect(first.headers.get("x-hypha-ack")).toBeNull();
+    expect((await ann.post("/hook/ack", { agent: "app-ann", session: SESSION_ONE, ids: "1" })).status).toBe(409);
+    expect(
+      (await ann.post("/hook/renew", { agent: "app-ann", session: SESSION_ONE, task: "T-1", epoch: "1" })).status,
+    ).toBe(409);
+    // Nothing of it was read or marked: the second is given it, and says so.
+    const second = await asked(SESSION_TWO);
+    expect([second.status, second.headers.get("x-hypha-ack")]).toEqual([200, "1"]);
+    expect((await ann.post("/hook/ack", { agent: "app-ann", session: SESSION_TWO, ids: "1" })).status).toBe(200);
+    expect((await asked(SESSION_TWO)).status).toBe(204);
+    // The first says it is here again, is given the next name, and asks under that.
+    expect((await ann.post("/hook/declare", { ...one, available: "1" })).headers.get(GIVEN_NAME)).toBe("app-ann-2");
+    expect((await ann.get(`/hook/inbox?agent=app-ann-2&session=${SESSION_ONE}`)).status).toBe(204);
+  });
+
+  it("is found out by a hook that was waiting under it when it went, which is given nothing", async () => {
+    const { ann, bob } = await world();
+    await ann.post("/hook/declare", { ...one, available: "1" });
+    const waiting = ann.get(`/hook/inbox?agent=app-ann&session=${SESSION_ONE}&wait=20`);
+    // The machine saw the session's process go and said so, while a hook of it was still waiting; the next
+    // session took the name; and then something arrived under it.
+    await ann.post("/hook/declare", { ...one, available: "0", ended: "1" });
+    await ann.post("/hook/declare", { ...two, available: "1" });
+    await bob.call("declare", { agent: "bob-session", kind: "session" });
+    await bob.call("create_task", { agent: "bob-session", ask: "Is the build green?", assignee: "app-ann" });
+    const r = await waiting;
+    expect(r.status).toBe(409);
+    expect(r.headers.get("x-hypha-ack")).toBeNull();
+    expect((await ann.get(`/hook/inbox?agent=app-ann&session=${SESSION_TWO}`)).status).toBe(200);
+  }, 30_000);
+
+  it("is asked under as before by a caller that says no session, as the plugins of 0.4.0 do", async () => {
+    const { ann } = await world();
+    await ann.post("/hook/declare", { ...one, available: "1" });
+    await ann.post("/hook/declare", { ...one, available: "0", ended: "1" });
+    await ann.post("/hook/declare", { ...two, available: "1" });
+    expect((await ann.get("/hook/inbox?agent=app-ann")).status).toBe(204);
+    expect((await ann.post("/hook/ack", { agent: "app-ann", ids: "1" })).status).toBe(200);
+    // And a name no session was given is nobody else's, whatever session is said with it.
+    await ann.post("/hook/declare", { agent: "lead-app", kind: "session", available: "1" });
+    expect((await ann.get(`/hook/inbox?agent=lead-app&session=${SESSION_ONE}`)).status).toBe(204);
   });
 });
 

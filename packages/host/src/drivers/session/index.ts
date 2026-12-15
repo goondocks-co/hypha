@@ -61,6 +61,11 @@ export interface SessionDriver {
   signIn: "machine" | "own";
   /** The hub address the harness's own settings hold, if they hold one, to be told apart from the sign-in's. */
   setting?(env: NodeJS.ProcessEnv): string | undefined;
+  /**
+   * Where the connection the harness is asking headers for goes, when the harness says: the sign-in is then
+   * given only if that is the hub that issued it.
+   */
+  connectsTo?(env: NodeJS.ProcessEnv): string | undefined;
   /** The hooks file a plugin for this harness ships: each command one call of `hypha-host session`. */
   hooks(): unknown;
 }

@@ -75,13 +75,19 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
   // says nothing is taken as current: the first plugins said nothing.
   const said = Number(req.headers.get(SAID_PROTOCOL) ?? PROTOCOL_VERSION),
     version = Number.isInteger(said) ? said : 0;
+  // `session`: on the routes a session asks under its name, which session it is (see hub.call).
   const hub = env.HUB.getByName(m[1]!),
-    call = (tool: string, args: unknown) => hub.call(m[2]!, tool, args, version);
+    call = (tool: string, args: unknown, session?: string) => hub.call(m[2]!, tool, args, version, session);
   // Each refusal is one line a hook can show a person as it is.
   const refused = (r: { error: string; message: string }) =>
     r.error === "old_protocol"
       ? text(`${r.message} ${update(req.headers.get("user-agent"))}`, REFUSED.old_protocol)
-      : text(r.message, r.error === "signed_out" || r.error === "not_yours" ? REFUSED[r.error] : REFUSED.other);
+      : text(
+          r.message,
+          r.error === "signed_out" || r.error === "not_yours" || r.error === "renamed"
+            ? REFUSED[r.error]
+            : REFUSED.other,
+        );
   const route = hookRoute(req.method, url.pathname);
   if (!route) return text("Not found", 404);
   const form =
@@ -134,7 +140,11 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
     return r.ok ? text("ok", 200, { [GIVEN_NAME]: r.name }) : refused(r);
   }
   if (route === "inbox") {
-    const r = await call("inbox", { agent, wait_s: Math.min(MAX_WAIT_MS / 1000, Math.max(0, Number(f("wait")) || 0)) });
+    const r = await call(
+      "inbox",
+      { agent, wait_s: Math.min(MAX_WAIT_MS / 1000, Math.max(0, Number(f("wait")) || 0)) },
+      f("session"),
+    );
     if (!r.ok) return refused(r);
     const items = (r as unknown as { items: InboxItem[] }).items;
     // Nothing is marked read here: the hook says so with /hook/ack once the model has been given the words.
@@ -147,7 +157,7 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
       .split(",")
       .map(Number)
       .filter((n) => Number.isInteger(n) && n > 0);
-    const r = await call("inbox", { agent, ack: ids });
+    const r = await call("inbox", { agent, ack: ids }, f("session"));
     return r.ok ? text("ok") : refused(r);
   }
   if (route === "wake") {
@@ -157,7 +167,7 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
   }
   if (route === "renew") {
     // Keeps a task a session holds while the session works: its hook calls this, as a host's own loop calls renew.
-    const r = await call("renew", { agent, task_id: f("task") ?? "", epoch: Number(f("epoch")) });
+    const r = await call("renew", { agent, task_id: f("task") ?? "", epoch: Number(f("epoch")) }, f("session"));
     return r.ok ? text("ok") : refused(r);
   }
   return text("Not found", 404);

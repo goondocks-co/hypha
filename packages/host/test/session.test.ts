@@ -371,6 +371,165 @@ it("keeps one waiter for a session: the newest, and the one before ends without 
   expect(routes().filter((r) => r === "ack")).toHaveLength(1);
 }, 30_000);
 
+// Two sessions never ask under one name. A session that was quiet for longer than the hub keeps a name (a long
+// turn, a waiter that ran out) may find its name given to the next session. The hub then refuses it, by the
+// session it says it is, and it is listed again and told its new name: once, by the hook of its next prompt.
+it("is told its new name once when the name it had went to another session, by whichever hook finds out", async () => {
+  await run(["declare"]);
+  const key = records()[0]!.replace(".json", "");
+  const entry = () => JSON.parse(readFileSync(join(state, "sessions", `${key}.json`), "utf8"));
+  // Every call under the name says which session asks.
+  given = ["nothing waiting"];
+  await run(["context"]);
+  expect(calls.at(-1)).toMatchObject({ route: "inbox", fields: { agent: "app-ann", session: key } });
+
+  // The waiter finds out: it shows nothing, wakes nothing, and leaves it to the next prompt.
+  given = ["the name went to another session", "named again"];
+  calls = [];
+  expect(await run(["wake"])).toEqual([0, "", ""]);
+  expect(routes()).toEqual(["inbox"]);
+  expect(entry()).toMatchObject({ agent: "app-ann", lost: true });
+  given = ["signed in"];
+  expect((await run(["status", SESSION]))[1]).toContain("Name: none just now. It was app-ann, which went to another");
+  given = ["the name went to another session", "named again"];
+  // It is not the session's name any more: nothing more is asked under it, by a keeper or by a waiter.
+  calls = [];
+  await run(["keep"], { input: claim({ ok: true, epoch: 1 }), env: { HYPHA_KEEP_S: "0.05" } });
+  await run(["wake"]);
+  expect(routes()).toEqual([]);
+
+  // The next prompt: listed again, told the new name, and asked for under it.
+  calls = [];
+  const [, out] = await run(["context"]);
+  expect(out).toBe(
+    'Your name in Hypha has changed. This session was not heard from for a long while, "app-ann" went to another of your sessions, and this one is "app-ann-2" from now on. ' +
+      'You are in Hypha as agent "app-ann-2" (already declared; use this name on every hypha call and do not pick another). People and agents may message you or offer you work there; what arrives is shown to you as it comes, and a task you claim is kept for you while this session is open.\n',
+  );
+  expect(calls.map((c) => [c.route, c.fields.agent])).toEqual([
+    ["declare", undefined],
+    ["inbox", "app-ann-2"],
+  ]);
+  expect(entry()).toMatchObject({ agent: "app-ann-2" });
+  expect(entry().lost).toBeUndefined();
+  // And said once: the prompt after says nothing of it.
+  calls = [];
+  expect(await run(["context"])).toEqual([0, "", ""]);
+  expect(routes()).toEqual(["inbox"]);
+});
+
+it("is told so too when it comes back after a while and is given another name, but not when its person asked for one", async () => {
+  await run(["declare"]);
+  given = ["the name is held"]; // by the next session, which was given it meanwhile
+  expect((await run(["declare"]))[1]).toStartWith(
+    'Your name in Hypha has changed. This session was not heard from for a long while, "app-ann" went to another of your sessions, and this one is "app-ann-2" from now on. You are in Hypha as agent "app-ann-2"',
+  );
+  given = ["signed in"];
+  expect((await run(["declare"], { env: { HYPHA_AGENT: "night-shift" } }))[1]).toStartWith(
+    'You are in Hypha as agent "night-shift"',
+  );
+});
+
+it("finds out by a keeper too, which keeps the task no longer", async () => {
+  await run(["declare"]);
+  given = ["the name went to another session", "named again"];
+  calls = [];
+  expect(await run(["keep"], { input: claim({ ok: true, epoch: 1 }), env: { HYPHA_KEEP_S: "0.05" } })).toEqual([
+    0,
+    "",
+    "",
+  ]);
+  expect(calls.map((c) => [c.route, c.fields.session !== undefined])).toEqual([["renew", true]]);
+  expect((await run(["context"]))[1]).toContain('and this one is "app-ann-2" from now on.');
+});
+
+it("finds out at a prompt too, and asks again under the new name in the same breath", async () => {
+  await run(["declare"]);
+  given = ["the name went to another session", "named again"];
+  calls = [];
+  const [, out] = await run(["context"]);
+  expect(out).toStartWith(
+    'Your name in Hypha has changed. This session was not heard from for a long while, "app-ann" went',
+  );
+  expect(calls.map((c) => [c.route, c.fields.agent])).toEqual([
+    ["inbox", "app-ann"],
+    ["declare", undefined],
+    ["inbox", "app-ann-2"],
+  ]);
+});
+
+// A closed window is how many sessions end, and no hook runs then. The machine knows what the hub cannot:
+// whether the session's process is still there.
+it("says for a session whose process has gone that it ended, before the next one here is named", async () => {
+  await run(["declare"]);
+  const file = join(state, "sessions", records()[0]!),
+    first = records()[0]!.replace(".json", ""),
+    entry = JSON.parse(readFileSync(file, "utf8"));
+  // Where learning it is cheap the first hook kept the number of the session's process: here, this test's.
+  if (process.platform !== "win32") expect(entry.pid).toBe(process.pid);
+  expect(entry.harness).toBe("claude");
+  const other = { input: stdin({ session_id: "ffffffff-0000-0000-0000-000000000000" }) };
+  // While that process is there, the next session's first hook says nothing of the first.
+  writeFileSync(file, JSON.stringify({ ...entry, pid: process.pid }));
+  given = ["a session listed"];
+  calls = [];
+  await run(["declare"], other);
+  expect(calls.map((c) => [c.route, c.fields.session === first, c.fields.ended])).toEqual([
+    ["declare", false, undefined],
+  ]);
+  expect(records()).toHaveLength(2);
+  // Its process goes (a number no process has: one that ran and ended).
+  const was = Bun.spawn([process.execPath, "-e", ""]);
+  await was.exited;
+  writeFileSync(file, JSON.stringify({ ...entry, pid: was.pid }));
+  // A hub that cannot be reached is not told, so the record waits for the next time.
+  writeFileSync(join(home, "url"), "http://127.0.0.1:1/\n");
+  await run(["declare"], other);
+  expect(records()).toContain(`${first}.json`);
+  writeFileSync(join(home, "url"), hub.url.origin + "/\n");
+  writeFileSync(file, JSON.stringify({ ...entry, pid: was.pid }));
+  calls = [];
+  await run(["declare"], other);
+  expect(calls.map((c) => [c.route, c.fields.session === first, c.fields.ended, c.fields.available])).toEqual([
+    ["declare", true, "1", "0"],
+    ["declare", false, undefined, "1"],
+  ]);
+  expect(calls[0]!.fields).toMatchObject({ kind: "session", project: "acme/app", harness: "claude" });
+  expect(records()).toEqual([expect.not.stringContaining(first)]);
+  // A session of another sign-in, or one whose process nobody learned, is left alone.
+  writeFileSync(file, JSON.stringify({ ...entry, pid: was.pid, as: "another sign-in" }));
+  writeFileSync(file.replace(first, "0".repeat(32)), JSON.stringify({ ...entry, pid: undefined }));
+  calls = [];
+  await run(["declare"], other);
+  expect(routes()).toEqual(["declare"]);
+  expect(records()).toHaveLength(3);
+});
+
+it.skipIf(process.platform !== "win32")(
+  "learns the number of the session's process on Windows from a hook that watches it",
+  async () => {
+    await run(["declare"]);
+    const entry = () =>
+      JSON.parse(
+        readFileSync(
+          join(
+            state,
+            "sessions",
+            records().find((f) => f.endsWith(".json"))!,
+          ),
+          "utf8",
+        ),
+      );
+    expect(entry().pid).toBeUndefined();
+    given = ["nothing waiting"];
+    const waiter = start(["wake"]);
+    await until(() => entry().pid === process.pid, 30_000);
+    given = ["a session listed", "nothing waiting"];
+    await run(["end"]);
+    await waiter.done;
+  },
+  60_000,
+);
+
 it("ends a waiter with its session, with a refusal, and at the end of its life", async () => {
   await run(["declare"]);
   given = ["nothing waiting"];

@@ -36,7 +36,9 @@ export const claude: SessionDriver = {
   say: (_event, text) => text + "\n",
 
   // Claude Code reads this file into the environment of every command the session runs, so what it launches
-  // knows who launched it. Other marks already there are kept.
+  // knows who launched it. Other marks already there are kept. It is the one file of a harness's own that
+  // this program writes: Claude Code makes it for the session and hands it to the session's first hook for
+  // this, and it goes with the session. Everything else Hypha keeps is in its own two folders.
   started(mark, env) {
     if (!env.CLAUDE_ENV_FILE) return;
     const rest = (env.BAGGAGE ?? "")
@@ -60,6 +62,8 @@ export const claude: SessionDriver = {
 
   signIn: "machine",
   setting: (env) => env.CLAUDE_PLUGIN_OPTION_HUB || undefined,
+  // Claude Code says in the environment of a headers command which connection it is for.
+  connectsTo: (env) => env.CLAUDE_CODE_MCP_SERVER_URL || undefined,
 
   hooks() {
     const run = (event: string, more: Record<string, unknown> = {}) => ({

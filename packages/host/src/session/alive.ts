@@ -55,7 +55,8 @@ function unix(pid: number): Process | null {
   }
 }
 
-const exists = (pid: number) => {
+/** Is there a process with this number? */
+export const exists = (pid: number) => {
   try {
     process.kill(pid, 0);
     return true;
@@ -64,11 +65,29 @@ const exists = (pid: number) => {
   }
 };
 
+/** The processes from the one that started this hook up to the session's own, on a system that says cheaply. */
+function chain(first: number): number[] {
+  const line = [first];
+  for (let p = unix(first), i = 0; p && SHELL.test(p.name) && p.parent > 1 && i < 8; p = unix(p.parent), i++)
+    line.push(p.parent);
+  return line;
+}
+
+/**
+ * The number of the session's own process, where learning it costs next to nothing: everywhere but Windows.
+ * Kept in the session's record, so that a later session's first hook can tell that this one has gone though
+ * it never said so (a closed window runs no hook).
+ */
+export function sessionProcess(platform = process.platform): number | undefined {
+  return platform === "win32" ? undefined : chain(process.ppid).at(-1);
+}
+
 /**
  * Watch the session that started this hook. Returns a test that is false once it has gone. Where nothing can
  * be learned about what started the hook, the test only ever says true, and the hook's own life is its limit.
+ * `found` is told the number of the session's own process once it is known.
  */
-export function session(platform = process.platform): () => boolean {
+export function session(found: (pid: number) => void = () => {}, platform = process.platform): () => boolean {
   const first = process.ppid;
   if (platform === "win32") {
     // A process that has gone keeps no trace in its children, whose parent number never changes: so the
@@ -79,7 +98,10 @@ export function session(platform = process.platform): () => boolean {
       .then((line) => {
         if (line[0]?.pid !== first) return;
         for (const [i, p] of line.entries()) {
-          if (!SHELL.test(p.name)) return void (there = () => exists(p.pid));
+          if (!SHELL.test(p.name)) {
+            there = () => exists(p.pid);
+            return found(p.pid);
+          }
           const above = line[i + 1];
           // A shell whose own starter is not there, or is younger than it: the session went before it was found.
           if (above ? above.pid !== p.parent || above.born > p.born : line.length < 8)
@@ -91,12 +113,11 @@ export function session(platform = process.platform): () => boolean {
   }
   // Elsewhere a process whose parent has gone is given another parent, so the chain from this process up to
   // the session's is unbroken only while every process in it lives.
-  const chain = [first];
-  for (let p = unix(first), i = 0; p && SHELL.test(p.name) && p.parent > 1 && i < 8; p = unix(p.parent), i++)
-    chain.push(p.parent);
+  const line = chain(first);
+  found(line.at(-1)!);
   return () => {
     if (process.ppid !== first) return false;
-    for (let i = 0; i + 1 < chain.length; i++) if (unix(chain[i]!)?.parent !== chain[i + 1]) return false;
+    for (let i = 0; i + 1 < line.length; i++) if (unix(line[i]!)?.parent !== line[i + 1]) return false;
     return true;
   };
 }

@@ -104,6 +104,7 @@ export interface TaskEvent {
 export const ERRORS = [
   "not_found",
   "not_yours", // the task is offered to, or held by, someone else
+  "renamed", // a session asked under a name that is another session's by now: it says it is here again, and is named
   "stale_epoch", // a newer holder exists
   "stopped", // the lease will not be renewed: stop and report
   "wrong_state",

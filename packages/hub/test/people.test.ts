@@ -87,6 +87,10 @@ describe("agents", () => {
       clock.at += people.NAME_KEPT_MS;
       people.touch(c, "app-ann-2"); // the second is at work all the while
       expect(start("session-three")).toBe("app-ann");
+      // The name is the third's alone now: the first, if it asks under it again, is told it is another's.
+      expect(people.elsewhere(c, "U1", "app-ann", "session-one")).toBe(true);
+      expect(people.elsewhere(c, "U1", "App-Ann", "session-three")).toBe(false);
+      expect(people.elsewhere(c, "U1", "app-ann-2", "session-two")).toBe(false);
       // The one that crashed is, after all, still there: it is named anew, and never shares.
       expect(start("session-one")).toBe("app-ann-3");
       expect(people.agentsOf(c, "U1")).toEqual(["app-ann", "app-ann-2", "app-ann-3"]);

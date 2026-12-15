@@ -18,12 +18,17 @@ export const HOOK = {
     path: "/hook/declare",
     fields: ["agent", "session", "login", "harness", "kind", "project", "description", "lead", "available", "ended"],
   },
-  /** What arrived, as words for a model, with the ids to acknowledge in `x-hypha-ack`. 204 when nothing did. */
-  inbox: { method: "GET", path: "/hook/inbox", fields: ["agent", "wait"] },
+  /**
+   * What arrived, as words for a model, with the ids to acknowledge in `x-hypha-ack`. 204 when nothing did.
+   * On this route and the two below, a session says which session it is (`session`, as on `declare`) beside
+   * the name it asks under: a name that has gone to another session since is refused (REFUSED.renamed), so
+   * two sessions never read one inbox. A caller that brings no `session` is answered by the name alone.
+   */
+  inbox: { method: "GET", path: "/hook/inbox", fields: ["agent", "session", "wait"] },
   /** Say that what was given has been shown. Until then it is given again. */
-  ack: { method: "POST", path: "/hook/ack", fields: ["agent", "ids"] },
+  ack: { method: "POST", path: "/hook/ack", fields: ["agent", "session", "ids"] },
   /** Keep a task a session holds. */
-  renew: { method: "POST", path: "/hook/renew", fields: ["agent", "task", "epoch"] },
+  renew: { method: "POST", path: "/hook/renew", fields: ["agent", "session", "task", "epoch"] },
   /** Where to call an agent that runs only when called. No address takes the calling away. */
   wake: { method: "POST", path: "/hook/wake", fields: ["agent", "url", "key"] },
 } as const satisfies Record<string, { method: "GET" | "POST"; path: string; fields: readonly string[] }>;
@@ -39,7 +44,7 @@ export const GIVEN_NAME = "x-hypha-agent";
 export const TO_ACK = "x-hypha-ack";
 
 /** The status of a refusal, by what was refused. Its body is one line a person can be shown as it is. */
-export const REFUSED = { signed_out: 401, not_yours: 403, old_protocol: 426, other: 400 } as const;
+export const REFUSED = { signed_out: 401, not_yours: 403, renamed: 409, old_protocol: 426, other: 400 } as const;
 
 /** What the session core says it is, in its user-agent: the hub tells an old one how to update by this. */
 export const CORE_AGENT = "hypha-host/";
@@ -75,6 +80,8 @@ export const HOOK_SITUATIONS = [
   "an older Codex plugin", // the same, for Codex
   "a session listed", // Ann's session is listed as app-ann
   "the name is held", // another session of Ann's, still running, is app-ann
+  "the name went to another session", // Ann's session was app-ann and stopped; another of hers is app-ann now
+  "named again", // and Ann's first session has said it is here again, and is app-ann-2
   "the name is someone else's", // Bob's agent is night-shift
   "nothing waiting", // Ann's session is listed and nothing has arrived for it
   "an offer waiting", // Bob's agent has offered Ann's session a task, T-1
@@ -111,6 +118,10 @@ const listed = {
   available: "1",
 };
 const OLD = "This hub speaks protocol 1; the caller speaks 0. Update it.";
+const RENAMED =
+  "The name app-ann is another of your sessions' now. This session is given a name of its own when it next says it is here.";
+/** What a session says of itself on the routes it asks under its name. */
+const mine = { agent: "app-ann", session: SESSION_ONE };
 
 /**
  * Each of these is asked of the real hub in its tests, in the situation named, and must be answered exactly
@@ -248,7 +259,7 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     shows: "nothing arrived",
     given: "nothing waiting",
     route: "inbox",
-    fields: { agent: "app-ann", wait: "0" },
+    fields: { ...mine, wait: "0" },
     status: 204,
     body: "",
   },
@@ -256,7 +267,7 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     shows: "what arrived is given as words for a model, with what to acknowledge",
     given: "an offer waiting",
     route: "inbox",
-    fields: { agent: "app-ann", wait: "0" },
+    fields: { ...mine, wait: "0" },
     status: 200,
     body: "You are offered T-1. Take it with claim, or say no with decline and the reason:\n> Is the build green?",
     headers: { [TO_ACK]: "1" },
@@ -265,7 +276,7 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     shows: "what was shown is acknowledged",
     given: "an offer waiting",
     route: "ack",
-    fields: { agent: "app-ann", ids: "1" },
+    fields: { ...mine, ids: "1" },
     status: 200,
     body: "ok",
   },
@@ -273,7 +284,7 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     shows: "nothing is given without a sign-in the hub knows",
     given: "signed out",
     route: "inbox",
-    fields: { agent: "app-ann", wait: "0" },
+    fields: { ...mine, wait: "0" },
     status: REFUSED.signed_out,
     body: "This sign-in is not valid here. Sign in again.",
   },
@@ -289,7 +300,7 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     shows: "a claim is kept",
     given: "a claim held",
     route: "renew",
-    fields: { agent: "app-ann", task: "T-1", epoch: "1" },
+    fields: { ...mine, task: "T-1", epoch: "1" },
     status: 200,
     body: "ok",
   },
@@ -297,9 +308,75 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     shows: "a task that has ended is not kept, and the answer tells a keeper to stop asking",
     given: "a claim ended",
     route: "renew",
-    fields: { agent: "app-ann", task: "T-1", epoch: "1" },
+    fields: { ...mine, task: "T-1", epoch: "1" },
     status: REFUSED.other,
     body: "T-1 is completed.",
+  },
+  {
+    shows: "a session whose name went to another is not given what arrives under it",
+    given: "the name went to another session",
+    route: "inbox",
+    fields: { ...mine, wait: "0" },
+    status: REFUSED.renamed,
+    body: RENAMED,
+  },
+  {
+    shows: "nor may it say that what arrived was shown",
+    given: "the name went to another session",
+    route: "ack",
+    fields: { ...mine, ids: "1" },
+    status: REFUSED.renamed,
+    body: RENAMED,
+  },
+  {
+    shows: "nor keep a task under it",
+    given: "the name went to another session",
+    route: "renew",
+    fields: { ...mine, task: "T-1", epoch: "1" },
+    status: REFUSED.renamed,
+    body: RENAMED,
+  },
+  {
+    shows: "and when it says it is here again it is given the next name",
+    given: "the name went to another session",
+    route: "declare",
+    fields: listed,
+    status: 200,
+    body: "ok",
+    headers: { [GIVEN_NAME]: "app-ann-2" },
+  },
+  {
+    shows: "under the name it was given then, it is asked for and answered as any session is",
+    given: "named again",
+    route: "inbox",
+    fields: { agent: "app-ann-2", session: SESSION_ONE, wait: "0" },
+    status: 204,
+    body: "",
+  },
+  {
+    shows: "a caller that brings a name and no session, as the plugins of 0.4.0 do, is given what arrives under it",
+    given: "an offer waiting",
+    route: "inbox",
+    fields: { agent: "app-ann", wait: "0" },
+    status: 200,
+    body: "You are offered T-1. Take it with claim, or say no with decline and the reason:\n> Is the build green?",
+    headers: { [TO_ACK]: "1" },
+  },
+  {
+    shows: "and may say it was shown",
+    given: "an offer waiting",
+    route: "ack",
+    fields: { agent: "app-ann", ids: "1" },
+    status: 200,
+    body: "ok",
+  },
+  {
+    shows: "and keep a task",
+    given: "a claim held",
+    route: "renew",
+    fields: { agent: "app-ann", task: "T-1", epoch: "1" },
+    status: 200,
+    body: "ok",
   },
 ];
 
