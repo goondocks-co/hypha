@@ -27,6 +27,7 @@ it.each(["", "-h", "--help"])("'%s' lists the commands before loading settings, 
     "run",
     "update [--check] [--channel stable|beta] [--force]\n",
     "wake <agent> [--off]",
+    "session <what> --harness <name>",
     "--version",
   ])
     expect(out).toContain(`\n  ${line}${line.endsWith("\n") ? "" : " "}`);

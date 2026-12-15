@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-// The host's command.   hypha-host link <hub address>   |   run   |   install   |   uninstall   |   update   |   wake <agent>
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+// The host's command.   hypha-host link <hub address>   |   run   |   install   |   uninstall   |   update   |   wake <agent>   |   session <what>
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { PROTOCOL_VERSION, type Task } from "@hypha/protocol";
@@ -16,6 +16,7 @@ import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
 import { relay } from "./sandbox/relay";
 import { STOP, kept, stepFailure, unit } from "./service";
+import { session } from "./session";
 import { holder, other } from "./single";
 import { isChannel, update } from "./update";
 import { BUILT, VERSION } from "./version";
@@ -50,6 +51,17 @@ if (cmd === "relay") {
   relay(rest);
   await new Promise(() => {});
 }
+// What a harness's hooks call, for a session that takes part (session/index.ts). Before anything else: a
+// session uses none of the host's settings, and must not be held up or failed by them.
+if (cmd === "session")
+  process.exit(
+    await session(rest, {
+      env: process.env,
+      stdin: () => Bun.stdin.text(),
+      out: (text) => void writeSync(1, text),
+      cwd: process.cwd(),
+    }),
+  );
 const usage = `hypha-host <command>
 
   link [hub address] [--replace]   sign this machine in as you; the address may be left out once it is signed in
@@ -59,6 +71,7 @@ const usage = `hypha-host <command>
   update [--check] [--channel stable|beta] [--force]
                                    move to the newest release; --channel says which releases to follow from now on
   wake <agent> [--off]             give Hypha the address that starts a cloud agent of yours, or take it away
+  session <what> --harness <name>  what a harness's plugin calls for a session of yours: join, status, its hooks
   --version                        which Hypha this is`;
 if (!cmd || cmd === "-h" || cmd === "--help") {
   console.log(usage);

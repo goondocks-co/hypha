@@ -303,8 +303,11 @@ export const HOOK_EXCHANGES: HookExchange[] = [
   },
 ];
 
-/** The fields a caller words for itself: whatever they hold, the answer is the same. */
-export const HOOK_FREE: readonly string[] = ["session", "description"];
+/**
+ * The fields the answer does not turn on: a caller's own account of itself, whether it may be written to, and
+ * how long it will wait. A stand-in answers alike whatever they hold; a test of the caller looks at them itself.
+ */
+export const HOOK_FREE: readonly string[] = ["session", "description", "harness", "available", "wait"];
 
 /**
  * The exchange recorded for this call in one of these situations: the same route, the same fields, and the
