@@ -1,4 +1,4 @@
-import { describe, expect, it, jest, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { host, leadName, serve, type Deps, type Host } from "../src/host";
 import type { Outcome, Run, Settings } from "../src/runner";
 import type { Sandbox } from "../src/sandbox";
 import { put } from "../src/secrets";
+import { asked, heldRefused } from "./held";
 
 const driver = (name: string) =>
   ({
@@ -51,6 +52,7 @@ function setup(over: Partial<Deps> = {}, cfg: Partial<Config> = {}, tasks: Recor
       close: async () => {},
       call: async (tool: string, args: any = {}): Promise<Result<any>> => {
         calls.push({ tool, args });
+        asked(tool, args);
         if (tool === "declare") declared.get(calls.filter((c) => c.tool === "declare").length)?.();
         if (tool === "agents")
           return {
@@ -121,6 +123,9 @@ function setup(over: Partial<Deps> = {}, cfg: Partial<Config> = {}, tasks: Recor
     declined: () => calls.filter((c) => c.tool === "decline").map((c) => c.args.reason as string),
   };
 }
+
+// Every call these tests make to their stand-in hub is one the oldest hub the program is held to work with takes.
+afterEach(() => expect(heldRefused()).toEqual([]));
 
 describe("a host", () => {
   it("says what it is and takes", async () => {

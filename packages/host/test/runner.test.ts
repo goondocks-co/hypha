@@ -1,4 +1,4 @@
-import { describe, expect, it, jest, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,43 +12,9 @@ import { masked, meter, run, type Settings } from "../src/runner";
 import { pick, type Sandbox } from "../src/sandbox";
 import * as proxy from "../src/proxy";
 import { PRESETS, put } from "../src/secrets";
+import { asked, heldRefused } from "./held";
+import { commitAndSay, harness, sh, world } from "./lead";
 import { SH, windows } from "./shell";
-
-const sh = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(["git", "-C", cwd, ...args]);
-  if (r.exitCode) throw new Error(r.stderr.toString());
-  return r.stdout.toString().trim();
-};
-
-/** A stand-in harness: each turn runs the shell script the test gave for it, and prints what a harness would. */
-function harness(turns: string[], onLine?: (line: string) => void): Driver & { prompts: string[] } {
-  const prompts: string[] = [];
-  return {
-    name: "stand-in",
-    bin: "sh",
-    reports: { cost: false, running: false },
-    prompts,
-    folders: () => ({ read: [], write: [] }),
-    tmpEnv: [],
-    reach: [],
-    key: { secret: "EXAMPLE_API_KEY", host: "api.example.test", env: "EXAMPLE_KEY" },
-    prepare: () => ({}),
-    turn(_s, prompt) {
-      prompts.push(prompt);
-      return [SH, "-c", turns[prompts.length - 1] ?? "exit 9"];
-    },
-    read(line, turn) {
-      onLine?.(line);
-      if (line.startsWith("SAY ")) {
-        turn.text = line.slice(4).replace(/\\n/g, "\n");
-        turn.status = "ok";
-        turn.session = "s-1";
-        turn.usage = { input: 10, cached: 0, written: 0, output: 5 };
-      }
-      return [];
-    },
-  };
-}
 
 /** A stand-in hub that keeps what it was told. */
 function hub(over: Partial<Record<string, (a: any) => Result<any> | Promise<Result<any>>>> = {}) {
@@ -56,6 +22,7 @@ function hub(over: Partial<Record<string, (a: any) => Result<any> | Promise<Resu
   const h: Hub = {
     async call(tool, args) {
       calls.push({ tool, args });
+      asked(tool, args);
       if (over[tool]) return over[tool]!(args) as any;
       if (tool === "claim" && "task_id" in args)
         return {
@@ -78,47 +45,6 @@ function hub(over: Partial<Record<string, (a: any) => Result<any> | Promise<Resu
   return { h, calls, of: (tool: string) => calls.filter((c) => c.tool === tool).map((c) => c.args) };
 }
 
-function world(driver: Driver, h: Hub, more: Partial<Settings> = {}) {
-  const top = mkdtempSync(join(tmpdir(), "hypha-run-")),
-    remote = join(top, "remotes", "acme", "app.git"),
-    checkout = join(top, "code", "app"),
-    logs: string[] = [];
-  sh(top, "init", "-q", "--bare", "-b", "main", remote);
-  sh(top, "clone", "-q", remote, checkout);
-  sh(checkout, "config", "user.name", "Pat Example");
-  sh(checkout, "config", "user.email", "pat@example.test");
-  writeFileSync(join(checkout, "README.md"), "hello\n");
-  sh(checkout, "add", "-A");
-  sh(checkout, "commit", "-q", "-m", "start");
-  sh(checkout, "push", "-q", "origin", "main");
-  const settings: Settings = {
-    hub: h,
-    hubUrl: "http://hub.example.test/mcp",
-    workspace: "TTEST",
-    host: "test-host",
-    lead: "test-host-lead",
-    driver,
-    sandbox: null,
-    guest: false,
-    project: { name: "acme/app", path: checkout, remote },
-    tasksDir: join(top, "tasks"),
-    secretsDir: join(top, "secrets"),
-    reach: [],
-    read: [],
-    write: [],
-    sockets: [],
-    share: true,
-    pullRequests: false,
-    answerMs: 2_000,
-    unreachableMs: 60_000,
-    env: { PATH: process.env.PATH!, HOME: top },
-    log: (t) => logs.push(t),
-    ...more,
-  };
-  return { top, remote, checkout, settings, logs };
-}
-const commitAndSay = (text: string) =>
-  `echo made > made.txt && git add -A && git commit -q -m 'add made.txt' && printf '%s\\n' 'SAY ${text}'`;
 const item = (kind: InboxItem["kind"], body: Record<string, unknown>): InboxItem => ({
   id: 1,
   agent: "test-host",
@@ -133,6 +59,9 @@ const tick = async (ms: number) => {
   jest.advanceTimersByTime(ms);
   await Promise.resolve(); // let the renewal handle its answer
 };
+
+// Every call these tests make to their stand-in hub is one the oldest hub the program is held to work with takes.
+afterEach(() => expect(heldRefused()).toEqual([]));
 
 describe("a partitioned task", () => {
   it("expires from the claim's send time, closing other tunnels while the lead, model and hub stay up", async () => {

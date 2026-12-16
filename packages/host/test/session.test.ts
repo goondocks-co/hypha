@@ -19,7 +19,9 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { CORE_AGENT, HOOK_EXCHANGES, PROTOCOL_VERSION } from "@hypha/protocol";
 import { SESSION_DRIVERS, WOKE } from "../src/drivers/session";
+import { HUB_FROM } from "../src/hub";
 import { asset, clearOld, update } from "../src/update";
+import { VERSION } from "../src/version";
 import { MAIN, TOKEN, around as system, remove, standIn, type StandIn } from "./standin";
 
 let top: string, home: string, state: string, app: string;
@@ -826,7 +828,7 @@ it("says why a session is or is not in Hypha, one line for each thing that has t
   expect(lines.slice(1)).toEqual([
     "Updates: not automatic here: this program runs from a checkout, which is updated with git.",
     "Tools: git (found)",
-    `Hub: ${hub.origin} (answers)`,
+    `Hub: ${hub.origin} (answers; it is Hypha ${hub.release})`,
     "Sign-in: accepted (it is the one labelled test)",
     `Connector: the plugin's Hub address is ${hub.origin}, the hub this machine is signed in to`,
     "Project: acme/app",
@@ -839,6 +841,16 @@ it("says why a session is or is not in Hypha, one line for each thing that has t
   expect((await status(["https://another-hub.example"]))[5]).toBe(
     `Connector: the plugin's Hub address is https://another-hub.example, which is not the hub this machine is signed in to, so Hypha's tools are not given the sign-in. Set the plugin's Hub address to ${hub.origin}, or sign in to the other hub.`,
   );
+  // A hub is updated by whoever deployed it. One older than this program works with: said, and what to do.
+  hub.release = "0.4.0";
+  expect((await status())[3]).toBe(
+    `Hub: ${hub.origin} (answers) This hub says it is Hypha 0.4.0. This hypha-host (${VERSION}) works with hubs from ${HUB_FROM} on, so some of what it asks may be refused or go unanswered. Whoever deployed the hub updates it, by deploying it again from the newest release ("The hub" in the setup guide ends with the lines to run).`,
+  );
+  // The oldest it works with is not too old, and one that does not say what it is is not guessed at.
+  hub.release = HUB_FROM;
+  expect((await status())[3]).toBe(`Hub: ${hub.origin} (answers; it is Hypha ${HUB_FROM})`);
+  hub.release = null;
+  expect((await status())[3]).toBe(`Hub: ${hub.origin} (answers)`);
   hub.given = ["signed out"];
   const out = await status(["some-other-session"], {
     harness: "codex",

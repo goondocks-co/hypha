@@ -52,6 +52,35 @@ describe("a personal host", () => {
       expect(routing.claim(c, id, "bench-a")).toMatchObject({ ok: true, epoch: first.epoch + 1, resume: true });
     }));
 
+  it("keeps work for a host that is away for a few minutes, as one is while it moves to a newer program, until it is back", () =>
+    world(async (w) => {
+      const { c, clock, host } = w;
+      host("U1", "bench-a");
+      // Away for seconds: the hub still takes it to be here, and work for its project goes to it.
+      clock.at += 15_000;
+      const soon = routing.open(c, { ask: "A job", createdBy: "person:U1", project: PROJECT });
+      if (!soon.ok) throw new Error(soon.message);
+      expect(tasks.get(c, soon.task.id)).toMatchObject({ state: "submitted", assignee: "bench-a" });
+      // Away for longer than the hub waits to hear from a host: it is not here now. Work that names it waits
+      // for it all the same, and work that names nobody is refused at once in words, not kept for no one.
+      clock.at += 5 * 60_000;
+      expect(people.agent(c, "bench-a")?.here).toBe(false);
+      const named = routing.open(c, { ask: "Another", createdBy: "person:U1", project: PROJECT, assignee: "bench-a" });
+      if (!named.ok) throw new Error(named.message);
+      expect(routing.open(c, { ask: "A third", createdBy: "person:U1", project: PROJECT })).toMatchObject({
+        ok: false,
+        error: "no_host",
+      });
+      tasks.tick(c, routing.reoffer);
+      for (const t of [soon.task, named.task])
+        expect(tasks.get(c, t.id)).toMatchObject({ state: "submitted", assignee: "bench-a", lease: null, reoffers: 0 });
+      // Back: both offers are there as they were made, and each is taken as a first holding, not a resumed one.
+      host("U1", "bench-a");
+      expect(offers(w, "bench-a")).toEqual([soon.task.id, named.task.id]);
+      for (const t of [soon.task, named.task])
+        expect(routing.claim(c, t.id, "bench-a")).toMatchObject({ ok: true, epoch: 1, resume: false });
+    }));
+
   it("reoffers interrupted work to the explicitly named host", () =>
     world(async ({ c, clock, host }) => {
       host("U1", "bench-a");

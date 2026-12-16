@@ -119,6 +119,12 @@ data is kept and brought up to date when the workspace's object starts. A call t
 made again by the host's next poll or renewal. Each release's notes say when hosts or the plugin must be
 updated with it.
 
+Hosts and sessions update their program by themselves (see "Updating a host"), so a hub is often the older
+of the two, and each release's program works with the hub of the release before it. A hub says which release
+it was deployed from, and a host's page and a session's status (`/hypha:status`) show it. When it is older
+than the program works with, both say so, with these lines to run. A hub deployed from a checkout that is
+between two releases gives the earlier one's number: deploy from a release's tag.
+
 To remove the hub: take every host off first (see "Removing a host"). Then from `packages/hub` run
 `npx wrangler delete` and say yes. That removes the Worker and its Durable Objects, and leaves the KV
 namespace: `npx wrangler kv namespace list` shows it, named after the Worker and ending `-oauth-kv`, and
@@ -294,7 +300,8 @@ the next session that starts. If the new file cannot be put in place, the old on
   it stops, and what keeps it running starts it again from the new file. With launchd (macOS) and systemd
   (Linux) it is back and listed within seconds. Task Scheduler (Windows) starts a stopped host only on every
   fifth minute of the clock, so there the host stops in the seconds before one, and is back about ten
-  seconds later. A host you started yourself with `hypha-host run` is not started again by anything, so it
+  seconds later. A Windows host that is still stopping when that minute comes is away until the next one, up
+  to five minutes; work offered to it meanwhile waits for it at the hub. A host you started yourself with `hypha-host run` is not started again by anything, so it
   stays as it is and says on its page that a newer program is waiting: stop it and start it again.
 - **Sessions open in Claude Code or Codex are not interrupted**: what waits in the background for one ends
   within seconds of the update, and from the session's next turn it is the new program.
