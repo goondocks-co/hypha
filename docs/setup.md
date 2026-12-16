@@ -287,7 +287,9 @@ the next session that starts. If the new file cannot be put in place, the old on
   your channel beside the program, checks it against that release's checksums, runs it once to see that it
   starts on this machine and says it is that release, and only then puts it in place of the old file. Until
   that moment the old program is whole and in use; a download that fails or does not check out is removed
-  and changes nothing. It never goes back to an older release, and one update runs at a time.
+  and changes nothing. It never goes back to an older release, one update runs at a time, and a program
+  that was replaced or deleted while it downloaded is left as it is. A program you built yourself under a
+  version that is no release's is never replaced.
 - **A host that is running moves to the new program by itself**, once no task is running or waiting on it:
   it stops, and what keeps it running starts it again from the new file. With launchd (macOS) and systemd
   (Linux) it is back and listed within seconds. Task Scheduler (Windows) starts a stopped host only on every

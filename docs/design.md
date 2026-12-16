@@ -636,8 +636,7 @@ host, or a session's first hook, which is all that runs on a machine with no hos
 file, and at most once a day starts an updater apart from itself and carries on: a hook waits for nothing and
 asks the network nothing. The updater is the program again. It holds a lock, takes the newest release on the
 person's channel from this repository's releases on GitHub (no setting or variable names another source),
-checks the file against the release's checksums, runs it once, and puts it in place with one rename, so the
-file at the program's path is always a whole program. What it did is written down in the state folder, and
+checks the file against the release's checksums, runs it once, and puts it in place with one rename, so the file at the program's path is always a whole program (on Windows two renames, the running file aside and the new one in, with the old one put back if the second fails). What it did is written down in the state folder, and
 that is what the host's page, the update command and a session's status say. A host that is running is not
 restarted by anything Hypha starts: it sees that the file at its own path is another, waits until no task is
 running, waiting or being decided, and stops as if asked to; launchd, systemd or the task in Task Scheduler,

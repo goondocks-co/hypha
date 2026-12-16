@@ -84,6 +84,14 @@ if (cmd === "--version" || cmd === "-v") {
   console.log(VERSION);
   process.exit(0);
 }
+// What a command started to keep the program current (auto.ts). Before the settings are loaded: it reads the
+// two it needs by itself, and a settings file this program cannot use must not stop the program being kept
+// current, which may be what mends it. Nobody reads what it says: what it did is written down, and shown by
+// `update --check`, the host's page and a session's status.
+if (cmd === "update" && rest.length === 1 && rest[0] === "--background") {
+  await background({ current: VERSION, self: process.execPath, built: BUILT });
+  process.exit(0);
+}
 try {
   load();
 } catch (e) {
@@ -258,12 +266,6 @@ if (cmd === "install" || cmd === "uninstall") {
 }
 
 if (cmd === "update") {
-  // What a command started to keep the program current (auto.ts). Nobody reads what it says: what it did is
-  // written down, and shown by --check, the host's page and a session's status.
-  if (rest.length === 1 && rest[0] === "--background") {
-    await background({ current: VERSION, self: process.execPath, built: BUILT });
-    process.exit(0);
-  }
   const cfg = load(),
     at = rest.indexOf("--channel"),
     named = at < 0 ? undefined : rest[at + 1],

@@ -217,6 +217,28 @@ it("follows the channel, and never goes back to an older release unless told to"
   }
 });
 
+it("leaves a build whose version is no release's as it is, since every release would count as newer", async () => {
+  const at = installed(),
+    name = asset()!,
+    files = { [name]: "new host", SHA256SUMS: `${sha("new host")}  ${name}\n` };
+  try {
+    for (const current of ["0.9.0-dev", "0.0.0-rc.0.1", "main"]) {
+      const { fetchFn, asked } = releases(["v0.2.0"], files);
+      const r = await update(want(at.self, { fetchFn, current }));
+      expect(r).toMatchObject({ ok: true, updated: false, latest: "0.2.0" });
+      expect(r.note).toContain(`says it is ${current}, which is no release's version, so it is left as it is`);
+      expect(asked).toHaveLength(1);
+      expect(readFileSync(at.self, "utf8")).toBe("old host");
+    }
+    // Told to, it takes the newest release.
+    expect(
+      await update(want(at.self, { fetchFn: releases(["v0.2.0"], files).fetchFn, current: "main", force: true })),
+    ).toMatchObject({ ok: true, updated: true });
+  } finally {
+    at.done();
+  }
+});
+
 it("leaves a host run from a checkout to git, and says what the newest release is", async () => {
   const at = installed();
   try {
@@ -337,9 +359,22 @@ it("leaves the program alone when the lock was lost, or another program was inst
       }),
     );
     expect(meanwhile).toMatchObject({ ok: true, updated: false });
-    expect(meanwhile.note).toContain("was replaced while 0.2.0 was downloading, so it was left as it is");
+    expect(meanwhile.note).toContain("was replaced or removed while 0.2.0 was downloading, so nothing was put there");
     expect(readFileSync(at.self, "utf8")).toBe("installed by hand, and a longer file");
     expect(readdirSync(at.dir)).toEqual(["hypha-host"]);
+
+    // Or took Hypha off the machine: a program that was deleted is not put back.
+    const removed = await update(
+      want(at.self, {
+        fetchFn: releases(["v0.2.0"], files).fetchFn,
+        runs: () => {
+          rmSync(at.self);
+          return "0.2.0";
+        },
+      }),
+    );
+    expect(removed).toMatchObject({ ok: true, updated: false });
+    expect(readdirSync(at.dir)).toEqual([]);
   } finally {
     at.done();
   }
@@ -380,6 +415,23 @@ it("on Windows puts the old program back when the new one cannot be moved in", a
     expect(first.note).toBe("EACCES: not allowed. Nothing was changed.");
     expect(readFileSync(at.self, "utf8")).toBe("old host");
     expect(readdirSync(at.dir)).toEqual(["hypha-host"]);
+
+    // A file just written and run is held for a moment by whatever scans new programs: it is tried again.
+    let held = 2;
+    const waited = await update(
+      want(at.self, {
+        fetchFn: releases(["v0.2.0"], files).fetchFn,
+        platform: "win32",
+        move: (from, to) => {
+          if (from !== at.self && held-- > 0)
+            throw Object.assign(new Error("EBUSY: held by a scanner"), { code: "EBUSY" });
+          renameSync(from, to);
+        },
+      }),
+    );
+    expect(waited).toMatchObject({ ok: true, updated: true });
+    expect(held).toBe(-1);
+    expect(readFileSync(at.self, "utf8")).toBe("new host");
   } finally {
     at.done();
   }
@@ -432,13 +484,16 @@ it("clears only downloads that updates left, by their exact names, and never fol
       symlinkSync(join(at.dir, "outside"), join(at.dir, ".hypha-host.5.new"));
       stay.push(".hypha-host.5.new");
     }
-    clearStaged(at.self);
+    // One whose run is still going is that run's, and is left.
+    clearStaged(at.self, (pid) => pid === 99999);
+    expect(readdirSync(at.dir).sort()).toEqual([...stay, ".hypha-host.99999.new", ".hypha-host.7.new.exe"].sort());
+    clearStaged(at.self, () => false);
     // The Windows program's downloads end as it does; another program's are not this one's.
     expect(readdirSync(at.dir).sort()).toEqual([...stay, ".hypha-host.7.new.exe"].sort());
-    clearStaged(exe);
+    clearStaged(exe, () => false);
     expect(readdirSync(at.dir).sort()).toEqual([...stay].sort());
     expect(readFileSync(join(at.dir, "outside"), "utf8")).toBe("someone else's");
-    clearStaged(join(at.dir, "no-such-folder", "hypha-host"));
+    clearStaged(join(at.dir, "no-such-folder", "hypha-host"), () => false);
   } finally {
     at.done();
   }

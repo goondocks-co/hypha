@@ -3,9 +3,9 @@
 // updated with git instead. This is the move itself, asked for by a person or by the program (auto.ts).
 // The releases are GitHub's for this repository and no others: nothing a production program reads says
 // otherwise, and a test gives its own in `fetchFn` and `base`.
-import { chmodSync, existsSync, lstatSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
-import { program } from "./session/alive";
+import { exists } from "./session/alive";
 
 export const REPO = "goondocks-co/hypha";
 
@@ -105,16 +105,17 @@ const staging = (self: string): string => {
 
 /**
  * Remove the downloads that runs which were ended left beside the program: exactly the names `staging`
- * gives, and only plain files (a link is neither followed nor removed). Called under the update lock, so no
- * other run is writing one.
+ * gives, and only plain files (a link is neither followed nor removed). One whose run is still there is
+ * left: two hosts with folders of their own share one program, and each has an updater and a lock of its own.
  */
-export function clearStaged(self: string): void {
+export function clearStaged(self: string, running: (pid: number) => boolean = exists): void {
   const ext = extname(self),
     stem = `.${basename(self, ext)}.`;
   try {
     for (const f of readdirSync(dirname(self))) {
-      if (!f.startsWith(stem) || !/^\d+\.new$/.test(f.slice(stem.length, f.length - ext.length)) || !f.endsWith(ext))
-        continue;
+      const pid = /^(\d+)\.new$/.exec(f.slice(stem.length, f.length - ext.length))?.[1];
+      if (!f.startsWith(stem) || !pid || !f.endsWith(ext)) continue;
+      if (Number(pid) !== process.pid && running(Number(pid))) continue;
       const path = join(dirname(self), f);
       try {
         if (lstatSync(path).isFile()) rmSync(path, { force: true });
@@ -179,6 +180,30 @@ export interface Want {
   move?: (from: string, to: string) => void;
 }
 
+/** Which file is at a path: another once it is replaced, and null while there is none. */
+const which = (path: string): string | null => {
+  try {
+    const s = statSync(path);
+    return `${s.ino}:${s.size}:${s.mtimeMs}`;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Move a file on Windows, where a file that was just written or run is held for a moment by whatever scans
+ * new programs, and cannot be moved until it is let go: tried again for three seconds, as install.ps1 does.
+ */
+async function moved(move: (from: string, to: string) => void, from: string, to: string): Promise<void> {
+  for (let n = 0; ; n++)
+    try {
+      return move(from, to);
+    } catch (e) {
+      if (n >= 12 || !["EPERM", "EACCES", "EBUSY"].includes((e as { code?: string }).code ?? "")) throw e;
+      await Bun.sleep(250);
+    }
+}
+
 async function sha256(file: string): Promise<string> {
   const h = new Bun.CryptoHasher("sha256");
   for await (const chunk of Bun.file(file).stream()) h.update(chunk);
@@ -203,6 +228,15 @@ export async function update(w: Want): Promise<Outcome> {
     };
   // Never back to an older one by itself: a host on a beta that goes back to stable keeps the beta until a
   // release passes it.
+  // A program whose version is no release's (someone's own build) cannot be put in order with releases, and
+  // would be older than every one of them: it is replaced only when told to.
+  if (!parts(w.current) && !w.force)
+    return {
+      ok: true,
+      updated: false,
+      latest: found,
+      note: `This program says it is ${w.current}, which is no release's version, so it is left as it is. The newest release${on} is ${found}; \`hypha-host update --force\` installs it.`,
+    };
   if (!newer(found, w.current) && !w.force)
     return {
       ok: true,
@@ -237,8 +271,9 @@ export async function update(w: Want): Promise<Outcome> {
   const next = staging(w.self),
     move = w.move ?? renameSync,
     // The file that is there now. If it is another by the time the download is checked, someone installed
-    // one meanwhile (by hand, or another updater), and theirs is not replaced by this one.
-    same = program(w.self),
+    // one meanwhile (by hand, or another updater), and theirs is not replaced by this one. If it is gone,
+    // someone removed it, and none is put back.
+    before = which(w.self),
     // What was downloaded goes, whatever came of it. Should it still be held open, the next update clears it.
     drop = () => {
       try {
@@ -269,13 +304,13 @@ export async function update(w: Want): Promise<Outcome> {
       );
     // A download can take longer than its lock is held for: only the run that still holds it goes on.
     if (w.owned && !w.owned()) throw new Error("Another update took over while this one was downloading");
-    if (!same()) {
+    if (which(w.self) !== before) {
       drop();
       return {
         ok: true,
         updated: false,
         latest: found,
-        note: `The program at ${w.self} was replaced while ${found} was downloading, so it was left as it is.`,
+        note: `The program at ${w.self} was replaced or removed while ${found} was downloading, so nothing was put there.`,
       };
     }
     // Windows will not replace a program that is running, and this one is: and so, for hours at a time, are
@@ -287,10 +322,10 @@ export async function update(w: Want): Promise<Outcome> {
       clearOld(w.self);
       let aside = `${w.self}.old`;
       for (let n = 2; existsSync(aside); n++) aside = `${w.self}.${n}.old`;
-      move(w.self, aside);
+      await moved(move, w.self, aside);
       // Never left without a program: if the new file cannot be moved in, the old one goes back.
       try {
-        move(next, w.self);
+        await moved(move, next, w.self);
       } catch (e) {
         try {
           renameSync(aside, w.self);
@@ -302,6 +337,9 @@ export async function update(w: Want): Promise<Outcome> {
     } else move(next, w.self);
   } catch (e) {
     drop();
+    // Another updater may be between its own two moves at this moment (a second host with folders of its
+    // own shares this program): the program is there again a moment later.
+    for (let n = 0; platform === "win32" && n < 8 && !existsSync(w.self); n++) await Bun.sleep(250);
     return {
       ok: false,
       updated: false,

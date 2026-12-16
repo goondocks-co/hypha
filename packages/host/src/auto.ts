@@ -10,6 +10,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { home, state } from "./config";
+import { exists as alive } from "./session/alive";
 import { clearStaged, isChannel, update, type Channel, type Outcome, type Want } from "./update";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -97,15 +98,6 @@ export function begin(o: Begin): boolean {
     return false;
   }
 }
-
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as { code?: string }).code === "EPERM";
-  }
-};
 
 /** Who holds the lock, when a process that is still there does and has not held it for longer than any update takes. */
 export function holder(lock: string, now: number = Date.now(), there: (pid: number) => boolean = alive): number | null {
@@ -214,10 +206,15 @@ export async function locked(o: Run): Promise<Outcome | null> {
         channel: o.channel,
         was: o.current,
       };
-      // Whole or not at all: the page and a session's status read it while it is written.
+      // Whole or not at all: the page and a session's status read it while it is written. What was done
+      // is done whether or not it could be written down.
       const tmp = `${at.last}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(kept, null, 2) + "\n", { mode: 0o600 });
-      renameSync(tmp, at.last);
+      try {
+        writeFileSync(tmp, JSON.stringify(kept, null, 2) + "\n", { mode: 0o600 });
+        renameSync(tmp, at.last);
+      } catch {
+        rmSync(tmp, { force: true });
+      }
     }
     return r;
   } finally {
@@ -245,12 +242,15 @@ export function end(o: { dir?: string; self?: string; is: (pid: number) => boole
     try {
       process.kill(pid, "SIGKILL");
       ended = true;
+      // Until it has gone, Windows will not remove the download it holds open.
+      for (let n = 0; n < 30 && alive(pid); n++) Bun.sleepSync(100);
     } catch {
       // gone by itself
     }
   }
   if (!holder(at.lock) || ended) rmSync(at.lock, { force: true });
-  if (o.self) clearStaged(o.self);
+  // Whatever its number, a download whose run was this updater is nobody's now.
+  if (o.self) clearStaged(o.self, (p) => p !== pid && alive(p));
   return ended;
 }
 

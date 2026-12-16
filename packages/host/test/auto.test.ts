@@ -41,13 +41,24 @@ function machine(settings?: object | string) {
   return { dir, self, at: files(dir) };
 }
 afterEach(() => {
-  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of made.splice(0))
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Windows keeps a folder while a process that was started in it is still going
+    }
 });
+/** The number of a process that has gone. */
+async function gone(): Promise<number> {
+  const p = Bun.spawn([process.execPath, "-e", ""], { stdout: "ignore", stderr: "ignore" });
+  await p.exited;
+  return p.pid;
+}
 
 const sha = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
 /** GitHub with these releases, each holding this one file; `files` may leave it out or list another checksum. */
 function github(tags: string[], files?: Record<string, string>) {
-  const name = asset()!,
+  const name = asset("linux")!,
     asked: string[] = [];
   const has = files ?? { [name]: "new host", SHA256SUMS: `${sha("new host")}  ${name}\n` };
   return {
@@ -69,6 +80,9 @@ const real =
     return update({
       ...w,
       fetchFn: hub.fetchFn,
+      // Put in place the way it is where a program that is not running may be replaced: Windows' own way,
+      // with the old file moved aside, is update.test.ts's.
+      platform: "linux",
       base: (v) => `https://files.test/v${(from = v)}`,
       runs: () => from,
     });
@@ -151,14 +165,15 @@ it("starts what it starts as a process of its own, and does not wait for it", as
     [
       process.execPath,
       "-e",
-      `setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(done)}, process.cwd()), 600)`,
+      `setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(done)}, process.cwd()), 3000)`,
     ],
     m.dir,
   );
-  expect(Date.now() - before).toBeLessThan(500);
+  expect(Date.now() - before).toBeLessThan(2000);
   expect(existsSync(done)).toBe(false);
-  for (let n = 0; n < 100 && !existsSync(done); n++) await Bun.sleep(100);
+  for (let n = 0; n < 200 && !existsSync(done); n++) await Bun.sleep(100);
   expect(existsSync(done)).toBe(true);
+  await Bun.sleep(300); // it ends, and lets go of the folder it was started in
 });
 
 it("lets one update run at a time, and takes over a lock nobody holds any more", () => {
@@ -172,7 +187,7 @@ it("lets one update run at a time, and takes over a lock nobody holds any more",
   expect(existsSync(m.at.lock)).toBe(false);
 
   // Left by a run that was ended: its process is gone.
-  writeFileSync(m.at.lock, "999999 left-behind\n");
+  writeFileSync(m.at.lock, "4242 left-behind\n");
   expect(holder(m.at.lock, Date.now(), () => false)).toBeNull();
   const second = take(m.at.lock, Date.now(), () => false);
   expect(second).not.toBeNull();
@@ -235,8 +250,18 @@ it("does nothing while another update holds the lock", async () => {
 });
 
 it("clears a download that an ended run left beside the program, and nothing else there", async () => {
-  const m = machine({});
-  for (const f of [".hypha-host.4242.new", ".hypha-host.new", ".hypha-host.x.new", "hypha-host.4242.new", "notes"])
+  const m = machine({}),
+    ended = await gone();
+  // One whose updater is still at work (a second host's, with a lock of its own) is left to it.
+  const theirs = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 60000)"], { stdout: "ignore" });
+  for (const f of [
+    `.hypha-host.${ended}.new`,
+    `.hypha-host.${theirs.pid}.new`,
+    ".hypha-host.new",
+    ".hypha-host.x.new",
+    "hypha-host.4242.new",
+    "notes",
+  ])
     writeFileSync(join(m.dir, f), "x");
   await locked({
     channel: "stable",
@@ -246,8 +271,10 @@ it("clears a download that an ended run left beside the program, and nothing els
     dir: m.dir,
     run: real(github(["v0.2.0"])),
   });
+  theirs.kill();
   expect(readdirSync(m.dir).sort()).toEqual(
     [
+      `.hypha-host.${theirs.pid}.new`,
       ".hypha-host.new",
       ".hypha-host.x.new",
       "host.json",
@@ -261,7 +288,7 @@ it("clears a download that an ended run left beside the program, and nothing els
 });
 
 it("as the updater a command started: follows the settings, never goes back, and leaves the program as it was when it fails", async () => {
-  const name = asset()!;
+  const name = asset("linux")!;
   const go = async (settings: object, current: string, hub: ReturnType<typeof github>) => {
     const m = machine(settings);
     const r = await background({ current, self: m.self, built: true, dir: m.dir, homeDir: m.dir, run: real(hub) });
@@ -397,18 +424,18 @@ it("says how updating stands from its own files alone, and a failure in the word
 });
 
 it("ends an updater that is at work when Hypha is taken off the machine, and only one that is this program", async () => {
-  const m = machine({}),
-    staged = join(m.dir, ".hypha-host.4242.new");
+  const m = machine({});
   const sleeper = () =>
     Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 60000)"], { stdout: "ignore", stderr: "ignore" });
   const mine = sleeper(),
-    theirs = sleeper();
+    theirs = sleeper(),
+    staged = join(m.dir, `.hypha-host.${mine.pid}.new`);
   try {
     // A number that is by now some other program's: it is left alone, and so is its lock.
     writeFileSync(m.at.lock, `${theirs.pid} x\n`);
     expect(end({ dir: m.dir, self: m.self, is: () => false })).toBe(false);
-    expect(theirs.killed).toBe(false);
-    expect(existsSync(m.at.lock)).toBe(true);
+    expect(holder(m.at.lock)).toBe(theirs.pid);
+    expect(theirs.exitCode).toBeNull();
 
     writeFileSync(m.at.lock, `${mine.pid} x\n`);
     writeFileSync(staged, "half a download");
@@ -417,8 +444,9 @@ it("ends an updater that is at work when Hypha is taken off the machine, and onl
     expect(existsSync(m.at.lock)).toBe(false);
     expect(existsSync(staged)).toBe(false);
     expect(readFileSync(m.self, "utf8")).toBe("old host");
+    expect(theirs.exitCode).toBeNull();
     // None at work: nothing to end, and a lock nobody holds goes.
-    writeFileSync(m.at.lock, "999999 x\n");
+    writeFileSync(m.at.lock, `${await gone()} x\n`);
     expect(end({ dir: m.dir, is: () => true })).toBe(false);
     expect(existsSync(m.at.lock)).toBe(false);
   } finally {

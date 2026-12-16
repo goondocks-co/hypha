@@ -10,8 +10,7 @@ release they lead to.
 - `hypha-host` keeps itself current. At most once a day a running host, or the first hook of a session that
   starts, starts an updater in the background and carries on; the updater moves to the newest release on your
   channel after checking it against the release's checksums and running it once. A host that is running
-  moves to the new program by itself once no task is running or waiting on it, and is listed again within
-  seconds. Nothing to do, and no task is interrupted. To turn it off: untick **Keep hypha-host current by
+  moves to the new program by itself once no task is running or waiting on it, and is listed again within seconds (on Windows it waits for the next fifth minute of the clock, and is away about ten seconds). Nothing to do, and no task is interrupted. To turn it off: untick **Keep hypha-host current by
   itself** on the host's page, or `hypha-host update --auto off`. A checkout is never updated this way.
   Plugins are still updated by their harness, and a hub by whoever deployed it.
 - The host's page, `hypha-host update --check` and a session's status say whether updating by itself is on

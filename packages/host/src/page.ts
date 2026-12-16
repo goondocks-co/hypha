@@ -220,7 +220,7 @@ async function fill() {
   $("name").textContent = c.name;
   $("status").textContent = "Signed in as " + state.signedInAs + " at " + c.hub + ". Running: " + (state.running.join(", ") || "nothing") + (state.waiting.length ? ". Waiting: " + state.waiting.join(", ") : "") + ".";
   $("updates").textContent = "This host is hypha-host " + state.version + ". " + state.updates + (state.newer ? " " + state.newer : "");
-  $("warn").textContent = [state.unlisted, state.updateFailed ? "The last update could not be made, and the program is as it was: " + state.updateFailed : "", state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work with confinement off: " + state.cannotConfine : ""].filter(Boolean).join(" ");
+  $("warn").textContent = [state.unlisted, state.updateFailed ? "The last update of hypha-host could not be made: " + state.updateFailed : "", state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work with confinement off: " + state.cannotConfine : ""].filter(Boolean).join(" ");
   $("available").checked = c.available; $("folders").value = c.folders.join("\\n");
   $("unread").replaceChildren(...state.unread.map((x) => el("div", "Not looked in: " + x.folder + " (" + x.why + ")")));
   $("unreached").replaceChildren(...state.unreached.map((x) => el("div", x.project + ": this machine could not read its remote with nobody at the keyboard, so a task for it would fail. git said: " + x.why)));
