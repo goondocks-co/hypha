@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.5.0 — 2026-12-15
+
+[Full notes](docs/releases/v0.5.0.md)
+
 - The plugins need `hypha-host` now, and nothing else. What a session does in Hypha moved out of the Claude
   Code plugin's shell scripts and the Codex plugin's TypeScript into the host program, so the Claude Code
   plugin no longer needs bash or curl (nor Git for Windows for its hooks), and the Codex plugin no longer
