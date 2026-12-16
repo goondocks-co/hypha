@@ -9,7 +9,7 @@ import { installed } from "./drivers";
 import { fitness } from "./fit";
 import { found, projects, sweep } from "./git";
 import { folders, host, serve } from "./host";
-import { behind, connect } from "./hub";
+import { connect, hubSaid, releaseOf } from "./hub";
 import { remotes } from "./remotes";
 import { run } from "./runner";
 import { serve as servePage } from "./page";
@@ -422,8 +422,8 @@ if (cmd === "run") {
     );
   // A hub is updated by whoever deployed it, and this program by itself: said here and on the page when the
   // hub is older than this program is held to work with.
-  const hubOld = behind(hub.release);
-  if (hubOld) log(hubOld);
+  const hubIs = hubSaid(hub.release, () => releaseOf(hubUrl, signedIn!.token));
+  if (hubIs.old()) log(hubIs.old()!);
   const who = await hub.call<"whoami", { person: string }>("whoami", {});
   const me = who.ok
     ? who
@@ -529,8 +529,8 @@ if (cmd === "run") {
             updates: updates.line,
             updateFailed: updates.failed,
             newer: move.waiting(),
-            hub: hub.release,
-            hubOld,
+            hub: await hubIs.release(),
+            hubOld: hubIs.old(),
             signedInAs: me.person,
             projects: here.projects.map((p) => p.name),
             unread: here.unread,

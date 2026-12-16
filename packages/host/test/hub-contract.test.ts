@@ -11,7 +11,7 @@ import { HOOK_EXCHANGES, PROTOCOL_VERSION, type InboxItem, type Result } from "@
 import { mover } from "../src/auto";
 import { defaults, type Config } from "../src/config";
 import { host, serve, type Deps } from "../src/host";
-import { HUB_FROM, behind, releaseOf, type Hub } from "../src/hub";
+import { HUB_FROM, behind, hubSaid, releaseOf, type Hub } from "../src/hub";
 import { run } from "../src/runner";
 import { VERSION } from "../src/version";
 import {
@@ -258,6 +258,42 @@ describe("a hub older than the program works with", () => {
     expect(behind("0.5.0-rc.1")).not.toBeNull();
     for (const release of [HUB_FROM, "0.5.1", "0.6.0", "1.0.0-beta.1", null, "", "a made-up name"])
       expect([release, behind(release)]).toEqual([release, null]);
+  });
+
+  it("is asked again on a running host, at most once a minute, so its page stops saying so once the hub is updated", async () => {
+    let at = 0,
+      asks = 0,
+      says: string | null = "0.4.0";
+    const hub = hubSaid(
+      "0.4.0",
+      async () => {
+        asks++;
+        return says;
+      },
+      () => at,
+    );
+    expect([await hub.release(), !!hub.old(), asks]).toEqual(["0.4.0", true, 0]);
+    at = 59_000;
+    expect([await hub.release(), asks]).toEqual(["0.4.0", 0]);
+    // It did not answer: what it said before stands, and it is asked again a minute on.
+    at = 60_000;
+    says = null;
+    expect([await hub.release(), !!hub.old(), asks]).toEqual(["0.4.0", true, 1]);
+    at = 100_000;
+    expect([await hub.release(), asks]).toEqual(["0.4.0", 1]);
+    // Whoever deployed it has updated it: said no longer, and it is not asked again.
+    at = 120_000;
+    says = "0.6.0";
+    expect([await hub.release(), hub.old(), asks]).toEqual(["0.6.0", null, 2]);
+    at = 600_000;
+    expect([await hub.release(), asks]).toEqual(["0.6.0", 2]);
+    // One that was never too old is never asked.
+    const fine = hubSaid(
+      HUB_FROM,
+      async () => "0.1.0",
+      () => at + 600_000,
+    );
+    expect([await fine.release(), fine.old()]).toEqual([HUB_FROM, null]);
   });
 
   it("is found by asking a hub what it is, as a connection's first words, and nothing is guessed when it does not say", async () => {

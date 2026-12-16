@@ -72,6 +72,27 @@ export async function releaseOf(url: string, token: string, ms = 6_000): Promise
   }
 }
 
+/**
+ * What a host's hub says it is, for the host's page. The host's line stays open across a hub's deploy, so a
+ * hub that was too old is asked again, at most once a minute and only while someone looks: whoever just
+ * updated it sees the page stop saying so. One that is not too old is not asked again.
+ */
+export function hubSaid(first: string | null, ask: () => Promise<string | null>, now = Date.now, every = 60_000) {
+  let release = first,
+    asked = now();
+  return {
+    async release(): Promise<string | null> {
+      if (behind(release) && now() - asked >= every) {
+        asked = now();
+        release = (await ask()) ?? release;
+      }
+      return release;
+    },
+    /** What to say when it is older than this program works with (see `behind`). */
+    old: () => behind(release),
+  };
+}
+
 /** These results settle what the host may do with an offer. A connection or sign-in failure does not. */
 export const offerDecided = (r: Result) =>
   r.ok || ["not_found", "wrong_state", "not_yours", "over_budget"].includes(r.error);

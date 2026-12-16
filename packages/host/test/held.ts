@@ -7,7 +7,7 @@
 // routes as that release recorded them (hook.json, from packages/protocol/src/hook.ts at its tag). They are
 // never made again from this tree. The stand-in hubs of these tests ask here about every call they are given,
 // so a call that hub would refuse, or would answer otherwise, fails the test that made it.
-import { HOOK_EXCHANGES, type HookExchange, type HookRoute, type HookSituation, type Result } from "@hypha/protocol";
+import type { HookExchange, HookRoute, HookSituation, Result } from "@hypha/protocol";
 import { z } from "zod";
 import hooks from "./hub-0.5/hook.json";
 import kept from "./hub-0.5/tools.json";
@@ -84,6 +84,3 @@ export function differs(
     JSON.stringify(then.headers ?? {}) === JSON.stringify(now.headers ?? {});
   return same ? null : `${what}: the hub of ${HELD} answered ${then.status} ${JSON.stringify(then.body)}`;
 }
-
-/** Every exchange recorded now, for the tests of this file's own rules. */
-export const NOW = HOOK_EXCHANGES;
