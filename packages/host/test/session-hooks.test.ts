@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { NOT_INSTALLED, TOO_OLD, WOKE, either, headers, powershell, sh } from "../src/drivers/session";
-import { CONNECTOR_SHELLS } from "./standin";
+import { CONNECTOR_SHELLS, crashed } from "./standin";
 
 const windows = process.platform === "win32";
 let top: string, bin: string, home: string;
@@ -72,23 +72,30 @@ async function hook(
   standin: string,
   path = `${bin}${delimiter}${PATH}`,
 ) {
-  const p = Bun.spawn(s.run(line), {
-    cwd: top,
-    windowsVerbatimArguments: !!s.verbatim,
-    // Windows writes the variable as Path, and a second one beside it would be the one a shell reads.
-    env: {
-      ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== "PATH")),
-      PATH: path,
-      HOME: home,
-      USERPROFILE: home,
-      STANDIN: standin,
-    },
-    stdin: new Blob(['{"session_id":"one"}\n']),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [code, out, err] = await Promise.all([p.exited, new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  return { code, out: out.replace(/\r/g, "").trim(), err: err.replace(/\r/g, "") };
+  for (let again = 2; ; again--) {
+    const p = Bun.spawn(s.run(line), {
+      cwd: top,
+      windowsVerbatimArguments: !!s.verbatim,
+      // Windows writes the variable as Path, and a second one beside it would be the one a shell reads.
+      env: {
+        ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== "PATH")),
+        PATH: path,
+        HOME: home,
+        USERPROFILE: home,
+        STANDIN: standin,
+      },
+      stdin: new Blob(['{"session_id":"one"}\n']),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [code, out, err] = await Promise.all([
+      p.exited,
+      new Response(p.stdout).text(),
+      new Response(p.stderr).text(),
+    ]);
+    const r = { code, out: out.replace(/\r/g, "").trim(), err: err.replace(/\r/g, "") };
+    if (!again || !crashed(r)) return r; // the shell's own crash says nothing of the line (standin.ts)
+  }
 }
 
 describe.each(shells.map((s) => [s.name, s] as const))("a hook's line in %s", (_, s) => {
