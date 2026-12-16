@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.6.0 — 2026-12-16
+
+[Full notes](docs/releases/v0.6.0.md)
+
 - `hypha-host` keeps itself current. At most once a day a running host, or the first hook of a session that
   starts, starts an updater in the background and carries on; the updater moves to the newest release on your
   channel after checking it against the release's checksums and running it once. A host that is running
