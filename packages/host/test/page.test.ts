@@ -37,6 +37,10 @@ const facts = {
   unreached: [{ project: "acme/app", why: "made-up last line" }],
   cannotConfine: null,
   unlisted: null,
+  version: "0.1.0",
+  updates: "Updates: automatic, on the stable channel, looked for at most once a day. Not looked for yet.",
+  updateFailed: null,
+  newer: null,
   running: ["T-1"],
   waiting: [],
 };
@@ -99,12 +103,16 @@ describe("the host's own page", () => {
       lead: "codex",
       limits: { tasks: 99, budgetUsd: 5, answerMinutes: 10, unreachableMinutes: "x" },
       confine: { on: false, reach: ["registry.example.test"] },
+      autoUpdate: false,
+      channel: "beta",
       name: "renamed",
       hub: "https://elsewhere.example.test",
     });
     expect(await r.json()).toEqual({ ok: true });
     expect(cfg).toMatchObject({
       available: true,
+      autoUpdate: false, // on until its box is unticked
+      channel: "stable", // the update command's to set, not the page's
       folders: ["/code"],
       projects: ["acme/app"],
       lead: "codex",
@@ -113,6 +121,14 @@ describe("the host's own page", () => {
     });
     expect([cfg.name, cfg.hub]).toEqual(["mac", "https://hub.example.test"]); // not the page's to change
     expect([saved, told]).toEqual([1, 1]);
+    // Anything but a ticked box is off; a save that says nothing of it leaves it as it is.
+    await post("/api/config", { autoUpdate: true });
+    expect(cfg.autoUpdate).toBe(true);
+    await post("/api/config", { available: true });
+    expect(cfg.autoUpdate).toBe(true);
+    const page = await (await fetch(at + "/")).text();
+    expect(page).toContain('<input type="checkbox" id="auto"> Keep hypha-host current by itself.');
+    expect(page).toContain('autoUpdate: $("auto").checked');
   });
 
   it("keeps a folder written with ~ as the one under the person's home, for the running host too", async () => {

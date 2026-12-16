@@ -1,7 +1,11 @@
 // Moving a host to a newer release. A release binary replaces its own file with the one a release published,
-// after checking it against that release's checksums. A host run from a checkout is updated with git instead.
-import { chmodSync, existsSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+// after checking it against that release's checksums and running it once. A host run from a checkout is
+// updated with git instead. This is the move itself, asked for by a person or by the program (auto.ts).
+// The releases are GitHub's for this repository and no others: nothing a production program reads says
+// otherwise, and a test gives its own in `fetchFn` and `base`.
+import { chmodSync, existsSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, extname, join } from "node:path";
+import { exists } from "./session/alive";
 
 export const REPO = "goondocks-co/hypha";
 
@@ -90,12 +94,66 @@ export function clearOld(self: string): void {
   }
 }
 
+/**
+ * The file a run downloads to, beside the program so that putting it in place is one rename, and ending as
+ * the program does so that Windows will run it when it is asked its version.
+ */
+const staging = (self: string): string => {
+  const ext = extname(self);
+  return join(dirname(self), `.${basename(self, ext)}.${process.pid}.new${ext}`);
+};
+
+/**
+ * Remove the downloads that runs which were ended left beside the program: exactly the names `staging`
+ * gives, and only plain files (a link is neither followed nor removed). One whose run is still there is
+ * left: two hosts with folders of their own share one program, and each has an updater and a lock of its own.
+ */
+export function clearStaged(self: string, running: (pid: number) => boolean = exists): void {
+  const ext = extname(self),
+    stem = `.${basename(self, ext)}.`;
+  try {
+    for (const f of readdirSync(dirname(self))) {
+      const pid = /^(\d+)\.new$/.exec(f.slice(stem.length, f.length - ext.length))?.[1];
+      if (!f.startsWith(stem) || !pid || !f.endsWith(ext)) continue;
+      if (Number(pid) !== process.pid && running(Number(pid))) continue;
+      const path = join(dirname(self), f);
+      try {
+        if (lstatSync(path).isFile()) rmSync(path, { force: true });
+      } catch {
+        // gone already, or not ours to remove
+      }
+    }
+  } catch {
+    // no such folder
+  }
+}
+
+/** What a program file says its version is when asked, or null when it does not run here or says nothing. */
+export function says(file: string): string | null {
+  try {
+    // Ended, not asked to end, at the limit: a file that hangs must not hold the update lock.
+    const r = Bun.spawnSync([file, "--version"], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: 30_000,
+      killSignal: "SIGKILL",
+      windowsHide: true,
+    });
+    return r.exitCode === 0 ? r.stdout.toString().trim() || null : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface Outcome {
   ok: boolean;
   /** True once this host's file is the new release. */
   updated: boolean;
   /** One or two lines for the person who asked. */
   note: string;
+  /** The newest release seen on the channel, when GitHub could be asked. */
+  latest?: string;
 }
 
 export interface Want {
@@ -114,6 +172,36 @@ export interface Want {
   base?: (version: string) => string;
   /** The kind of machine this is. Tests name another. */
   platform?: string;
+  /** Is the update lock still this run's? Asked just before the file is put in place (see auto.ts). */
+  owned?: () => boolean;
+  /** What a downloaded file says its version is. Tests answer for a file that is no program. */
+  runs?: (file: string) => string | null;
+  /** Moves a file. Tests have one fail. */
+  move?: (from: string, to: string) => void;
+}
+
+/** Which file is at a path: another once it is replaced, and null while there is none. */
+const which = (path: string): string | null => {
+  try {
+    const s = statSync(path);
+    return `${s.ino}:${s.size}:${s.mtimeMs}`;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Move a file on Windows, where a file that was just written or run is held for a moment by whatever scans
+ * new programs, and cannot be moved until it is let go: tried again for three seconds, as install.ps1 does.
+ */
+async function moved(move: (from: string, to: string) => void, from: string, to: string): Promise<void> {
+  for (let n = 0; ; n++)
+    try {
+      return move(from, to);
+    } catch (e) {
+      if (n >= 12 || !["EPERM", "EACCES", "EBUSY"].includes((e as { code?: string }).code ?? "")) throw e;
+      await Bun.sleep(250);
+    }
 }
 
 async function sha256(file: string): Promise<string> {
@@ -135,33 +223,65 @@ export async function update(w: Want): Promise<Outcome> {
     return {
       ok: true,
       updated: false,
+      latest: found,
       note: `This host runs from a checkout (${w.current}), which is updated with git: git pull, ./install, hypha-host install.\nThe newest release${on} is ${found}.`,
     };
   // Never back to an older one by itself: a host on a beta that goes back to stable keeps the beta until a
   // release passes it.
+  // A program whose version is no release's (someone's own build) cannot be put in order with releases, and
+  // would be older than every one of them: it is replaced only when told to.
+  if (!parts(w.current) && !w.force)
+    return {
+      ok: true,
+      updated: false,
+      latest: found,
+      note: `This program says it is ${w.current}, which is no release's version, so it is left as it is. The newest release${on} is ${found}; \`hypha-host update --force\` installs it.`,
+    };
   if (!newer(found, w.current) && !w.force)
     return {
       ok: true,
       updated: false,
+      latest: found,
       note:
         found === w.current
           ? `This host is ${w.current}, the newest release${on}.`
           : `This host is ${w.current}, and the newest release${on} is the older ${found}. It stays as it is until a newer one is out; \`hypha-host update --force\` installs ${found} now.`,
     };
-  if (found === w.current) return { ok: true, updated: false, note: `This host is already ${w.current}.` };
+  if (found === w.current)
+    return { ok: true, updated: false, latest: found, note: `This host is already ${w.current}.` };
   if (w.check)
     return {
       ok: true,
       updated: false,
+      latest: found,
       note: `${found} is out${on}; this host is ${w.current}. Run: hypha-host update`,
     };
 
   const platform = w.platform ?? process.platform,
     name = asset(platform);
-  if (!name) return { ok: false, updated: false, note: `No release is built for ${platform} on ${process.arch}.` };
+  if (!name)
+    return {
+      ok: false,
+      updated: false,
+      latest: found,
+      note: `No release is built for ${platform} on ${process.arch}. Nothing was changed.`,
+    };
   const from = (w.base ?? ((v) => `https://github.com/${REPO}/releases/download/v${v}`))(found);
   // Beside the host's own file, so putting it in place is one rename: the file is the old one or the new one.
-  const next = join(dirname(w.self), `.${basename(w.self)}.${process.pid}.new`);
+  const next = staging(w.self),
+    move = w.move ?? renameSync,
+    // The file that is there now. If it is another by the time the download is checked, someone installed
+    // one meanwhile (by hand, or another updater), and theirs is not replaced by this one. If it is gone,
+    // someone removed it, and none is put back.
+    before = which(w.self),
+    // What was downloaded goes, whatever came of it. Should it still be held open, the next update clears it.
+    drop = () => {
+      try {
+        rmSync(next, { force: true });
+      } catch {
+        // see clearStaged
+      }
+    };
   try {
     const sums = await fetchFn(`${from}/SHA256SUMS`, { signal: AbortSignal.timeout(30_000) });
     if (!sums.ok) throw new Error(`${from}/SHA256SUMS: HTTP ${sums.status}`);
@@ -175,6 +295,24 @@ export async function update(w: Want): Promise<Outcome> {
     if (!want || (await sha256(next)) !== want)
       throw new Error(`${name} is not the file release ${found} lists in its checksums`);
     chmodSync(next, 0o755);
+    // The release's own file, and still not put in place until it has run here and said it is that release:
+    // a file that cannot start on this machine would leave it with no program at all.
+    const said = (w.runs ?? says)(next);
+    if (said !== found)
+      throw new Error(
+        `${name} of release ${found} did not run on this machine when asked its version (it said ${said ? JSON.stringify(said.slice(0, 60)) : "nothing"})`,
+      );
+    // A download can take longer than its lock is held for: only the run that still holds it goes on.
+    if (w.owned && !w.owned()) throw new Error("Another update took over while this one was downloading");
+    if (which(w.self) !== before) {
+      drop();
+      return {
+        ok: true,
+        updated: false,
+        latest: found,
+        note: `The program at ${w.self} was replaced or removed while ${found} was downloading, so nothing was put there.`,
+      };
+    }
     // Windows will not replace a program that is running, and this one is: and so, for hours at a time, are
     // the hooks of open sessions (a waiter, a keeper). It lets a running file be renamed, so the old file is
     // moved aside first, to a name nothing has: what an earlier update moved aside may still be running too,
@@ -184,16 +322,37 @@ export async function update(w: Want): Promise<Outcome> {
       clearOld(w.self);
       let aside = `${w.self}.old`;
       for (let n = 2; existsSync(aside); n++) aside = `${w.self}.${n}.old`;
-      renameSync(w.self, aside);
-    }
-    renameSync(next, w.self);
+      await moved(move, w.self, aside);
+      // Never left without a program: if the new file cannot be moved in, the old one goes back.
+      try {
+        await moved(move, next, w.self);
+      } catch (e) {
+        try {
+          renameSync(aside, w.self);
+        } catch {
+          // Then the old program is at the name it was moved aside to, and the install line puts one back.
+        }
+        throw e;
+      }
+    } else move(next, w.self);
   } catch (e) {
-    rmSync(next, { force: true });
-    return { ok: false, updated: false, note: `${(e as Error).message}. Nothing was changed.` };
+    drop();
+    // Another updater may be between its own two moves at this moment (a second host with folders of its
+    // own shares this program): the program is there again a moment later.
+    for (let n = 0; platform === "win32" && n < 8 && !existsSync(w.self); n++) await Bun.sleep(250);
+    return {
+      ok: false,
+      updated: false,
+      latest: found,
+      note: existsSync(w.self)
+        ? `${(e as Error).message}. Nothing was changed.`
+        : `${(e as Error).message}. The program is no longer at ${w.self}: the one that was there is beside it, with .old after its name. Run the install line from the setup guide again.`,
+    };
   }
   return {
     ok: true,
     updated: true,
-    note: `${w.self} is now ${found} (it was ${w.current}).\nA host kept running on this machine is still the old one until it is restarted: hypha-host install. That interrupts a task running on it at that moment.\nSessions open in a harness go on as they are; what waits in the background for them is the new program from their next turn.`,
+    latest: found,
+    note: `${w.self} is now ${found} (it was ${w.current}).\nA host kept running on this machine moves to it by itself once no task is running or waiting on it${platform === "win32" ? " (on Windows, at the next fifth minute of the clock after that)" : ""}. hypha-host install moves it now, and interrupts a task running at that moment.\nSessions open in a harness go on as they are; what waits in the background for them is the new program from their next turn.`,
   };
 }

@@ -271,35 +271,67 @@ What differs from the rest of this guide:
 - **Lent keys are not used**: a key the page keeps goes only to a confined task. Your own work runs on your
   own sign-ins, the one to GitHub included.
 
-Updating and removing are as below. `hypha-host update` moves the old file aside as `hypha-host.exe.old`
+Updating and removing are as below. An update moves the old file aside as `hypha-host.exe.old`
 (`hypha-host.exe.2.old` when that one is still running, and so on), since Windows will not replace a program
 that is running. Each is removed once nothing runs from it: by the next update, the next start of the host or
-the next session that starts.
+the next session that starts. If the new file cannot be put in place, the old one is put back.
 
 ### Updating a host
 
-`hypha-host update`, then `hypha-host install`. The first replaces the command's file with the newest
-release's, after checking it against that release's checksums; `hypha-host update --check` only says whether
-there is one, and `hypha-host --version` says which this is. A host does not update by itself. The second
-restarts the host, and that interrupts a task
-running on it at that moment. Sessions open in Claude Code or Codex are not interrupted: what waits in the
-background for one ends within seconds of the update, and from the session's next turn it is the new program. Update when none is: `/hypha pipeline` shows what is in flight. An
-interrupted task is offered again once its lease has run out, up to two minutes later; after the third
-time it is not offered again and fails. Another host takes it only if Hypha chose the host: a task that
-named this host waits for it. The host that takes it starts from the task's branch as it was last put on
-the project's remote (a host does that every 20 seconds while it works, when sharing is on). The same host
-also brings back what it had committed, unless the remote's branch has moved on. What the agent had not
-committed is lost.
+`hypha-host` keeps itself current. You do nothing, and no task is interrupted.
+
+- **It looks at most once a day**, when something of Hypha's runs anyway: a host that is running, or the
+  first hook of a session that starts. That starts an updater of its own in the background and carries on
+  without waiting for it; a session's hook is no slower for it. Nothing is installed to run on a timer.
+- **The updater** asks GitHub for this repository's releases and nothing else, downloads the newest one on
+  your channel beside the program, checks it against that release's checksums, runs it once to see that it
+  starts on this machine and says it is that release, and only then puts it in place of the old file. Until
+  that moment the old program is whole and in use; a download that fails or does not check out is removed
+  and changes nothing. It never goes back to an older release, one update runs at a time, and a program
+  that was replaced or deleted while it downloaded is left as it is. A program you built yourself under a
+  version that is no release's is never replaced.
+- **A host that is running moves to the new program by itself**, once no task is running or waiting on it:
+  it stops, and what keeps it running starts it again from the new file. With launchd (macOS) and systemd
+  (Linux) it is back and listed within seconds. Task Scheduler (Windows) starts a stopped host only on every
+  fifth minute of the clock, so there the host stops in the seconds before one, and is back about ten
+  seconds later. A host you started yourself with `hypha-host run` is not started again by anything, so it
+  stays as it is and says on its page that a newer program is waiting: stop it and start it again.
+- **Sessions open in Claude Code or Codex are not interrupted**: what waits in the background for one ends
+  within seconds of the update, and from the session's next turn it is the new program.
+- **What it last did** is said in three places: the status line of the host's page, the `Updates:` line of
+  `hypha-host update --check`, and the same line in a session's status (`/hypha:status` in Claude Code,
+  `hypha-host session status --harness codex` for Codex). An update that could not be made is said there in
+  the words it failed with, in red on the page, and the program stays as it was. It is tried again the next
+  day.
+- **To turn it off**: untick **Keep hypha-host current by itself** on the host's page, or
+  `hypha-host update --auto off` on a machine that runs no host (`--auto on` turns it back on). The program
+  then changes only when you run `hypha-host update`.
+- **Never from a checkout**: a host that runs from a checkout is updated with git, as
+  [CONTRIBUTING.md](../CONTRIBUTING.md) says; `hypha-host update` there only says so.
+
+Only the `hypha-host` program is updated this way. A plugin is updated by its harness (see
+[Claude Code](#claude-code) and [Codex](#codex), which say how), and a hub by whoever deployed it (part 1).
+A release's `hypha-host` works with the hub of the release before it, so a host that moves ahead of its hub
+goes on working.
+
+**By hand.** `hypha-host update` moves to the newest release now, the same way; `hypha-host update --check`
+only says whether there is one, and `hypha-host --version` says which this is. The running host then moves to
+it by itself as above. `hypha-host install` moves it at once instead, and that interrupts a task running on
+it at that moment: `/hypha pipeline` shows what is in flight. An interrupted task is offered again once its
+lease has run out, up to two minutes later; after the third time it is not offered again and fails. Another
+host takes it only if Hypha chose the host: a task that named this host waits for it. The host that takes it
+starts from the task's branch as it was last put on the project's remote (a host does that every 20 seconds
+while it works, when sharing is on). The same host also brings back what it had committed, unless the
+remote's branch has moved on. What the agent had not committed is lost.
 
 A host follows releases. To try betas and release candidates before they are releases:
-`hypha-host update --channel beta`. It then follows those as well, and moves to a release once one is newer
-than its beta. `hypha-host update --channel stable` goes back to releases only: a host on a beta stays on it
-until a release is newer, and `hypha-host update --force` installs the newest release at once. The channel is
-kept in `~/.config/hypha/host.json` (`channel`). A version can also be installed by name, pre-releases
-included: the install line with `HYPHA_VERSION=0.2.0-beta.1` before `sh`.
-
-A host that runs from a checkout is updated with git, as [CONTRIBUTING.md](../CONTRIBUTING.md) says;
-`hypha-host update` there only says so.
+`hypha-host update --channel beta`. It then follows those as well, by itself and when asked, and moves to a
+release once one is newer than its beta. `hypha-host update --channel stable` goes back to releases only: a
+host on a beta stays on it until a release is newer, and `hypha-host update --force` installs the newest
+release at once. The channel is kept in `~/.config/hypha/host.json` (`channel`). A version can also be
+installed by name, pre-releases included: the install line with `HYPHA_VERSION=0.2.0-beta.1` before `sh`. With
+updating by itself on, a version installed by name is replaced by the newest on the channel within a day
+unless it is that one or a later one; turn it off to stay on a version.
 
 ### Removing a host
 
@@ -522,7 +554,10 @@ plugin:
     claude plugin marketplace update hypha
     claude plugin update hypha@hypha
 
-then `/reload-plugins` in a session that is open, or start a new one. Updating the host or the hub does
+then `/reload-plugins` in a session that is open, or start a new one. Claude Code does this by itself once
+you turn it on for the marketplace, which is off for one you added yourself: `/plugin`, the **Marketplaces**
+tab, `hypha`, turn auto-update on. It then looks some minutes after a session's first message, and the new
+plugin loads at the next launch or `/reload-plugins`. Updating the host or the hub does
 not do this. The plugin needs a `hypha-host` of its own release or a later one: a session whose `hypha-host`
 is older says so when it starts, and `hypha-host update` brings the newest. A `hypha-host` or a plugin too
 old for its hub says so too, with the command to run.
@@ -581,7 +616,8 @@ release's tag, and the plugin carries the release's version. To take a new relea
     codex plugin marketplace upgrade hypha
     codex plugin add hypha@hypha
 
-Codex then asks you to review the hooks again. Start a new session afterwards. Updating the host or the hub
+Codex then asks you to review the hooks again. Start a new session afterwards. Codex's documentation names no
+way to have it do this by itself. Updating the host or the hub
 does not do this. The plugin needs a `hypha-host` of its own release or a later one: a session whose
 `hypha-host` is older says so when it starts, and `hypha-host update` brings the newest.
 
@@ -703,13 +739,18 @@ writes nothing into a project. In this order, so that nothing left running puts 
    deleted.
 2. **`hypha-host uninstall`.** It stops the host, removes its start-up file (`~/Library/LaunchAgents/hypha-host.plist`
    on macOS, `~/.config/systemd/user/hypha-host.service` on Linux, the `hypha-host` task in Task Scheduler on
-   Windows), ends what waits in the background for open sessions, and tells the hub they have gone.
+   Windows), ends what waits in the background for open sessions, and tells the hub they have gone. It also
+   ends an updater that is at work at that moment and removes what it had downloaded. Updating by itself
+   installs nothing that runs on a timer, so there is nothing more of it to stop.
 3. **The program**: delete `~/.local/bin/hypha-host`. On Windows, `%USERPROFILE%\.local\bin\hypha-host.exe`
    and any `hypha-host.exe*.old` beside it. The installer made the folder if it was not there; other programs
-   may use it.
+   may use it. An updater that was ended some other way than by `hypha-host uninstall` (the machine was
+   switched off) leaves its download beside the program, `.hypha-host.<number>.new` (`.new.exe` on Windows):
+   the next update removes it, and so may you.
 4. **The two folders**: `~/.config/hypha` (settings, the sign-in, lent secrets, each project's choice) and
-   `~/.local/state/hypha` (the log, task folders, session records). On Windows they are under `%USERPROFILE%`.
-   If you set `HYPHA_HOME`, `HYPHA_STATE` or `HYPHA_BIN`, they are where you said.
+   `~/.local/state/hypha` (the log, task folders, session records, and the updater's three small files). On
+   Windows they are under `%USERPROFILE%`. If you set `HYPHA_HOME`, `HYPHA_STATE` or `HYPHA_BIN`, they are
+   where you said.
 
 Each harness keeps its own history of the sessions it ran, and what Hypha showed a session (its name, what
 arrived for it) is part of that history. It is the harness's to keep or clear: Hypha neither wrote those files
@@ -739,6 +780,7 @@ workspace's and the project's, and stay.
 | This is a pool's host | off | See "Pools" |
 | Put each task's branch on the project's remote as it grows | on | Sharing |
 | Let a lead open a pull request for its branch | off | See "Pull requests" |
+| Keep hypha-host current by itself | on | See "Updating a host". Unticked, the program changes only when you run `hypha-host update`. It is `autoUpdate` in `host.json`, which sessions on a machine with no host read too; `hypha-host update --auto on\|off` sets it there |
 | Confine my own tasks too | on for macOS and Linux, off for Windows | Turning this on in Windows leaves the host unable to run tasks |
 | More places a task may reach | none | One per line: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages (what it fetches is kept in the task's own folder until the task ends, not in your `~/.npm` or `~/.cache`) |
 | More folders a task may read, write | none | One per line |
@@ -755,7 +797,7 @@ home folder):
 | `models` | none | A model per harness: `{"claude": "<model>"}` |
 | `limits.keepDays` | 7 | How long a failed or stopped task's branch stays on the remote |
 | `confine.sockets` | none | Folders of local sockets a task may connect to (on Linux, bound into the task read-write) |
-| `channel` | `stable` | The releases `hypha-host update` follows: `stable`, or `beta` for betas and release candidates as well. `hypha-host update --channel` sets it |
+| `channel` | `stable` | The releases `hypha-host` follows, by itself and when you run `hypha-host update`: `stable`, or `beta` for betas and release candidates as well. `hypha-host update --channel` sets it, and no restart is needed |
 
 `hub` and `format` are the host's own: leave them.
 
@@ -771,12 +813,14 @@ home folder):
 | `HYPHA_MODE` | sessions | `reachable`, `listed` or `off` for one session, over the project choice |
 | `HYPHA_WAKE_MIN`, `HYPHA_KEEP_MIN`, `HYPHA_KEEP_S` | sessions | 120, 120, 30: see "Claude Code" and "Codex" |
 
-A session's hub is the one its machine is signed in to (`hypha-host link`), and no variable changes it.
+A session's hub is the one its machine is signed in to (`hypha-host link`), and no variable changes it. Nor
+does any variable or setting say where updates come from: they are this repository's releases on GitHub.
 
 **Files on a host:** `~/.config/hypha/` holds `host.json`, `token`, `url`, `secrets/` and `projects`, each
 project's choice for the sessions of every harness. `~/.local/state/hypha/` holds `host.log`, `tasks/` with
 one folder per task and `tasks/T-n.lead.jsonl`, the lead's own output, and `sessions/` with a small record of
-each session that is open.
+each session that is open. The updater keeps three small files there: `update.stamp` (when it last
+looked), `update.json` (what it last did) and `update.lock` (while one is at work).
 
 ## When something is not right
 

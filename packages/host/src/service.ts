@@ -99,6 +99,18 @@ const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const quoted = (s: string) =>
   `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%").replace(/\$/g, "$$$$")}"`;
 
+/**
+ * Is Task Scheduler about to start a stopped host? Its task (below) starts one on every fifth minute of the
+ * clock, and that is all that starts a host again on Windows. A host that stops by itself to move to a newer
+ * program (auto.ts) does so in the seconds before one, and is then away for seconds, not for up to five
+ * minutes. Should it still be stopping when the minute comes, that start is passed over and the next one,
+ * five minutes on, starts it: as for a host that stopped at any other moment.
+ */
+export const startsSoon = (now: number = Date.now()): boolean => {
+  const left = 300_000 - (now % 300_000);
+  return left >= 3_000 && left <= 11_000;
+};
+
 /** What to write and run on this kind of machine. Null: Hypha does not know how to keep a host going here. */
 export function unit(w: Want): Unit | null {
   const env = { ...w.env, HYPHA_SERVICE: "1" };

@@ -49,6 +49,8 @@ export interface Host {
   /** The tasks running here now, and those waiting for room. */
   running(): string[];
   waiting(): string[];
+  /** True when nothing is running, waiting, or being decided at this moment: a host may stop without ending anything. */
+  quiet(): boolean;
   /** Resolves when nothing is running or waiting. */
   idle(): Promise<void>;
   /** The machine is going away: stop every task here without reporting, so each is offered again. */
@@ -63,7 +65,8 @@ export function host(d: Deps): Host {
     queue: { id: number; taskId: string; settings: Settings }[] = [];
   const offers = new Map<number, Promise<boolean>>();
   let quiet: (() => void)[] = [],
-    unlisted: string | null = null;
+    unlisted: string | null = null,
+    taking = 0;
 
   const usable = () => d.leads().filter((l) => !cfg.harnesses || cfg.harnesses.includes(l.name));
   /** Can it lead a confined task? One that could not start inside the sandbox when tried cannot. */
@@ -241,6 +244,7 @@ export function host(d: Deps): Host {
     harnesses: () => offered().map((l) => l.name),
     running: () => [...runs.keys()],
     waiting: () => queue.map((q) => q.taskId),
+    quiet: () => !runs.size && !queue.length && !taking,
     idle: () => (runs.size || queue.length ? new Promise((r) => quiet.push(r)) : Promise.resolve()),
 
     async leave(why) {
@@ -256,17 +260,23 @@ export function host(d: Deps): Host {
 
     async take(items) {
       const done: number[] = [];
-      for (const item of items) {
-        try {
-          if (item.kind === "offer" && item.taskId) {
-            if (!(await consider(item.id, item.taskId))) continue;
+      // Counted while it is decided: an offer being looked at is neither running nor waiting yet.
+      taking++;
+      try {
+        for (const item of items) {
+          try {
+            if (item.kind === "offer" && item.taskId) {
+              if (!(await consider(item.id, item.taskId))) continue;
+            }
+            // Everything else is about a task that is running here; if it is not, there is nobody to tell.
+            else if (item.taskId) runs.get(item.taskId)?.deliver(item);
+            done.push(item.id);
+          } catch (e) {
+            d.log(`could not deal with ${item.kind} for ${item.taskId}: ${String(e)}`);
           }
-          // Everything else is about a task that is running here; if it is not, there is nobody to tell.
-          else if (item.taskId) runs.get(item.taskId)?.deliver(item);
-          done.push(item.id);
-        } catch (e) {
-          d.log(`could not deal with ${item.kind} for ${item.taskId}: ${String(e)}`);
         }
+      } finally {
+        taking--;
       }
       return done;
     },
@@ -309,12 +319,16 @@ export async function serve(h: Host, d: Pick<Deps, "hub" | "cfg" | "log">, signa
           await sleep(15_000);
           continue;
         }
+        // A host that is stopping takes nothing more: what arrived stays unread at the hub, for when it is back.
+        if (signal.aborted) break;
         ack = await h.take(r.items);
         // An offer that is waiting for room here stays unread at the hub, so that a restart cannot lose it, and
         // comes straight back on every read. Reading again at once would ask the hub once a second for as long
         // as the task ahead of it runs; five seconds still hears a stop well inside its minute.
         if (ack.length < r.items.length) await sleep(5_000);
       } catch (e) {
+        // A host that is stopping closes its line under a read that was waiting: nothing to report.
+        if (signal.aborted) break;
         d.log(`the hub could not be reached: ${String(e).slice(0, 160)}`);
         await sleep(10_000);
       }

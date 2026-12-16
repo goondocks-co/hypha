@@ -22,6 +22,14 @@ export interface PageDeps {
     unreached: { project: string; why: string }[];
     cannotConfine: string | null;
     unlisted: string | null;
+    /** The version this host is. */
+    version: string;
+    /** Whether the program keeps itself current and what its updater last did, in one line (auto.ts). */
+    updates: string;
+    /** What the last update said, when it could not be made. */
+    updateFailed: string | null;
+    /** What to say while a newer program is in place and this host is still the old one. */
+    newer: string | null;
     running: string[];
     waiting: string[];
   }>;
@@ -53,6 +61,7 @@ function changes(cfg: Config, b: Record<string, any>): Config {
   if ("pool" in b) next.pool = b.pool === true;
   if ("share" in b) next.share = b.share === true;
   if ("pullRequests" in b) next.pullRequests = b.pullRequests === true;
+  if ("autoUpdate" in b) next.autoUpdate = b.autoUpdate === true;
   if (b.limits) {
     next.limits = {
       ...cfg.limits,
@@ -162,7 +171,7 @@ button.main{background:currentColor}button.main span{filter:invert(1)}button:dis
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.35rem .5rem .35rem 0;border-bottom:1px solid var(--line);vertical-align:top}
 code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;color:var(--soft)}.warn{color:#b3261e}
 </style>
-<h1>Hypha host <code id="name"></code></h1><p class="note" id="status"></p><p class="warn" id="warn"></p>
+<h1>Hypha host <code id="name"></code></h1><p class="note" id="status"></p><p class="note" id="updates"></p><p class="warn" id="warn"></p>
 
 <h2>What this machine takes</h2>
 <label class="check"><input type="checkbox" id="available"> Take work. Unticked, the machine is listed and given nothing.</label>
@@ -175,6 +184,7 @@ code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;c
 <label class="check"><input type="checkbox" id="pool"> This is a pool's host. Every task, mine included, runs confined and only on a key kept here; never on my sign-in. A pool takes only a host that says this.</label>
 <label class="check"><input type="checkbox" id="share"> Put each task's branch on the project's remote as it grows, so the work outlives this machine.</label>
 <label class="check"><input type="checkbox" id="prs"> Let a lead open a pull request for its branch. Needs a secret for the project's API host, below.</label>
+<label class="check"><input type="checkbox" id="auto"> Keep hypha-host current by itself. It looks for a newer release at most once a day, and this host moves to it when no task is running or waiting. Unticked, it changes only when you run <code>hypha-host update</code>.</label>
 
 <h2>What a task can touch</h2>
 <label class="check"><input type="checkbox" id="confine"> Confine my own tasks too. Other people's tasks are always confined.</label>
@@ -209,7 +219,8 @@ async function fill() {
   const c = state.config;
   $("name").textContent = c.name;
   $("status").textContent = "Signed in as " + state.signedInAs + " at " + c.hub + ". Running: " + (state.running.join(", ") || "nothing") + (state.waiting.length ? ". Waiting: " + state.waiting.join(", ") : "") + ".";
-  $("warn").textContent = [state.unlisted, state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work with confinement off: " + state.cannotConfine : ""].filter(Boolean).join(" ");
+  $("updates").textContent = "This host is hypha-host " + state.version + ". " + state.updates + (state.newer ? " " + state.newer : "");
+  $("warn").textContent = [state.unlisted, state.updateFailed ? "The last update of hypha-host could not be made: " + state.updateFailed : "", state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work with confinement off: " + state.cannotConfine : ""].filter(Boolean).join(" ");
   $("available").checked = c.available; $("folders").value = c.folders.join("\\n");
   $("unread").replaceChildren(...state.unread.map((x) => el("div", "Not looked in: " + x.folder + " (" + x.why + ")")));
   $("unreached").replaceChildren(...state.unreached.map((x) => el("div", x.project + ": this machine could not read its remote with nobody at the keyboard, so a task for it would fail. git said: " + x.why)));
@@ -218,7 +229,7 @@ async function fill() {
   // The harness chosen stays the choice while it cannot lead here (not installed, or shut out by the sandbox): shown as such, so a save does not quietly choose another.
   $("lead").replaceChildren(...(state.harnesses.includes(c.lead) ? state.harnesses : [c.lead, ...state.harnesses]).map((h) => { const o = el("option", state.harnesses.includes(h) ? h : h + " (cannot lead here now)", { value: h }); o.selected = h === c.lead; return o; }));
   $("tasks").value = c.limits.tasks; $("budget").value = c.limits.budgetUsd; $("answer").value = c.limits.answerMinutes; $("unreachable").value = c.limits.unreachableMinutes;
-  $("pool").checked = c.pool; $("share").checked = c.share; $("prs").checked = c.pullRequests; $("confine").checked = c.confine.on;
+  $("pool").checked = c.pool; $("share").checked = c.share; $("prs").checked = c.pullRequests; $("auto").checked = c.autoUpdate; $("confine").checked = c.confine.on;
   $("reach").value = c.confine.reach.join("\\n"); $("read").value = c.confine.read.join("\\n"); $("write").value = c.confine.write.join("\\n");
   $("sonly").replaceChildren(el("option", "any request to that host", { value: "" }), ...state.presets.map((p) => el("option", p === "pr" ? "reading the project and opening pull requests" : p, { value: p })));
   $("secrets").replaceChildren(...(state.secrets.length ? state.secrets.map((s) => {
@@ -233,7 +244,7 @@ $("save").onclick = async () => {
   const boxes = [...$("projects").querySelectorAll("input")], ticked = boxes.filter((b) => b.checked).map((b) => b.value);
   const r = await send("POST", "/api/config", {
     available: $("available").checked, folders: lines("folders"), projects: boxes.length && ticked.length < boxes.length ? ticked : null, lead: $("lead").value,
-    pool: $("pool").checked, share: $("share").checked, pullRequests: $("prs").checked,
+    pool: $("pool").checked, share: $("share").checked, pullRequests: $("prs").checked, autoUpdate: $("auto").checked,
     limits: { tasks: +$("tasks").value, budgetUsd: +$("budget").value, answerMinutes: +$("answer").value, unreachableMinutes: +$("unreachable").value },
     confine: { on: $("confine").checked, reach: lines("reach"), read: lines("read"), write: lines("write") },
   });

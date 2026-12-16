@@ -7,6 +7,22 @@ release they lead to.
 
 ## Unreleased
 
+- `hypha-host` keeps itself current. At most once a day a running host, or the first hook of a session that
+  starts, starts an updater in the background and carries on; the updater moves to the newest release on your
+  channel after checking it against the release's checksums and running it once. A host that is running
+  moves to the new program by itself once no task is running or waiting on it, and is listed again within seconds (on Windows it waits for the next fifth minute of the clock, and is away about ten seconds). Nothing to do, and no task is interrupted. To turn it off: untick **Keep hypha-host current by
+  itself** on the host's page, or `hypha-host update --auto off`. A checkout is never updated this way.
+  Plugins are still updated by their harness, and a hub by whoever deployed it.
+- The host's page, `hypha-host update --check` and a session's status say whether updating by itself is on
+  and what the updater last did. An update that could not be made is said there in the words it failed with,
+  and leaves the program as it was.
+- After `hypha-host update`, the running host moves to the new program by itself when it is idle;
+  `hypha-host install` is only needed to move it at once.
+- An update runs the downloaded program once before it puts it in place, and does not install one that
+  cannot start on the machine. On Windows, an update that could not put the new file in place puts the old
+  one back; before, the machine could be left with no `hypha-host.exe`.
+- One update runs at a time on a machine. `hypha-host update` says so when another is at work.
+
 ## v0.5.0 — 2026-12-15
 
 [Full notes](docs/releases/v0.5.0.md)

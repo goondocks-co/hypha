@@ -631,6 +631,20 @@ waits in the background for a session is the program too, for hours, so an updat
 on Windows the running file is moved aside under a name nothing has and removed once nothing runs from it,
 and a background hook that finds the program at its path replaced ends, so the next one is the new program.
 
+The program keeps itself current, and nothing is installed to do it. Something of Hypha's that runs anyway (a
+host, or a session's first hook, which is all that runs on a machine with no host) looks at the age of one
+file, and at most once a day starts an updater apart from itself and carries on: a hook waits for nothing and
+asks the network nothing. The updater is the program again. It holds a lock, takes the newest release on the
+person's channel from this repository's releases on GitHub (no setting or variable names another source),
+checks the file against the release's checksums, runs it once, and puts it in place with one rename, so the file at the program's path is always a whole program (on Windows two renames, the running file aside and the new one in, with the old one put back if the second fails). What it did is written down in the state folder, and
+that is what the host's page, the update command and a session's status say. A host that is running is not
+restarted by anything Hypha starts: it sees that the file at its own path is another, waits until no task is
+running, waiting or being decided, and stops as if asked to; launchd, systemd or the task in Task Scheduler,
+which keep it running anyway, start it from the new file. Task Scheduler starts a stopped host only on every
+fifth minute, so on Windows the host stops in the seconds before one. A host nothing keeps running stays up
+and says a newer program is waiting. A program moves ahead of its hub and its plugins this way, so a
+release's program works with the hub and the plugins of the release before it.
+
 On a person's machine Hypha touches only what it added. Everything the session core keeps is in Hypha's own
 two folders; the one file of a harness's own it writes is the one Claude Code hands a session's first hook
 for the session's environment. `hypha-host uninstall` ends what waits in the background for open sessions as
