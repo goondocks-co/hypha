@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.6.1 — 2026-12-16
+
+[Full notes](docs/releases/v0.6.1.md)
+
 - A host's page and a session's status show which release the hub is, and say so in plain words, with what
   to do, when the hub is older than the program works with (hubs from 0.5.0 on). A hub is updated by whoever
   deployed it, so it is often older than the hosts and sessions that call it.
