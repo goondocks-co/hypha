@@ -51,9 +51,10 @@ and a list of every commit subject since the release before. Write a commit subj
 becomes a line of that list. The signing secrets are in the repository's `release` environment, which only a
 `v*` tag can use; without them the release fails and never carries an unsigned macOS file.
 
-**Channels.** A release (`vX.Y.Z`) is marked latest: the install script installs it and every host's
-`hypha-host update` moves to it. A `-beta.N` or `-rc.N` is a pre-release: it reaches the hosts whose owners
-chose the beta channel, so publishing one is shipping to them and gets the same review and notes. An
+**Channels.** A release (`vX.Y.Z`) is marked latest: the install script installs it, and every `hypha-host`
+moves to it by itself within a day, unless its owner turned that off. A `-beta.N` or `-rc.N` is a
+pre-release: it reaches the hosts whose owners chose the beta channel, the same way, so publishing one is
+shipping to them and gets the same review and notes. An
 `-alpha.N` reaches nobody: it is installed only by naming it in `HYPHA_VERSION`. The Claude Code plugin has no beta
 channel. To try a pre-release's plugin, start Claude Code with `--plugin-dir` on `packages/plugin` in a
 checkout of its tag.
@@ -82,6 +83,12 @@ headings, the three versions and the two refs to that shape. A pull request with
 for it under Unreleased, written for that user.
 
 A tag is never moved or reused. If a release is wrong, the next version fixes it.
+
+**A release reaches machines before its hub and its plugins do.** The program updates itself; a hub is
+updated by whoever deployed it and a plugin by its harness, each later or never. So a release's `hypha-host`
+must work with the hub and the plugins of the release before it: a change that needs a newer hub ships in
+the hub first, and the program uses it only where the hub has it. The hooks files of earlier releases are
+held by a test for the same reason.
 
 Contributions are under the project's licence, [Apache-2.0](LICENSE).
 

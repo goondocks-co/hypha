@@ -1,8 +1,19 @@
 import { expect, it } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { asset, clearOld, follows, newer, pick, update, type Want } from "../src/update";
+import { asset, clearOld, clearStaged, follows, newer, pick, says, update, type Want } from "../src/update";
 
 it("orders releases: numbers first, then alpha, beta, rc, and the release itself last", () => {
   const order = ["0.9.9", "0.10.0-alpha.2", "0.10.0-beta.1", "0.10.0-beta.2", "0.10.0-rc.1", "0.10.0", "1.0.0"];
@@ -77,6 +88,8 @@ const want = (self: string, more: Partial<Want>): Want => ({
   self,
   built: true,
   base: (v) => `https://files.test/v${v}`,
+  // These files are no programs: each is taken to say it is the release most tests offer.
+  runs: () => "0.2.0",
   ...more,
 });
 
@@ -92,7 +105,8 @@ it("replaces the host's file with the release's, once it matches the release's c
     const r = await update(want(at.self, { fetchFn, platform: "linux" }));
     expect(r).toMatchObject({ ok: true, updated: true });
     expect(r.note).toContain("is now 0.2.0 (it was 0.1.0)");
-    expect(r.note).toContain("hypha-host install");
+    expect(r.note).toContain("moves to it by itself once no task is running or waiting");
+    expect(r.latest).toBe("0.2.0");
     expect(readFileSync(at.self, "utf8")).toBe(next);
     // By the version it compared, never "latest": the file and the checksums are that release's.
     expect(asked).toContain(`https://files.test/v0.2.0/${name}`);
@@ -193,7 +207,10 @@ it("follows the channel, and never goes back to an older release unless told to"
     expect(stays).toMatchObject({ ok: true, updated: false });
     expect(stays.note).toContain("the older 0.1.0");
     expect(readFileSync(at.self, "utf8")).toBe("old host");
-    expect(await ask({ current: "0.2.0-beta.2", force: true })).toMatchObject({ ok: true, updated: true });
+    expect(await ask({ current: "0.2.0-beta.2", force: true, runs: () => "0.1.0" })).toMatchObject({
+      ok: true,
+      updated: true,
+    });
     expect(readFileSync(at.self, "utf8")).toBe("any");
   } finally {
     at.done();
@@ -224,6 +241,204 @@ it("says so when GitHub cannot be asked or has no release on the channel", async
     const none = await update(want(at.self, { fetchFn: releases(["v0.2.0-beta.1"], {}).fetchFn }));
     expect(none).toMatchObject({ ok: false, updated: false });
     expect(none.note).toContain("no release on the stable channel");
+  } finally {
+    at.done();
+  }
+});
+
+// Nothing stands in for the program here: the release's file is a real one for this machine (the one running
+// these tests), downloaded, checked, asked its version and put in place as a release's is.
+it("runs the downloaded program once and takes it only if it says it is that release", async () => {
+  const exe = process.platform === "win32" ? ".exe" : "",
+    dir = mkdtempSync(join(tmpdir(), "hypha-update-")),
+    self = join(dir, `hypha-host${exe}`),
+    name = asset()!,
+    bytes = readFileSync(process.execPath),
+    sum = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+  const fetchFn = async (url: string) =>
+    url.startsWith("https://api.github.com/")
+      ? Response.json([{ tag_name: `v${Bun.version}` }])
+      : url.endsWith("/SHA256SUMS")
+        ? new Response(`${sum}  ${name}\n`)
+        : new Response(bytes);
+  try {
+    expect(says(process.execPath)).toBe(Bun.version);
+    expect(says(join(dir, "no-such-program"))).toBeNull();
+    writeFileSync(self, "old host");
+    const ask = (more: Partial<Want> = {}) =>
+      update({
+        channel: "stable",
+        current: "0.0.1",
+        self,
+        built: true,
+        fetchFn,
+        base: (v) => `https://files.test/v${v}`,
+        ...more,
+      });
+    const r = await ask();
+    expect(r).toMatchObject({ ok: true, updated: true, latest: Bun.version });
+    expect(says(self)).toBe(Bun.version);
+    expect(readdirSync(dir).filter((f) => !f.endsWith(".old"))).toEqual([`hypha-host${exe}`]);
+
+    // The same file under a release it does not say it is: it ran, said another version, and is not taken.
+    copyFileSync(self, join(dir, "kept"));
+    const other = await ask({
+      fetchFn: async (url: string) =>
+        url.startsWith("https://api.github.com/") ? Response.json([{ tag_name: "v999.0.0" }]) : fetchFn(url),
+    });
+    expect(other).toMatchObject({ ok: false, updated: false, latest: "999.0.0" });
+    expect(other.note).toContain(`did not run on this machine when asked its version (it said "${Bun.version}")`);
+    expect(other.note).toContain("Nothing was changed.");
+    expect(readFileSync(self).equals(readFileSync(join(dir, "kept")))).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
+it("does not take a file that is the release's by its checksum and still does not run here", async () => {
+  const at = installed(),
+    name = asset()!,
+    next = "not a program for this machine";
+  try {
+    const { fetchFn } = releases(["v0.2.0"], { [name]: next, SHA256SUMS: `${sha(next)}  ${name}\n` });
+    // Asked for real: the file cannot be run at all.
+    const { runs: _, ...asked } = want(at.self, { fetchFn });
+    const r = await update(asked);
+    expect(r).toMatchObject({ ok: false, updated: false });
+    expect(r.note).toContain(
+      "did not run on this machine when asked its version (it said nothing). Nothing was changed.",
+    );
+    expect(readFileSync(at.self, "utf8")).toBe("old host");
+    expect(readdirSync(at.dir)).toEqual(["hypha-host"]);
+  } finally {
+    at.done();
+  }
+});
+
+it("leaves the program alone when the lock was lost, or another program was installed, while it downloaded", async () => {
+  const at = installed(),
+    name = asset()!,
+    files = { [name]: "new host", SHA256SUMS: `${sha("new host")}  ${name}\n` };
+  try {
+    const lost = await update(want(at.self, { fetchFn: releases(["v0.2.0"], files).fetchFn, owned: () => false }));
+    expect(lost).toMatchObject({ ok: false, updated: false });
+    expect(lost.note).toBe("Another update took over while this one was downloading. Nothing was changed.");
+    expect(readFileSync(at.self, "utf8")).toBe("old host");
+
+    // Someone ran the install line meanwhile: theirs is the program now, whatever version it is.
+    const meanwhile = await update(
+      want(at.self, {
+        fetchFn: releases(["v0.2.0"], files).fetchFn,
+        runs: () => {
+          writeFileSync(`${at.self}.theirs`, "installed by hand, and a longer file");
+          renameSync(`${at.self}.theirs`, at.self);
+          return "0.2.0";
+        },
+      }),
+    );
+    expect(meanwhile).toMatchObject({ ok: true, updated: false });
+    expect(meanwhile.note).toContain("was replaced while 0.2.0 was downloading, so it was left as it is");
+    expect(readFileSync(at.self, "utf8")).toBe("installed by hand, and a longer file");
+    expect(readdirSync(at.dir)).toEqual(["hypha-host"]);
+  } finally {
+    at.done();
+  }
+});
+
+it("on Windows puts the old program back when the new one cannot be moved in", async () => {
+  const at = installed("old host"),
+    name = asset("win32")!,
+    files = { [name]: "new host", SHA256SUMS: `${sha("new host")}  ${name}\n` };
+  try {
+    let moves = 0;
+    const r = await update(
+      want(at.self, {
+        fetchFn: releases(["v0.2.0"], files).fetchFn,
+        platform: "win32",
+        move: (from, to) => {
+          if (++moves === 2) throw new Error("EPERM: the file is in use");
+          renameSync(from, to);
+        },
+      }),
+    );
+    expect(moves).toBe(2);
+    expect(r).toMatchObject({ ok: false, updated: false });
+    expect(r.note).toBe("EPERM: the file is in use. Nothing was changed.");
+    expect(readFileSync(at.self, "utf8")).toBe("old host");
+    expect(readdirSync(at.dir)).toEqual(["hypha-host"]);
+
+    // And when the old one cannot be moved aside in the first place, nothing has moved at all.
+    const first = await update(
+      want(at.self, {
+        fetchFn: releases(["v0.2.0"], files).fetchFn,
+        platform: "win32",
+        move: () => {
+          throw new Error("EACCES: not allowed");
+        },
+      }),
+    );
+    expect(first.note).toBe("EACCES: not allowed. Nothing was changed.");
+    expect(readFileSync(at.self, "utf8")).toBe("old host");
+    expect(readdirSync(at.dir)).toEqual(["hypha-host"]);
+  } finally {
+    at.done();
+  }
+});
+
+it("leaves no half-written file when a download breaks off partway", async () => {
+  const at = installed(),
+    name = asset()!;
+  try {
+    const fetchFn = async (url: string) => {
+      if (url.startsWith("https://api.github.com/")) return Response.json([{ tag_name: "v0.2.0" }]);
+      if (url.endsWith("/SHA256SUMS")) return new Response(`${sha("the whole file")}  ${name}\n`);
+      let sent = false;
+      return new Response(
+        new ReadableStream({
+          pull(c) {
+            if (sent) return c.error(new Error("the connection was closed"));
+            sent = true;
+            c.enqueue(new TextEncoder().encode("the whole"));
+          },
+        }),
+      );
+    };
+    const r = await update(want(at.self, { fetchFn }));
+    expect(r).toMatchObject({ ok: false, updated: false });
+    expect(r.note).toContain("Nothing was changed.");
+    expect(readFileSync(at.self, "utf8")).toBe("old host");
+    expect(readdirSync(at.dir)).toEqual(["hypha-host"]);
+  } finally {
+    at.done();
+  }
+});
+
+it("clears only downloads that updates left, by their exact names, and never follows a link", () => {
+  const at = installed(),
+    exe = join(at.dir, "hypha-host.exe");
+  try {
+    writeFileSync(join(at.dir, "outside"), "someone else's");
+    const stay = [
+      "hypha-host",
+      "outside",
+      ".hypha-host.new",
+      ".hypha-host.12a.new",
+      ".hypha-hosts.12.new",
+      ".other.12.new",
+    ];
+    for (const f of [".hypha-host.12.new", ".hypha-host.99999.new", ".hypha-host.7.new.exe", ...stay.slice(2)])
+      writeFileSync(join(at.dir, f), "x");
+    if (process.platform !== "win32") {
+      symlinkSync(join(at.dir, "outside"), join(at.dir, ".hypha-host.5.new"));
+      stay.push(".hypha-host.5.new");
+    }
+    clearStaged(at.self);
+    // The Windows program's downloads end as it does; another program's are not this one's.
+    expect(readdirSync(at.dir).sort()).toEqual([...stay, ".hypha-host.7.new.exe"].sort());
+    clearStaged(exe);
+    expect(readdirSync(at.dir).sort()).toEqual([...stay].sort());
+    expect(readFileSync(join(at.dir, "outside"), "utf8")).toBe("someone else's");
+    clearStaged(join(at.dir, "no-such-folder", "hypha-host"));
   } finally {
     at.done();
   }

@@ -653,6 +653,8 @@ it("is updated while a waiter and a keeper of an open session run from it, and b
     self,
     built: true,
     base: () => "https://files.test",
+    // The file is the runtime, which says its own version: asking it is update.test.ts's to check.
+    runs: () => version,
     fetchFn: async (url: string) =>
       url.startsWith("https://api.github.com/")
         ? Response.json([{ tag_name: `v${version}` }])
@@ -822,6 +824,7 @@ it("says why a session is or is not in Hypha, one line for each thing that has t
   const lines = await status([SESSION, hub.origin + "/"]);
   expect(lines[0]).toMatch(/^Program: hypha-host \S+, protocol 1, at /);
   expect(lines.slice(1)).toEqual([
+    "Updates: not automatic here: this program runs from a checkout, which is updated with git.",
     "Tools: git (found)",
     `Hub: ${hub.origin} (answers)`,
     "Sign-in: accepted (it is the one labelled test)",
@@ -833,7 +836,7 @@ it("says why a session is or is not in Hypha, one line for each thing that has t
   ]);
   expect(lines.join("\n")).not.toContain("hyp_");
   // The plugin is set to another hub than the machine is signed in to: said, and what to do.
-  expect((await status(["https://another-hub.example"]))[4]).toBe(
+  expect((await status(["https://another-hub.example"]))[5]).toBe(
     `Connector: the plugin's Hub address is https://another-hub.example, which is not the hub this machine is signed in to, so Hypha's tools are not given the sign-in. Set the plugin's Hub address to ${hub.origin}, or sign in to the other hub.`,
   );
   hub.given = ["signed out"];
@@ -841,7 +844,7 @@ it("says why a session is or is not in Hypha, one line for each thing that has t
     harness: "codex",
     env: { HYPHA_MODE: "listed", CODEX_HOME: join(top, "no-codex") },
   });
-  expect(out.slice(3)).toEqual([
+  expect(out.slice(4)).toEqual([
     "Sign-in: refused. The hub said: This sign-in is not valid here. Sign in again. Do that with `hypha-host link <hub address>` in a terminal.",
     "Connector: this harness signs its connection to Hypha's tools in by itself (it must be the same hub and the same person).",
     "Project: acme/app",
@@ -852,12 +855,12 @@ it("says why a session is or is not in Hypha, one line for each thing that has t
   rmSync(join(home, "token"));
   rmSync(join(home, "projects"));
   const none = await status([], { cwd: top });
-  expect(none.slice(2, 4)).toEqual([
+  expect(none.slice(3, 5)).toEqual([
     "Hub: none, because this machine is not signed in. Sign it in with /hypha:link.",
     "Sign-in: none on this machine.",
   ]);
-  expect(none[5]).toStartWith(`Project: ${basename(top)} (this folder has no git remote named origin`);
-  expect(none[6]).toBe("Mode: not chosen yet, so nothing is shared. Choose with /hypha:join.");
+  expect(none[6]).toStartWith(`Project: ${basename(top)} (this folder has no git remote named origin`);
+  expect(none[7]).toBe("Mode: not chosen yet, so nothing is shared. Choose with /hypha:join.");
   expect(routes().filter((r) => r !== "whoami")).toEqual(["declare"]); // it lists nothing for having been asked
 });
 

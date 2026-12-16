@@ -341,6 +341,53 @@ describe("a host", () => {
     await s.h.idle();
   });
 
+  // What a host asks itself before it stops to move to a newer program (auto.ts).
+  it("is quiet only when nothing is running, waiting, or being decided at that moment", async () => {
+    const asked = Promise.withResolvers<void>(),
+      answer = Promise.withResolvers<void>();
+    const s = setup({}, { limits: { ...defaults().limits, tasks: 1 } });
+    const call = s.d.hub.call as (tool: string, args: any) => Promise<Result<any>>;
+    s.d.hub.call = (async (tool: string, args: any) => {
+      if (tool === "get_task") {
+        asked.resolve();
+        await answer.promise;
+      }
+      return call(tool, args);
+    }) as Deps["hub"]["call"];
+    expect(s.h.quiet()).toBe(true);
+    // An offer that has arrived and is still being looked at is neither running nor waiting yet.
+    const taking = s.h.take([offer("T-1", 1), offer("T-2", 2)]);
+    await asked.promise;
+    expect([s.h.running(), s.h.waiting(), s.h.quiet()]).toEqual([[], [], false]);
+    answer.resolve();
+    await taking;
+    expect([s.h.running(), s.h.waiting(), s.h.quiet()]).toEqual([["T-1"], ["T-2"], false]);
+    const next = s.whenStarted("T-2");
+    s.started[0]!.finish();
+    await next;
+    expect([s.h.waiting(), s.h.quiet()]).toEqual([[], false]);
+    s.started[1]!.finish();
+    await s.h.idle();
+    expect(s.h.quiet()).toBe(true);
+  });
+
+  it("takes nothing more once it is stopping, so what arrived then stays at the hub for when it is back", async () => {
+    const stop = new AbortController(),
+      inbox = Promise.withResolvers<Result<any>>();
+    const s = setup({
+      hub: {
+        close: async () => {},
+        call: async (tool: string) => (tool === "inbox" ? inbox.promise : { ok: true }),
+      } as Deps["hub"],
+    });
+    const serving = serve(s.h, s.d, stop.signal);
+    await Bun.sleep(10);
+    stop.abort();
+    inbox.resolve({ ok: true, items: [offer("T-1")] });
+    await serving;
+    expect([s.started, s.h.running(), s.h.quiet()]).toEqual([[], [], true]);
+  });
+
   it("leaves a queued offer in the hub for a restart", async () => {
     const cfg = { limits: { ...defaults().limits, tasks: 1 } };
     const first = setup({}, cfg);

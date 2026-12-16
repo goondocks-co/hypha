@@ -30,6 +30,7 @@ import {
   type HookRoute,
 } from "@hypha/protocol";
 import { EVENTS, SESSION_DRIVERS, WOKE, type Event, type Input, type SessionDriver } from "../drivers/session";
+import { begin, standing as updates } from "../auto";
 import { clearOld } from "../update";
 import { BUILT, VERSION } from "../version";
 import { exists, program, sessionProcess, session as alive } from "./alive";
@@ -328,6 +329,9 @@ async function declare(d: SessionDriver, input: Input, io: Io, quiet = false, ms
   if (!quiet) {
     place.sweep();
     if (BUILT && process.platform === "win32") clearOld(process.execPath);
+    // Where no host runs, a session's first hook is all that does: at most once a day it starts an updater
+    // of its own and goes on without waiting for it. Every other time this is one look at a file's age.
+    begin({ built: BUILT, env: io.env });
   }
   if (s.mode !== "reachable" && s.mode !== "listed") {
     if (s.mode === null && s.project.remote && !quiet) {
@@ -559,6 +563,7 @@ async function status(d: SessionDriver, args: string[], io: Io): Promise<number>
     session = args.find((a) => !/^https?:\/\//.test(a)) ?? "",
     say = (line: string) => io.out(line + "\n");
   say(`Program: hypha-host ${VERSION}, protocol ${PROTOCOL_VERSION}, at ${process.execPath}`);
+  say(updates({ built: BUILT }).line);
   say(
     Bun.which("git") ? "Tools: git (found)" : "Tools: git is missing, so a project is known by its folder's name only",
   );

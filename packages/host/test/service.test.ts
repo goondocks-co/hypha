@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { LABEL, kept, stepFailure, unit } from "../src/service";
+import { LABEL, kept, startsSoon, stepFailure, unit } from "../src/service";
 
 const want = {
   home: "/home/owner",
@@ -148,4 +148,20 @@ describe("keeping a host going", () => {
     expect(() => unit({ ...w, env: { PATH: 'C:\\a" & calc & "' } })).toThrow("quotation mark");
     expect(() => unit({ ...w, user: "" })).toThrow("who is signed in");
   });
+});
+
+// The task's trigger and this are one fact said twice: Task Scheduler starts a stopped host on every fifth
+// minute of the clock, and a host that stops by itself to move to a newer program does so just before one.
+it("knows the seconds before Task Scheduler next starts a stopped host on Windows", () => {
+  const windows = unit({ ...want, platform: "win32", user: "S-1-5-21-1" })!;
+  expect(windows.text).toContain("<StartBoundary>2020-01-01T00:00:00</StartBoundary>");
+  expect(windows.text).toContain("<Interval>PT5M</Interval>");
+  const five = Date.UTC(2026, 5, 1, 12, 35, 0);
+  for (const before of [3, 5, 8, 11]) expect(startsSoon(five - before * 1000)).toBe(true);
+  // Not so near that stopping could still be under way when the minute comes, and not minutes ahead of it.
+  for (const before of [0, 1, 2.9, 11.1, 60, 150, 299]) expect(startsSoon(five - before * 1000)).toBe(false);
+  // A look every two seconds falls inside it at least three times.
+  let inside = 0;
+  for (let t = five - 300_000 + 700; t < five; t += 2000) if (startsSoon(t)) inside++;
+  expect(inside).toBeGreaterThanOrEqual(3);
 });

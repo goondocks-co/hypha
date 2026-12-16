@@ -15,9 +15,11 @@ import { run } from "./runner";
 import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
 import { relay } from "./sandbox/relay";
-import { STOP, kept, stepFailure, unit } from "./service";
+import { STOP, kept, startsSoon, stepFailure, unit } from "./service";
 import { leave, session } from "./session";
-import { holder, other } from "./single";
+import { program } from "./session/alive";
+import { holder, other, ours } from "./single";
+import { background, begin, end, files, holder as updating, locked, mover, standing, wish } from "./auto";
 import { clearOld, isChannel, update } from "./update";
 import { BUILT, VERSION } from "./version";
 
@@ -70,6 +72,7 @@ const usage = `hypha-host <command>
   run                              run the host here, in the foreground (what install starts)
   update [--check] [--channel stable|beta] [--force]
                                    move to the newest release; --channel says which releases to follow from now on
+  update --auto on|off             whether the program moves to a newer release by itself, once a day (it does unless turned off)
   wake <agent> [--off]             give Hypha the address that starts a cloud agent of yours, or take it away
   session <what> --harness <name>  what a harness's plugin calls for a session of yours: join, status, its hooks
   --version                        which Hypha this is`;
@@ -229,6 +232,8 @@ if (cmd === "install" || cmd === "uninstall") {
         } catch {
           Bun.sleepSync(300);
         }
+    // An updater that is at work is this program too: it is ended, and what it had downloaded removed.
+    end({ ...(BUILT && { self: process.execPath }), is: ours });
     // What waits in the background for sessions open in a harness (a waiter, a keeper) is this program too,
     // and would run on for up to two hours. Each is ended, and the hub told its session has gone.
     const left = await leave(process.env),
@@ -253,26 +258,49 @@ if (cmd === "install" || cmd === "uninstall") {
 }
 
 if (cmd === "update") {
+  // What a command started to keep the program current (auto.ts). Nobody reads what it says: what it did is
+  // written down, and shown by --check, the host's page and a session's status.
+  if (rest.length === 1 && rest[0] === "--background") {
+    await background({ current: VERSION, self: process.execPath, built: BUILT });
+    process.exit(0);
+  }
   const cfg = load(),
     at = rest.indexOf("--channel"),
     named = at < 0 ? undefined : rest[at + 1],
-    known = ["--check", "--force", "--channel"];
-  if ((at >= 0 && !isChannel(named)) || rest.some((arg, i) => !known.includes(arg) && i !== at + 1)) {
-    console.error("hypha-host update [--check] [--channel stable|beta] [--force]");
+    auto = rest.indexOf("--auto"),
+    wanted = auto < 0 ? undefined : rest[auto + 1],
+    known = ["--check", "--force", "--channel", "--auto"];
+  if (
+    (at >= 0 && !isChannel(named)) ||
+    (auto >= 0 && wanted !== "on" && wanted !== "off") ||
+    rest.some((arg, i) => !known.includes(arg) && !(at >= 0 && i === at + 1) && !(auto >= 0 && i === auto + 1))
+  ) {
+    console.error("hypha-host update [--check] [--channel stable|beta] [--force]\nhypha-host update --auto on|off");
     process.exit(2);
   }
   // The channel named is the one this host follows from now on, whatever this run then finds to do.
-  const channel = isChannel(named) ? named : cfg.channel;
-  if (channel !== cfg.channel) save({ ...cfg, channel });
-  const r = await update({
-    channel,
-    check: rest.includes("--check"),
-    force: rest.includes("--force"),
-    current: VERSION,
-    self: process.execPath,
-    built: BUILT,
-  });
+  const channel = isChannel(named) ? named : cfg.channel,
+    autoUpdate = auto < 0 ? cfg.autoUpdate : wanted === "on";
+  if (channel !== cfg.channel || autoUpdate !== cfg.autoUpdate) save({ ...cfg, channel, autoUpdate });
+  // Turning it on or off is all that was asked: nothing is looked for now.
+  if (auto >= 0) {
+    console.log(standing({ built: BUILT }).line);
+    process.exit(0);
+  }
+  const check = rest.includes("--check"),
+    want = { channel, force: rest.includes("--force"), current: VERSION, self: process.execPath, built: BUILT };
+  // Looking changes nothing, so it needs no lock. A move is one at a time on a machine, with the updater
+  // the program starts by itself, and is written down as that one's are.
+  const r = check || !BUILT ? await update({ ...want, check }) : await locked(want);
+  if (!r) {
+    console.error(
+      `Another update is at work on this machine (process ${updating(files().lock) ?? "unknown"}). Nothing was done; try again in a few minutes.`,
+    );
+    process.exit(1);
+  }
   (r.ok ? console.log : console.error)(r.note);
+  // And what the program does by itself here, and how its last try went.
+  if (check) console.log(standing({ built: BUILT }).line);
   process.exit(r.ok ? 0 : 1);
 }
 
@@ -449,12 +477,36 @@ if (cmd === "run") {
     env: { ...env, TERM: "dumb" },
     log,
   });
+  const stop = new AbortController();
+  const stopping = () => {
+    if (stop.signal.aborted) return;
+    log("stopping");
+    stop.abort();
+  };
+  // A new program put in place changes nothing for this process: it moves to it by stopping when nothing
+  // is in hand here, for what keeps it running to start it again (auto.ts). From a checkout there is no
+  // file of its own to watch.
+  const move = mover({
+    same: BUILT ? program(process.execPath) : () => true,
+    idle: () => h.quiet(),
+    kept: !!process.env.HYPHA_SERVICE,
+    ...(windows && { when: startsSoon }),
+    go: stopping,
+    log,
+  });
+  // Which releases to follow and whether to move to them unasked are the file's to say: `hypha-host update`
+  // writes both while this host runs, and the updater reads them there. The page shows and keeps what is so.
+  const follow = () => {
+    const w = wish();
+    cfg.channel = w.channel;
+    cfg.autoUpdate = w.on;
+  };
   // The page is a convenience: a port already in use must not stop the machine taking work.
   try {
     const page = servePage(
       {
         cfg,
-        save,
+        save: (c) => save({ ...c, channel: wish().channel }),
         secretsDir: at.secretsDir,
         changed: () => {
           h.changed();
@@ -463,8 +515,14 @@ if (cmd === "run") {
           void reach.check(true);
         },
         facts: async () => {
-          const here = await found(cfg.folders);
+          const here = await found(cfg.folders),
+            updates = standing({ built: BUILT });
+          follow();
           return {
+            version: VERSION,
+            updates: updates.line,
+            updateFailed: updates.failed,
+            newer: move.waiting(),
             signedInAs: me.person,
             projects: here.projects.map((p) => p.name),
             unread: here.unread,
@@ -512,12 +570,6 @@ if (cmd === "run") {
   };
   const tidyAgain = () => void tidy().finally(() => setTimeout(tidyAgain, 3_600_000).unref());
   tidyAgain();
-  const stop = new AbortController();
-  const stopping = () => {
-    if (stop.signal.aborted) return;
-    log("stopping");
-    stop.abort();
-  };
   // SIGHUP on Windows is its console window being closed.
   for (const s of windows ? (["SIGINT", "SIGHUP", "SIGBREAK"] as const) : (["SIGINT", "SIGTERM"] as const))
     process.on(s, stopping);
@@ -534,7 +586,12 @@ if (cmd === "run") {
   setInterval(() => {
     void fit.check();
     void reach.check(); // only a project found since is asked
+    // Once a day this starts an updater; every other time it is one look at a file's age.
+    if (begin({ built: BUILT })) log("looking for a newer hypha-host (at most once a day)");
   }, 60_000).unref();
+  if (begin({ built: BUILT })) log("looking for a newer hypha-host (at most once a day)");
+  // Often enough to fall inside the few seconds Windows leaves it (see startsSoon).
+  setInterval(() => move.look(), 2_000).unref();
   await serve(h, { hub, cfg, log }, stop.signal);
   // Stopped: what ends the tasks here and closes the line is still at work, and ends the process when it is done.
   await new Promise(() => {});
