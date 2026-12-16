@@ -133,6 +133,15 @@ export const SHELLS: Shell[] = [
     })),
 ];
 
+/**
+ * Did the shell itself fall over, before or after the line it was given? PowerShell 7 on the Windows Arm
+ * runner now and then ends with code 5 and "Fatal error. Internal CLR error. (0x80131506)": its runtime's
+ * crash, seen in two of three runs on one day, each time in a different test. A run that ends so says nothing
+ * of the line, so it is run again, twice at most. Nothing else is run again.
+ */
+export const crashed = (r: { code: number; err: string }): boolean =>
+  r.code === 5 && r.err.includes("Internal CLR error");
+
 /** And those Claude Code runs a connector's line in: a POSIX shell, and on Windows `cmd`, as it calls it. */
 export const CONNECTOR_SHELLS: Shell[] =
   process.platform === "win32"
@@ -186,7 +195,12 @@ export function machine(session = "0a1b2c3d-1111-2222-3333-444455556666") {
     app,
     hub,
     start,
-    run: (...a: Parameters<typeof start>) => start(...a).done,
+    async run(...a: Parameters<typeof start>) {
+      for (let again = 2; ; again--) {
+        const r = await start(...a).done;
+        if (!again || !crashed(r)) return r;
+      }
+    },
     async until(test: () => boolean, ms = 30_000) {
       for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) if (test()) return;
       throw new Error("waited too long");

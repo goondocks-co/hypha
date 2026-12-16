@@ -742,12 +742,32 @@ it("stops when what a session was listed as no longer holds, and lists it again 
   hub.given = ["nothing waiting"];
   const waiter = start(["wake"]);
   await until(() => routes().includes("inbox"));
-  // The person chooses otherwise: the waiter ends, and the session is out from its next prompt.
+  // The person chooses otherwise: the waiter ends, and at its next prompt the session leaves, telling the hub
+  // so, under the name it had. After that it asks the hub nothing.
   choose("off");
   expect(await waiter.done).toEqual([0, "", ""]);
+  hub.given = ["a session listed"];
   hub.calls = [];
   expect(await run(["context"])).toEqual([0, "", ""]);
-  expect(hub.calls).toEqual([]);
+  expect(hub.calls.map((c) => [c.route, c.fields.ended, c.fields.available])).toEqual([["declare", "1", "0"]]);
+  expect(record()).toEqual({ off: true, project: "acme/app" });
+  expect(await run(["context"])).toEqual([0, "", ""]);
+  expect(await run(["end"])).toEqual([0, "", ""]);
+  expect(routes()).toEqual(["declare"]);
+});
+
+// The usual way to choose is in a session: "join this project as reachable", said to a session that was
+// listed under what the project had chosen before, which is then closed for a new one. Seen with a live Codex
+// thread: it left without a word, and the two sessions started next were numbered past its name.
+it("says that a session has ended when its project chose otherwise after it was listed", async () => {
+  choose("listed");
+  await run(["declare"]);
+  choose("reachable");
+  hub.given = ["a session listed"];
+  hub.calls = [];
+  expect(await run(["end"])).toEqual([0, "", ""]);
+  expect(hub.calls.map((c) => [c.route, c.fields.ended, c.fields.available])).toEqual([["declare", "1", "0"]]);
+  expect(records()).toEqual([]);
 });
 
 it("chooses for a project, for every harness, and shows the choice", async () => {
