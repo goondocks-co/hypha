@@ -1,0 +1,433 @@
+{
+  "release": "0.5.0",
+  "free": ["session", "description", "harness", "available", "wait"],
+  "exchanges": [
+    {
+      "shows": "a good sign-in is answered with its label",
+      "given": "signed in",
+      "route": "whoami",
+      "fields": {},
+      "status": 200,
+      "body": "test"
+    },
+    {
+      "shows": "a sign-in the hub does not know is refused, in words a person can act on",
+      "given": "signed out",
+      "route": "whoami",
+      "fields": {},
+      "status": 401,
+      "body": "This sign-in is not valid here. Sign in again."
+    },
+    {
+      "shows": "a session is listed and told its name: its project and its person's login",
+      "given": "signed in",
+      "route": "declare",
+      "fields": {
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "login": "ann",
+        "harness": "claude",
+        "kind": "session",
+        "project": "acme/app",
+        "description": "Claude Code on laptop",
+        "available": "1"
+      },
+      "status": 200,
+      "body": "ok",
+      "headers": {
+        "x-hypha-agent": "app-ann"
+      }
+    },
+    {
+      "shows": "a session that says it again keeps its name",
+      "given": "a session listed",
+      "route": "declare",
+      "fields": {
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "login": "ann",
+        "harness": "claude",
+        "kind": "session",
+        "project": "acme/app",
+        "description": "Claude Code on laptop",
+        "available": "1"
+      },
+      "status": 200,
+      "body": "ok",
+      "headers": {
+        "x-hypha-agent": "app-ann"
+      }
+    },
+    {
+      "shows": "a second session at once is given the next name, not the first one's",
+      "given": "the name is held",
+      "route": "declare",
+      "fields": {
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "login": "ann",
+        "harness": "claude",
+        "kind": "session",
+        "project": "acme/app",
+        "description": "Claude Code on laptop",
+        "available": "1"
+      },
+      "status": 200,
+      "body": "ok",
+      "headers": {
+        "x-hypha-agent": "app-ann-2"
+      }
+    },
+    {
+      "shows": "a session that another launched is named after its launcher, and is a worker",
+      "given": "a session listed",
+      "route": "declare",
+      "fields": {
+        "session": "bbbb2222bbbb2222bbbb2222bbbb2222",
+        "login": "ann",
+        "harness": "claude",
+        "kind": "worker",
+        "project": "acme/app",
+        "description": "Claude Code on laptop",
+        "available": "0",
+        "lead": "app-ann"
+      },
+      "status": 200,
+      "body": "ok",
+      "headers": {
+        "x-hypha-agent": "app-ann-w-bbbb"
+      }
+    },
+    {
+      "shows": "a session that ends says so under the name it had",
+      "given": "a session listed",
+      "route": "declare",
+      "fields": {
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "login": "ann",
+        "harness": "claude",
+        "kind": "session",
+        "project": "acme/app",
+        "description": "Claude Code on laptop",
+        "available": "0",
+        "ended": "1"
+      },
+      "status": 200,
+      "body": "ok",
+      "headers": {
+        "x-hypha-agent": "app-ann"
+      }
+    },
+    {
+      "shows": "a caller that brings a name and no session, as the plugins of 0.4.0 do, is listed under it",
+      "given": "signed in",
+      "route": "declare",
+      "fields": {
+        "agent": "app-ann",
+        "kind": "session",
+        "project": "acme/app",
+        "description": "Claude Code on laptop",
+        "available": "1"
+      },
+      "status": 200,
+      "body": "ok"
+    },
+    {
+      "shows": "a name its person asked for is the one it is given, when it is theirs to use",
+      "given": "signed in",
+      "route": "declare",
+      "fields": {
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "login": "ann",
+        "harness": "claude",
+        "kind": "session",
+        "project": "acme/app",
+        "description": "Claude Code on laptop",
+        "available": "1",
+        "agent": "night-shift"
+      },
+      "status": 200,
+      "body": "ok",
+      "headers": {
+        "x-hypha-agent": "night-shift"
+      }
+    },
+    {
+      "shows": "a name asked for that is someone else's is refused",
+      "given": "the name is someone else's",
+      "route": "declare",
+      "fields": {
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "login": "ann",
+        "harness": "claude",
+        "kind": "session",
+        "project": "acme/app",
+        "description": "Claude Code on laptop",
+        "available": "1",
+        "agent": "night-shift"
+      },
+      "status": 403,
+      "body": "The name night-shift belongs to someone else's agent."
+    },
+    {
+      "shows": "a session without a sign-in the hub knows is not listed",
+      "given": "signed out",
+      "route": "declare",
+      "fields": {
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "login": "ann",
+        "harness": "claude",
+        "kind": "session",
+        "project": "acme/app",
+        "description": "Claude Code on laptop",
+        "available": "1"
+      },
+      "status": 401,
+      "body": "This sign-in is not valid here. Sign in again."
+    },
+    {
+      "shows": "a core older than the hub is told the one command that updates it",
+      "given": "an older core",
+      "route": "declare",
+      "fields": {
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "login": "ann",
+        "harness": "claude",
+        "kind": "session",
+        "project": "acme/app",
+        "description": "Claude Code on laptop",
+        "available": "1"
+      },
+      "says": {
+        "protocol": "0",
+        "agent": "hypha-host/0.4.0 (session; claude)"
+      },
+      "status": 426,
+      "body": "This hub speaks protocol 1; the caller speaks 0. Update it. Run `hypha-host update`, and start a new session."
+    },
+    {
+      "shows": "the Claude Code plugin of 0.4.0, grown old, is still told how to update itself",
+      "given": "an older Claude Code plugin",
+      "route": "declare",
+      "fields": {
+        "agent": "app-ann",
+        "kind": "session",
+        "project": "acme/app",
+        "available": "1"
+      },
+      "says": {
+        "protocol": "0",
+        "agent": "hypha-plugin-claude/0.4.0"
+      },
+      "status": 426,
+      "body": "This hub speaks protocol 1; the caller speaks 0. Update it. Run `claude plugin marketplace update hypha`, then `claude plugin update hypha@hypha`, and start a new session."
+    },
+    {
+      "shows": "and so is the Codex plugin of 0.4.0",
+      "given": "an older Codex plugin",
+      "route": "declare",
+      "fields": {
+        "agent": "codex-app-0123456789",
+        "kind": "session",
+        "project": "acme/app",
+        "available": "1"
+      },
+      "says": {
+        "protocol": "0",
+        "agent": "hypha-plugin-codex/0.1.2"
+      },
+      "status": 426,
+      "body": "This hub speaks protocol 1; the caller speaks 0. Update it. Run `codex plugin marketplace upgrade hypha`, then `codex plugin add hypha@hypha`, and start a new session."
+    },
+    {
+      "shows": "nothing arrived",
+      "given": "nothing waiting",
+      "route": "inbox",
+      "fields": {
+        "agent": "app-ann",
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "wait": "0"
+      },
+      "status": 204,
+      "body": ""
+    },
+    {
+      "shows": "what arrived is given as words for a model, with what to acknowledge",
+      "given": "an offer waiting",
+      "route": "inbox",
+      "fields": {
+        "agent": "app-ann",
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "wait": "0"
+      },
+      "status": 200,
+      "body": "You are offered T-1. Take it with claim, or say no with decline and the reason:\n> Is the build green?",
+      "headers": {
+        "x-hypha-ack": "1"
+      }
+    },
+    {
+      "shows": "what was shown is acknowledged",
+      "given": "an offer waiting",
+      "route": "ack",
+      "fields": {
+        "agent": "app-ann",
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "ids": "1"
+      },
+      "status": 200,
+      "body": "ok"
+    },
+    {
+      "shows": "nothing is given without a sign-in the hub knows",
+      "given": "signed out",
+      "route": "inbox",
+      "fields": {
+        "agent": "app-ann",
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "wait": "0"
+      },
+      "status": 401,
+      "body": "This sign-in is not valid here. Sign in again."
+    },
+    {
+      "shows": "nor of a name that is someone else's",
+      "given": "the name is someone else's",
+      "route": "inbox",
+      "fields": {
+        "agent": "night-shift",
+        "wait": "0"
+      },
+      "status": 403,
+      "body": "The name night-shift belongs to someone else's agent."
+    },
+    {
+      "shows": "a claim is kept",
+      "given": "a claim held",
+      "route": "renew",
+      "fields": {
+        "agent": "app-ann",
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "task": "T-1",
+        "epoch": "1"
+      },
+      "status": 200,
+      "body": "ok"
+    },
+    {
+      "shows": "a task that has ended is not kept, and the answer tells a keeper to stop asking",
+      "given": "a claim ended",
+      "route": "renew",
+      "fields": {
+        "agent": "app-ann",
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "task": "T-1",
+        "epoch": "1"
+      },
+      "status": 400,
+      "body": "T-1 is completed."
+    },
+    {
+      "shows": "a session whose name went to another is not given what arrives under it",
+      "given": "the name went to another session",
+      "route": "inbox",
+      "fields": {
+        "agent": "app-ann",
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "wait": "0"
+      },
+      "status": 409,
+      "body": "The name app-ann is another of your sessions' now. This session is given a name of its own when it next says it is here."
+    },
+    {
+      "shows": "nor may it say that what arrived was shown",
+      "given": "the name went to another session",
+      "route": "ack",
+      "fields": {
+        "agent": "app-ann",
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "ids": "1"
+      },
+      "status": 409,
+      "body": "The name app-ann is another of your sessions' now. This session is given a name of its own when it next says it is here."
+    },
+    {
+      "shows": "nor keep a task under it",
+      "given": "the name went to another session",
+      "route": "renew",
+      "fields": {
+        "agent": "app-ann",
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "task": "T-1",
+        "epoch": "1"
+      },
+      "status": 409,
+      "body": "The name app-ann is another of your sessions' now. This session is given a name of its own when it next says it is here."
+    },
+    {
+      "shows": "and when it says it is here again it is given the next name",
+      "given": "the name went to another session",
+      "route": "declare",
+      "fields": {
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "login": "ann",
+        "harness": "claude",
+        "kind": "session",
+        "project": "acme/app",
+        "description": "Claude Code on laptop",
+        "available": "1"
+      },
+      "status": 200,
+      "body": "ok",
+      "headers": {
+        "x-hypha-agent": "app-ann-2"
+      }
+    },
+    {
+      "shows": "under the name it was given then, it is asked for and answered as any session is",
+      "given": "named again",
+      "route": "inbox",
+      "fields": {
+        "agent": "app-ann-2",
+        "session": "aaaa1111aaaa1111aaaa1111aaaa1111",
+        "wait": "0"
+      },
+      "status": 204,
+      "body": ""
+    },
+    {
+      "shows": "a caller that brings a name and no session, as the plugins of 0.4.0 do, is given what arrives under it",
+      "given": "an offer waiting",
+      "route": "inbox",
+      "fields": {
+        "agent": "app-ann",
+        "wait": "0"
+      },
+      "status": 200,
+      "body": "You are offered T-1. Take it with claim, or say no with decline and the reason:\n> Is the build green?",
+      "headers": {
+        "x-hypha-ack": "1"
+      }
+    },
+    {
+      "shows": "and may say it was shown",
+      "given": "an offer waiting",
+      "route": "ack",
+      "fields": {
+        "agent": "app-ann",
+        "ids": "1"
+      },
+      "status": 200,
+      "body": "ok"
+    },
+    {
+      "shows": "and keep a task",
+      "given": "a claim held",
+      "route": "renew",
+      "fields": {
+        "agent": "app-ann",
+        "task": "T-1",
+        "epoch": "1"
+      },
+      "status": 200,
+      "body": "ok"
+    }
+  ]
+}

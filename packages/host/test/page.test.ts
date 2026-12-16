@@ -41,6 +41,8 @@ const facts = {
   updates: "Updates: automatic, on the stable channel, looked for at most once a day. Not looked for yet.",
   updateFailed: null,
   newer: null,
+  hub: "0.5.0",
+  hubOld: null,
   running: ["T-1"],
   waiting: [],
 };
@@ -129,6 +131,9 @@ describe("the host's own page", () => {
     const page = await (await fetch(at + "/")).text();
     expect(page).toContain('<input type="checkbox" id="auto"> Keep hypha-host current by itself.');
     expect(page).toContain('autoUpdate: $("auto").checked');
+    // The hub's release beside its address, and what an older hub means in the line for what needs a person.
+    expect(page).toContain('(state.hub ? " (Hypha " + state.hub + ")" : "")');
+    expect(page).toContain('$("warn").textContent = [state.unlisted, state.hubOld, ');
   });
 
   it("keeps a folder written with ~ as the one under the person's home, for the running host too", async () => {

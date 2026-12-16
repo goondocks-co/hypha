@@ -31,6 +31,7 @@ import {
 } from "@hypha/protocol";
 import { EVENTS, SESSION_DRIVERS, WOKE, type Event, type Input, type SessionDriver } from "../drivers/session";
 import { begin, standing as updates } from "../auto";
+import { behind, releaseOf } from "../hub";
 import { clearOld } from "../update";
 import { BUILT, VERSION } from "../version";
 import { exists, program, sessionProcess, session as alive } from "./alive";
@@ -554,9 +555,9 @@ function join(d: SessionDriver, args: string[], io: Io): number {
 }
 
 /**
- * Why a session here is or is not in Hypha: one line for each thing that has to be right. It asks the hub two
- * things (is it there, and is this machine's sign-in good) and tells it nothing about the project, so it may
- * be run where sessions do not take part. The sign-in itself is never printed.
+ * Why a session here is or is not in Hypha: one line for each thing that has to be right. It asks the hub
+ * three things (is it there, which release is it, and is this machine's sign-in good) and tells it nothing
+ * about the project, so it may be run where sessions do not take part. The sign-in itself is never printed.
  */
 async function status(d: SessionDriver, args: string[], io: Io): Promise<number> {
   const setting = (args.find((a) => /^https?:\/\//.test(a)) ?? d.setting?.(io.env))?.replace(/\/+$/, ""),
@@ -586,7 +587,12 @@ async function status(d: SessionDriver, args: string[], io: Io): Promise<number>
     if (!health) say(`Hub: ${at.hub} (does not answer: check the address and the network)`);
     else if (!health.ok)
       say(`Hub: ${at.hub} (answers ${health.status} where a hub says 200: is this a Hypha hub's address?)`);
-    else say(`Hub: ${at.hub} (answers)`);
+    else {
+      // A hub is updated by whoever deployed it, and may be older than this program can work with: say which it is.
+      const release = await releaseOf(`${at.hub}/mcp`, at.token),
+        old = behind(release);
+      say(`Hub: ${at.hub} (answers${release && !old ? `; it is Hypha ${release}` : ""})${old ? ` ${old}` : ""}`);
+    }
     if (!health?.ok) say("Sign-in: not checked, because the hub did not answer.");
     else {
       const a = await ask(at, d.name, "whoami", {}, 6000),

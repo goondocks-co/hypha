@@ -90,6 +90,15 @@ must work with the hub and the plugins of the release before it: a change that n
 the hub first, and the program uses it only where the hub has it. The hooks files of earlier releases are
 held by a test for the same reason.
 
+The hub's side of that is held by tests too. `HUB_FROM` in `packages/host/src/hub.ts` names the oldest hub
+release the program works with, and `packages/host/test/hub-0.5` keeps that hub as text: what each tool
+takes, what a host was answered through one task, and the hook routes' exchanges. Every stand-in hub in the
+host's tests asks that text about each call it is given, so a call that hub would refuse, or an answer it
+did not give, fails the test that made it; `hub-contract.test.ts` runs a whole task on those answers. A host
+or a session that meets a hub older than `HUB_FROM` says so in plain words, on the host's page and in the
+session's status. When the program is to rely on something a later hub release added, that release must be
+out first: keep its answers as `packages/hub/test/held.test.ts` says how, and move `HUB_FROM` with them.
+
 Contributions are under the project's licence, [Apache-2.0](LICENSE).
 
 ## Checking the Codex plugin

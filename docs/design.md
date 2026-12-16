@@ -643,7 +643,10 @@ running, waiting or being decided, and stops as if asked to; launchd, systemd or
 which keep it running anyway, start it from the new file. Task Scheduler starts a stopped host only on every
 fifth minute, so on Windows the host stops in the seconds before one. A host nothing keeps running stays up
 and says a newer program is waiting. A program moves ahead of its hub and its plugins this way, so a
-release's program works with the hub and the plugins of the release before it.
+release's program works with the hub and the plugins of the release before it. That hub is kept as text
+under the host's tests, which refuse a call it would not take and an answer it did not give. A hub says which
+release it is as it answers a connection; a host and a session's status read that, show it, and say in plain
+words when the hub is older than the program works with.
 
 On a person's machine Hypha touches only what it added. Everything the session core keeps is in Hypha's own
 two folders; the one file of a harness's own it writes is the one Claude Code hands a session's first hook

@@ -1,0 +1,956 @@
+{
+  "release": "0.5.0",
+  "protocol": 1,
+  "tools": {
+    "whoami": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "declare": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use."
+        },
+        "kind": {
+          "description": "session: a person's interactive agent. host: a machine that takes work. cloud: an agent that runs on its vendor's machines, in runs that start and end.",
+          "type": "string",
+          "enum": ["session", "host", "lead", "worker", "cloud"]
+        },
+        "card": {
+          "description": "What you are: description, project (owner/name), and for a host its projects, harnesses and limits",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "available": {
+          "description": "True if you may be given work or messaged. Leave out unless your person asked for it.",
+          "type": "boolean"
+        }
+      },
+      "required": ["agent"],
+      "additionalProperties": false
+    },
+    "agents": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "inbox": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use."
+        },
+        "ack": {
+          "description": "Ids of items you have dealt with",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "wait_s": {
+          "description": "Wait up to this many seconds for something to arrive. The hub answers after 50 at the latest; call again to keep waiting.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": ["agent"],
+      "additionalProperties": false
+    },
+    "create_task": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use."
+        },
+        "ask": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assignee": {
+          "description": "Who the work is for: a name from agents. Left out, the task is offered to nobody: only an agent of the person whose work it is can claim it. A host takes work this way only from its own person's agents; other people reach it from a Slack channel it is offered in.",
+          "type": "string"
+        },
+        "parent_id": {
+          "description": "The task this is part of. You must hold it.",
+          "type": "string"
+        },
+        "project": {
+          "description": "owner/name",
+          "type": "string"
+        }
+      },
+      "required": ["agent", "ask"],
+      "additionalProperties": false
+    },
+    "get_task": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "description": "A task id such as T-12"
+        }
+      },
+      "required": ["task_id"],
+      "additionalProperties": false
+    },
+    "wait_task": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "description": "A task id such as T-12"
+        },
+        "wait_s": {
+          "description": "Wait up to this many seconds for something to arrive. The hub answers after 50 at the latest; call again to keep waiting.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": ["task_id"],
+      "additionalProperties": false
+    },
+    "claim": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use."
+        },
+        "task_id": {
+          "type": "string",
+          "description": "A task id such as T-12"
+        }
+      },
+      "required": ["agent", "task_id"],
+      "additionalProperties": false
+    },
+    "renew": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use."
+        },
+        "task_id": {
+          "type": "string",
+          "description": "A task id such as T-12"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "The epoch returned by claim"
+        }
+      },
+      "required": ["agent", "task_id", "epoch"],
+      "additionalProperties": false
+    },
+    "post": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use."
+        },
+        "task_id": {
+          "type": "string",
+          "description": "A task id such as T-12"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "The epoch returned by claim"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["progress", "decision", "note", "usage"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["agent", "task_id", "text"],
+      "additionalProperties": false
+    },
+    "ask_human": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use."
+        },
+        "task_id": {
+          "type": "string",
+          "description": "A task id such as T-12"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "The epoch returned by claim"
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1
+        },
+        "approval": {
+          "type": "boolean"
+        }
+      },
+      "required": ["agent", "task_id", "epoch", "question"],
+      "additionalProperties": false
+    },
+    "complete": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use."
+        },
+        "task_id": {
+          "type": "string",
+          "description": "A task id such as T-12"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "The epoch returned by claim"
+        },
+        "state": {
+          "type": "string",
+          "enum": ["completed", "failed", "canceled"]
+        },
+        "result": {
+          "type": "string"
+        }
+      },
+      "required": ["agent", "task_id", "epoch", "result"],
+      "additionalProperties": false
+    },
+    "decline": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use."
+        },
+        "task_id": {
+          "type": "string",
+          "description": "A task id such as T-12"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["agent", "task_id", "reason"],
+      "additionalProperties": false
+    },
+    "message": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use."
+        },
+        "to": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "task_id": {
+          "type": "string",
+          "description": "A task id such as T-12"
+        }
+      },
+      "required": ["agent", "to", "text", "task_id"],
+      "additionalProperties": false
+    },
+    "task_token": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use."
+        },
+        "task_id": {
+          "type": "string",
+          "description": "A task id such as T-12"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "The epoch returned by claim"
+        },
+        "lead": {
+          "type": "string",
+          "description": "The name the lead will use"
+        }
+      },
+      "required": ["agent", "task_id", "epoch", "lead"],
+      "additionalProperties": false
+    }
+  },
+  "answers": {
+    "whoami": {
+      "tool": "whoami",
+      "args": {},
+      "answer": {
+        "ok": true,
+        "person": "U1",
+        "sign_in": "test",
+        "agents": [],
+        "task": null
+      }
+    },
+    "declare": {
+      "tool": "declare",
+      "args": {
+        "agent": "bench",
+        "kind": "host",
+        "available": true,
+        "card": {
+          "description": "Takes work on 1 project, led by stand-in.",
+          "projects": ["acme/app"],
+          "harnesses": ["stand-in"],
+          "lead": "stand-in",
+          "tasks": {
+            "limit": 2,
+            "running": 0,
+            "waiting": 0
+          },
+          "confined": false,
+          "canConfine": false,
+          "pool": false,
+          "platform": "linux"
+        }
+      },
+      "answer": {
+        "ok": true,
+        "agent": {
+          "name": "bench",
+          "owner": "U1",
+          "kind": "host",
+          "card": {
+            "description": "Takes work on 1 project, led by stand-in.",
+            "projects": ["acme/app"],
+            "harnesses": ["stand-in"],
+            "lead": "stand-in",
+            "tasks": {
+              "limit": 2,
+              "running": 0,
+              "waiting": 0
+            },
+            "confined": false,
+            "canConfine": false,
+            "pool": false,
+            "platform": "linux"
+          },
+          "available": true,
+          "seenAt": 1800000000000,
+          "here": true
+        }
+      }
+    },
+    "inbox: nothing": {
+      "tool": "inbox",
+      "args": {
+        "agent": "bench",
+        "ack": [],
+        "wait_s": 0
+      },
+      "answer": {
+        "ok": true,
+        "items": []
+      }
+    },
+    "inbox: an offer": {
+      "tool": "inbox",
+      "args": {
+        "agent": "bench",
+        "ack": [],
+        "wait_s": 0
+      },
+      "answer": {
+        "ok": true,
+        "items": [
+          {
+            "id": 1,
+            "agent": "bench",
+            "kind": "offer",
+            "taskId": "T-1",
+            "body": {
+              "ask": "Add a file called made.txt",
+              "resume": false
+            },
+            "at": 1800000000000
+          }
+        ]
+      }
+    },
+    "get_task: offered": {
+      "tool": "get_task",
+      "args": {
+        "task_id": "T-1"
+      },
+      "answer": {
+        "ok": true,
+        "task": {
+          "id": "T-1",
+          "contextId": "T-1",
+          "state": "submitted",
+          "ask": "Add a file called made.txt",
+          "createdBy": "agent:app-ann",
+          "assignee": "bench",
+          "lease": null,
+          "parentId": null,
+          "depth": 0,
+          "project": "acme/app",
+          "channel": null,
+          "pool": null,
+          "gate": null,
+          "question": null,
+          "result": null,
+          "stopBy": null,
+          "reoffers": 0,
+          "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+          "createdAt": 1800000000000,
+          "updatedAt": 1800000000000
+        },
+        "events": [
+          {
+            "id": 1,
+            "at": 1800000000000,
+            "taskId": "T-1",
+            "type": "created",
+            "actor": "agent:app-ann",
+            "data": {
+              "assignee": "bench",
+              "parentId": null
+            },
+            "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+          }
+        ]
+      }
+    },
+    "agents": {
+      "tool": "agents",
+      "args": {},
+      "answer": {
+        "ok": true,
+        "agents": [
+          {
+            "name": "app-ann",
+            "owner": "U1",
+            "kind": "session",
+            "card": {},
+            "available": false,
+            "seenAt": 1800000000000,
+            "here": true
+          },
+          {
+            "name": "bench",
+            "owner": "U1",
+            "kind": "host",
+            "card": {
+              "description": "Takes work on 1 project, led by stand-in.",
+              "projects": ["acme/app"],
+              "harnesses": ["stand-in"],
+              "lead": "stand-in",
+              "tasks": {
+                "limit": 2,
+                "running": 0,
+                "waiting": 0
+              },
+              "confined": false,
+              "canConfine": false,
+              "pool": false,
+              "platform": "linux"
+            },
+            "available": true,
+            "seenAt": 1800000000000,
+            "here": true
+          }
+        ]
+      }
+    },
+    "claim": {
+      "tool": "claim",
+      "args": {
+        "agent": "bench",
+        "task_id": "T-1"
+      },
+      "answer": {
+        "ok": true,
+        "epoch": 1,
+        "expires": 1800000120000,
+        "resume": false,
+        "task": {
+          "id": "T-1",
+          "contextId": "T-1",
+          "state": "working",
+          "ask": "Add a file called made.txt",
+          "createdBy": "agent:app-ann",
+          "assignee": "bench",
+          "lease": {
+            "holder": "bench",
+            "epoch": 1,
+            "expires": 1800000120000
+          },
+          "parentId": null,
+          "depth": 0,
+          "project": "acme/app",
+          "channel": null,
+          "pool": null,
+          "gate": null,
+          "question": null,
+          "result": null,
+          "stopBy": null,
+          "reoffers": 0,
+          "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+          "createdAt": 1800000000000,
+          "updatedAt": 1800000000000
+        }
+      }
+    },
+    "claim: taken already": {
+      "tool": "claim",
+      "args": {
+        "agent": "bench",
+        "task_id": "T-1"
+      },
+      "answer": {
+        "ok": false,
+        "error": "wrong_state",
+        "message": "T-1 is held by bench."
+      }
+    },
+    "inbox: the offer dealt with": {
+      "tool": "inbox",
+      "args": {
+        "agent": "bench",
+        "ack": [1],
+        "wait_s": 0
+      },
+      "answer": {
+        "ok": true,
+        "items": []
+      }
+    },
+    "task_token": {
+      "tool": "task_token",
+      "args": {
+        "agent": "bench",
+        "task_id": "T-1",
+        "epoch": 1,
+        "lead": "bench-lead"
+      },
+      "answer": {
+        "ok": true,
+        "token": "hyt_made_up"
+      }
+    },
+    "renew": {
+      "tool": "renew",
+      "args": {
+        "agent": "bench",
+        "task_id": "T-1",
+        "epoch": 1
+      },
+      "answer": {
+        "ok": true,
+        "expires": 1800000150000
+      }
+    },
+    "post": {
+      "tool": "post",
+      "args": {
+        "agent": "bench",
+        "task_id": "T-1",
+        "epoch": 1,
+        "kind": "usage",
+        "text": "{\"run\":1,\"counted\":[{\"secret\":\"EXAMPLE_API_KEY\",\"host\":\"api.example.test\",\"model\":\"made-up-model\",\"input\":10,\"cached\":0,\"written\":0,\"output\":5,\"calls\":1}],\"reported\":{\"harness\":\"stand-in\",\"input\":10,\"cached\":0,\"written\":0,\"output\":5,\"costUsd\":null}}"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    "post: a decision": {
+      "tool": "post",
+      "args": {
+        "agent": "bench",
+        "task_id": "T-1",
+        "epoch": 1,
+        "kind": "decision",
+        "text": "Use a text file."
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    "ask_human": {
+      "tool": "ask_human",
+      "args": {
+        "agent": "bench",
+        "task_id": "T-1",
+        "epoch": 1,
+        "question": "Tabs or spaces?"
+      },
+      "answer": {
+        "ok": true,
+        "task": {
+          "id": "T-1",
+          "contextId": "T-1",
+          "state": "input-required",
+          "ask": "Add a file called made.txt",
+          "createdBy": "agent:app-ann",
+          "assignee": "bench",
+          "lease": {
+            "holder": "bench",
+            "epoch": 1,
+            "expires": 1800000150000
+          },
+          "parentId": null,
+          "depth": 0,
+          "project": "acme/app",
+          "channel": null,
+          "pool": null,
+          "gate": null,
+          "question": "Tabs or spaces?",
+          "result": null,
+          "stopBy": null,
+          "reoffers": 0,
+          "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+          "createdAt": 1800000000000,
+          "updatedAt": 1800000030000
+        }
+      }
+    },
+    "inbox: an answer": {
+      "tool": "inbox",
+      "args": {
+        "agent": "bench",
+        "ack": [],
+        "wait_s": 0
+      },
+      "answer": {
+        "ok": true,
+        "items": [
+          {
+            "id": 2,
+            "agent": "bench",
+            "kind": "answer",
+            "taskId": "T-1",
+            "body": {
+              "question": "Tabs or spaces?",
+              "text": "Spaces.",
+              "by": "person:U1"
+            },
+            "at": 1800000030000
+          }
+        ]
+      }
+    },
+    "inbox: the answer dealt with": {
+      "tool": "inbox",
+      "args": {
+        "agent": "bench",
+        "ack": [2],
+        "wait_s": 0
+      },
+      "answer": {
+        "ok": true,
+        "items": []
+      }
+    },
+    "get_task: in hand": {
+      "tool": "get_task",
+      "args": {
+        "task_id": "T-1"
+      },
+      "answer": {
+        "ok": true,
+        "task": {
+          "id": "T-1",
+          "contextId": "T-1",
+          "state": "working",
+          "ask": "Add a file called made.txt",
+          "createdBy": "agent:app-ann",
+          "assignee": "bench",
+          "lease": {
+            "holder": "bench",
+            "epoch": 1,
+            "expires": 1800000150000
+          },
+          "parentId": null,
+          "depth": 0,
+          "project": "acme/app",
+          "channel": null,
+          "pool": null,
+          "gate": null,
+          "question": null,
+          "result": null,
+          "stopBy": null,
+          "reoffers": 0,
+          "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+          "createdAt": 1800000000000,
+          "updatedAt": 1800000030000
+        },
+        "events": [
+          {
+            "id": 1,
+            "at": 1800000000000,
+            "taskId": "T-1",
+            "type": "created",
+            "actor": "agent:app-ann",
+            "data": {
+              "assignee": "bench",
+              "parentId": null
+            },
+            "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+          },
+          {
+            "id": 2,
+            "at": 1800000000000,
+            "taskId": "T-1",
+            "type": "claimed",
+            "actor": "agent:bench",
+            "data": {
+              "epoch": 1,
+              "resume": false
+            },
+            "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+          },
+          {
+            "id": 3,
+            "at": 1800000030000,
+            "taskId": "T-1",
+            "type": "post",
+            "actor": "agent:bench",
+            "data": {
+              "kind": "usage",
+              "text": "{\"run\":1,\"counted\":[{\"secret\":\"EXAMPLE_API_KEY\",\"host\":\"api.example.test\",\"model\":\"made-up-model\",\"input\":10,\"cached\":0,\"written\":0,\"output\":5,\"calls\":1}],\"reported\":{\"harness\":\"stand-in\",\"input\":10,\"cached\":0,\"written\":0,\"output\":5,\"costUsd\":null}}"
+            },
+            "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+          },
+          {
+            "id": 4,
+            "at": 1800000030000,
+            "taskId": "T-1",
+            "type": "post",
+            "actor": "agent:bench",
+            "data": {
+              "kind": "decision",
+              "text": "Use a text file."
+            },
+            "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+          },
+          {
+            "id": 5,
+            "at": 1800000030000,
+            "taskId": "T-1",
+            "type": "asked",
+            "actor": "agent:bench",
+            "data": {
+              "question": "Tabs or spaces?",
+              "approval": false
+            },
+            "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+          },
+          {
+            "id": 6,
+            "at": 1800000030000,
+            "taskId": "T-1",
+            "type": "answered",
+            "actor": "person:U1",
+            "data": {
+              "text": "Spaces."
+            },
+            "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+          }
+        ]
+      }
+    },
+    "complete": {
+      "tool": "complete",
+      "args": {
+        "agent": "bench",
+        "task_id": "T-1",
+        "epoch": 1,
+        "state": "completed",
+        "result": "Used spaces."
+      },
+      "answer": {
+        "ok": true,
+        "task": {
+          "id": "T-1",
+          "contextId": "T-1",
+          "state": "completed",
+          "ask": "Add a file called made.txt",
+          "createdBy": "agent:app-ann",
+          "assignee": "bench",
+          "lease": null,
+          "parentId": null,
+          "depth": 0,
+          "project": "acme/app",
+          "channel": null,
+          "pool": null,
+          "gate": null,
+          "question": null,
+          "result": "Used spaces.",
+          "stopBy": null,
+          "reoffers": 0,
+          "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+          "createdAt": 1800000000000,
+          "updatedAt": 1800000030000
+        }
+      }
+    },
+    "renew: after the end": {
+      "tool": "renew",
+      "args": {
+        "agent": "bench",
+        "task_id": "T-1",
+        "epoch": 1
+      },
+      "answer": {
+        "ok": false,
+        "error": "wrong_state",
+        "message": "T-1 is completed."
+      }
+    },
+    "inbox: an offer for another project": {
+      "tool": "inbox",
+      "args": {
+        "agent": "bench",
+        "ack": [],
+        "wait_s": 0
+      },
+      "answer": {
+        "ok": true,
+        "items": [
+          {
+            "id": 4,
+            "agent": "bench",
+            "kind": "offer",
+            "taskId": "T-2",
+            "body": {
+              "ask": "Fix the site",
+              "resume": false
+            },
+            "at": 1800000030000
+          }
+        ]
+      }
+    },
+    "get_task: for another project": {
+      "tool": "get_task",
+      "args": {
+        "task_id": "T-2"
+      },
+      "answer": {
+        "ok": true,
+        "task": {
+          "id": "T-2",
+          "contextId": "T-2",
+          "state": "submitted",
+          "ask": "Fix the site",
+          "createdBy": "agent:app-ann",
+          "assignee": "bench",
+          "lease": null,
+          "parentId": null,
+          "depth": 0,
+          "project": "acme/site",
+          "channel": null,
+          "pool": null,
+          "gate": null,
+          "question": null,
+          "result": null,
+          "stopBy": null,
+          "reoffers": 0,
+          "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+          "createdAt": 1800000030000,
+          "updatedAt": 1800000030000
+        },
+        "events": [
+          {
+            "id": 8,
+            "at": 1800000030000,
+            "taskId": "T-2",
+            "type": "created",
+            "actor": "agent:app-ann",
+            "data": {
+              "assignee": "bench",
+              "parentId": null
+            },
+            "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+          }
+        ]
+      }
+    },
+    "decline": {
+      "tool": "decline",
+      "args": {
+        "agent": "bench",
+        "task_id": "T-2",
+        "reason": "`bench` has no checkout of acme/site."
+      },
+      "answer": {
+        "ok": true,
+        "task": {
+          "id": "T-2",
+          "contextId": "T-2",
+          "state": "rejected",
+          "ask": "Fix the site",
+          "createdBy": "agent:app-ann",
+          "assignee": "bench",
+          "lease": null,
+          "parentId": null,
+          "depth": 0,
+          "project": "acme/site",
+          "channel": null,
+          "pool": null,
+          "gate": null,
+          "question": null,
+          "result": "`bench` has no checkout of acme/site.",
+          "stopBy": null,
+          "reoffers": 0,
+          "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+          "createdAt": 1800000030000,
+          "updatedAt": 1800000030000
+        }
+      }
+    }
+  }
+}

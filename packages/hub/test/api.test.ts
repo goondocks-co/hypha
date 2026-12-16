@@ -2,6 +2,7 @@
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { BREAKER_COUNT, LEASE_MS } from "@hypha/protocol";
+import root from "../../../package.json";
 import * as api from "../src/api";
 import type { Ctx } from "../src/db";
 import * as messages from "../src/messages";
@@ -390,7 +391,8 @@ describe("over HTTP", () => {
       capabilities: {},
       clientInfo: { name: "test", version: "0" },
     });
-    expect(init.body.result.serverInfo.name).toBe("hypha");
+    // It says which release it is: a host and a session's status read it there, to say when the hub is the older.
+    expect(init.body.result.serverInfo).toEqual({ name: "hypha", version: root.version });
     const listed = await rpc(token, "tools/list", {});
     expect(listed.body.result.tools.map((t: any) => t.name)).toEqual(
       expect.arrayContaining(["whoami", "declare", "inbox", "create_task", "claim", "renew", "complete"]),

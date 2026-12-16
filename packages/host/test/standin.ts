@@ -2,11 +2,14 @@
 // plugins' hooks files. It knows nothing of its own. It answers a call only with the exchange
 // packages/protocol/src/hook.ts records for the situation a test put it in, and a call the record does not
 // hold is kept in `unrecorded`, which every test using it expects to be empty. The hub's own tests prove the
-// real hub gives those same answers.
+// real hub gives those same answers. And every answer it gives has to be one the oldest hub this program is
+// held to work with gave too (held.ts), since a hub is often older than the program that calls it.
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { SAID_PROTOCOL, hookRoute, recorded, type HookRoute, type HookSituation } from "@hypha/protocol";
+import root from "../../../package.json";
+import { differs } from "./held";
 
 export const TOKEN = `TTEST.hyp_${"0".repeat(64)}`;
 /** The program, run from this checkout. */
@@ -22,10 +25,18 @@ export interface Call {
 export interface StandIn {
   /** Where it listens: what a sign-in's `url` file holds. */
   origin: string;
+  /** The release it says it is, as a hub does to whoever connects. Null: one that does not say. */
+  release: string | null;
   /** The situation the hub is in, which decides what it answers. A test sets it. */
   given: HookSituation[];
   calls: Call[];
+  /** What it was asked that the record does not hold, or that the oldest hub the program is held to answers otherwise. */
   unrecorded: string[];
+  /**
+   * True in a test of something only a hub later than that one answers. Such a test says nothing of the
+   * older hub: another has to say what the program does when it meets one.
+   */
+  later: boolean;
   /** What it does as a call arrives, before it answers: a test moves the situation on here. */
   on: Partial<Record<HookRoute, () => void | Promise<void>>>;
   routes(): HookRoute[];
@@ -39,6 +50,19 @@ export function standIn(): StandIn {
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/health") return Response.json({ ok: true });
+      // A connection's first words, which a hub answers with the release it is (packages/hub/src/mcp.ts).
+      if (url.pathname === "/mcp")
+        return hub.release
+          ? Response.json({
+              jsonrpc: "2.0",
+              id: 1,
+              result: {
+                protocolVersion: "2025-06-18",
+                capabilities: {},
+                serverInfo: { name: "hypha", version: hub.release },
+              },
+            })
+          : new Response("Not found", { status: 404 });
       const route = hookRoute(req.method, url.pathname);
       const fields = Object.fromEntries(
         req.method === "GET" ? url.searchParams : new URLSearchParams(await req.text()),
@@ -59,14 +83,19 @@ export function standIn(): StandIn {
         hub.unrecorded.push(`${route} ${JSON.stringify(fields)} given ${hub.given.join(", ")}`);
         return new Response("no", { status: 599 });
       }
+      // The hub this program meets may be older than the program (held.ts): it has to answer this alike.
+      const no = hub.later ? null : differs(x, fields, hub.given);
+      if (no) hub.unrecorded.push(no);
       return new Response(x.status === 204 ? null : x.body, { status: x.status, headers: x.headers ?? {} });
     },
   });
   const hub: StandIn = {
     origin: server.url.origin,
+    release: root.version,
     given: ["signed in"],
     calls: [],
     unrecorded: [],
+    later: false,
     on: {},
     routes: () => hub.calls.map((c) => c.route),
     stop: () => void server.stop(true),
