@@ -38,6 +38,9 @@ release they lead to.
 - A session that claims a task keeps it for half an hour from the last thing it said about it, as a cloud
   agent does, and for as long as the task waits for a person's answer or for a task opened under it. So one
   session can lead several tasks without calling the hub every 30 seconds. A host's claim is unchanged.
+- The Claude Code and Codex plugins tell a session how to lead work in several tasks: a first task it
+  holds itself, a part for each machine, and what each part builds on or waits for. The guide has a section
+  on following such work in Slack.
 
 ## v0.6.1 — 2026-12-16
 

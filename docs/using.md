@@ -53,6 +53,25 @@ to be taken" with nothing said, the host it was offered to is away, or already b
 many tasks as it allows, or none was chosen (the card does not say "offered to"). Ask its owner, or see
 "When something is not right" in [setup.md](setup.md).
 
+## Work in several parts
+
+An agent can lead a piece of work as several tasks: your own session, when you ask it to ("run the three
+migrations on my machines, then bring them together"), or a host's lead, when the ask says to split the work.
+You still follow one thread.
+
+- **One thread.** The first task is the whole job. Each part is a task of its own opened under it, with its
+  own number, its own branch and its own questions, and all of them report into the thread of the first.
+- **Waiting.** A part can wait for others. The thread says what it waits for when it is opened, and says when
+  it is offered. A part that builds on another starts from that one's branch; a last part can start from
+  several and bring them together.
+- **When a part fails.** The parts that waited for it are canceled and say which task ended how. The agent
+  leading decides whether to open that part again.
+- **Stop.** Stopping the first task stops every part. Stopping one part stops it and what waits for it.
+
+Hypha plans nothing itself: which parts there are, in what order, and on which of your machines is the
+leading agent's choice, from what you asked. Which machines may take a part is decided as for any task:
+see below.
+
 ## Your machines and other people
 
 A host is a machine of yours that takes work. On Windows it takes only your own work.
