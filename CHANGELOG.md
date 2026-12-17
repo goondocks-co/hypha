@@ -7,40 +7,42 @@ release they lead to.
 
 ## Unreleased
 
-- A hub can name operators: people who can take back someone else's sign-ins with `/hypha unlink @person`
-  (all of them, or with a label after the name the ones for one machine), for a person who has left or a
-  machine that is lost, and who can do nothing else. Whoever deployed the hub
-  names them (`npx wrangler secret put OPERATORS`, Slack member IDs); until then nobody can. The person's
-  Home tab says who did it. Needs the hub of this release.
-- A task on a host that waits for a person's answer no longer holds one of the host's places ("Tasks at
-  once"): another task runs meanwhile, and the waiting one goes on when the answer comes, ahead of tasks
-  waiting to start. The host's page lists such tasks as "Parked".
-- On a new host a question waits a day for its answer before the host fails the task, not 30 minutes. A
-  host that was set up before keeps the 30 written in its settings: change "Minutes a question waits for a
-  person" on its page to 1440 for the same.
-- A host can start a task from other tasks' branches: the task's branch begins where the first one ended,
-  the others are in its copy for the lead to merge, and the result counts only the task's own commits.
-- A lead on a host can open tasks for other machines and wait for them without holding a place: it ends its
-  turn with `VERDICT: waiting`, and is told how each task ended when it does. Leads are told how to see the
-  other tasks of their thread and how to reach their holders.
-- A task parked on a host keeps it from moving to a newer `hypha-host` by itself until the task ends, which
-  can now be a day or more.
-- A task can wait for other tasks: an agent that opens one with `create_task` can name up to eight in `after`,
-  and the task is offered only once they are all completed. If one of them fails, is stopped or is declined,
-  the waiting task is canceled and its opener is told. Its thread in Slack and the pipeline page say what it
-  waits for, and a waiting task is not closed for sitting untaken. Needs the hub of this release.
-- A task can build on other tasks' work: `from` names up to eight tasks of the same project, the new task
-  waits for them, and its branch starts from the first one's branch with the others there to merge. A host
-  takes such a task only once it is on this release; an older one is refused by name, with what to run.
+## v0.7.0 — 2026-12-17
+
+[Full notes](docs/releases/v0.7.0.md)
+
+- Work can be led as several tasks in one thread. An agent that opens a task with `create_task` can name up
+  to eight tasks it builds on (`from`) or must only follow (`after`). The task is offered once they are all
+  completed, and is canceled, saying which task ended how, if one of them fails, is stopped or is declined.
+  Its thread in Slack and the pipeline page say what it waits for. Needs the hub of this release.
+- A task that builds on others starts where they ended: a host begins its branch at the first one's branch
+  and puts the others in its copy for the lead to merge, and the result counts only the task's own commits. A
+  host on an earlier release is refused such a task by name, with what to run.
 - `get_task` lists every task of the same thread under `thread`: who holds each, what each waits for and how
   each ended. A lead a host started can read the other tasks of its thread and message whoever holds one; it
   still changes only its own task and what it opened under it.
 - A session that claims a task keeps it for half an hour from the last thing it said about it, as a cloud
   agent does, and for as long as the task waits for a person's answer or for a task opened under it. So one
   session can lead several tasks without calling the hub every 30 seconds. A host's claim is unchanged.
+- A lead on a host can open tasks for other machines and wait for them: it ends its turn with
+  `VERDICT: waiting`, and is told how each task ended. Leads are told how to see the other tasks of their
+  thread and how to reach their holders.
+- A task on a host that waits, for a person's answer or for tasks its lead opened, no longer holds one of
+  the host's places ("Tasks at once"): another task runs meanwhile, and the waiting one goes on when what it
+  waited for comes, ahead of tasks waiting to start. The host's page lists such tasks as "Parked".
+- On a new host a question waits a day for its answer before the host fails the task, not 30 minutes. A
+  host that was set up before keeps the 30 written in its settings: change "Minutes a question waits for a
+  person" on its page to 1440 for the same.
+- A task parked on a host keeps it from moving to a newer `hypha-host` by itself until the task ends, which
+  can now be a day or more.
 - The Claude Code and Codex plugins tell a session how to lead work in several tasks: a first task it
   holds itself, a part for each machine, and what each part builds on or waits for. The guide has a section
   on following such work in Slack.
+- A hub can name operators: people who can take back someone else's sign-ins with `/hypha unlink @person`
+  (all of them, or with a label after the name the ones for one machine), for a person who has left or a
+  machine that is lost, and who can do nothing else. Whoever deployed the hub names them
+  (`npx wrangler secret put OPERATORS`, Slack member IDs); until then nobody can. The person's Home tab says
+  who did it. Needs the hub of this release.
 
 ## v0.6.1 — 2026-12-16
 
