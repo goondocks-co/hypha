@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.7.1 — 2026-12-17
+
+[Full notes](docs/releases/v0.7.1.md)
+
 - **Nothing to reload when Hypha updates under an open session.** What a session is told of Hypha is now the
   program's, which updates itself, and no longer text in a plugin: in Claude Code a hook of the plugin gives it
   to the session when the skill is loaded, with no command to allow, and `hypha-host session guide --harness
