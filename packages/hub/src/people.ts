@@ -106,6 +106,17 @@ export function revoke(c: Ctx, person: string, label?: string): number {
   return cur.rowsWritten;
 }
 
+/**
+ * The people this deployment names as operators: they may take back anyone's sign-ins, and nothing else. The
+ * setting holds Slack member IDs separated by commas or spaces. A member ID is a workspace's own, so a hub
+ * that serves more than one workspace writes `T….U…` to say which; one written without is taken for each.
+ */
+export const operators = (configured: string | undefined, workspace: string): string[] =>
+  (configured ?? "").split(/[\s,]+/).flatMap((entry) => {
+    const m = entry.match(/^(?:([A-Z0-9]+)\.)?([UW][A-Z0-9]+)$/);
+    return m && (!m[1] || m[1] === workspace) ? [m[2]!] : [];
+  });
+
 /** A task's own tokens go when its lease ends. */
 export function revokeForTask(c: Ctx, taskId: string): void {
   c.sql.exec("DELETE FROM tokens WHERE task_id = ?", taskId);

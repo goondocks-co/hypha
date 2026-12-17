@@ -13,6 +13,17 @@ async function world<T>(fn: (c: Ctx, clock: { at: number }) => T | Promise<T>): 
   });
 }
 
+describe("operators", () => {
+  it("are the member IDs the setting names, for this workspace", () => {
+    expect(people.operators(undefined, "T1")).toEqual([]);
+    expect(people.operators("", "T1")).toEqual([]);
+    expect(people.operators("U1, U2\nW3", "T1")).toEqual(["U1", "U2", "W3"]);
+    expect(people.operators("T1.U1 T2.U2,U3", "T1")).toEqual(["U1", "U3"]);
+    // Anything that is not a member ID names nobody: a name, a mention, a lower-case id.
+    expect(people.operators("ann @ann <@U1> u1 T1. .U1 T1.T2.U1", "T1")).toEqual([]);
+  });
+});
+
 describe("signing in", () => {
   it("refuses a token that was taken back", () =>
     world(async (c) => {

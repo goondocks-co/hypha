@@ -528,6 +528,9 @@ const listed = (lines: string[], none: string) =>
     ? `${lines.slice(0, HOME_LIST).join("\n")}${lines.length > HOME_LIST ? `\nand ${lines.length - HOME_LIST} more` : ""}`
     : none;
 
+/** How long a person's Home says that an operator took their sign-ins back. */
+const ENDED_SHOWN_MS = 30 * 24 * 60 * 60 * 1000;
+
 /** A person's Home: what is waiting on them, their open work, their agents and what they have signed in. */
 export function homeView(c: Ctx, person: string): { type: "home"; blocks: Record<string, any>[] } {
   const names = new Set(people.agentsOf(c, person));
@@ -614,9 +617,22 @@ export function homeView(c: Ctx, person: string): { type: "home"; blocks: Record
     ),
   );
 
+  const ended = first(
+    c,
+    "SELECT at, actor, data FROM events WHERE type = 'signins_ended' AND task_id IS NULL AND json_extract(data, '$.person') = ? AND at > ? ORDER BY id DESC LIMIT 1",
+    person,
+    c.now() - ENDED_SHOWN_MS,
+  );
+  blocks.push({ type: "divider" }, header("Your sign-ins"));
+  if (ended) {
+    const n = Number(JSON.parse(ended.data as string).count);
+    blocks.push(
+      section(
+        `:warning: <@${(ended.actor as string).replace(/^person:/, "")}>, an operator of this Hypha, took back ${n} sign-in${n === 1 ? "" : "s"} of yours ${when(ended.at as number)}. A machine that was signed in has to sign in again.`,
+      ),
+    );
+  }
   blocks.push(
-    { type: "divider" },
-    header("Your sign-ins"),
     section(
       listed(
         people
@@ -848,6 +864,27 @@ const HELP = [
   "In a channel: `/hypha here` what is attached · `/hypha project add|remove owner/name` · `/hypha offer|withdraw <host>` let the people here ask your host · `/hypha pool attach|detach <name>` let the people here use a pool",
 ].join("\n");
 
+const OPERATOR_HELP = "You are an operator of this Hypha: `/hypha unlink @person` takes back every sign-in of theirs.";
+const help = (user: string, operators: string[]) => (operators.includes(user) ? `${HELP}\n${OPERATOR_HELP}` : HELP);
+
+/**
+ * An operator takes back every sign-in of someone else's: a person who has left, a machine that is lost. It
+ * is written down, and the person's Home says who did it. It does not keep anyone out: whoever is still in
+ * the Slack workspace can sign in again, since who a person is stays Slack's to say.
+ */
+function unlinkOther(c: Ctx, by: string, person: string, operators: string[]): string {
+  if (!operators.includes(by))
+    return operators.length
+      ? `Only an operator of this Hypha takes back someone else's sign-ins: ${operators.map((o) => `<@${o}>`).join(", ")}. \`/hypha unlink\` with no name takes back your own.`
+      : "Nobody can take back someone else's sign-ins here: this Hypha names no operator. Whoever deployed the hub names them in its `OPERATORS` setting.";
+  const n = people.revoke(c, person);
+  pipeline.signOutAll(c, person);
+  if (!n) return `<@${person}> has no sign-ins to take back.`;
+  tasks.record(c, null, "signins_ended", `person:${by}`, { person, count: n });
+  stale(c, person);
+  return `Took back ${n} sign-in${n === 1 ? "" : "s"} of <@${person}>'s. Their Home tab says that you did. They can sign in again for as long as they are in this workspace.`;
+}
+
 /** Slack may send an address or a link with its own wrapping. What the person typed is what is meant. */
 const plain = (text: string) =>
   text.replace(/<mailto:[^|>]+\|([^>]+)>/g, "$1").replace(/<https?:\/\/[^|>]+\|([^>]+)>/g, "$1");
@@ -873,12 +910,13 @@ export function onCommand(
   user: string,
   typed: string,
   channel = "",
+  operators: string[] = [],
 ): { text: string; link?: string; pipeline?: boolean } {
   people.sawPerson(c, user);
   stale(c, user); // a command may change what their Home shows (a sign-in taken back)
   const text = plain(typed).trim(),
-    [verb = "", arg = ""] = text.split(/\s+/, 2),
-    rest = text.slice(verb.length).trim();
+    [verb = "", arg = ""] = text.split(/\s+/, 2);
+  let rest = text.slice(verb.length).trim();
   switch (verb.toLowerCase()) {
     case "": {
       const here = people.agents(c).filter((a) => a.here || a.woken); // an agent started by a call can be reached though it is not running
@@ -905,12 +943,16 @@ export function onCommand(
             ? `:warning: ${behind.n} thing${Number(behind.n) === 1 ? " has" : "s have"} not been shown in Slack since ${when(Number(behind.since))}.\n`
             : "");
       return {
-        text: `${quiet}${here.length ? `*Here now*\n${here.map((a) => `• \`${a.name}\` (${a.kind}, <@${a.owner}>)${a.here || !a.woken ? "" : ` · ${wake.state(a.woken)}`}${a.available ? "" : " · not taking work"}`).join("\n")}` : "Nobody is connected right now."}\n${HELP}`,
+        text: `${quiet}${here.length ? `*Here now*\n${here.map((a) => `• \`${a.name}\` (${a.kind}, <@${a.owner}>)${a.here || !a.woken ? "" : ` · ${wake.state(a.woken)}`}${a.available ? "" : " · not taking work"}`).join("\n")}` : "Nobody is connected right now."}\n${help(user, operators)}`,
       };
     }
     case "link":
       return arg ? { text: "", link: arg } : { text: "Give the code the machine showed: `/hypha link ABCD-EFGH`" };
     case "unlink": {
+      // A person is named the way Slack sends one, never by a bare word: a bare word is a sign-in's label.
+      const other = rest.match(/^<@([UW][A-Z0-9]+)(?:\|[^>]*)?>$/)?.[1];
+      if (other && other !== user) return { text: unlinkOther(c, user, other, operators) };
+      if (other) rest = ""; // their own name: all of their own
       const n = people.revoke(c, user, rest || undefined);
       if (!rest) pipeline.signOutAll(c, user); // every sign-in: the browsers reading the pipeline page too
       return {
@@ -966,7 +1008,7 @@ export function onCommand(
     case "pipeline":
       return { text: "", pipeline: true }; // the Worker knows the page's address
     default:
-      return { text: HELP };
+      return { text: help(user, operators) };
   }
 }
 

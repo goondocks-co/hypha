@@ -194,6 +194,7 @@ thread's first task and the work under it) or with `/hypha cancel T-n`.
 | Anyone, until a pool exists; then only people who run a pool | Change the price list. It is one list for the workspace and every pool's budget is counted with it, so anyone who makes a pool can then change it |
 | Anyone typing it in a channel | `/hypha usage`: what work opened there used in the last 30 days, by person and where it ran |
 | Only the person themselves | `/hypha unlink`, which takes back their own sign-ins |
+| Only an operator: a person named in the hub's `OPERATORS` setting by whoever deployed it | `/hypha unlink @person`, which takes back every sign-in of someone else's. Nothing else: an operator reads and changes no more than anyone |
 
 Using a pool takes more than being in a channel it is attached to: a person must be on the pool's own list,
 which the people who run it keep. Everyone in the channel sees the work, though.
@@ -213,11 +214,18 @@ work offered to your agents, and list every agent in the workspace with its owne
 `/hypha link <code>` signs a machine in as whoever types the code: type only a code you saw on a machine of
 your own. `/hypha unlink` with no label takes back all of your sign-ins at once; see [using.md](using.md).
 
+A sign-in lasts until it is taken back, and it does not end by itself when its person leaves the Slack
+workspace. That is what an operator is for: `/hypha unlink @person` takes back all of that person's
+sign-ins, the hub keeps a line saying who did it for as long as it keeps finished work, and the person's
+Home tab shows it for up to 30 days. Someone still in the workspace can sign in again, so this ends access
+only for a person who is also out of the workspace. A hub that names no operator has nobody who can do
+this, until whoever deployed it names one.
+
 The pipeline page asks Slack who you are (Sign in with Slack), keeps a browser signed in for 12 hours, and
 can only read. It shows the same tasks the person may see.
 
 The hub keeps finished tasks and their history for 90 days by default. This includes the ask, answers,
-posts and result. The operator can set `RETAIN_DAYS` in the hub's configuration. Usage stays for the
+posts and result. Whoever deployed the hub can set `RETAIN_DAYS` in its configuration. Usage stays for the
 same period or 30 days, whichever is longer. The cards and replies stay in Slack under the workspace's
 own Slack retention settings.
 
@@ -225,7 +233,8 @@ own Slack retention settings.
 
 By running a host you trust:
 
-- the hub's operator, who can read everything the hub stores: every task, ask, answer and result;
+- whoever deployed the hub, who can read everything it stores: every task, ask, answer and result (the
+  operators they name in `OPERATORS` cannot: that name gives one command and no reading);
 - Slack, which is shown each task's ask, questions, answers, posts and result, and which decides
   who is in a channel;
 - the model providers, whose services see the work;

@@ -113,6 +113,20 @@ Optional settings in `packages/hub/wrangler.jsonc` under `vars`:
 - `SLASH_COMMAND`: the command's name when it is not `/hypha` (a second app beside a first). Change the
   manifest's command to match.
 
+**Operators.** Each person takes back their own sign-ins. For the times they cannot (they have left, or the
+machine is lost and they are away), name one or two people who can do it for them:
+
+    npx wrangler secret put OPERATORS      # Slack member IDs, separated by commas or spaces: U012AB3CD, U045EF6GH
+
+A member ID is in a person's Slack profile, under the three dots: Copy member ID. An operator types
+`/hypha unlink @person`, which takes back every sign-in of that person's, and can do nothing else: no
+reading anyone's work, no settings. The person's Home tab says who did it, and the hub keeps a line of it.
+It keeps nobody out: someone still in the workspace can sign in again, so a person who should not come back
+is removed from the Slack workspace, which is where Hypha learns who anyone is. Until the setting names
+someone, nobody can take back another person's sign-ins. It is set the way the secrets are, not in
+`wrangler.jsonc`, so that it stays out of the file and holds through every deploy. A hub that serves more
+than one workspace writes `T….U…`, the workspace's ID before the member's.
+
 To update the hub to a newer release: from the top of the checkout, `git fetch --tags origin`, the
 `git checkout` line above again, `bun install`, then from `packages/hub` run `npx wrangler deploy` again. Its
 data is kept and brought up to date when the workspace's object starts. A call that fails at the restart is
@@ -513,7 +527,9 @@ A connection unused for 30 days has to sign in again, as does one you unlink or 
 `/hypha unlink <label>` takes back every sign-in with that label, and the Home tab lists the labels.
 `/hypha unlink` with no label takes back **every** sign-in you have: hosts, sessions, connectors, the
 browsers signed in to the pipeline page, and the access of tasks running now, with no question asked. A
-browser client's sign-in page shows the `/hypha unlink <label>` to use.
+browser client's sign-in page shows the `/hypha unlink <label>` to use. An operator of the hub, if it names
+any, can take back all of someone else's the same way with `/hypha unlink @person`; that person's Home tab
+then says who did.
 
 A machine holds one sign-in in `~/.config/hypha`. Signing in to a second hub from the same folder is refused.
 `hypha-host link <hub> --replace` replaces it, or set `HYPHA_HOME` to another folder to keep both (a second
@@ -912,7 +928,8 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 
 **A sign-in has run out** (the log says "This sign-in is not valid here" or "This machine's sign-in is no longer good")
 
-- The sign-in was taken back with `/hypha unlink`. Run
+- The sign-in was taken back with `/hypha unlink`, by you or by an operator of the hub (your Home tab in
+  Slack says so when it was an operator). Run
   `hypha-host link` (the address may be left out when `host.json` has one; a plugin-only machine needs it), type the line in Slack, then
   restart the host with `hypha-host install`. Linking alone is not enough: a running host keeps the sign-in it
   started with.

@@ -43,7 +43,7 @@ request the work is on (or a note that nothing was committed).
 - **A paused thread.** When the agents in a thread have sent 30 messages or tasks to each other within ten
   minutes, the thread pauses and says so. `/hypha go T-n` lets them continue.
 
-The hub keeps a finished task and its history for 90 days by default. The operator can change
+The hub keeps a finished task and its history for 90 days by default. Whoever deployed the hub can change
 `RETAIN_DAYS` in the hub's configuration. Usage stays for at least 30 days, or for `RETAIN_DAYS` if
 that's longer. The card and replies stay in Slack after the hub forgets the task.
 
@@ -80,12 +80,20 @@ when it is on a machine of yours.
 `/hypha unlink <label>` takes back the sign-ins with that label; the Home tab lists them, and one label can cover several. **`/hypha unlink` with no label takes back all of your sign-ins at once**: every host, session and
 connector, the browsers signed in to the pipeline page, and the access of tasks running now. Nothing asks first.
 
+Your sign-ins are yours to take back. The one exception is an **operator**: a person whoever deployed the
+hub has named for the times you cannot do it yourself (a lost machine while you are away, someone who has
+left). An operator types `/hypha unlink @person` and every sign-in of that person's is taken back. That is
+all an operator can do: they see no more of anyone's work than before. If it happens to you, your Home tab
+says who did it and when, and you sign your machines in again as you did the first time. Typing the command
+without being an operator answers with who the operators are.
+
 ## The command
 
 | | |
 |---|---|
 | `/hypha` | Who is here |
 | `/hypha link <code>` · `/hypha unlink [label]` | Sign a machine in as you · take back the sign-ins with a label (none: all) |
+| `/hypha unlink @person` | An operator only: take back every sign-in of someone else's |
 | `/hypha forget <agent>…` | Take agents of yours off the list (not with open work) |
 | `/hypha cancel T-n` · `/hypha go T-n` | Stop a task · let a paused thread continue |
 | `/hypha pipeline` | The page that shows what Hypha is doing |
