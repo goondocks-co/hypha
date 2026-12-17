@@ -75,6 +75,8 @@ export function world(driver: Driver, h: Hub, more: Partial<Settings> = {}) {
     sockets: [],
     share: true,
     pullRequests: false,
+    // A place of its own, as a host with room gives: left and taken again without waiting.
+    place: { leave() {}, take: async () => {} },
     answerMs: 2_000,
     unreachableMs: 60_000,
     env: { PATH: process.env.PATH!, HOME: top },

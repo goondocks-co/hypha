@@ -3,16 +3,17 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxItem, Result } from "@hypha/protocol";
+import type { InboxItem, Result, ThreadTask } from "@hypha/protocol";
 import { defaults } from "../src/config";
 import type { Driver } from "../src/drivers";
 import { host } from "../src/host";
 import type { Hub } from "../src/hub";
-import { masked, meter, run, type Settings } from "../src/runner";
+import { instructions, read } from "../src/instructions";
+import { masked, meter, run, type Place, type Settings } from "../src/runner";
 import { pick, type Sandbox } from "../src/sandbox";
 import * as proxy from "../src/proxy";
 import { PRESETS, put } from "../src/secrets";
-import { asked, heldRefused } from "./held";
+import { HELD, answer, asked, heldRefused } from "./held";
 import { commitAndSay, harness, sh, world } from "./lead";
 import { SH, windows } from "./shell";
 
@@ -62,6 +63,38 @@ const tick = async (ms: number) => {
 
 // Every call these tests make to their stand-in hub is one the oldest hub the program is held to work with takes.
 afterEach(() => expect(heldRefused()).toEqual([]));
+
+/** A place that keeps what was done with it. `room` is when it is given back: left out, at once. */
+function place(room?: Promise<void>) {
+  const did: string[] = [];
+  const p: Place = {
+    leave: () => void did.push("leave"),
+    take: async () => {
+      did.push("take");
+      await room;
+    },
+  };
+  return { p, did };
+}
+/** One task of a thread as a hub from 0.7.0 on lists it: here, one opened under T-1 for another machine. */
+const part = (id: string, state: ThreadTask["state"], more: Partial<ThreadTask> = {}): ThreadTask => ({
+  id,
+  state,
+  ask: "A part of the work",
+  assignee: "other-host",
+  holder: null,
+  parentId: "T-1",
+  from: [],
+  after: [],
+  waiting: false,
+  result: null,
+  ...more,
+});
+const say = (text: string) => `printf '%s\\n' 'SAY ${text}'`;
+const until = async (test: () => boolean, ms = 20_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(10)) if (test()) return;
+  throw new Error("waited too long");
+};
 
 describe("a partitioned task", () => {
   it("expires from the claim's send time, closing other tunnels while the lead, model and hub stay up", async () => {
@@ -824,4 +857,347 @@ describe("a task on a host", () => {
     },
     30_000,
   );
+});
+
+describe("a task that starts from other tasks' branches", () => {
+  /** Put a finished task's branch on the remote, with one commit of its own. */
+  const finished = (w: ReturnType<typeof world>, task: string) => {
+    sh(w.checkout, "switch", "-qc", `hypha/${task}`);
+    writeFileSync(join(w.checkout, `${task}.txt`), "made\n");
+    sh(w.checkout, "add", "-A");
+    sh(w.checkout, "commit", "-q", "-m", `add ${task}.txt`);
+    sh(w.checkout, "push", "-q", "origin", `hypha/${task}`);
+    sh(w.checkout, "switch", "-q", "main");
+    sh(w.checkout, "branch", "-qD", `hypha/${task}`);
+  };
+  const claimed = (from: string[]) => ({
+    claim: (a: any) => ({
+      ok: true,
+      epoch: 1,
+      resume: false,
+      task: { id: a.task_id, ask: "Bring the parts together", traceparent: "", from },
+    }),
+  });
+
+  it("begins where the first ended, tells the lead which to merge, and counts only its own commits in the result", async () => {
+    const d = harness([
+        `git merge -q --no-edit origin/hypha/t-8 && test -e t-7.txt && ${commitAndSay("Brought together.\\nVERDICT: done")}`,
+      ]),
+      { h, of } = hub(claimed(["T-7", "T-8"])),
+      w = world(d, h);
+    finished(w, "t-7");
+    finished(w, "t-8");
+    const told = spyOn(d, "prepare");
+    try {
+      expect((await run(w.settings, "T-1").done).ended).toBe("completed");
+      expect(told.mock.calls[0]![0].instructions).toContain(
+        "on branch hypha/t-1, started from hypha/t-7. Commit your work",
+      );
+      expect(told.mock.calls[0]![0].instructions).toContain(
+        "Your branch began at the tip of hypha/t-7, so that task's work is already in it. Before anything else, merge origin/hypha/t-8 into hypha/t-1",
+      );
+    } finally {
+      told.mockRestore();
+    }
+    // The merge and its own commit: what the two tasks made is theirs.
+    expect(of("complete")[0].result).toBe(
+      "Brought together.\n\nBranch `hypha/t-1`: 2 commits ahead of `hypha/t-7` and `hypha/t-8`, which it started from, on the remote.",
+    );
+    expect(sh(w.remote, "log", "--format=%s", "hypha/t-1").split("\n")).toEqual(
+      expect.arrayContaining(["add made.txt", "add t-7.txt", "add t-8.txt", "start"]),
+    );
+  }, 30_000);
+
+  it("fails, saying which branch is missing and what to do, when one is nowhere to be found", async () => {
+    const d = harness([say("never run")]),
+      { h, of } = hub(claimed(["T-7", "T-9"])),
+      w = world(d, h);
+    finished(w, "t-7");
+    expect((await run(w.settings, "T-1").done).ended).toBe("failed");
+    expect(d.prompts).toEqual([]);
+    expect(of("complete")[0].result).toContain(
+      "This host could not make a copy of acme/app to work in: this task starts from the branch hypha/t-9, which is neither on the project's remote nor in this machine's checkout.",
+    );
+    expect(of("complete")[0].result).toContain('("share" in its settings), or be this machine');
+  });
+});
+
+describe("a task that waits", () => {
+  it("gives up its place while a person is asked, and takes one again before the lead's next turn", async () => {
+    const room = Promise.withResolvers<void>(),
+      { p, did } = place(room.promise);
+    const d = harness([say("VERDICT: blocked\\nQUESTION: Tabs or spaces?"), say("Used spaces.\\nVERDICT: done")]);
+    const { h, of } = hub({
+      ask_human: () => {
+        // The question is asked before the place is given up: a run that could not ask has nothing to wait for.
+        expect(did).toEqual([]);
+        return { ok: true };
+      },
+    });
+    const w = world(d, h, { place: p });
+    const r = run(w.settings, "T-1");
+    await until(() => did.length === 1);
+    expect(did).toEqual(["leave"]);
+    // Parked, it still holds its task: the lease is kept and its folder is where it was.
+    expect(existsSync(join(w.settings.tasksDir, "T-1", "work"))).toBe(true);
+    r.deliver(item("answer", { by: "person:U1", text: "Spaces." }));
+    await until(() => did.length === 2);
+    // The answer is here and there is no room yet: the lead's next turn waits for it.
+    await Bun.sleep(50);
+    expect([did, d.prompts.length]).toEqual([["leave", "take"], 1]);
+    room.resolve();
+    expect((await r.done).ended).toBe("completed");
+    expect(d.prompts[1]).toContain("Spaces.");
+    expect(of("complete")[0]).toMatchObject({ state: "completed" });
+  }, 30_000);
+
+  it("lets another task run on a host with one place while it waits for its answer, then goes on", async () => {
+    const d = harness([
+      say("VERDICT: blocked\\nQUESTION: Tabs or spaces?"),
+      commitAndSay("The second is done.\\nVERDICT: done"),
+      say("The first is done.\\nVERDICT: done"),
+    ]);
+    const { h, of } = hub({
+      get_task: (a) => ({
+        ok: true,
+        events: [],
+        task: { id: a.task_id, contextId: a.task_id, project: "acme/app", state: "submitted", createdBy: "person:U1" },
+      }),
+    });
+    const { settings } = world(d, h),
+      cfg = defaults();
+    const machine = host({
+      ...settings,
+      cfg: {
+        ...cfg,
+        name: "test-host",
+        available: true,
+        limits: { ...cfg.limits, tasks: 1 },
+        confine: { ...cfg.confine, on: false },
+      },
+      owner: "U1",
+      cannotConfine: null,
+      projects: async () => [settings.project],
+      leads: () => [d],
+      start: run,
+    });
+    // One place: the second is held until the first asks its question, and then runs to its end.
+    expect(await machine.take([item("offer", {}), { ...item("offer", {}), id: 2, taskId: "T-2" }])).toEqual([1]);
+    expect([machine.running(), machine.waiting()]).toEqual([["T-1"], ["T-2"]]);
+    await until(() => of("complete").length === 1);
+    expect(of("complete")[0]).toMatchObject({ task_id: "T-2", state: "completed" });
+    expect([machine.parked(), machine.quiet()]).toEqual([["T-1"], false]);
+    await machine.take([{ ...item("answer", { by: "person:U1", text: "Spaces." }), id: 3 }]);
+    await machine.idle();
+    expect(of("complete")[1]).toMatchObject({ task_id: "T-1", state: "completed" });
+    expect(d.prompts[2]).toContain("Spaces.");
+    expect(machine.parked()).toEqual([]);
+  }, 30_000);
+
+  it("does not take a place to say that nobody answered, or that it was stopped", async () => {
+    const quiet = place(),
+      d = harness([say("VERDICT: blocked\\nQUESTION: Which one?")]),
+      a = hub(),
+      w = world(d, a.h, { place: quiet.p, answerMs: 300 });
+    expect((await run(w.settings, "T-1").done).ended).toBe("failed");
+    expect(a.of("complete")[0].result).toContain("Nobody answered");
+    expect(quiet.did).toEqual(["leave"]);
+
+    // Stopped while it waits for room to go on: it reports at once, without the place it was waiting for.
+    const never = place(new Promise<void>(() => {})),
+      d2 = harness([say("VERDICT: blocked\\nQUESTION: Which one?")]),
+      b = hub(),
+      w2 = world(d2, b.h, { place: never.p });
+    const r = run(w2.settings, "T-1");
+    await until(() => never.did.length === 1);
+    r.deliver(item("answer", { by: "person:U1", text: "The first." }));
+    await until(() => never.did.length === 2);
+    r.deliver(item("stop", { why: "Cancelled by a person." }));
+    expect((await r.done).ended).toBe("canceled");
+    expect(d2.prompts).toHaveLength(1);
+    expect(b.of("complete")[0].result).toContain("Stopped: Cancelled by a person.");
+  }, 30_000);
+
+  it("parks while tasks its lead opened are open, and tells the lead how each ended and which are left", async () => {
+    const { p, did } = place();
+    const d = harness([
+      say("Opened two parts.\\nVERDICT: waiting"),
+      say("One is in.\\nVERDICT: waiting"),
+      say("Both are in.\\nVERDICT: done"),
+    ]);
+    // The thread as the hub has it: this task, the two it opened, and one of theirs that is not this task's to wait for.
+    let thread = [
+      part("T-1", "working", { parentId: null }),
+      part("T-2", "working"),
+      part("T-3", "submitted", { waiting: true, after: ["T-2"] }),
+      part("T-4", "working", { parentId: "T-2" }),
+    ];
+    const { h, of } = hub({ get_task: () => ({ ok: true, events: [], thread }) });
+    const w = world(d, h, { place: p, lookEveryMs: 40 });
+    const r = run(w.settings, "T-1");
+    await until(() => did.length === 1);
+    await Bun.sleep(120); // looked at again more than once, and nothing has ended: it goes on waiting
+    expect([did, d.prompts.length]).toEqual([["leave"], 1]);
+    // The first ends: its result arrives for this run, and the hub says how they all stand.
+    thread = [thread[0]!, part("T-2", "completed", { result: "Made the first part." }), part("T-3", "working")];
+    r.deliver({
+      ...item("result", { state: "completed", result: "Made the first part.", parent: "T-1" }),
+      taskId: "T-2",
+    });
+    await until(() => d.prompts.length === 2);
+    expect(d.prompts[1]).toBe(
+      'Of the tasks you opened, these have ended:\n- T-2 completed: Made the first part.\nThe get_task tool gives a task\'s whole result.\n\nStill open: T-3 (working). Do what this calls for now. If you still wait for them, end with "VERDICT: waiting" again.',
+    );
+    // The second ends and its result reaches nobody: the run finds out when it next looks.
+    await until(() => did.length === 3);
+    thread = [thread[0]!, thread[1]!, part("T-3", "failed", { result: "The tests did not pass." })];
+    expect((await r.done).ended).toBe("completed");
+    expect(d.prompts[2]).toBe(
+      "Of the tasks you opened, these have ended:\n- T-3 failed: The tests did not pass.\nThe get_task tool gives a task's whole result.\n\nNone is still open. Go on with the work, and finish as before.",
+    );
+    expect(did).toEqual(["leave", "take", "leave", "take"]);
+    expect(of("complete")[0].result).toStartWith("Both are in.");
+    expect(of("get_task").every((a) => a.task_id === "T-1")).toBe(true);
+  }, 30_000);
+
+  it("goes on at once when what it waits for has ended already, and is told once when nothing is open", async () => {
+    const { p, did } = place();
+    const d = harness([
+      say("Opened a part.\\nVERDICT: waiting"),
+      say("Still waiting.\\nVERDICT: waiting"),
+      say("Still waiting.\\nVERDICT: waiting"),
+    ]);
+    const { h, of } = hub({
+      get_task: () => ({ ok: true, events: [], thread: [part("T-2", "canceled", { result: "Stopped by a person." })] }),
+    });
+    const w = world(d, h, { place: p });
+    expect((await run(w.settings, "T-1").done).ended).toBe("failed");
+    expect(d.prompts[1]).toContain("- T-2 canceled: Stopped by a person.");
+    expect(d.prompts[1]).toContain("None is still open.");
+    expect(d.prompts[2]).toBe(
+      "No task opened under T-1 is still open, so there is nothing to wait for. Go on with the work, and finish as before.",
+    );
+    expect(of("complete")[0].result).toBe(
+      "Still waiting.\n\nThe lead said it was waiting for tasks it opened, and none of them is open.\n\nNothing was committed.",
+    );
+    expect(did).toEqual([]); // it never waited, so it never gave up its place
+  }, 30_000);
+
+  it("is woken by a message, and stopped, while it waits for tasks", async () => {
+    const { p, did } = place();
+    const d = harness([say("Opened a part.\\nVERDICT: waiting"), say("Answered it.\\nVERDICT: waiting")]);
+    const { h, of } = hub({ get_task: () => ({ ok: true, events: [], thread: [part("T-2", "working")] }) });
+    const w = world(d, h, { place: p });
+    const r = run(w.settings, "T-1");
+    await until(() => did.length === 1);
+    r.deliver(item("message", { from: "other-host-lead", text: "Which port does the service use?" }));
+    await until(() => d.prompts.length === 2);
+    expect(d.prompts[1]).toBe(
+      'While you waited, this arrived for you:\nother-host-lead: Which port does the service use?\n\nStill open: T-2 (working). Do what this calls for now. If you still wait for them, end with "VERDICT: waiting" again.',
+    );
+    await until(() => did.length === 3);
+    r.deliver(item("stop", { why: "Cancelled by a person." }));
+    expect((await r.done).ended).toBe("canceled");
+    expect(of("complete")[0]).toMatchObject({ state: "canceled" });
+    expect(did).toEqual(["leave", "take", "leave"]);
+  }, 30_000);
+
+  it("fails, saying why, when the hub will not show the tasks it waits for", async () => {
+    const d = harness([say("Opened a part.\\nVERDICT: waiting")]),
+      { h, of } = hub({ get_task: () => ({ ok: false, error: "not_found", message: "There is no task T-1." }) }),
+      w = world(d, h);
+    expect((await run(w.settings, "T-1").done).ended).toBe("failed");
+    expect(of("complete")[0].result).toStartWith(
+      "The lead waits for tasks it opened, and this host could not see how they stand: There is no task T-1.\n\nOpened a part.",
+    );
+  });
+});
+
+// A hub is often older than the program (see held.ts). The hub of the release before says nothing of what a
+// task starts from, and does not list a task's thread: these run on the answers that hub gave.
+describe(`a task from the hub of ${HELD}, which knows nothing of threads or of branches to start from`, () => {
+  const kept = () =>
+    hub({
+      claim: () => answer("claim"),
+      get_task: () => answer("get_task: in hand"),
+    });
+
+  it("starts from the project's default branch", async () => {
+    const d = harness([commitAndSay("Added the file.\\nVERDICT: done")]),
+      { h, of } = kept(),
+      w = world(d, h);
+    const told = spyOn(d, "prepare");
+    try {
+      expect((await run(w.settings, "T-1").done).ended).toBe("completed");
+      expect(told.mock.calls[0]![0].instructions).toContain("on branch hypha/t-1, started from main.");
+      expect(told.mock.calls[0]![0].instructions).not.toContain("builds on other tasks");
+    } finally {
+      told.mockRestore();
+    }
+    expect(of("complete")[0].result).toBe(
+      "Added the file.\n\nBranch `hypha/t-1`: 1 commit ahead of `main`, on the remote.",
+    );
+  });
+
+  it("tells a lead that waits for tasks it opened, once, to wait for them itself, and keeps its place", async () => {
+    const { p, did } = place();
+    const d = harness([say("Opened a part.\\nVERDICT: waiting"), say("It is in.\\nVERDICT: done")]),
+      { h, of } = kept(),
+      w = world(d, h, { place: p });
+    expect((await run(w.settings, "T-1").done).ended).toBe("completed");
+    expect(d.prompts[1]).toBe(
+      "This hub does not tell this host when the tasks you opened end. Wait for each yourself: call the wait_task tool of the hypha server with its task id, and again until it answers done. Then go on with the work, and finish as before.",
+    );
+    expect(of("complete")[0].result).toStartWith("It is in.");
+    expect(did).toEqual([]);
+
+    // One that says it waits all the same is not waited for: this host would never hear that they ended.
+    const again = harness(Array(2).fill(say("Opened a part.\\nVERDICT: waiting"))),
+      b = kept(),
+      w2 = world(again, b.h);
+    expect((await run(w2.settings, "T-1").done).ended).toBe("failed");
+    expect(again.prompts).toHaveLength(2);
+    expect(b.of("complete")[0].result).toContain(
+      "This hub does not tell a host how they stand: it has to be Hypha 0.7.0 or later for that.",
+    );
+  }, 30_000);
+});
+
+describe("what a lead is told", () => {
+  const brief = { task: "T-12", project: "acme/app", branch: "hypha/t-12", base: "main", pullRequests: false };
+
+  it("says how to work with the other tasks of its thread, and how to wait for tasks it opens", () => {
+    const text = instructions({ ...brief, from: [] });
+    expect(text).toContain('The get_task tool of the hypha server, with task_id "T-12", lists them under "thread"');
+    expect(text).toContain("A task's branch is hypha/<its id in lower case>.");
+    expect(text).toContain("Never change another task's branch.");
+    expect(text).toContain('then end your message with "VERDICT: waiting"');
+    // Nothing of branches to merge for a task that started from the project's default branch.
+    expect(text).toContain("on branch hypha/t-12, started from main.");
+    expect(text).not.toContain("builds on other tasks");
+    expect(text).not.toContain("origin/");
+  });
+
+  it("says where its branch began and which branches to merge first, only when it started from other tasks", () => {
+    const one = instructions({ ...brief, from: ["hypha/t-3"] });
+    expect(one).toContain("on branch hypha/t-12, started from hypha/t-3.");
+    expect(one).toContain(
+      "- This task builds on other tasks. Your branch began at the tip of hypha/t-3, so that task's work is already in it.\n",
+    );
+    expect(one).not.toContain("merge origin/");
+    const three = instructions({ ...brief, pullRequests: true, from: ["hypha/t-3", "hypha/t-4", "hypha/t-5"] });
+    expect(three).toContain(
+      "Before anything else, merge origin/hypha/t-4 and origin/hypha/t-5 into hypha/t-12, and say in your summary what conflicted and how you settled it.\n",
+    );
+    // A pull request still goes to the project's default branch, whatever the work started from.
+    expect(three).toContain("open one pull request from hypha/t-12 into main");
+  });
+
+  it("reads that a lead waits for tasks it opened", () => {
+    expect(read("Opened T-13 and T-14 for the two halves.\nVERDICT: waiting")).toEqual({
+      verdict: "waiting",
+      summary: "Opened T-13 and T-14 for the two halves.",
+    });
+    expect(read("**VERDICT:** Waiting").verdict).toBe("waiting");
+  });
 });

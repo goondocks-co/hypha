@@ -8,7 +8,7 @@ import type { Project } from "./git";
 import { offerDecided, type Hub } from "./hub";
 import { programs } from "./reads";
 import { forProject } from "./secrets";
-import type { Outcome, Run, Settings } from "./runner";
+import type { Outcome, Place, Run, Settings } from "./runner";
 import type { Sandbox } from "./sandbox";
 
 export interface Deps {
@@ -46,10 +46,12 @@ export interface Host {
   take(items: InboxItem[]): Promise<number[]>;
   /** The harnesses this machine says it leads with, by name. */
   harnesses(): string[];
-  /** The tasks running here now, and those waiting for room. */
+  /** The tasks begun here and not ended, and those waiting for room. */
   running(): string[];
   waiting(): string[];
-  /** True when nothing is running, waiting, or being decided at this moment: a host may stop without ending anything. */
+  /** Those of the running that are parked: waiting for a person's answer or for other tasks, their place free for another meanwhile. */
+  parked(): string[];
+  /** True when nothing is running, parked, waiting, or being decided at this moment: a host may stop without ending anything. */
   quiet(): boolean;
   /** Resolves when nothing is running or waiting. */
   idle(): Promise<void>;
@@ -63,6 +65,12 @@ export function host(d: Deps): Host {
   const { cfg } = d,
     runs = new Map<string, Run>(),
     queue: { id: number; taskId: string; settings: Settings }[] = [];
+  // A run that waits for a person or for other tasks is parked: it is still here, and its place among the
+  // running tasks is free. `returning` are parked runs that have something to go on with and wait for room.
+  const parked = new Set<string>(),
+    returning: { taskId: string; go(): void }[] = [];
+  /** How many places are taken: the runs here that are not parked. */
+  const busy = () => runs.size - parked.size;
   const offers = new Map<number, Promise<boolean>>();
   let quiet: (() => void)[] = [],
     unlisted: string | null = null,
@@ -91,10 +99,12 @@ export function host(d: Deps): Host {
         projects: mine.map((p) => p.name),
         harnesses: leads.map((l) => l.name),
         lead: cfg.lead,
-        tasks: { limit: cfg.limits.tasks, running: runs.size, waiting: queue.length },
+        tasks: { limit: cfg.limits.tasks, running: busy(), waiting: queue.length, parked: parked.size },
         confined: cfg.confine.on || cfg.pool,
         canConfine: !!d.sandbox,
         pool: cfg.pool,
+        // It can start a task from other tasks' branches (`from`): a hub gives such a task only to a host that says so.
+        startsFrom: true,
         platform: process.platform,
       },
     });
@@ -110,6 +120,37 @@ export function host(d: Deps): Host {
   /** The hub sends work to the host with room, so it is told when how much is running here changes. */
   const changed = () => void declare().catch((e) => d.log(`declare: ${String(e).slice(0, 160)}`));
 
+  /** Fill the places that are free: runs coming back first, then offers that were held for room. */
+  function fill() {
+    while (busy() < cfg.limits.tasks) {
+      const back = returning.shift(),
+        next = back ? undefined : queue.shift();
+      if (back) {
+        parked.delete(back.taskId);
+        back.go();
+      } else if (next) begin(next.id, next.taskId, next.settings);
+      else break;
+    }
+  }
+  /** One run's place among the running tasks, for it to give up while it waits and take again (see runner.ts). */
+  const place = (taskId: string): Place => ({
+    leave() {
+      if (!runs.has(taskId) || parked.has(taskId)) return;
+      parked.add(taskId);
+      d.log(`${taskId} parked: its place is free while it waits`);
+      fill();
+      changed();
+    },
+    take: () =>
+      new Promise<void>((go) => {
+        if (!parked.has(taskId)) return go();
+        returning.push({ taskId, go });
+        fill();
+        if (parked.has(taskId)) d.log(`${taskId} waits to go on: ${busy()} of ${cfg.limits.tasks} tasks are running`);
+        changed();
+      }),
+  });
+
   function begin(id: number, taskId: string, settings: Settings) {
     const r = d.start(settings, taskId);
     runs.set(taskId, r);
@@ -117,8 +158,11 @@ export function host(d: Deps): Host {
     void r.done.then((o: Outcome) => {
       d.log(`${taskId} ${o.ended}: ${o.detail.split("\n")[0]!.slice(0, 160)}`);
       runs.delete(taskId);
-      const next = runs.size < cfg.limits.tasks ? queue.shift() : undefined;
-      if (next) begin(next.id, next.taskId, next.settings);
+      // A run can end while parked (nobody answered, or it was stopped): it is not coming back for a place.
+      parked.delete(taskId);
+      const i = returning.findIndex((x) => x.taskId === taskId);
+      if (i > -1) returning.splice(i, 1);
+      fill();
       if (!runs.size && !queue.length) {
         quiet.forEach((q) => q());
         quiet = [];
@@ -222,6 +266,7 @@ export function host(d: Deps): Host {
       read: [...programs(d.env.PATH ?? "", d.env.HOME ?? "", [driver.bin]), ...cfg.confine.read],
       share: cfg.share,
       pullRequests: cfg.pullRequests,
+      place: place(taskId),
       answerMs: cfg.limits.answerMinutes * 60_000,
       unreachableMs: cfg.limits.unreachableMinutes * 60_000,
       env: d.env,
@@ -229,13 +274,13 @@ export function host(d: Deps): Host {
       ...(cfg.models[driver.name] && { model: cfg.models[driver.name]! }),
       ...(cfg.limits.budgetUsd > 0 && { budgetUsd: cfg.limits.budgetUsd }),
     };
-    if (runs.size < cfg.limits.tasks) {
+    if (busy() < cfg.limits.tasks) {
       begin(id, taskId, settings);
       changed();
       return acknowledge(id, offers.get(id)!);
     }
     queue.push({ id, taskId, settings });
-    d.log(`${taskId} waits: ${runs.size} of ${cfg.limits.tasks} tasks are running`);
+    d.log(`${taskId} waits: ${busy()} of ${cfg.limits.tasks} tasks are running`);
     changed();
     return false;
   }
@@ -244,11 +289,12 @@ export function host(d: Deps): Host {
     harnesses: () => offered().map((l) => l.name),
     running: () => [...runs.keys()],
     waiting: () => queue.map((q) => q.taskId),
+    parked: () => [...parked],
     quiet: () => !runs.size && !queue.length && !taking,
     idle: () => (runs.size || queue.length ? new Promise((r) => quiet.push(r)) : Promise.resolve()),
 
     async leave(why) {
-      queue.length = 0;
+      queue.length = returning.length = 0;
       const all = [...runs.values()];
       for (const r of all) r.abandon(why);
       await Promise.all(all.map((r) => r.done));
@@ -267,6 +313,11 @@ export function host(d: Deps): Host {
           try {
             if (item.kind === "offer" && item.taskId) {
               if (!(await consider(item.id, item.taskId))) continue;
+            }
+            // How a task ended is for the run of the task it was opened under: a lead may be waiting for it. A
+            // hub before 0.7.0 does not say which that is, and its leads wait for their tasks themselves.
+            else if (item.kind === "result") {
+              if (typeof item.body.parent === "string") runs.get(item.body.parent)?.deliver(item);
             }
             // Everything else is about a task that is running here; if it is not, there is nobody to tell.
             else if (item.taskId) runs.get(item.taskId)?.deliver(item);

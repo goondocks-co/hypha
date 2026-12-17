@@ -539,8 +539,9 @@ if (cmd === "run") {
             unreached: reach.failing(),
             cannotConfine,
             unlisted: h.unlisted(),
-            running: h.running(),
+            running: h.running().filter((task) => !h.parked().includes(task)),
             waiting: h.waiting(),
+            parked: h.parked(),
           };
         },
       },

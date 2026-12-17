@@ -9,17 +9,20 @@ import {
   RENEW_EVERY_MS,
   STOP_GRACE_MS,
   USAGE_EVERY_MS,
+  isTerminal,
   traceparent,
   type InboxItem,
   type Result,
   type Task,
   type TaskEvent,
+  type ThreadTask,
   type UsageReport,
 } from "@hypha/protocol";
 import { trust } from "./authority";
 import { leaseNow } from "./clock";
 import type { Driver, Setup } from "./drivers";
 import {
+  branchOf,
   collect,
   discard,
   handBack,
@@ -33,13 +36,21 @@ import {
   remove,
 } from "./git";
 import { offerDecided, type Hub } from "./hub";
-import { firstPrompt, instructions, read } from "./instructions";
+import { firstPrompt, instructions, listed, read } from "./instructions";
 import { lead as startLead, type Finished, type Lead } from "./lead";
 import { start as startProxy, type Proxy, type ProxyEvent } from "./proxy";
 import type { Running, Sandbox } from "./sandbox";
 import { caches } from "./sandbox/shared";
 import { PRESETS, forProject, lend } from "./secrets";
 import { endTree, program } from "./tree";
+
+/** A run's place among the tasks its host runs at once (`limits.tasks`). The host gives each run its own. */
+export interface Place {
+  /** Give the place up: the run waits for a person or for other tasks, and another task may run meanwhile. */
+  leave(): void;
+  /** Take a place again, before the lead's next turn: resolves when there is one. At once for a run that never left. */
+  take(): Promise<void>;
+}
 
 export interface Settings {
   hub: Hub;
@@ -70,6 +81,7 @@ export interface Settings {
   share: boolean;
   /** May the lead open a pull request? Needs a secret for the project's API host. */
   pullRequests: boolean;
+  place: Place;
   /** How long a question waits for a person before the task is given up. */
   answerMs: number;
   /** How long this host keeps working when it cannot reach the hub. */
@@ -80,6 +92,8 @@ export interface Settings {
   leaseNow?: () => number;
   /** How often a running task says what it has used so far. Left out: the interval every host keeps. */
   usageEveryMs?: number;
+  /** How often a run that waits for tasks it opened looks at them again. Left out: every five minutes. */
+  lookEveryMs?: number;
   /** The environment a lead starts from: PATH, HOME and the like. Nothing secret. */
   env: Record<string, string>;
   log: (text: string) => void;
@@ -175,6 +189,11 @@ interface Tally {
 
 /** How long a lead has to end its turn once told to, before it is ended. A stop leaves a minute in all to report. */
 const INTERRUPT_GRACE_MS = 10_000;
+/**
+ * How often a run that waits for tasks it opened asks the hub how they stand. How each ends is sent to it as
+ * it happens; this is for one that reached nobody, so that it is not waited for forever.
+ */
+const LOOK_EVERY_MS = 5 * 60_000;
 
 /** A service that refuses a key says part of it back, starred out. That part stays out of what is reported. */
 export const masked = (text: string) => text.replace(/[A-Za-z0-9_-]{2,16}\*{6,}[A-Za-z0-9_-]{0,8}/g, "[part of a key]");
@@ -407,7 +426,8 @@ async function go(
       }
     }
     try {
-      work = await prepare(s.project, taskId, root);
+      // A hub before 0.7.0 says nothing of what a task starts from: it starts from the project's default branch.
+      work = await prepare(s.project, taskId, root, (task.from ?? []).map(branchOf));
     } catch (e) {
       return await finish(
         "failed",
@@ -487,9 +507,13 @@ async function go(
 
     const where = () => {
       if (!progress || !branchChecked) return "";
-      const n = progress.ahead;
+      const n = progress.ahead,
+        // The commits counted are the task's own: what the branches it started from hold is not among them.
+        since = work!.from.length
+          ? `${listed(work!.from.map((b) => `\`${b}\``))}, which it started from`
+          : `\`${work!.base}\``;
       return n
-        ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of \`${work!.base}\`${shared(s, work!, progress) ? ", on the remote" : ", on this host only"}.`
+        ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${shared(s, work!, progress) ? ", on the remote" : ", on this host only"}.`
         : "\n\nNothing was committed.";
     };
     // Usage is reported as totals for this run of the task, so the latest report replaces the one before.
@@ -529,6 +553,7 @@ async function go(
       used,
       stopped: () => !!over,
       wait,
+      wake: () => wakeNow?.(),
       where,
       finish,
     });
@@ -678,6 +703,7 @@ async function setUpLead(
       project: s.project.name,
       branch: work.branch,
       base: work.base,
+      from: work.from,
       pullRequests: canPr,
     }),
     hub: { url: s.hubUrl, tokenEnv: "HYPHA_TASK_TOKEN" },
@@ -799,7 +825,9 @@ interface Turns {
   keep(): Promise<void>;
   used(turn: Finished): Promise<void>;
   stopped(): boolean;
-  wait(ms: number): Promise<void>;
+  /** Resolves after `ms`, or sooner when something arrives, the run is stopped, or `wake` is called. Left out: no limit. */
+  wait(ms?: number): Promise<void>;
+  wake(): void;
   where(): string;
   finish(state: "completed" | "failed", text: string, details?: () => string | Promise<string>): Promise<Outcome>;
 }
@@ -810,7 +838,7 @@ async function runTurns(
   prompt: string,
   t: Turns,
 ): Promise<{ outcome?: Outcome; last?: Finished }> {
-  const { lead, held, inbox, clear, keep, used, stopped, wait, where, finish } = t;
+  const { lead, held, inbox, clear, keep, used, stopped, wait, wake, where, finish } = t;
   const next = (kinds: InboxItem["kind"][]) => {
     const i = inbox.findIndex((x) => kinds.includes(x.kind));
     return i < 0 ? undefined : inbox.splice(i, 1)[0];
@@ -824,7 +852,27 @@ async function runTurns(
     }
   };
 
-  const nudged = new Set<"blocked" | "missing">();
+  // A run that waits for a person or for other tasks has given up its place among the host's running tasks
+  // (`place.leave`). It takes one again before its lead's next turn; a stop does not wait for that.
+  const back = async () => {
+    let placed = false;
+    void s.place.take().then(() => {
+      placed = true;
+      wake();
+    });
+    while (!placed && !stopped()) await wait();
+  };
+  const note = (m: InboxItem) => `${String(m.body.from)}: ${String(m.body.text)}`;
+  /** The tasks opened under this one, as the hub has them now. Null from a hub that does not say (before 0.7.0). */
+  const opened = async (): Promise<ThreadTask[] | null> => {
+    const r = await s.hub.call<"get_task", { thread?: ThreadTask[] }>("get_task", { task_id: held.task_id });
+    if (!r.ok) throw new Error(r.message);
+    return r.thread ? r.thread.filter((x) => x.parentId === held.task_id) : null;
+  };
+  /** The tasks the lead has been told the end of. */
+  const told = new Set<string>();
+
+  const nudged = new Set<"blocked" | "missing" | "waiting">();
   let last: Finished | undefined;
   while (!stopped()) {
     last = await lead.turn(prompt);
@@ -844,7 +892,7 @@ async function runTurns(
     const said = read(last.text);
     // Anything sent to the lead while it worked is its next turn, whatever it concluded.
     const notes = [];
-    for (let m; (m = next(["message"]));) notes.push(`${String(m.body.from)}: ${String(m.body.text)}`);
+    for (let m; (m = next(["message"]));) notes.push(note(m));
     if (notes.length) {
       prompt = `While you were working, this arrived for you:\n${notes.join("\n")}\n\nTake it into account, then finish as before.`;
       continue;
@@ -860,6 +908,8 @@ async function runTurns(
             where,
           ),
         };
+      // Nothing runs here until a person answers, so the place is another task's meanwhile.
+      s.place.leave();
       const answer = await waitFor(["answer"], s.answerMs);
       if (stopped()) break;
       if (!answer)
@@ -870,7 +920,71 @@ async function runTurns(
             where,
           ),
         };
+      await back();
       prompt = `The answer to your question, from ${String(answer.body.by).replace(/^person:/, "a person, ")}: ${String(answer.body.text)}\n\nContinue.`;
+      continue;
+    }
+    if (said.verdict === "waiting") {
+      // The lead has opened tasks and waits for them. How each ends is sent to this run (a `result`), and
+      // the hub is asked how they all stand: when the lead says it waits, on each result, and now and then.
+      while (next(["result"]));
+      let mine: ThreadTask[] | null;
+      try {
+        mine = await opened();
+      } catch (e) {
+        return {
+          outcome: await finish(
+            "failed",
+            `The lead waits for tasks it opened, and this host could not see how they stand: ${String((e as Error).message)}\n\n${said.summary}`,
+            where,
+          ),
+        };
+      }
+      const open = () => (mine ?? []).filter((x) => !isTerminal(x.state)),
+        news = () => (mine ?? []).filter((x) => isTerminal(x.state) && !told.has(x.id));
+      if (!mine || (!open().length && !news().length)) {
+        // Nothing this host can wait for. Said once; a lead that waits again all the same has lost its way.
+        if (nudged.has("waiting"))
+          return {
+            outcome: await finish(
+              "failed",
+              `${said.summary || last.text}\n\n${mine ? "The lead said it was waiting for tasks it opened, and none of them is open." : "The lead said it was waiting for tasks it opened. This hub does not tell a host how they stand: it has to be Hypha 0.7.0 or later for that."}`,
+              where,
+            ),
+          };
+        nudged.add("waiting");
+        prompt = mine
+          ? `No task opened under ${held.task_id} is still open, so there is nothing to wait for. Go on with the work, and finish as before.`
+          : `This hub does not tell this host when the tasks you opened end. Wait for each yourself: call the wait_task tool of the hypha server with its task id, and again until it answers done. Then go on with the work, and finish as before.`;
+        continue;
+      }
+      const arrived: string[] = [];
+      if (!news().length) {
+        s.place.leave();
+        while (open().length && !news().length && !arrived.length) {
+          const item = await waitFor(["result", "message"], s.lookEveryMs ?? LOOK_EVERY_MS);
+          if (stopped()) break;
+          // A result is only the sign to look: the hub says how every one of them stands now.
+          for (let m = item; m; m = next(["result", "message"])) if (m.kind === "message") arrived.push(note(m));
+          mine = (await opened().catch(() => null)) ?? mine;
+        }
+        if (stopped()) break;
+        await back();
+      }
+      const ended = news(),
+        still = open();
+      for (const x of ended) told.add(x.id);
+      prompt = [
+        arrived.length ? `While you waited, this arrived for you:\n${arrived.join("\n")}` : "",
+        ended.length
+          ? `Of the tasks you opened, these have ended:\n${ended.map((x) => `- ${x.id} ${x.state}: ${(x.result ?? "it gave no result").slice(0, 500)}`).join("\n")}\nThe get_task tool gives a task's whole result.`
+          : "",
+        still.length
+          ? `Still open: ${still.map((x) => `${x.id} (${x.waiting ? `waits for ${x.after.join(", ")}` : x.state})`).join(", ")}. Do what this calls for now. If you still wait for them, end with "VERDICT: waiting" again.`
+          : "None is still open. Go on with the work, and finish as before.",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
       continue;
     }
     if (!said.verdict || said.verdict === "blocked") {
