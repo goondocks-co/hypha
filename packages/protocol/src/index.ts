@@ -62,10 +62,40 @@ export interface Task {
   stopBy: number | null;
   /** How many times it has been offered again after a holder went away. */
   reoffers: number;
+  /**
+   * The tasks whose branches this one starts from: its own branch begins at the first one's, and the others
+   * are there for its lead to merge. Empty: it starts from the project's default branch. A hub before 0.7.0
+   * does not say (and none of `from`, `after`, `waiting` is there).
+   */
+  from?: string[];
+  /** The tasks that must be completed before this one is offered, those in `from` among them. */
+  after?: string[];
+  /** True while it is held back for them: nobody has been offered it yet. */
+  waiting?: boolean;
   /** W3C Trace Context: the same trace follows the task through every system it passes. */
   traceparent: string;
   createdAt: number;
   updatedAt: number;
+}
+
+/** A task's branch on its project's remote: `hypha/t-12`. A helper's branch inside a task is `hypha/t-12.<name>`. */
+export const branchOf = (task: string) => `hypha/${task.toLowerCase()}`;
+
+/** One task of a thread, as `get_task` lists them under `thread`: enough to see who is doing what and in what order. */
+export interface ThreadTask {
+  id: string;
+  state: TaskState;
+  /** The start of its ask. */
+  ask: string;
+  assignee: string | null;
+  /** Who holds it now. */
+  holder: string | null;
+  parentId: string | null;
+  from: string[];
+  after: string[];
+  waiting: boolean;
+  /** The start of its result, once it has ended. */
+  result: string | null;
 }
 
 /**

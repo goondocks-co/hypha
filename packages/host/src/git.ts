@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { isTerminal, type TaskState } from "@hypha/protocol";
+import { branchOf, isTerminal, type TaskState } from "@hypha/protocol";
 
 export interface Project {
   /** `owner/name`, from the remote. */
@@ -254,7 +254,7 @@ export async function reachable(p: Project, ms = 20_000): Promise<string | null>
 /** The checkouts under these folders. A folder that cannot be looked in is left out: `found` says which. */
 export const projects = async (roots: string[]): Promise<Project[]> => (await found(roots)).projects;
 
-export const branchOf = (task: string) => `hypha/${task.toLowerCase()}`;
+export { branchOf };
 /** The task's own branch and its workers'. */
 const mine = (branch: string) => [
   `+refs/heads/${branch}:refs/heads/${branch}`,
