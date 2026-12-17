@@ -7,6 +7,15 @@ release they lead to.
 
 ## Unreleased
 
+- **Nothing to reload when Hypha updates under an open session.** What a session is told of Hypha is now the
+  program's, which updates itself, and no longer text in a plugin: in Claude Code a hook of the plugin gives it
+  to the session when the skill is loaded, with no command to allow, and `hypha-host session guide --harness
+  claude` (or `codex`) prints it anywhere. A Claude Code session that read it and is open while the program is
+  updated is told once, at its next prompt, that it changed, and loads the skill again by itself; until now it
+  kept the old text until its person ran `/reload-plugins` or started a new session. Update each plugin once
+  more to get this; after that a plugin seldom needs updating at all.
+- The tools reference a session reads now names `task_token`, a host's tool it had left out.
+
 ## v0.7.0 — 2026-12-17
 
 [Full notes](docs/releases/v0.7.0.md)

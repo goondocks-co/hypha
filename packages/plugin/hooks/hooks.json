@@ -39,6 +39,16 @@
             "async": true
           }
         ]
+      },
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${none+\"} <# \"}; PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 && hypha-host session skill --harness claude; exit 0 #>; $env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session skill --harness claude }; exit 0",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [

@@ -59,6 +59,8 @@ half hour. A host's claim lasts two minutes and the host renews it every 30 seco
 session's claim lasts two minutes too.
 Pass the `epoch` from `claim` on every later call for that task.
 
+`task_token` is a host's: it issues the token the lead of one task works with. A session never calls it.
+
 ## Refusals
 
 | `error` | Cause | What to do |

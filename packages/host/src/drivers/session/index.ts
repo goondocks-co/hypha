@@ -16,10 +16,12 @@ export interface Input {
   helper: boolean;
   /** After the claim tool: who claimed what, and the hub's answer as the text it sent. Absent when the call failed. */
   claim?: { agent: string; task: string; answer: string };
+  /** After the harness loaded a skill: which one, as the harness names it. */
+  skill?: string;
 }
 
 /** The events a harness's hooks call the core for. */
-export const EVENTS = ["declare", "context", "wake", "keep", "end"] as const;
+export const EVENTS = ["declare", "context", "wake", "keep", "end", "skill"] as const;
 export type Event = (typeof EVENTS)[number];
 
 /** What came of trying to wake an idle session with what arrived. */
@@ -35,11 +37,11 @@ export interface SessionDriver {
   /** What a person calls it: "Claude Code on <machine>". */
   title: string;
   /** How a person is told to do each thing in this harness. */
-  words: { join: string; link: string };
+  words: { join: string; link: string; reread: string };
   /** Read a hook's input. The environment is given for what a harness says there. */
   read(event: Event, stdin: string, env: NodeJS.ProcessEnv): Input;
   /** Text for the model, as this harness takes it from the hook of that event: what to write on stdout. */
-  say(event: "declare" | "context", text: string): string;
+  say(event: "declare" | "context" | "skill", text: string): string;
   /** Once the session is listed: whatever the harness needs done so that what it launches knows who launched it. */
   started?(mark: { agent: string; sid: string }, env: NodeJS.ProcessEnv): void;
   /** Can an idle session be woken at all here, now? When not, no waiter runs and what arrives waits for the next prompt. */
@@ -66,6 +68,14 @@ export interface SessionDriver {
    * given only if that is the hub that issued it.
    */
   connectsTo?(env: NodeJS.ProcessEnv): string | undefined;
+  /**
+   * What a session in this harness is told of Hypha: what the plugin's skill held until 0.7.0. It is the
+   * program's now, given by a hook when the skill is loaded where the harness has one for that and printed by
+   * `hypha-host session guide` everywhere, so that it changes with the program, which updates itself, and not
+   * with the plugin, which an open session cannot load again by itself. `tools`: every tool, apart. `main` is
+   * kept under 9,000 characters: Claude Code gives a model a hook's words whole only up to 10,000.
+   */
+  guide: { main: string; tools?: string };
   /** The hooks file a plugin for this harness ships: each command one call of `hypha-host session`. */
   hooks(): unknown;
   /** The file that gives the harness its connection to the hub's tools, where its plugin ships one. */

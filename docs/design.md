@@ -640,7 +640,19 @@ was acknowledged. With more harnesses coming, a third and a fourth copy were the
 now a hooks file whose every command is one call of that program, a skill, and whatever gives the harness its
 connection to the hub's tools; and what differs between harnesses is a small driver beside the lead drivers,
 which says only how a hook's input arrives, how text reaches the model, how an idle session is woken, how the
-harness's connection signs in, and what its hooks file looks like. Claude Code is woken by a background hook
+harness's connection signs in, and what its hooks file looks like. The skill holds nothing to go by. What a
+session is told of Hypha was the skill's own text until 0.7.0, and a harness loads a plugin's files when a
+session starts: an open session kept the old text until its person reloaded the plugin or started again, and
+Claude Code offers a program no way to do that for them. The program updates itself, so the text is the
+program's now. In Claude Code a hook after the Skill tool gives it to the model when Hypha's skill is loaded
+(for any other skill the program says nothing), and the session's record keeps a mark of that text; the
+prompt hook compares the mark with the program's own and says once that it has changed, and to load the skill
+again. `hypha-host session guide` prints the same text for a harness with no such hook (Codex's skill is one
+instruction to run it) and for a model that was not given it. Two other ways were tried and left. A skill may
+have Claude Code run a command and put its output in the skill as it loads: the whole skill is then given up
+when the command fails, which is the case a session most needs words for (the program is not installed), and
+outside its automatic mode the command has to be allowed first. And a skill that names tools it may use
+without asking has to be allowed itself before it loads. A hook needs neither. Claude Code is woken by a background hook
 that ends with a code and writes what arrived; Codex by asking its own local server, over its Unix socket, to
 start a turn in the same idle thread with a fixed notification, after which the prompt hook shows what
 arrived. Claude Code's connection is given this machine's sign-in; Codex keeps its own.
