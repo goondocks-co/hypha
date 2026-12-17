@@ -460,6 +460,70 @@ describe("out: a person's Home", () => {
       expect(text(published(calls, "U1").at(-1)!.body.view)).toContain("_None. Start a sign-in on a machine");
     }));
 
+  it("says who took a person's sign-ins back when an operator did, and only an operator can", () =>
+    world(async ({ c, calls, send }) => {
+      const laptop = await people.issue(c, "U2", "laptop");
+      await people.issue(c, "U2", "vm");
+      await people.issue(c, "U2", "old pc");
+      await people.issue(c, "U1", "mac");
+      c.sql.exec("INSERT INTO web_sessions (hash, person, expires) VALUES ('h', 'U2', ?)", c.now() + 60_000);
+      slack.onEvent(c, opened("E1", "U2"));
+      await slack.project(c, send);
+      const kept = () => people.signIns(c, "U2").map((s) => s.label);
+
+      // With no operator named, nobody can; with one named, only they can, and the refusal says who.
+      expect(slack.onCommand(c, "U1", "unlink <@U2|bo>").text).toContain("this Hypha names no operator");
+      expect(slack.onCommand(c, "U3", "unlink <@U2|bo>", "", ["U1"]).text).toBe(
+        "Only an operator of this Hypha takes back someone else's sign-ins: <@U1>. `/hypha unlink` with no name takes back your own.",
+      );
+      // A bare word is a sign-in's label, also one that reads like a member ID or a name.
+      expect(slack.onCommand(c, "U1", "unlink U2", "", ["U1"]).text).toContain("Nothing to take back.");
+      expect(slack.onCommand(c, "U1", "unlink @bo", "", ["U1"]).text).toContain("Nothing to take back.");
+      expect(kept()).toEqual(["laptop", "vm", "old pc"]);
+      expect(text(published(calls, "U2").at(-1)!.body.view)).not.toContain("operator");
+
+      // One label of theirs: a lost machine. A label they do not have answers with the ones they do.
+      expect(slack.onCommand(c, "U1", "unlink <@U2|bo> desktop", "", ["U1"]).text).toBe(
+        "<@U2> has no sign-in labelled `desktop`. Theirs: `laptop`, `vm`, `old pc`.",
+      );
+      expect(slack.onCommand(c, "U3", "unlink <@U2|bo> old pc", "", ["U1"]).text).toContain("Only an operator");
+      expect(slack.onCommand(c, "U1", "unlink <@U2|bo> old pc", "", ["U1"]).text).toContain(
+        "Took back 1 sign-in of <@U2>'s.",
+      );
+      expect(kept()).toEqual(["laptop", "vm"]);
+      expect(c.sql.exec("SELECT COUNT(*) AS n FROM web_sessions WHERE person = 'U2'").one().n).toBe(1); // their browsers stay
+
+      expect(slack.onCommand(c, "U1", "unlink <@U2|bo>", "", ["U1"]).text).toBe(
+        "Took back 2 sign-ins of <@U2>'s. Their Home tab says that you did. They can sign in again for as long as they are in this workspace.",
+      );
+      expect(kept()).toEqual([]);
+      expect(await people.whoIs(c, laptop)).toBeNull();
+      expect(c.sql.exec("SELECT COUNT(*) AS n FROM web_sessions WHERE person = 'U2'").one().n).toBe(0);
+      expect(people.signIns(c, "U1").map((s) => s.label)).toEqual(["mac"]); // the operator's own are untouched
+      expect(c.sql.exec("SELECT actor, data FROM events WHERE type = 'signins_ended' ORDER BY id").toArray()).toEqual([
+        { actor: "person:U1", data: JSON.stringify({ person: "U2", count: 1, label: "old pc" }) },
+        { actor: "person:U1", data: JSON.stringify({ person: "U2", count: 2 }) },
+      ]);
+      await slack.project(c, send);
+      expect(text(published(calls, "U2").at(-1)!.body.view)).toContain(
+        ":warning: <@U1>, an operator of this Hypha, took back 2 sign-ins of yours",
+      );
+      expect(slack.onCommand(c, "U1", "unlink <@U2>", "", ["U1"]).text).toBe("<@U2> has no sign-ins to take back.");
+
+      // The person signs in again, as anyone in the workspace can; a month on, their Home no longer says it.
+      await people.issue(c, "U2", "laptop");
+      expect(kept()).toEqual(["laptop"]);
+      expect(text(slack.homeView(later(c, 31 * 24 * 60 * 60 * 1000), "U2"))).not.toContain("operator");
+
+      // Their own name means their own sign-ins, as no name does. Only an operator is told of the command.
+      await people.issue(c, "U1", "vm");
+      expect(slack.onCommand(c, "U1", "unlink <@U1> vm", "", ["U1"]).text).toBe("Took back 1 sign-in. 1 left.");
+      expect(slack.onCommand(c, "U1", "unlink <@U1>", "", ["U1"]).text).toBe("Took back 1 sign-in. 0 left.");
+      expect(slack.onCommand(c, "U1", "", "", ["U1"]).text).toContain("`/hypha unlink @person`");
+      expect(slack.onCommand(c, "U1", "nonsense", "", ["U1"]).text).toContain("`/hypha unlink @person`");
+      expect(slack.onCommand(c, "U2", "", "", ["U1"]).text).not.toContain("operator");
+    }));
+
   it("waits for just the refused Home and retries its latest view", () =>
     world(async ({ c }) => {
       slack.onEvent(c, opened("E3", "U1"));
@@ -811,6 +875,26 @@ describe("the Worker's Slack routes", () => {
     expect(
       await runInDurableObject(hub, (_obj, state) => state.storage.sql.exec("SELECT id FROM slack_inbox").toArray()),
     ).toEqual([{ id: "action:one-press" }]);
+  });
+
+  it("reads the operators from the hub's setting, for its own workspace", async () => {
+    const team = "T0OPERATOR",
+      hub = env.HUB.getByName(team),
+      form = "application/x-www-form-urlencoded";
+    const laptop = await hub.issue("U2", "laptop");
+    const unlink = async (user: string, operators: string) => {
+      await runInDurableObject(hub, (obj) => {
+        (obj as any).env = { ...(obj as any).env, OPERATORS: operators };
+      });
+      const body = new URLSearchParams({ team_id: team, user_id: user, command: "/hypha", text: "unlink <@U2|bo>" });
+      return ((await (await signed("/slack/commands", body.toString(), form)).json()) as { text: string }).text;
+    };
+    expect(await unlink("U1", "")).toContain("names no operator");
+    expect(await unlink("U1", "T0ELSEWHERE.U1")).toContain("names no operator"); // another workspace's operator
+    expect(await unlink("U3", `U9, ${team}.U1`)).toContain("Only an operator of this Hypha");
+    expect(await hub.signedIn(laptop)).toBe(true);
+    expect(await unlink("U1", `U9, ${team}.U1`)).toContain("Took back 1 sign-in of <@U2>'s.");
+    expect(await hub.signedIn(laptop)).toBe(false);
   });
 
   it("returns the usual command refusal within Slack's deadline when membership is stalled", async () => {

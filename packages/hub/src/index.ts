@@ -49,6 +49,7 @@ export default {
           user,
           form.get("text") ?? "",
           form.get("channel_id") ?? "",
+          team,
         );
         let text = r.pipeline
           ? `<${url.origin}/pipeline|Open the pipeline>. It asks Slack who you are, shows the work you may see, and only reads.`

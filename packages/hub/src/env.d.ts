@@ -10,6 +10,8 @@ declare namespace Cloudflare {
     SLACK_API?: string;
     /** The slash command's name in this deployment, when it is not `/hypha`. */
     SLASH_COMMAND?: string;
+    /** The operators: Slack member IDs, separated by commas or spaces. They may take back anyone's sign-ins. */
+    OPERATORS?: string;
   }
 }
 

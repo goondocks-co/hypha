@@ -181,6 +181,13 @@ Every sign-in is listed on the person's Home tab and taken back with `/hypha unl
 with that label); with no label, `/hypha unlink` takes back all of them and signs the person's browsers out
 of the pipeline page.
 
+Nobody takes back another person's sign-ins, with one exception. The deployment's `OPERATORS` setting names
+Slack member IDs; one of them typing `/hypha unlink @person` takes back all of that person's sign-ins (with
+a label after the name, the ones with that label), and that is the whole of the role. It is a setting and not a table so that nobody in Slack can make themselves
+one. The act is one event in the log (`signins_ended`, with who and how many), kept as long as `RETAIN_DAYS`
+keeps anything, and the person's Home shows it for up to 30 days. Hypha keeps no list of who is allowed in: who a person is and whether they are in the
+workspace is Slack's to say, so someone still there can sign in again.
+
 A third kind of token is made by the hub for one task: the **task token** a host gives the lead it starts.
 It acts as that lead only, on that task and the tasks opened under it, reads only those tasks' inbox items,
 and stops working when the lease it was made under ends. So a lead never holds the host's own sign-in, and
