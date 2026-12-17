@@ -154,9 +154,10 @@ export type Result<T = {}> = ({ ok: true } & T) | { ok: false; error: ErrorCode;
 export const LEASE_MS = 120_000;
 export const RENEW_EVERY_MS = 30_000;
 /**
- * A cloud agent is not one running process and keeps no clock: it works in runs that start and end. Its claim
- * lasts this long from its last call about the task (claim, renew, post, ask), and does not lapse while the
- * task waits for a person. A run that died is found this late, and the task is then offered to it again.
+ * A cloud agent is not one running process and keeps no clock: it works in runs that start and end. A person's
+ * session is the same between its turns. The claim of either lasts this long from its last call about the task
+ * (claim, renew, post, ask), and does not lapse while the task waits for a person or for a task opened under
+ * it. A run that died is found this late, and the task is then offered to its agent again.
  */
 export const CLOUD_LEASE_MS = 30 * 60_000;
 /**
@@ -306,12 +307,27 @@ export const TOOLS = {
         ),
       parent_id: z.string().optional().describe("The task this is part of. You must hold it."),
       project: z.string().optional().describe("owner/name"),
+      from: z
+        .array(z.string())
+        .max(8, "Name at most 8 tasks.")
+        .optional()
+        .describe(
+          "Task ids, such as [\"T-12\"], whose work this task builds on: its branch starts from the first one's branch (hypha/t-12), and the others' branches are put in its copy for whoever takes it to merge. The task is offered only once every one of them is completed; until then it waits and nobody can claim it. If one of them ends any other way (failed, stopped or declined), this task is canceled and you are told in your inbox. Each must be a task of the same project that you can see, not one this task is opened under. Left out, the task starts from the project's default branch.",
+        ),
+      after: z
+        .array(z.string())
+        .max(8, "Name at most 8 tasks.")
+        .optional()
+        .describe(
+          "Task ids that must be completed before this task is offered to anyone, when it must follow them without building on their branches (to build on them use from, which waits for them too). Until then it waits and nobody can claim it. If one of them ends any other way (failed, stopped or declined), this task is canceled and you are told in your inbox. Each must be a task you can see, not one this task is opened under.",
+        ),
     }),
   },
   get_task: {
     title: "Get Task",
     annotations: { readOnlyHint: true },
-    description: "A task's state, result and history.",
+    description:
+      "A task's state, result and history, and under `thread` every task of the same thread you may see, oldest first: who holds each, what each starts from or waits for, and how each ended.",
     input: z.strictObject({ task_id }),
   },
   wait_task: {
@@ -329,7 +345,7 @@ export const TOOLS = {
   renew: {
     title: "Renew Lease",
     description:
-      "Keep a task you hold. Call every 30 seconds; a cloud agent keeps its task for 30 minutes from its last renew or post. An answer of 'stopped' means stop work and report with complete.",
+      "Keep a task you hold. A host calls every 30 seconds. A session or a cloud agent keeps its task for 30 minutes from its last renew or post, and for as long as the task waits for a person's answer or for a task opened under it. An answer of 'stopped' means stop work and report with complete.",
     input: z.strictObject({ agent, task_id, epoch }),
   },
   post: {

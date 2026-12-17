@@ -139,6 +139,40 @@ describe("the pipeline", () => {
     }));
 });
 
+describe("work in several tasks", () => {
+  it("shows what a task is held back for, and does not call a holder late that waits for what it opened", () =>
+    world(async (w) => {
+      const { host, as, c } = w;
+      host("U1", "host-a");
+      const a = await as("U1");
+      await a("declare", { agent: "ann-s", kind: "session" });
+      const whole = (await a("create_task", { agent: "ann-s", ask: "the whole of it", assignee: "ann-s" })).task;
+      await a("claim", { agent: "ann-s", task_id: whole.id });
+      const part = (ask: string, over: Record<string, unknown> = {}) =>
+        a("create_task", { agent: "ann-s", ask, parent_id: whole.id, assignee: "host-a", project: PROJECT, ...over });
+      const one = (await part("one part")).task,
+        two = (await part("the next part", { after: [one.id] })).task;
+      const cards = () => {
+        const b = pipeline.board(c, "U1", "T0");
+        return { page: pipeline.render(b, null), top: b.cards[0]!, parts: b.cards[0]!.parts };
+      };
+      expect(cards().parts).toMatchObject([
+        { id: one.id, stage: "queued", waits: [] },
+        { id: two.id, stage: "queued", waits: [one.id] },
+      ]);
+      expect(cards().page).toContain(`<b>${two.id}</b> <i class="tag">waits for ${one.id}</i>`);
+      expect(cards().page.match(/waits for/g)).toHaveLength(1);
+
+      // Hours on, the session that opened them has said nothing: it is waiting for them, not late.
+      w.clock.at += 3 * 3_600_000;
+      expect(cards().top).toMatchObject({ id: whole.id, stage: "working", stalled: false });
+      const run = await a("claim", { agent: "host-a", task_id: one.id });
+      await a("complete", { agent: "host-a", task_id: one.id, epoch: run.epoch, result: "Done." });
+      expect(cards().parts[1]).toMatchObject({ id: two.id, waits: [] });
+      expect(cards().page).not.toContain("waits for");
+    }));
+});
+
 describe("a browser", () => {
   const HUB = "https://hub.test";
   const b64u = (s: string) => btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");

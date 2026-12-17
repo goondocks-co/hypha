@@ -2,6 +2,7 @@
 // written once, in packages/protocol/src/hook.ts, with the exchanges this file is tested to give. Each route
 // is one of the MCP tools said that way; only a session's name is more (see `declare` below).
 import {
+  branchOf,
   CORE_AGENT,
   GIVEN_NAME,
   hookRoute,
@@ -36,8 +37,14 @@ function words(i: InboxItem): string {
   switch (i.kind) {
     case "message":
       return `${b.from} wrote to you in ${i.taskId}. Answer with the message tool (to: "${b.from}", task_id: "${i.taskId}"):\n${quoted(b.text)}`;
-    case "offer":
-      return `You are offered ${i.taskId}${b.resume ? ", which someone began and could not finish" : ""}. Take it with claim, or say no with decline and the reason:\n${quoted(b.ask)}`;
+    case "offer": {
+      // Work that builds on other tasks' work says where to begin: a session does by hand what a host does itself.
+      const from = (Array.isArray(b.from) ? b.from : []).map((id) => `\`${branchOf(String(id))}\``),
+        builds = from.length
+          ? ` It builds on other tasks' work: start its branch from ${from[0]}${from.length > 1 ? ` and merge ${from.slice(1).join(", ")} into it` : ""}.`
+          : "";
+      return `You are offered ${i.taskId}${b.resume ? ", which someone began and could not finish" : ""}.${builds} Take it with claim, or say no with decline and the reason:\n${quoted(b.ask)}`;
+    }
     case "answer":
       return `${b.by} answered your question in ${i.taskId}:\n${quoted(b.text)}`;
     case "stop":

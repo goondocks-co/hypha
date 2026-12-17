@@ -203,8 +203,10 @@ export function settle(c: Ctx, taskId: string, user: string, yes: boolean): Resu
     c.now(),
     t.id,
   );
-  tasks.record(c, t, "gate_answered", `person:${user}`, { host: host.name });
-  tasks.deliver(c, host.name, "offer", t.id, { ask: t.ask, resume: t.reoffers > 0 });
+  // A yes to a task still held back for other tasks offers nothing yet: it is offered when they are completed.
+  const waits = tasks.waitsFor(c, t);
+  tasks.record(c, t, "gate_answered", `person:${user}`, { host: host.name, ...(waits.length ? { waits } : {}) });
+  tasks.offer(c, tasks.get(c, t.id)!, host.name);
   return { ok: true, task: tasks.get(c, t.id)! };
 }
 
@@ -249,6 +251,12 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
       return fail("no_host", `\`${named.name}\` is not taking work: its owner has "Take work" unticked on its page.`);
     const t = terms(c, named, who, approved);
     if (!t.ok) return t;
+    // Starting from other tasks' branches is the host's work to do, and a host says in its card that it can.
+    if (a.from?.length && named.card.startsFrom !== true)
+      return fail(
+        "no_host",
+        `\`${named.name}\` cannot start a task from other tasks' branches: its program is older than that. Run \`hypha-host update\` on that machine and open the task again, or open it without \`from\`.`,
+      );
     choice = { host: named, rank: t.rank, pool: t.pool, gate: t.gate };
   } else if (!a.assignee && !parent && byPerson) {
     choice = candidates(c, who, project, approved)[0];
@@ -313,7 +321,7 @@ export function decline(c: Ctx, taskId: string, agent: string, reason: string): 
     to = t && t.state === "submitted" && t.assignee === agent ? next(c, t, agent) : undefined;
   if (!t || !to) return tasks.decline(c, taskId, agent, reason);
   const offer = pass(c, t, agent, `agent:${agent}`, reason, to);
-  if (offer) tasks.deliver(c, offer, "offer", t.id, { ask: t.ask, resume: t.reoffers > 0 });
+  if (offer) tasks.offer(c, tasks.get(c, t.id)!, offer);
   return { ok: true, task: tasks.get(c, t.id)! };
 }
 
@@ -351,14 +359,15 @@ export function claim(c: Ctx, taskId: string, agent: string): ReturnType<typeof 
     h = people.agent(c, agent);
   if (t && !t.assignee && (!h || h.owner !== asker(c, t).person))
     return fail("not_found", `There is no task ${taskId}.`);
-  if (!t || !isHost(c, h) || t.state !== "submitted" || (t.assignee && t.assignee !== agent))
+  // One held back for other tasks is taken by nobody yet, and is not moved on for being asked about.
+  if (!t || !isHost(c, h) || t.state !== "submitted" || (t.assignee && t.assignee !== agent) || t.waiting)
     return tasks.claim(c, taskId, agent);
   const m = terms(c, h, asker(c, t), approvals(c, t));
   if (!m.ok || m.gate) {
     // Offered here and no longer allowed here: it moves on or ends, so it does not wait for nothing.
     if (t.assignee === agent) {
       const to = reoffer(c, t);
-      if (to && to !== agent) tasks.deliver(c, to, "offer", t.id, { ask: t.ask, resume: t.reoffers > 0 });
+      if (to && to !== agent) tasks.offer(c, tasks.get(c, t.id)!, to);
     }
     return m.ok ? fail("not_yours", `${t.id} may run on \`${agent}\` only once <@${h.owner}> has said yes to it.`) : m;
   }

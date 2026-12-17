@@ -37,13 +37,26 @@ function actAs(c: Ctx, who: people.Who, name: string): Result<{ agent: string }>
   return { ok: true, agent: name };
 }
 
-/** A task's own token sees only that task and what was opened under it. */
+/** A task's own token changes only that task and what was opened under it. */
 function inScope(c: Ctx, who: people.Who, taskId: string): boolean {
   if (!who.taskId) return true;
   for (let t = tasks.get(c, taskId); t; t = t.parentId ? tasks.get(c, t.parentId) : undefined)
     if (t.id === who.taskId) return true;
   return false;
 }
+
+/**
+ * It reads more than it changes: every task of its own thread, the work its task is one part of. So a lead
+ * can see what the tasks beside its own are doing, wait for one, and write to whoever holds one.
+ */
+function inThread(c: Ctx, who: people.Who, taskId: string): boolean {
+  if (!who.taskId) return true;
+  const own = tasks.get(c, who.taskId),
+    t = tasks.get(c, taskId);
+  return !!own && !!t && t.contextId === own.contextId;
+}
+/** The tools a task's own token may use on any task of its thread. Every other tool changes a task. */
+const READS_A_THREAD: ReadonlySet<string> = new Set<ToolName>(["get_task", "wait_task", "message"]);
 
 /**
  * The tools that answer about one task the caller names. Of a task the caller may not see they all say what
@@ -65,7 +78,7 @@ const ABOUT_A_TASK: ReadonlySet<string> = new Set<ToolName>([
 /** The task, if this caller may see it. One rule (pipeline.sees); Slack is asked first when being in a channel could decide it. */
 async function visible(c: Ctx, who: people.Who, taskId: string, read?: Read): Promise<Task | undefined> {
   let task = tasks.get(c, taskId);
-  if (who.taskId) return task; // a task's own token: its reach was settled by inScope
+  if (who.taskId) return task && inThread(c, who, taskId) ? task : undefined; // a task's own token: its thread
   if (task && read) {
     await pipeline.learnVisibility(c, read, who.person, task);
     task = tasks.get(c, taskId);
@@ -129,8 +142,16 @@ export async function call(
     if (!as.ok) return as;
     me = as.agent;
   }
-  if ("task_id" in a && typeof a.task_id === "string" && !inScope(c, who, a.task_id))
-    return no("not_yours", `This token is for ${who.taskId} only.`);
+  if ("task_id" in a && typeof a.task_id === "string") {
+    const reach = READS_A_THREAD.has(tool) ? inThread : inScope;
+    if (!reach(c, who, a.task_id))
+      return no(
+        "not_yours",
+        inThread(c, who, a.task_id)
+          ? `This token changes only ${who.taskId} and what was opened under it. It may read the other tasks of its thread (get_task, wait_task) and message whoever holds one.`
+          : `This token is for ${who.taskId} only.`,
+      );
+  }
   let seen: Task | undefined;
   if (ABOUT_A_TASK.has(tool) && "task_id" in a && typeof a.task_id === "string") {
     seen = await visible(c, who, a.task_id, read);
@@ -174,6 +195,12 @@ export async function call(
         const why = messages.tripped(c, parent.contextId);
         if (why) return no("too_busy", why);
       }
+      // What it starts from or waits for must be tasks the caller may see. One it may not see is not there.
+      // A task's branch is named in lower case (hypha/t-12), so an id that arrives that way is still its id.
+      const from = (d.from ?? []).map((id) => id.trim().toUpperCase()),
+        after = (d.after ?? []).map((id) => id.trim().toUpperCase());
+      for (const id of new Set([...from, ...after]))
+        if (!(await visible(c, who, id, read))) return no("not_found", `There is no task ${id}.`);
       // Whose host may take whose work is settled as the task is opened (routing.ts).
       return routing.open(c, {
         ask: d.ask,
@@ -181,12 +208,24 @@ export async function call(
         assignee: d.assignee?.toLowerCase() ?? null,
         parentId: d.parent_id ?? null,
         project: d.project ?? null,
+        ...(from.length ? { from } : {}),
+        ...(after.length ? { after } : {}),
       });
     }
     case "get_task":
     case "wait_task": {
       const task = seen!; // seen above, or the call ended there
-      if (tool === "get_task") return { ok: true, task, events: tasks.events(c, task.id) };
+      if (tool === "get_task")
+        return {
+          ok: true,
+          task,
+          events: tasks.events(c, task.id),
+          // The tasks of its thread, oldest first: who is doing what, and what waits for what.
+          thread: tasks
+            .thread(c, task.contextId)
+            .filter((t) => !!who.taskId || pipeline.sees(c, who.person, t))
+            .map(tasks.brief),
+        };
       return {
         ok: true,
         done: isTerminal(task.state) || task.state === "input-required" || task.state === "auth-required",

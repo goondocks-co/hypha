@@ -134,6 +134,65 @@ describe("out: a task's thread", () => {
       expect(calls.at(-1)!.body.thread_ts).toBe("101.0");
     }));
 
+  it("says what a task is held back for where it shows that it was opened, and says when it is offered", () =>
+    world(async ({ c, calls, send }) => {
+      people.declare(c, "U7", { name: "claude-ann" });
+      const cardOf = (id: string) => {
+        const opened = calls.find((x) => x.method === "chat.postMessage" && x.body.text.startsWith(`${id}: `))!,
+          drawn = calls.filter((x) => x.method === "chat.update" && x.body.text.startsWith(`${id}: `)).at(-1);
+        return (drawn ?? opened).body.blocks.map((b: any) => b.text?.text ?? b.elements[0].text);
+      };
+      const end = (id: string, agent: string) => {
+        const { epoch } = tasks.claim(c, id, agent) as any;
+        tasks.complete(c, id, agent, epoch, "completed", "Done.");
+      };
+      tasks.create(c, { ask: "Whole", createdBy: "agent:claude-ann", assignee: "host-a" });
+      tasks.claim(c, "T-1", "host-a");
+      tasks.create(c, { ask: "Part", createdBy: "agent:host-a", parentId: "T-1", assignee: "host-b" });
+      tasks.create(c, { ask: "Next", createdBy: "agent:host-a", parentId: "T-1", assignee: "host-c", after: ["T-2"] });
+      // A first task has no line for being opened: its card says what it is held back for.
+      tasks.create(c, { ask: "Afterwards", createdBy: "agent:claude-ann", assignee: "host-d", after: ["T-2", "T-3"] });
+      await slack.project(c, send);
+      expect(texts(calls)).toEqual([
+        "T-1: Whole",
+        "`host-a` took this.",
+        "*T-2* opened by `host-a` for `host-b`: Part", // one that waits for nothing says nothing more than it did
+        "*T-3* opened by `host-a` for `host-c`, to be offered once T-2 is completed: Next",
+        "T-4: Afterwards",
+      ]);
+      expect(cardOf("T-4")).toEqual([
+        "*T-4* · waiting for T-2 and T-3\nAfterwards",
+        "Opened by `claude-ann` · for `host-d`",
+      ]);
+      expect(cardOf("T-1")).toEqual(["*T-1* · being worked on\nWhole", "Opened by `claude-ann` · held by `host-a`"]);
+
+      end("T-2", "host-b");
+      await slack.project(c, send);
+      expect(texts(calls).slice(-3)).toEqual([
+        "*T-2* `host-b` took this.",
+        "*T-2* done (`host-b`): Done.",
+        "*T-3* T-2 is completed: offered to `host-c`.",
+      ]);
+      // One named for nobody is its person's own to take, and says so when it may be taken.
+      tasks.create(c, { ask: "Anyone's", createdBy: "agent:host-a", parentId: "T-1", after: ["T-3"] });
+      end("T-3", "host-c");
+      await slack.project(c, send);
+      expect(texts(calls).slice(-2)).toEqual([
+        "T-2 and T-3 are completed: offered to `host-d`.",
+        "*T-5* T-3 is completed: this can be taken now.",
+      ]);
+      expect(cardOf("T-4")).toEqual([
+        "*T-4* · waiting to be taken\nAfterwards",
+        "Opened by `claude-ann` · offered to `host-d`",
+      ]);
+
+      // Its Home says the same of it while it waits.
+      tasks.create(c, { ask: "Last of all", createdBy: "agent:claude-ann", assignee: "host-d", after: ["T-4"] });
+      expect(JSON.stringify(slack.homeView(c, "U7").blocks)).toContain(
+        "*T-6* · waiting for T-4 · for `host-d` · Last of all",
+      );
+    }));
+
   it("keeps its place when Slack refuses, and carries on later", () =>
     world(async ({ c, calls, send, fail }) => {
       slack.onEvent(c, mention("E1", "fix the build"));

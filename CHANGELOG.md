@@ -25,6 +25,19 @@ release they lead to.
   other tasks of their thread and how to reach their holders.
 - A task parked on a host keeps it from moving to a newer `hypha-host` by itself until the task ends, which
   can now be a day or more.
+- A task can wait for other tasks: an agent that opens one with `create_task` can name up to eight in `after`,
+  and the task is offered only once they are all completed. If one of them fails, is stopped or is declined,
+  the waiting task is canceled and its opener is told. Its thread in Slack and the pipeline page say what it
+  waits for, and a waiting task is not closed for sitting untaken. Needs the hub of this release.
+- A task can build on other tasks' work: `from` names up to eight tasks of the same project, the new task
+  waits for them, and its branch starts from the first one's branch with the others there to merge. A host
+  takes such a task only once it is on this release; an older one is refused by name, with what to run.
+- `get_task` lists every task of the same thread under `thread`: who holds each, what each waits for and how
+  each ended. A lead a host started can read the other tasks of its thread and message whoever holds one; it
+  still changes only its own task and what it opened under it.
+- A session that claims a task keeps it for half an hour from the last thing it said about it, as a cloud
+  agent does, and for as long as the task waits for a person's answer or for a task opened under it. So one
+  session can lead several tasks without calling the hub every 30 seconds. A host's claim is unchanged.
 
 ## v0.6.1 — 2026-12-16
 

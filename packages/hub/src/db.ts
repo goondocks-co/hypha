@@ -203,6 +203,15 @@ const MIGRATIONS: string[] = [
   // session that says the id again is the one given the name again. Null for every agent no session's hook
   // named (a host, a lead, a name a model or an earlier plugin brought).
   `ALTER TABLE agents ADD COLUMN session TEXT;`,
+  // Work in several tasks, led by one of them. starts_from: the tasks whose branches this one starts from.
+  // waits_for: every task that must be completed before this one is offered, those of starts_from among them.
+  // Both are JSON lists of task ids. waiting = 1 while it is held back for them: offered to nobody yet.
+  `
+  ALTER TABLE tasks ADD COLUMN starts_from TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE tasks ADD COLUMN waits_for TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE tasks ADD COLUMN waiting INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX tasks_waiting ON tasks (waiting) WHERE waiting = 1;
+  `,
 ];
 
 export type Row = Record<string, SqlStorageValue>;
