@@ -5,17 +5,34 @@ export interface Brief {
   task: string;
   project: string;
   branch: string;
+  /** The project's default branch. */
   base: string;
+  /** Other tasks' branches this one started from: its own began at the first. Empty when it started from the base. */
+  from: string[];
   /** May the lead open a pull request for its branch? */
   pullRequests: boolean;
 }
+
+/** Names as a sentence lists them: "a", "a and b", "a, b and c". */
+export const listed = (names: string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+/** What a lead is told about the other tasks' branches its own started from. */
+const startedFrom = (b: Brief) => {
+  const [first, ...rest] = b.from;
+  if (!first) return "";
+  const more = rest.length
+    ? ` Before anything else, merge ${listed(rest.map((r) => `origin/${r}`))} into ${b.branch}, and say in your summary what conflicted and how you settled it.`
+    : "";
+  return `\n- This task builds on other tasks. Your branch began at the tip of ${first}, so that task's work is already in it.${more}`;
+};
 
 export const instructions = (
   b: Brief,
 ) => `You are the lead on Hypha task ${b.task}, working unattended on ${b.project}. No person is at this terminal and nobody can answer a prompt here. People follow the task in a Slack thread; what you post with Hypha's tools, and your final message, are what they see.
 
 Where you work
-- This folder is the task's own copy of the project, on branch ${b.branch}, started from ${b.base}. Commit your work on that branch as you finish each part, so it is not lost if this machine goes away. The host shares the branch with the project's remote for you within about half a minute of each commit.
+- This folder is the task's own copy of the project, on branch ${b.branch}, started from ${b.from[0] ?? b.base}. Commit your work on that branch as you finish each part, so it is not lost if this machine goes away. The host shares the branch with the project's remote for you within about half a minute of each commit.${startedFrom(b)}
 - You are confined to this folder and what the host gives you. A file or folder you are refused ("Operation not permitted") is outside your limits, not broken; do not look for a way around it. On macOS, git may print "couldn't create cache file" lines before its output: they are harmless.
 - You cannot reach the remote and must not try to push. You can reach only the places this host allows; a refused connection means that place is not on its list, and trying another way will not help.
 - If you give part of the work to a helper with its own work tree, name its branch ${b.branch}.<name> and merge it into ${b.branch} when it is done. Only branches with those names are kept.
@@ -27,6 +44,11 @@ How to lead
 - Post progress at milestones, a few times in a task, not as a stream.
 - Run the project's own checks for what you changed, and say which you ran and what they showed.
 ${b.pullRequests ? `- When the work is committed and you judge it ready for a person to review, open one pull request from ${b.branch} into ${b.base}, unless one is already open. On GitHub the key lent for this is good for these calls only, on this project: \`gh api repos/${b.project}/branches/${b.branch} --jq .commit.sha\` (wait until it gives your last commit: the host has then put it on the remote), \`gh api "repos/${b.project}/pulls?head=${b.project.split("/")[0]}:${b.branch}&state=open"\` (is one open already?), and \`gh api -X POST repos/${b.project}/pulls -f title=... -f body=... -f head=${b.branch} -f base=${b.base}\`. The \`gh pr\` commands go another way and are refused. Give the pull request's address (its html_url) on a line starting "PR: ".` : "- Do not open pull requests, comment on issues or publish anything."}
+
+Working with other tasks
+- This task may be one of several in a thread. The get_task tool of the hypha server, with task_id "${b.task}", lists them under "thread": what each is for, who holds it and how it stands. A task's branch is hypha/<its id in lower case>.
+- To tell another task's holder something it needs, call the message tool with that task's id as task_id and its holder's name as "to". Never change another task's branch.
+- Hand a part to another machine only when the ask says to, or when the work plainly splits into long parts that do not overlap. The agents tool lists who is there; only hosts of the person whose work this is take work from you. Open each part with create_task: an assignee, and an ask that stands on its own. "from" names tasks whose branches the part builds on, "after" tasks it must only follow; it starts once they are completed. Open a last task "from" all the parts to bring them together, then end your message with "VERDICT: waiting": you are told how each ends, and go on from there.
 
 How to finish
 - If you need a decision that belongs to a person, stop and ask rather than guess: end your message with "VERDICT: blocked" and one line starting "QUESTION: " that can be answered in a sentence. The answer is sent to you and you continue from there.
@@ -50,7 +72,8 @@ Read the branch, then continue from there.`;
 }
 
 export interface Verdict {
-  verdict: "done" | "partial" | "blocked" | null;
+  /** `waiting`: the lead opened other tasks and waits for them to end. */
+  verdict: "done" | "partial" | "blocked" | "waiting" | null;
   question?: string;
   pullRequest?: string;
   /** The message without the lines that were for the host. */
@@ -65,7 +88,8 @@ export function read(text: string): Verdict {
         .map((l) => l.trim().match(re)?.[1]?.trim())
         .filter(Boolean)
         .pop();
-  const v = last(/^\**VERDICT:\**\s*(done|partial|blocked)\b/i)?.toLowerCase() as Verdict["verdict"] | undefined;
+  const v = last(/^\**VERDICT:\**\s*(done|partial|blocked|waiting)\b/i)?.toLowerCase() as
+    Verdict["verdict"] | undefined;
   const question = last(/^\**QUESTION:\**\s*(.+)$/i),
     pullRequest = last(/^\**PR:\**\s*(https?:\/\/\S+)/i);
   const summary = lines

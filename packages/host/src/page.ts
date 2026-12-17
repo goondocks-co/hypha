@@ -33,8 +33,10 @@ export interface PageDeps {
     /** The release the hub said it is, and what to say when that is older than this program works with. */
     hub: string | null;
     hubOld: string | null;
+    /** The tasks with a place here, those held until there is room, and those begun here that wait for an answer or for other tasks. */
     running: string[];
     waiting: string[];
+    parked: string[];
   }>;
   /** Tell the hub at once when what this machine takes has changed. */
   changed(): void;
@@ -184,6 +186,7 @@ code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;c
 <div class="row"><div><label for="lead">Lead with</label><select id="lead"></select></div><div><label for="tasks">Tasks at once</label><input type="number" id="tasks" min="1" max="16"></div><div><label for="budget">Stop a lead past (US$, Claude Code only; 0 for no limit)</label><input type="number" id="budget" min="0" step="1"></div></div>
 <div class="warn" id="unfit"></div>
 <div class="row"><div><label for="answer">Minutes a question waits for a person</label><input type="number" id="answer" min="1"></div><div><label for="unreachable">Minutes to keep working without the hub</label><input type="number" id="unreachable" min="1"></div></div>
+<small>A task whose lead has asked a question keeps its work and gives up its place among the tasks at once until the answer comes, so another can run. With no answer after this long, the task fails.</small>
 <label class="check"><input type="checkbox" id="pool"> This is a pool's host. Every task, mine included, runs confined and only on a key kept here; never on my sign-in. A pool takes only a host that says this.</label>
 <label class="check"><input type="checkbox" id="share"> Put each task's branch on the project's remote as it grows, so the work outlives this machine.</label>
 <label class="check"><input type="checkbox" id="prs"> Let a lead open a pull request for its branch. Needs a secret for the project's API host, below.</label>
@@ -221,7 +224,7 @@ async function fill() {
   state = got;
   const c = state.config;
   $("name").textContent = c.name;
-  $("status").textContent = "Signed in as " + state.signedInAs + " at " + c.hub + (state.hub ? " (Hypha " + state.hub + ")" : "") + ". Running: " + (state.running.join(", ") || "nothing") + (state.waiting.length ? ". Waiting: " + state.waiting.join(", ") : "") + ".";
+  $("status").textContent = "Signed in as " + state.signedInAs + " at " + c.hub + (state.hub ? " (Hypha " + state.hub + ")" : "") + ". Running: " + (state.running.join(", ") || "nothing") + (state.parked.length ? ". Parked, waiting for an answer or for other tasks: " + state.parked.join(", ") : "") + (state.waiting.length ? ". Waiting: " + state.waiting.join(", ") : "") + ".";
   $("updates").textContent = "This host is hypha-host " + state.version + ". " + state.updates + (state.newer ? " " + state.newer : "");
   $("warn").textContent = [state.unlisted, state.hubOld, state.updateFailed ? "The last update of hypha-host could not be made: " + state.updateFailed : "", state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work with confinement off: " + state.cannotConfine : ""].filter(Boolean).join(" ");
   $("available").checked = c.available; $("folders").value = c.folders.join("\\n");

@@ -274,6 +274,105 @@ describe("a task's copy", () => {
     expect(existsSync(join(w.checkout, "b.txt"))).toBe(false);
   });
 
+  // A finished task's branch, with one commit, as the machine that ran it left it: on the remote when that
+  // machine shares, otherwise in the person's checkout.
+  async function ended(w: ReturnType<typeof world>, task: string, file: string, shared = true) {
+    const work = await prepare(w.project, task, join(w.top, "tasks", task));
+    commit(work.dir, file, task);
+    if (shared) await share(work);
+    else {
+      await collect(work);
+      expect(await handBack(w.project, work)).toBe(true);
+    }
+    return sh(work.hostGit, "rev-parse", `refs/heads/${work.branch}`);
+  }
+
+  it("starts from another task's branch when it is given one, with the others in the copy to merge", async () => {
+    const w = world(),
+      first = await ended(w, "T-40", "one.txt"),
+      second = await ended(w, "T-41", "two.txt");
+    const work = await prepare(w.project, "T-42", join(w.top, "tasks", "T-42"), ["hypha/t-40", "hypha/t-41"]);
+    // Its branch begins where the first one ended; a pull request still goes to the project's default branch.
+    expect(work).toMatchObject({
+      branch: "hypha/t-42",
+      base: "main",
+      baseAt: first,
+      from: ["hypha/t-40", "hypha/t-41"],
+      resumed: false,
+    });
+    expect(sh(work.dir, "rev-parse", "HEAD")).toBe(first);
+    expect(existsSync(join(work.dir, "one.txt"))).toBe(true);
+    expect(existsSync(join(work.dir, "two.txt"))).toBe(false);
+    expect(await collect(work)).toMatchObject({ ahead: 0, log: [] });
+    // The other is there for the lead to merge, under the name its instructions give.
+    expect(sh(work.dir, "rev-parse", "origin/hypha/t-41")).toBe(second);
+    sh(work.dir, "merge", "-q", "--no-edit", "origin/hypha/t-41");
+    commit(work.dir, "three.txt", "3");
+    // Only the task's own commits are counted: the merge and its own, not what the other task made.
+    const now = await share(work);
+    expect(now.ahead).toBe(2);
+    expect(now.log.map((l) => l.replace(/^\S+ /, ""))).toEqual([
+      "add three.txt",
+      expect.stringContaining("Merge remote-tracking branch 'origin/hypha/t-41'"),
+    ]);
+    // And nothing but its own branch goes to the remote in its name.
+    expect(sh(w.remote, "rev-parse", "hypha/t-40", "hypha/t-41").split("\n")).toEqual([first, second]);
+  });
+
+  it("takes a branch to start from as the remote has it, and from the person's checkout when the remote has none", async () => {
+    const w = world(),
+      local = await ended(w, "T-43", "local.txt", false);
+    expect(sh(w.remote, "branch", "--list", "hypha/t-43")).toBe("");
+    const work = await prepare(w.project, "T-44", join(w.top, "tasks", "T-44"), ["hypha/t-43"]);
+    expect(work.baseAt).toBe(local);
+    expect(existsSync(join(work.dir, "local.txt"))).toBe(true);
+    // The checkout holds an older copy of a branch that has since moved on at the remote: the remote's is used.
+    const other = join(w.top, "other");
+    sh(w.top, "clone", "-q", "--branch", "hypha/t-43", w.checkout, other);
+    sh(other, "config", "user.name", "O");
+    sh(other, "config", "user.email", "o@example.test");
+    commit(other, "later.txt", "x");
+    sh(other, "push", "-q", w.remote, "hypha/t-43");
+    const next = await prepare(w.project, "T-45", join(w.top, "tasks", "T-45"), ["hypha/t-43"]);
+    expect(next.baseAt).toBe(sh(other, "rev-parse", "HEAD"));
+    expect(existsSync(join(next.dir, "later.txt"))).toBe(true);
+  });
+
+  it("says which branch it could not start from, and what would put it within reach", async () => {
+    const w = world();
+    await ended(w, "T-46", "one.txt");
+    const root = join(w.top, "tasks", "T-47");
+    await expect(prepare(w.project, "T-47", root, ["hypha/t-46", "hypha/t-99"])).rejects.toThrow(
+      "this task starts from the branch hypha/t-99, which is neither on the project's remote nor in this machine's checkout. The host that ran that task must put branches on the remote (\"share\" in its settings), or be this machine",
+    );
+  });
+
+  it("does not start a task that was begun again from the others, even when they are gone", async () => {
+    const w = world(),
+      first = await ended(w, "T-48", "one.txt"),
+      one = await prepare(w.project, "T-49", join(w.top, "tasks", "one"), ["hypha/t-48"]);
+    commit(one.dir, "mine.txt", "1");
+    await share(one);
+    // The first task's branch moves on afterwards: the task that was begun stays on what it has.
+    const other = join(w.top, "other");
+    sh(w.top, "clone", "-q", "--branch", "hypha/t-48", w.remote, other);
+    sh(other, "config", "user.name", "O");
+    sh(other, "config", "user.email", "o@example.test");
+    commit(other, "later.txt", "x");
+    sh(other, "push", "-q", "origin", "hypha/t-48");
+    const two = await prepare(w.project, "T-49", join(w.top, "tasks", "two"), ["hypha/t-48"]);
+    expect(two).toMatchObject({ resumed: true, from: ["hypha/t-48"] });
+    expect(existsSync(join(two.dir, "mine.txt"))).toBe(true);
+    expect(existsSync(join(two.dir, "later.txt"))).toBe(false);
+    expect(sh(two.dir, "merge-base", "HEAD", first)).toBe(first);
+    expect((await collect(two)).log.map((l) => l.replace(/^\S+ /, ""))).toEqual(["add mine.txt"]);
+    // Merged and cleared from the remote since, as a completed task's branch is: the task still goes on.
+    sh(other, "push", "-q", "origin", "--delete", "hypha/t-48");
+    const three = await prepare(w.project, "T-49", join(w.top, "tasks", "three"), ["hypha/t-48"]);
+    expect(three).toMatchObject({ resumed: true, from: [] });
+    expect(existsSync(join(three.dir, "mine.txt"))).toBe(true);
+  });
+
   it("does not run what the lead's copy tells git to run", async () => {
     const w = world(),
       work = await prepare(w.project, "T-17", join(w.top, "tasks", "T-17")),

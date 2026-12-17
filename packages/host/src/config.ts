@@ -27,7 +27,7 @@ export interface Config {
     tasks: number;
     /** Stop a lead whose own estimate of its spend passes this, where the harness can. 0: no limit. */
     budgetUsd: number;
-    /** How long a question waits for a person. */
+    /** How long a question waits for a person. The task gives up its place among `tasks` while it waits. */
     answerMinutes: number;
     /** How long work goes on when the hub cannot be reached. */
     unreachableMinutes: number;
@@ -106,7 +106,8 @@ export const defaults = (): Config => ({
   harnesses: null,
   lead: "claude",
   models: {},
-  limits: { tasks: 2, budgetUsd: 0, answerMinutes: 30, unreachableMinutes: 15, keepDays: 7 },
+  // A question waits a day, which is how long the hub keeps an unanswered task open before it closes it.
+  limits: { tasks: 2, budgetUsd: 0, answerMinutes: 1440, unreachableMinutes: 15, keepDays: 7 },
   // A machine that cannot confine (Windows) starts with the owner's own tasks unconfined: with it on, such a
   // host would take nothing at all. Other people's work is confined whatever this says.
   confine: { on: process.platform !== "win32", reach: [], read: [], write: [], sockets: [] },

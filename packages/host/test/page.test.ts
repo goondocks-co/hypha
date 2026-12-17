@@ -45,6 +45,7 @@ const facts = {
   hubOld: null,
   running: ["T-1"],
   waiting: [],
+  parked: [],
 };
 afterAll(() => server.stop(true));
 const at = `http://127.0.0.1:${server.port}`;
@@ -75,7 +76,12 @@ describe("the host's own page", () => {
       secrets: [{ name: "EXAMPLE_KEY", host: "api.example.test", projects: null }],
     });
     expect(state).not.toContain("made-up-value");
-    expect(await page.text()).not.toContain("made-up-value");
+    const shown = await page.text();
+    expect(shown).not.toContain("made-up-value");
+    // Tasks that wait for an answer or for other tasks are listed apart from those running, and the setting says why.
+    expect(JSON.parse(state)).toMatchObject({ waiting: [], parked: [] });
+    expect(shown).toContain('". Parked, waiting for an answer or for other tasks: " + state.parked.join(", ")');
+    expect(shown).toContain("gives up its place among the tasks at once until the answer comes");
   });
 
   it("is for this machine's own browser on this page only", async () => {

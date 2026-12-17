@@ -24,6 +24,14 @@ describe("a host's settings", () => {
     expect(load()).toMatchObject({ hub: "https://hub.example.test", limits: { tasks: 5, keepDays: 7 } });
   });
 
+  it("let a question wait a day for a person, and keep what a file written before says", () => {
+    const dir = fresh();
+    expect(load().limits.answerMinutes).toBe(1440);
+    // A host set up when the wait was half an hour has that in its file: it is its owner's to change.
+    writeFileSync(join(dir, "host.json"), JSON.stringify({ format: 1, limits: { answerMinutes: 30 } }));
+    expect(load().limits).toMatchObject({ answerMinutes: 30, tasks: 2 });
+  });
+
   it("keep the program current by itself unless the file plainly says not to, on the stable channel unless it says beta", () => {
     const dir = fresh();
     expect(load()).toMatchObject({ autoUpdate: true, channel: "stable" });

@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { isTerminal, type TaskState } from "@hypha/protocol";
+import { branchOf, isTerminal, type TaskState } from "@hypha/protocol";
 
 export interface Project {
   /** `owner/name`, from the remote. */
@@ -35,9 +35,12 @@ export interface Work {
   hostGit: string;
   /** `hypha/t-12`. A worker's branch is `hypha/t-12.<name>`. */
   branch: string;
+  /** The project's default branch: where a pull request for the work goes. */
   base: string;
-  /** The commit of the base the work started from. */
+  /** The commit the work started from: the base's, or the tip of the first branch in `from`. */
   baseAt: string;
+  /** Other tasks' branches this one starts from: its own began at the first, the rest are there to merge. Empty for most. */
+  from: string[];
   /** True when the branch was already on the remote: someone began this task. */
   resumed: boolean;
   /** Where each of the task's branches was on the remote when this host last looked or pushed. */
@@ -254,15 +257,25 @@ export async function reachable(p: Project, ms = 20_000): Promise<string | null>
 /** The checkouts under these folders. A folder that cannot be looked in is left out: `found` says which. */
 export const projects = async (roots: string[]): Promise<Project[]> => (await found(roots)).projects;
 
-export const branchOf = (task: string) => `hypha/${task.toLowerCase()}`;
+export { branchOf };
 /** The task's own branch and its workers'. */
 const mine = (branch: string) => [
   `+refs/heads/${branch}:refs/heads/${branch}`,
   `+refs/heads/${branch}.*:refs/heads/${branch}.*`,
 ];
 
-/** Make a task's copy under `root`. If the task's branch is already on the remote, the copy starts from it. */
-export async function prepare(p: Project, task: string, root: string, base?: string): Promise<Work> {
+/**
+ * Make a task's copy under `root`. If the task's branch is already on the remote, the copy starts from it.
+ * `from` names other tasks' branches to start from instead of the project's default branch: the task's
+ * branch begins at the first one's tip, and all of them are in the lead's copy as `origin/<branch>`.
+ */
+export async function prepare(
+  p: Project,
+  task: string,
+  root: string,
+  from: string[] = [],
+  base?: string,
+): Promise<Work> {
   const hostGit = join(root, "host.git"),
     dir = join(root, "work"),
     branch = branchOf(task);
@@ -316,9 +329,33 @@ export async function prepare(p: Project, task: string, root: string, base?: str
     remove(before);
     resumed ||= (await tryGit(hostGit, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])) !== "";
   }
-  if (!(await tryGit(hostGit, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])))
-    await git(hostGit, ["branch", branch, base]);
-  const baseAt = await git(hostGit, ["rev-parse", `refs/heads/${base}`]);
+  const has = async (b: string) =>
+    (await tryGit(hostGit, ["rev-parse", "--verify", "--quiet", `refs/heads/${b}^{commit}`])) !== "";
+  const begun = await has(branch);
+  if (from.length) {
+    // As the remote has them, when it does: the machine that ran each task put its branch there if it shares.
+    const there = (await git(hostGit, ["ls-remote", "--heads", "origin", ...from.map((b) => `refs/heads/${b}`)]))
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => l.split("\t")[1]!);
+    if (there.length)
+      await git(hostGit, ["fetch", "--quiet", "--no-tags", "origin", ...there.map((r) => `+${r}:${r}`)], 600_000);
+    // One that is not on the remote may be in the person's checkout, where a host that does not share leaves a
+    // task's branch at its end. The clone above brought every branch of the checkout, so that one is here already.
+    const found: string[] = [];
+    for (const b of from) if (await has(b)) found.push(b);
+    // A task that was begun already holds what it started from: it goes on with whichever of them are still to be had.
+    const missing = from.find((b) => !found.includes(b));
+    if (missing && !begun)
+      throw new GitError(
+        `this task starts from the branch ${missing}, which is neither on the project's remote nor in this machine's checkout. The host that ran that task must put branches on the remote ("share" in its settings), or be this machine`,
+      );
+    from = found;
+  }
+  // A task that was begun is not started again; a new one starts from the first branch it was given, or the base.
+  const start = from[0] ?? base;
+  if (!begun) await git(hostGit, ["branch", branch, start]);
+  const baseAt = await git(hostGit, ["rev-parse", `refs/heads/${start}`]);
 
   await git(null, ["clone", "--no-hardlinks", "--quiet", "--branch", branch, hostGit, dir], 600_000);
   // Only the host's repository uses the owner's remote as configured.
@@ -341,17 +378,20 @@ export async function prepare(p: Project, task: string, root: string, base?: str
   }
   await git(dir, ["config", "commit.gpgsign", "false"]);
   await git(dir, ["config", "tag.gpgsign", "false"]);
-  return { task, root, dir, hostGit, branch, base, baseAt, resumed, shared };
+  return { task, root, dir, hostGit, branch, base, baseAt, from, resumed, shared };
 }
 
 export interface Progress {
-  /** Commits on the task's branch that the base does not have. */
+  /** Commits on the task's branch that what it started from does not have. */
   ahead: number;
   /** The task's branches as they are now: name and commit. */
   heads: Record<string, string>;
-  /** One line per commit on the task's branch since the base, newest first. */
+  /** One line per commit on the task's branch since it started, newest first. */
   log: string[];
 }
+
+/** The task's own commits: those on its branch that nothing it started from has. */
+const own = (w: Work) => [`refs/heads/${w.branch}`, `^${w.baseAt}`, ...w.from.slice(1).map((b) => `^refs/heads/${b}`)];
 
 /** Bring what the lead has committed into the host's repository, and say how far it has got. */
 export async function collect(w: Work): Promise<Progress> {
@@ -380,10 +420,8 @@ export async function collect(w: Work): Promise<Progress> {
     const [n, sha] = l.split(" ");
     heads[n!] = sha!;
   }
-  const ahead = Number(await git(w.hostGit, ["rev-list", "--count", `${w.baseAt}..refs/heads/${w.branch}`]));
-  const log = (await git(w.hostGit, ["log", "--format=%h %s", "-50", `${w.baseAt}..refs/heads/${w.branch}`]))
-    .split("\n")
-    .filter(Boolean);
+  const ahead = Number(await git(w.hostGit, ["rev-list", "--count", ...own(w)]));
+  const log = (await git(w.hostGit, ["log", "--format=%h %s", "-50", ...own(w)])).split("\n").filter(Boolean);
   return { ahead, heads, log };
 }
 

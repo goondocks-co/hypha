@@ -376,6 +376,110 @@ describe("a host", () => {
     expect(s.h.quiet()).toBe(true);
   });
 
+  it("says in its card that it can start a task from other tasks' branches, and how many tasks are parked", async () => {
+    const s = setup();
+    await s.h.declare();
+    expect(s.calls[0]!.args.card).toMatchObject({
+      startsFrom: true,
+      tasks: { limit: 2, running: 0, waiting: 0, parked: 0 },
+    });
+  });
+
+  it("gives a parked run's place to work that was held, and lets the run back before what is still held", async () => {
+    const s = setup({}, { limits: { ...defaults().limits, tasks: 1 } });
+    const load = () => {
+      const { running, waiting, parked } = s.calls.filter((c) => c.tool === "declare").at(-1)!.args.card.tasks;
+      return [running, waiting, parked];
+    };
+    const settled = () => Bun.sleep(0); // let a declaration that was started be made
+    await s.h.take([offer("T-1", 1), offer("T-2", 2), offer("T-3", 3)]);
+    expect([s.h.running(), s.h.waiting(), s.h.parked()]).toEqual([["T-1"], ["T-2", "T-3"], []]);
+    // T-1 waits for a person: it is still here, and the first task that was held has its place.
+    const second = s.whenStarted("T-2");
+    s.started[0]!.settings.place.leave();
+    await second;
+    await settled();
+    expect([s.h.running(), s.h.waiting(), s.h.parked()]).toEqual([["T-1", "T-2"], ["T-3"], ["T-1"]]);
+    expect(load()).toEqual([1, 1, 1]); // one place taken of one: the hub sends nothing more here yet
+    expect(s.logs).toContain("T-1 parked: its place is free while it waits");
+    // A host with a parked run is not quiet: it would end that run if it stopped to move to a new program.
+    expect(s.h.quiet()).toBe(false);
+    // The answer has come and there is no room: T-1 waits, ahead of T-3.
+    let back = false;
+    void s.started[0]!.settings.place.take().then(() => (back = true));
+    await settled();
+    expect([back, s.h.parked()]).toEqual([false, ["T-1"]]);
+    expect(s.logs).toContain("T-1 waits to go on: 1 of 1 tasks are running");
+    s.started[1]!.finish();
+    await settled();
+    expect([back, s.h.running(), s.h.waiting(), s.h.parked()]).toEqual([true, ["T-1"], ["T-3"], []]);
+    expect(s.started.map((x) => x.taskId)).toEqual(["T-1", "T-2"]);
+    const third = s.whenStarted("T-3");
+    s.started[0]!.finish();
+    await third;
+    s.started[2]!.finish();
+    await s.h.idle();
+    expect(s.h.quiet()).toBe(true);
+  });
+
+  it("gives a run that left its place one again at once when there is room, and one that never left has nothing to wait for", async () => {
+    const s = setup();
+    await s.h.take([offer("T-1")]);
+    const { place } = s.started[0]!.settings;
+    await place.take();
+    place.leave();
+    place.leave(); // said twice, it is still one run parked
+    expect(s.h.parked()).toEqual(["T-1"]);
+    await place.take();
+    expect([s.h.running(), s.h.parked()]).toEqual([["T-1"], []]);
+  });
+
+  it("forgets a run that ends while it is parked, or while it waits for room to go on", async () => {
+    const s = setup({}, { limits: { ...defaults().limits, tasks: 1 } });
+    await s.h.take([offer("T-1", 1), offer("T-2", 2)]);
+    s.started[0]!.settings.place.leave(); // T-2 starts in its place
+    // Nobody answered: T-1 ends parked. Its place was T-2's already, so nothing more starts.
+    s.started[0]!.finish({ ended: "failed" });
+    await Bun.sleep(0);
+    expect([s.h.running(), s.h.parked()]).toEqual([["T-2"], []]);
+    expect(await s.h.take([offer("T-3", 3)])).toEqual([]);
+    expect(s.h.waiting()).toEqual(["T-3"]);
+    // T-2 parks and T-3 runs; T-2 has its answer and waits for room, and is stopped while it waits.
+    s.started[1]!.settings.place.leave();
+    void s.started[1]!.settings.place.take();
+    expect(s.started.map((x) => x.taskId)).toEqual(["T-1", "T-2", "T-3"]);
+    s.started[1]!.finish({ ended: "canceled" });
+    await Bun.sleep(0);
+    expect([s.h.running(), s.h.parked()]).toEqual([["T-3"], []]);
+    // The place T-3 leaves is not kept for a run that is gone.
+    await s.h.take([offer("T-4", 4)]);
+    const fourth = s.whenStarted("T-4");
+    s.started[2]!.finish();
+    await fourth;
+    expect([s.h.running(), s.h.waiting()]).toEqual([["T-4"], []]);
+  });
+
+  it("gives how a task ended to the run of the task it was opened under", async () => {
+    const s = setup();
+    await s.h.take([offer("T-1", 1), offer("T-5", 2)]);
+    const result = (id: number, body: Record<string, unknown>): InboxItem => ({
+      id,
+      agent: leadName("mac"),
+      kind: "result",
+      taskId: "T-5",
+      body: { state: "completed", result: "Made the part.", ...body },
+      at: 0,
+    });
+    // T-5 was opened under T-1 by T-1's lead and has ended: T-1's run hears, and T-5's own, still clearing up, does not.
+    const mine = result(3, { parent: "T-1" });
+    expect(await s.h.take([mine])).toEqual([3]);
+    expect([s.started[0]!.got, s.started[1]!.got]).toEqual([[mine], []]);
+    // One for a task that is not running here, and one from a hub before 0.7.0, which does not say what the
+    // task was opened under: there is nobody to tell, and each is dealt with all the same.
+    expect(await s.h.take([result(4, { parent: "T-404" }), result(5, {})])).toEqual([4, 5]);
+    expect([s.started[0]!.got, s.started[1]!.got]).toEqual([[mine], []]);
+  });
+
   it("takes nothing more once it is stopping, so what arrived then stays at the hub for when it is back", async () => {
     const stop = new AbortController(),
       inbox = Promise.withResolvers<Result<any>>();

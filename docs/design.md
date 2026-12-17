@@ -411,8 +411,8 @@ because the sandbox does that job.
 What reaches a person is a decision: a choice that belongs to them, a change of scope, something that cannot
 be undone. The lead ends its turn with `VERDICT: blocked` and one `QUESTION:` line; the host asks it in the
 thread, and the answer, typed in the thread, is the lead's next turn. Anyone who can reply in the thread can
-answer. A question that has no answer within 30 minutes (the host's owner can change this) ends the task as
-failed.
+answer. While the question waits, the task's place on its host is free for another task. A question that
+has no answer within a day (the host's owner can set less) ends the task as failed.
 
 A lead posts each decision that shapes the rest of the work as it makes it, as a `decision` post. A lead that
 picks the task up is given those first, when the hub can give them: what a lead decided but never said is lost
