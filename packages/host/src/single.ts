@@ -17,6 +17,9 @@ const commandOf = (pid: number): string => {
   return r.exitCode === 0 ? r.stdout.toString() : "";
 };
 
+/** Is this process the Hypha program? A number written down earlier may by now be some other program's. */
+export const ours = (pid: number, command = commandOf): boolean => /main\.ts|hypha-host/.test(command(pid));
+
 /** The process running as this folder's host, if there is one and it is not this process. */
 export function holder(dir: string, self = process.pid, command = commandOf): number | null {
   let pid = 0;
@@ -25,7 +28,7 @@ export function holder(dir: string, self = process.pid, command = commandOf): nu
   } catch {
     // None was written down.
   }
-  return Number.isInteger(pid) && pid > 0 && pid !== self && /main\.ts|hypha-host/.test(command(pid)) ? pid : null;
+  return Number.isInteger(pid) && pid > 0 && pid !== self && ours(pid, command) ? pid : null;
 }
 
 /**

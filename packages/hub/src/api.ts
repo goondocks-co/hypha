@@ -6,8 +6,10 @@ import {
   PROTOCOL_VERSION,
   TOOLS,
   isTerminal,
+  type AgentKind,
   type ErrorCode,
   type Result,
+  type Task,
   type ToolArgs,
   type ToolName,
 } from "@hypha/protocol";
@@ -43,6 +45,68 @@ function inScope(c: Ctx, who: people.Who, taskId: string): boolean {
   return false;
 }
 
+/**
+ * The tools that answer about one task the caller names. Of a task the caller may not see they all say what
+ * they say of one that does not exist, so a guessed id learns nothing: not its state, not who holds it.
+ * (`message` has a wider rule of its own, below: an agent already written to in a thread may answer there.)
+ */
+const ABOUT_A_TASK: ReadonlySet<string> = new Set<ToolName>([
+  "get_task",
+  "wait_task",
+  "claim",
+  "renew",
+  "post",
+  "ask_human",
+  "complete",
+  "decline",
+  "task_token",
+]);
+
+/** The task, if this caller may see it. One rule (pipeline.sees); Slack is asked first when being in a channel could decide it. */
+async function visible(c: Ctx, who: people.Who, taskId: string, read?: Read): Promise<Task | undefined> {
+  let task = tasks.get(c, taskId);
+  if (who.taskId) return task; // a task's own token: its reach was settled by inScope
+  if (task && read) {
+    await pipeline.learnVisibility(c, read, who.person, task);
+    task = tasks.get(c, taskId);
+  }
+  return task && pipeline.sees(c, who.person, task) ? task : undefined;
+}
+
+/**
+ * What a session's hooks ask at its start, when it resumes and when it ends: list it, and tell it its name
+ * (people.nameFor). Choosing the name and taking it are one step, with nothing in between, so two sessions
+ * that start together are not given one name. Not a tool: a model does not choose what its session is called.
+ */
+export function enter(
+  c: Ctx,
+  who: people.Who,
+  s: people.Session & { kind?: AgentKind; card?: Record<string, unknown>; available?: boolean },
+  version = PROTOCOL_VERSION,
+): Result<{ agent: people.Agent }> {
+  if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
+  if (version < PROTOCOL_VERSION) return no("old_protocol", old(version));
+  if (who.taskId) return no("not_yours", "A task's own token acts as that task's lead, and lists no session.");
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(s.session))
+    return no("invalid", "session: 8 to 80 letters, digits, hyphens and underscores, the same on every call.");
+  const name = people.nameFor(c, who.person, s),
+    was = people.agent(c, name);
+  // A name asked for may be one of this person's that is not a session: a host's, say. It stays that.
+  if (was && was.owner === who.person && was.kind !== "session" && was.kind !== "worker")
+    return no("not_yours", `The name ${name} is your ${was.kind}'s. Ask for another for this session.`);
+  const r = people.declare(c, who.person, {
+    name,
+    ...(s.kind && { kind: s.kind }),
+    ...(s.card && { card: s.card }),
+    ...(s.available !== undefined && { available: s.available }),
+  });
+  if (r.ok) people.bind(c, who.person, name, s.session);
+  return r;
+}
+
+const old = (version: number) =>
+  `This hub speaks protocol ${PROTOCOL_VERSION}; the caller speaks ${version}. Update it.`;
+
 export async function call(
   c: Ctx,
   who: people.Who,
@@ -52,8 +116,7 @@ export async function call(
   read?: Read,
 ): Promise<Result<Record<string, unknown>>> {
   if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
-  if (version < PROTOCOL_VERSION)
-    return no("old_protocol", `This hub speaks protocol ${PROTOCOL_VERSION}; the caller speaks ${version}. Update it.`);
+  if (version < PROTOCOL_VERSION) return no("old_protocol", old(version));
   if (!Object.hasOwn(TOOLS, tool)) return no("not_found", `There is no tool ${tool}.`);
   const parsed = TOOLS[tool as ToolName].input.safeParse(raw ?? {});
   if (!parsed.success)
@@ -68,6 +131,11 @@ export async function call(
   }
   if ("task_id" in a && typeof a.task_id === "string" && !inScope(c, who, a.task_id))
     return no("not_yours", `This token is for ${who.taskId} only.`);
+  let seen: Task | undefined;
+  if (ABOUT_A_TASK.has(tool) && "task_id" in a && typeof a.task_id === "string") {
+    seen = await visible(c, who, a.task_id, read);
+    if (!seen) return no("not_found", `There is no task ${a.task_id}.`);
+  }
 
   switch (tool as ToolName) {
     case "whoami":
@@ -117,14 +185,7 @@ export async function call(
     }
     case "get_task":
     case "wait_task": {
-      const { task_id } = a as ToolArgs<"get_task"> | ToolArgs<"wait_task">;
-      let task = tasks.get(c, task_id);
-      if (!who.taskId && task && read) {
-        await pipeline.learnVisibility(c, read, who.person, task);
-        task = tasks.get(c, task_id);
-      }
-      if (!task || (!who.taskId && !pipeline.sees(c, who.person, task)))
-        return no("not_found", `There is no task ${task_id}.`);
+      const task = seen!; // seen above, or the call ended there
       if (tool === "get_task") return { ok: true, task, events: tasks.events(c, task.id) };
       return {
         ok: true,

@@ -106,6 +106,17 @@ export function revoke(c: Ctx, person: string, label?: string): number {
   return cur.rowsWritten;
 }
 
+/**
+ * The people this deployment names as operators: they may take back anyone's sign-ins, and nothing else. The
+ * setting holds Slack member IDs separated by commas or spaces. A member ID is a workspace's own, so a hub
+ * that serves more than one workspace writes `T….U…` to say which; one written without is taken for each.
+ */
+export const operators = (configured: string | undefined, workspace: string): string[] =>
+  (configured ?? "").split(/[\s,]+/).flatMap((entry) => {
+    const m = entry.match(/^(?:([A-Z0-9]+)\.)?([UW][A-Z0-9]+)$/);
+    return m && (!m[1] || m[1] === workspace) ? [m[2]!] : [];
+  });
+
 /** A task's own tokens go when its lease ends. */
 export function revokeForTask(c: Ctx, taskId: string): void {
   c.sql.exec("DELETE FROM tokens WHERE task_id = ?", taskId);
@@ -155,6 +166,82 @@ export function declare(
     c.now(),
   );
   return { ok: true, agent: agent(c, a.name)! };
+}
+
+/** How long a session that went without saying so keeps its name from the next one. One that says it has ended frees it at once. */
+export const NAME_KEPT_MS = 30 * 60_000;
+
+/** What a session's hooks tell the hub of it, for a name. */
+export interface Session {
+  /** An id of the session's own, the same on every call of its life. */
+  session: string;
+  /** `owner/name`, or a folder's name where there is no remote. */
+  project?: string;
+  /** What its person is called on the machine it runs on. */
+  login?: string;
+  /** The session that launched it, when one did. */
+  lead?: string;
+  /** A name its person asked for. */
+  wish?: string;
+}
+
+const plain = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^[^a-z]+/, "")
+    .replace(/-+$/, "");
+
+/**
+ * The name a session goes by. One rule, for every harness, kept here so that no two sessions are told the
+ * same name and none has to guess what is free:
+ *  - the name its person asked for, when they did;
+ *  - the name it already has, when it says it is here again;
+ *  - a launched session: its launcher's name, `-w-` and the start of its own id (a worker, gone a day after it
+ *    stops). That name is not looked up to see that it is free, as it was not in 0.4.0: two sessions one lead
+ *    launched share one only if their ids begin with the same four letters, and then the later is listed over
+ *    the earlier;
+ *  - otherwise the project and the person's login (`app-ann`), with a number when that is in use: by someone
+ *    else, by an agent that is not a session, or by another session of this person's that has not ended and
+ *    was heard from inside NAME_KEPT_MS.
+ * A name freed by a session that ended goes to the next one, and with it whatever was left unread under it.
+ */
+export function nameFor(c: Ctx, person: string, s: Session): string {
+  if (s.wish) return s.wish.toLowerCase();
+  const mine = first(c, "SELECT name FROM agents WHERE owner = ? AND session = ? ORDER BY name", person, s.session);
+  if (mine) return mine.name as string;
+  const id = s.session.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (s.lead) return `${plain(s.lead).slice(0, 33)}-w-${id.slice(0, 4)}`;
+  // The login is kept whole and the project gives way, with room left for a number.
+  const login = plain(s.login || "me").slice(0, 16) || "me",
+    project = plain((s.project ?? "").split("/").pop() ?? "").slice(0, 36 - login.length);
+  const base = plain(`${project}-${login}`);
+  for (let n = 1; n < 100; n++) {
+    const end = n === 1 ? "" : `-${n}`,
+      name = base.slice(0, 40 - end.length).replace(/-+$/, "") + end,
+      r = first(c, "SELECT owner, kind, card, available, seen_at FROM agents WHERE name = ?", name);
+    if (!r) return name;
+    if (r.owner !== person || r.kind !== "session") continue;
+    const ended = !r.available && JSON.parse(r.card as string).ended === true;
+    if (ended || c.now() - (r.seen_at as number) >= NAME_KEPT_MS) return name;
+  }
+  return `${base.slice(0, 31)}-${id.slice(0, 8)}`;
+}
+
+/** The name is this session's from now on, and no other name is. */
+export function bind(c: Ctx, person: string, name: string, session: string): void {
+  c.sql.exec("UPDATE agents SET session = NULL WHERE owner = ? AND session = ? AND name != ?", person, session, name);
+  c.sql.exec("UPDATE agents SET session = ? WHERE owner = ? AND name = ?", session, person, name);
+}
+
+/**
+ * Whether a name is, by now, another session's than the one asking under it: it was this session's, the
+ * session was not heard from for longer than a name is kept (or said it had ended), and the next session was
+ * given it. A name that no session was given (a caller's own, as the plugins of 0.4.0 bring) is nobody else's.
+ */
+export function elsewhere(c: Ctx, person: string, name: string, session: string): boolean {
+  const r = first(c, "SELECT session FROM agents WHERE owner = ? AND name = ?", person, name.toLowerCase());
+  return typeof r?.session === "string" && r.session !== session;
 }
 
 export function agent(c: Ctx, name: string): Agent | undefined {

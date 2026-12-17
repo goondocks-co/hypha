@@ -24,6 +24,18 @@ describe("a host's settings", () => {
     expect(load()).toMatchObject({ hub: "https://hub.example.test", limits: { tasks: 5, keepDays: 7 } });
   });
 
+  it("keep the program current by itself unless the file plainly says not to, on the stable channel unless it says beta", () => {
+    const dir = fresh();
+    expect(load()).toMatchObject({ autoUpdate: true, channel: "stable" });
+    // A file written before the setting existed, and one with something else in its place: on.
+    for (const written of [{ format: 1 }, { format: 1, autoUpdate: "off", channel: "nightly" }]) {
+      writeFileSync(join(dir, "host.json"), JSON.stringify(written));
+      expect(load()).toMatchObject({ autoUpdate: true, channel: "stable" });
+    }
+    save({ ...load(), autoUpdate: false, channel: "beta" });
+    expect(load()).toMatchObject({ autoUpdate: false, channel: "beta" });
+  });
+
   it("read a folder written with ~ as one under the person's home", () => {
     fresh();
     save({

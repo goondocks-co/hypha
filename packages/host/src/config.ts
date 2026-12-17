@@ -54,8 +54,10 @@ export interface Config {
   pullRequests: boolean;
   /** The port, on this machine only, of the host's own page. */
   port: number;
-  /** The releases `hypha-host update` follows: stable ones, or betas and release candidates as well. */
+  /** The releases this program follows, by itself and when asked: stable ones, or betas and release candidates as well. */
   channel: "stable" | "beta";
+  /** Move to a newer release by itself, looking at most once a day (auto.ts). */
+  autoUpdate: boolean;
 }
 
 /** Where the host keeps its settings and sign-in, and where it keeps what it makes. Both can be moved, to run a second host on one machine. */
@@ -113,9 +115,14 @@ export const defaults = (): Config => ({
   pullRequests: false,
   port: 7878,
   channel: "stable",
+  autoUpdate: true,
 });
 
 const file = () => join(home(), "host.json");
+
+/** A folder as the person meant it: `~/code` is under their home. Read this way from the file and from the page. */
+export const underHome = (p: string): string =>
+  p === "~" ? homedir() : /^~[/\\]/.test(p) ? join(homedir(), p.slice(2)) : p;
 
 export function load(): Config {
   const d = defaults();
@@ -129,9 +136,8 @@ export function load(): Config {
     );
   const merged = { ...d, ...c, limits: { ...d.limits, ...c.limits }, confine: { ...d.confine, ...c.confine } };
   if (merged.channel !== "beta") merged.channel = "stable";
-  // A folder is read as the person meant it: `~/code` is under their home.
-  const meant = (l: string[]) =>
-    l.map((p) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p));
+  merged.autoUpdate = merged.autoUpdate !== false; // only a plain false turns it off
+  const meant = (l: string[]) => l.map(underHome);
   return {
     ...merged,
     folders: meant(merged.folders),

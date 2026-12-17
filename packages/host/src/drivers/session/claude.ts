@@ -1,0 +1,98 @@
+// Claude Code's sessions. A hook's input is one JSON object; its plain output on the first hook and the prompt
+// hook is given to the model; a background hook that ends with code 2 wakes an idle session with what it wrote
+// on stderr; and the plugin's connection to the hub's tools signs in with this machine's sign-in, which the
+// `headers` action hands it.
+import { appendFileSync } from "node:fs";
+import { either, headers, type Input, type SessionDriver } from "./index";
+
+/** The text of a tool's answer. Claude Code gives an MCP tool's answer as its list of parts, or as one string. */
+function text(response: unknown): string | undefined {
+  if (typeof response === "string") return response;
+  const parts = Array.isArray(response) ? response : (response as { content?: unknown } | null)?.content;
+  if (!Array.isArray(parts)) return undefined;
+  return (parts as { type?: string; text?: string }[]).find((p) => p?.type === "text" && typeof p.text === "string")
+    ?.text;
+}
+
+export const claude: SessionDriver = {
+  name: "claude",
+  title: "Claude Code",
+  words: { join: "/hypha:join", link: "/hypha:link" },
+
+  read(_event, stdin) {
+    const j = JSON.parse(stdin || "{}") as Record<string, unknown>,
+      args = j.tool_input as { agent?: unknown; task_id?: unknown } | undefined,
+      answer = text(j.tool_response);
+    const input: Input = {
+      session: typeof j.session_id === "string" ? j.session_id : "",
+      cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
+      helper: typeof j.agent_id === "string" && j.agent_id !== "",
+    };
+    if (typeof args?.agent === "string" && typeof args.task_id === "string" && answer !== undefined)
+      input.claim = { agent: args.agent, task: args.task_id, answer };
+    return input;
+  },
+
+  say: (_event, text) => text + "\n",
+
+  // Claude Code reads this file into the environment of every command the session runs, so what it launches
+  // knows who launched it. Other marks already there are kept. It is the one file of a harness's own that
+  // this program writes: Claude Code makes it for the session and hands it to the session's first hook for
+  // this, and it goes with the session. Everything else Hypha keeps is in its own two folders.
+  started(mark, env) {
+    if (!env.CLAUDE_ENV_FILE) return;
+    const rest = (env.BAGGAGE ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s && !/^hypha\.(agent|sid)=/.test(s) && /^[\w.%=;:/+-]+$/.test(s));
+    appendFileSync(
+      env.CLAUDE_ENV_FILE,
+      `export BAGGAGE="${[`hypha.agent=${mark.agent}`, `hypha.sid=${mark.sid}`, ...rest].join(",")}"\n`,
+    );
+  },
+
+  wakes: () => true,
+
+  // The words go on stderr, and the hook line ends with 2 when the program says it woke the session: that is
+  // what wakes Claude Code, and shows it what the hook wrote.
+  async wake(_input, arrived) {
+    await Bun.write(Bun.stderr, arrived.text + "\n");
+    return { shown: true };
+  },
+
+  signIn: "machine",
+  setting: (env) => env.CLAUDE_PLUGIN_OPTION_HUB || undefined,
+  // Claude Code says in the environment of a headers command which connection it is for.
+  connectsTo: (env) => env.CLAUDE_CODE_MCP_SERVER_URL || undefined,
+
+  // The address is the person's setting, which Claude Code writes in before it connects, as it does the
+  // project's folder; the sign-in is this machine's, asked for each time a connection is made.
+  connector: () => ({
+    mcpServers: {
+      hypha: {
+        type: "http",
+        url: "${user_config.hub}/mcp",
+        headersHelper: headers("claude", '"${CLAUDE_PROJECT_DIR}"'),
+      },
+    },
+  }),
+
+  hooks() {
+    const run = (event: string, more: Record<string, unknown> = {}) => ({
+      type: "command",
+      command: either(event, "claude", event === "wake" ? 2 : undefined),
+      ...more,
+    });
+    // A waiter lives two hours at most; Claude Code ends a background hook at its timeout, set past that.
+    const wait = run("wake", { timeout: 7500, async: true, asyncRewake: true });
+    return {
+      hooks: {
+        SessionStart: [{ hooks: [run("declare", { timeout: 15 }), wait] }],
+        UserPromptSubmit: [{ hooks: [run("context", { timeout: 15 })] }],
+        PostToolUse: [{ matcher: "mcp__.*hypha__claim", hooks: [run("keep", { async: true })] }],
+        Stop: [{ hooks: [wait] }],
+        SessionEnd: [{ hooks: [run("end", { timeout: 3 })] }],
+      },
+    };
+  },
+};

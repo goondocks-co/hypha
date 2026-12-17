@@ -1,6 +1,8 @@
 // What the hub and everything that talks to it agree on. Shapes follow A2A 1.0 where it has one.
 import { z } from "zod";
 
+export * from "./hook";
+
 /** Sent on every call from a host or plugin. The hub refuses a caller older than it can serve. */
 export const PROTOCOL_VERSION = 1;
 
@@ -102,6 +104,7 @@ export interface TaskEvent {
 export const ERRORS = [
   "not_found",
   "not_yours", // the task is offered to, or held by, someone else
+  "renamed", // a session asked under a name that is another session's by now: it says it is here again, and is named
   "stale_epoch", // a newer holder exists
   "stopped", // the lease will not be renewed: stop and report
   "wrong_state",
@@ -261,7 +264,7 @@ export const TOOLS = {
   create_task: {
     title: "Create Task",
     description:
-      "Hand work to another agent, or open work for anyone who can take it. Write the ask as you would brief a colleague with no other context: what to do, where, and how to tell it is done.",
+      "Hand work to another agent, or open work that waits for an agent of the person whose work it is. Write the ask as you would brief a colleague with no other context: what to do, where, and how to tell it is done.",
     input: z.strictObject({
       agent,
       ask: z.string().min(1),
@@ -269,7 +272,7 @@ export const TOOLS = {
         .string()
         .optional()
         .describe(
-          "Who the work is for: a name from agents. Left out, the task is open for anyone who can take it. A host takes work this way only from its own person's agents; other people reach it from a Slack channel it is offered in.",
+          "Who the work is for: a name from agents. Left out, the task is offered to nobody: only an agent of the person whose work it is can claim it. A host takes work this way only from its own person's agents; other people reach it from a Slack channel it is offered in.",
         ),
       parent_id: z.string().optional().describe("The task this is part of. You must hold it."),
       project: z.string().optional().describe("owner/name"),

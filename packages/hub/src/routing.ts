@@ -341,10 +341,16 @@ export function reoffer(c: Ctx, t: Task): string | null {
   return null;
 }
 
-/** Take a task. A host takes only work it may take: its owner's, its pool's, or work its owner said yes to. */
+/**
+ * Take a task. A host takes only work it may take: its owner's, its pool's, or work its owner said yes to.
+ * Work offered to nobody is its person's own to take: only an agent of theirs may, whatever kind it says it
+ * is, and to anyone else it is not there.
+ */
 export function claim(c: Ctx, taskId: string, agent: string): ReturnType<typeof tasks.claim> {
   const t = tasks.get(c, taskId),
     h = people.agent(c, agent);
+  if (t && !t.assignee && (!h || h.owner !== asker(c, t).person))
+    return fail("not_found", `There is no task ${taskId}.`);
   if (!t || !isHost(c, h) || t.state !== "submitted" || (t.assignee && t.assignee !== agent))
     return tasks.claim(c, taskId, agent);
   const m = terms(c, h, asker(c, t), approvals(c, t));

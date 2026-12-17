@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { programs } from "../src/reads";
 import { pick, type Running, type Sandbox, type Spec } from "../src/sandbox";
 
 const mac = process.platform === "darwin";
@@ -262,8 +263,10 @@ describe.skipIf(none)("real tools run inside", () => {
     test.skipIf(!has(harness))(
       `${harness} --version`,
       async () => {
-        const s = spec(`${harness} --version`);
-        const r = await inside("", { ...s, read: [...s.read, ...given(harness), ...given("node")] });
+        // Read what the host itself opens for a harness: where one is installed changes with its releases.
+        const s = spec(`${harness} --version`),
+          opened = programs(process.env.PATH ?? "", home, [harness]);
+        const r = await inside("", { ...s, read: [...s.read, ...opened, ...given("node")] });
         expect(r.code).toBe(0);
         expect(r.out).toMatch(/\d+\.\d+\.\d+/);
       },

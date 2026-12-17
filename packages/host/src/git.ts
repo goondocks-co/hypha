@@ -5,7 +5,16 @@
 // programs for git to run (hooks, helpers, filters), and `work` is in the lead's hands. Work is instead
 // fetched from `work` into `host.git`, which is the one thing git is built to do safely with a repository it
 // does not trust, and shared with the remote from there, with the owner's own access to it.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { isTerminal, type TaskState } from "@hypha/protocol";
 
@@ -37,18 +46,133 @@ export interface Work {
 
 export class GitError extends Error {}
 
-async function git(cwd: string | null, args: string[], ms = 120_000): Promise<string> {
+/**
+ * Remove a folder and everything in it. A task's tools may leave folders they have shut to writing (Go keeps
+ * the modules it downloads that way), which nothing can be taken out of: those are opened again first.
+ */
+export function remove(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+    return;
+  } catch {
+    // Something in it is shut: opened below, then tried once more.
+  }
+  const open = (dir: string) => {
+    try {
+      chmodSync(dir, 0o700);
+      for (const e of readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) open(join(dir, e.name));
+    } catch {
+      // Not ours to open, or gone: the removal below says so if it matters.
+    }
+  };
+  open(path);
+  rmSync(path, { recursive: true, force: true });
+}
+
+/**
+ * What host-side git runs with. Nobody is there to answer a question, so nothing may ask one: git itself
+ * (GIT_TERMINAL_PROMPT), a credential manager's window (GCM_INTERACTIVE) or ssh, which asks at the terminal
+ * for a passphrase or whether to trust a new server and otherwise waits for an answer until the call is killed.
+ * ssh is told through GIT_SSH_COMMAND, which stands in place of whatever ssh the owner chose: so where the
+ * owner chose one (that variable, GIT_SSH, or `core.sshCommand` in their git settings, given here as
+ * `chosen`), theirs is left as it is and nothing is added.
+ */
+export function unattended(
+  env: Record<string, string | undefined>,
+  chosen: string,
+): Record<string, string | undefined> {
+  const ssh = env.GIT_SSH_COMMAND || env.GIT_SSH || chosen ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes" };
+  return { ...env, ...ssh, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+}
+
+/** The machine a remote is on, for saying which one did not answer. Null for a folder on this machine. */
+export function hostOf(remote: string): string | null {
+  const m =
+    /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?(\[[^\]]+\]|[^:/]+)/i.exec(remote) ??
+    // user@host:path, as ssh writes it. One letter before the colon is a Windows drive.
+    /^(?:[^@/\\:]+@)?([^:/\\]{2,}):(?!\/\/)/.exec(remote);
+  return m && !/^file:/i.test(remote) ? m[1]! : null;
+}
+
+interface Ran {
+  out: string;
+  err: string;
+  code: number;
+  /** It was ended because it had not finished in time. */
+  late: boolean;
+}
+
+async function spawned(
+  cwd: string | null,
+  args: string[],
+  ms: number,
+  env: Record<string, string | undefined>,
+): Promise<Ran> {
   const p = Bun.spawn(["git", ...(cwd ? ["-C", cwd] : []), ...args], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    env,
   });
-  const timer = setTimeout(() => p.kill(), ms);
-  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  clearTimeout(timer);
-  if (code !== 0) throw new GitError(`git ${args[0]}: ${err.trim().split("\n").slice(-3).join(" ") || `exit ${code}`}`);
-  return out.trim();
+  const read = Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]).then(
+    ([out, err, code]): Ran => ({ out, err, code, late: false }),
+  );
+  read.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Ended for time, it is not waited for: an ssh it started can hold its output open long after git is gone.
+  const late = new Promise<Ran>((done) => {
+    timer = setTimeout(() => {
+      p.kill();
+      done({ out: "", err: "", code: -1, late: true });
+    }, ms);
+  });
+  try {
+    return await Promise.race([read, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The owner's own choice of ssh, from their git settings. Asked of git at most once a minute.
+let chosen: { at: number; value: Promise<string> } | undefined;
+function sshChosen(): Promise<string> {
+  if (!chosen || Date.now() - chosen.at > 60_000)
+    chosen = {
+      at: Date.now(),
+      value: spawned(null, ["config", "--get", "core.sshCommand"], 10_000, process.env).then(
+        (r) => (r.code === 0 ? r.out.trim() : ""),
+        () => "",
+      ),
+    };
+  return chosen.value;
+}
+
+const run = async (cwd: string | null, args: string[], ms: number): Promise<Ran> =>
+  spawned(cwd, args, ms, unattended(process.env, await sshChosen()));
+
+/** Which machine a call was talking to: a remote named in it, or the `origin` of the copy it ran in. */
+async function asked(cwd: string | null, args: string[]): Promise<string | null> {
+  for (const a of args) {
+    const host = hostOf(a);
+    if (host) return host;
+  }
+  if (!cwd || !args.includes("origin")) return null;
+  const r = await run(cwd, ["remote", "get-url", "origin"], 10_000).catch(() => null);
+  return r && r.code === 0 ? hostOf(r.out.trim()) : null;
+}
+
+/** Run git for the host, in a folder or in none. Its tests call it too, to see what a call that runs out of time says. */
+export async function git(cwd: string | null, args: string[], ms = 120_000): Promise<string> {
+  const r = await run(cwd, args, ms);
+  if (r.late) {
+    const host = await asked(cwd, args);
+    throw new GitError(
+      `git ${args[0]}: timed out after ${Math.round(ms / 1000)} s${host ? ` waiting for ${host}` : ""}`,
+    );
+  }
+  if (r.code !== 0)
+    throw new GitError(`git ${args[0]}: ${r.err.trim().split("\n").slice(-3).join(" ") || `exit ${r.code}`}`);
+  return r.out.trim();
 }
 const tryGit = (cwd: string | null, args: string[], ms?: number) => git(cwd, args, ms).catch(() => "");
 
@@ -62,27 +186,73 @@ export const nameOf = (remote: string) =>
     .slice(-2)
     .join("/");
 
-/** The checkouts under these folders (the folder itself, or one level down) that have a remote. */
-export async function projects(roots: string[]): Promise<Project[]> {
-  const found: Project[] = [];
+/** A folder the host was told to look in and could not: which, and why, in words for its owner. */
+export interface Unread {
+  folder: string;
+  why: string;
+}
+
+/** Why a folder cannot be listed, from what the system said when it was tried. */
+function unreadable(e: unknown): string {
+  const code = (e as NodeJS.ErrnoException)?.code;
+  if (code === "ENOENT") return "there is no such folder";
+  if (code === "ENOTDIR") return "it is a file, not a folder";
+  if (code === "EACCES" || code === "EPERM")
+    return `this host is not allowed to list it (${code}): check the folder's permissions and, on a Mac, Files and Folders under Privacy & Security`;
+  return `it could not be listed (${code ?? String((e as Error)?.message ?? e).slice(0, 120)})`;
+}
+
+/**
+ * The checkouts under these folders (the folder itself, or one level down) that have a remote, and the folders
+ * that could not be looked in. One folder that cannot be read never hides the projects in the others.
+ */
+export async function found(roots: string[]): Promise<{ projects: Project[]; unread: Unread[] }> {
+  const projects: Project[] = [],
+    unread: Unread[] = [];
   for (const root of roots) {
-    const dirs = [
-      root,
-      ...(existsSync(root)
-        ? readdirSync(root, { withFileTypes: true })
-            .filter((d) => d.isDirectory() && !d.name.startsWith("."))
-            .map((d) => join(root, d.name))
-        : []),
-    ];
-    for (const path of dirs) {
+    // Read against whatever folder the host happened to be started in, a short path would name a different
+    // folder from one start to the next.
+    if (!isAbsolute(root)) {
+      unread.push({ folder: root, why: "give the folder's full path, from the top" });
+      continue;
+    }
+    let inside: string[];
+    try {
+      inside = readdirSync(root, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && !d.name.startsWith("."))
+        .map((d) => join(root, d.name));
+    } catch (e) {
+      unread.push({ folder: root, why: unreadable(e) });
+      continue;
+    }
+    for (const path of [root, ...inside]) {
       if (!existsSync(join(path, ".git"))) continue;
       const remote = await tryGit(path, ["remote", "get-url", "origin"]);
       const name = nameOf(remote);
-      if (remote && !found.some((p) => p.name.toLowerCase() === name.toLowerCase())) found.push({ name, path, remote });
+      if (remote && !projects.some((p) => p.name.toLowerCase() === name.toLowerCase()))
+        projects.push({ name, path, remote });
     }
   }
-  return found;
+  return { projects, unread };
 }
+
+/**
+ * Can this machine read a project's remote with nobody at the keyboard, as a task's first step must? Null
+ * when it can; otherwise git's own last line, or that it did not answer in time and which machine that was.
+ */
+export async function reachable(p: Project, ms = 20_000): Promise<string | null> {
+  const args = ["ls-remote", "--symref", p.remote, "HEAD"];
+  const r = await run(null, args, ms).catch((e): Ran => ({ out: "", err: String(e), code: -1, late: false }));
+  if (r.late) {
+    const host = hostOf(p.remote);
+    return `it did not answer within ${Math.round(ms / 1000)} seconds${host ? ` (${host})` : ""}`;
+  }
+  if (r.code === 0) return null;
+  return r.err.trim().split("\n").pop()?.trim().slice(0, 240) || `git ls-remote ended with code ${r.code}`;
+}
+
+/** The checkouts under these folders. A folder that cannot be looked in is left out: `found` says which. */
+export const projects = async (roots: string[]): Promise<Project[]> => (await found(roots)).projects;
 
 export const branchOf = (task: string) => `hypha/${task.toLowerCase()}`;
 /** The task's own branch and its workers'. */
@@ -100,9 +270,9 @@ export async function prepare(p: Project, task: string, root: string, base?: str
   // aside, and what it has is brought into the new copy below.
   const before = existsSync(join(root, "work")) ? `${root}.before` : null;
   if (before) {
-    rmSync(before, { recursive: true, force: true });
+    remove(before);
     renameSync(root, before);
-  } else rmSync(root, { recursive: true, force: true });
+  } else remove(root);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   // From the person's checkout, which is on this machine and is the owner's: quick, and nothing is downloaded twice.
   // Copied, not linked: nothing in a task's folder shares a file with the checkout.
@@ -143,7 +313,7 @@ export async function prepare(p: Project, task: string, root: string, base?: str
       `refs/heads/${branch}:refs/heads/${branch}`,
       `refs/heads/${branch}.*:refs/heads/${branch}.*`,
     ]);
-    rmSync(before, { recursive: true, force: true });
+    remove(before);
     resumed ||= (await tryGit(hostGit, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])) !== "";
   }
   if (!(await tryGit(hostGit, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])))
@@ -270,7 +440,7 @@ export async function handBack(p: Project, w: Work): Promise<boolean> {
   );
 }
 
-export const discard = (w: Work) => rmSync(w.root, { recursive: true, force: true });
+export const discard = (w: Work) => remove(w.root);
 
 // ---------- clearing up ----------
 

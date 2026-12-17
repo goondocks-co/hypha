@@ -199,6 +199,10 @@ const MIGRATIONS: string[] = [
   CREATE INDEX slack_channels_read ON slack_channels (read_at);
   CREATE INDEX slack_users_read ON slack_users (read_at);
   `,
+  // Which session of its person's an agent's name is in use by, as that session's own hooks say it: the
+  // session that says the id again is the one given the name again. Null for every agent no session's hook
+  // named (a host, a lead, a name a model or an earlier plugin brought).
+  `ALTER TABLE agents ADD COLUMN session TEXT;`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

@@ -13,6 +13,17 @@ async function world<T>(fn: (c: Ctx, clock: { at: number }) => T | Promise<T>): 
   });
 }
 
+describe("operators", () => {
+  it("are the member IDs the setting names, for this workspace", () => {
+    expect(people.operators(undefined, "T1")).toEqual([]);
+    expect(people.operators("", "T1")).toEqual([]);
+    expect(people.operators("U1, U2\nW3", "T1")).toEqual(["U1", "U2", "W3"]);
+    expect(people.operators("T1.U1 T2.U2,U3", "T1")).toEqual(["U1", "U3"]);
+    // Anything that is not a member ID names nobody: a name, a mention, a lower-case id.
+    expect(people.operators("ann @ann <@U1> u1 T1. .U1 T1.T2.U1", "T1")).toEqual([]);
+  });
+});
+
 describe("signing in", () => {
   it("refuses a token that was taken back", () =>
     world(async (c) => {
@@ -66,5 +77,33 @@ describe("agents", () => {
         theirs = await people.whoIs(c, await people.issue(c, "U2", "mac"));
       expect(people.mayActAs(c, mine!, "host-a")).toBe(true);
       expect(people.mayActAs(c, theirs!, "host-a")).toBe(false);
+    }));
+
+  it("keeps a session's name from the next session for a while after it went without saying so, and no longer", () =>
+    world((c, clock) => {
+      // What a session's hook does: ask for the name, list under it, and have it kept for this session.
+      const start = (session: string) => {
+        const name = people.nameFor(c, "U1", { session, project: "acme/app", login: "ann" });
+        people.declare(c, "U1", { name, kind: "session", available: true });
+        people.bind(c, "U1", name, session);
+        return name;
+      };
+      expect(start("session-one")).toBe("app-ann");
+      // Not heard from for longer than "here" lasts, as a session deep in a long turn is not. Still its name.
+      clock.at += people.PRESENT_MS * 3;
+      expect(people.agent(c, "app-ann")!.here).toBe(false);
+      expect(start("session-two")).toBe("app-ann-2");
+      // Gone for good without having said so (it crashed): after the wait its name is the next session's, and
+      // what was left unread under it is given to that one.
+      clock.at += people.NAME_KEPT_MS;
+      people.touch(c, "app-ann-2"); // the second is at work all the while
+      expect(start("session-three")).toBe("app-ann");
+      // The name is the third's alone now: the first, if it asks under it again, is told it is another's.
+      expect(people.elsewhere(c, "U1", "app-ann", "session-one")).toBe(true);
+      expect(people.elsewhere(c, "U1", "App-Ann", "session-three")).toBe(false);
+      expect(people.elsewhere(c, "U1", "app-ann-2", "session-two")).toBe(false);
+      // The one that crashed is, after all, still there: it is named anew, and never shares.
+      expect(start("session-one")).toBe("app-ann-3");
+      expect(people.agentsOf(c, "U1")).toEqual(["app-ann", "app-ann-2", "app-ann-3"]);
     }));
 });

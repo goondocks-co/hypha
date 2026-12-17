@@ -113,11 +113,31 @@ Optional settings in `packages/hub/wrangler.jsonc` under `vars`:
 - `SLASH_COMMAND`: the command's name when it is not `/hypha` (a second app beside a first). Change the
   manifest's command to match.
 
+**Operators.** Each person takes back their own sign-ins. For the times they cannot (they have left, or the
+machine is lost and they are away), name one or two people who can do it for them:
+
+    npx wrangler secret put OPERATORS      # Slack member IDs, separated by commas or spaces: U012AB3CD, U045EF6GH
+
+A member ID is in a person's Slack profile, under the three dots: Copy member ID. An operator types
+`/hypha unlink @person`, which takes back every sign-in of that person's (`/hypha unlink @person <label>`
+only the ones with that label), and can do nothing else: no reading anyone's work, no settings. The person's Home tab says who did it, and the hub keeps a line of it.
+It keeps nobody out: someone still in the workspace can sign in again, so a person who should not come back
+is removed from the Slack workspace, which is where Hypha learns who anyone is. Until the setting names
+someone, nobody can take back another person's sign-ins. It is set the way the secrets are, not in
+`wrangler.jsonc`, so that it stays out of the file and holds through every deploy. A hub that serves more
+than one workspace writes `T….U…`, the workspace's ID before the member's.
+
 To update the hub to a newer release: from the top of the checkout, `git fetch --tags origin`, the
 `git checkout` line above again, `bun install`, then from `packages/hub` run `npx wrangler deploy` again. Its
 data is kept and brought up to date when the workspace's object starts. A call that fails at the restart is
 made again by the host's next poll or renewal. Each release's notes say when hosts or the plugin must be
 updated with it.
+
+Hosts and sessions update their program by themselves (see "Updating a host"), so a hub is often the older
+of the two, and each release's program works with the hub of the release before it. A hub says which release
+it was deployed from, and a host's page and a session's status (`/hypha:status`) show it. When it is older
+than the program works with, both say so, with these lines to run. A hub deployed from a checkout that is
+between two releases gives the earlier one's number: deploy from a release's tag.
 
 To remove the hub: take every host off first (see "Removing a host"). Then from `packages/hub` run
 `npx wrangler delete` and say yes. That removes the Worker and its Durable Objects, and leaves the KV
@@ -142,7 +162,15 @@ It needs:
   unless the task is confined and you lend a key for that harness to the project.
 - macOS: Apple's command line tools (`xcode-select --install`), for one small helper built on first use.
   The install script checks that they are installed, not only that a compiler's name answers.
-- Linux: bubblewrap (`sudo apt install bubblewrap`, or `sudo dnf install bubblewrap`).
+- Linux: bubblewrap (`sudo apt install bubblewrap`, or `sudo dnf install bubblewrap`). Installed is not
+  always allowed: Ubuntu 24.04 and later let a program make the namespaces a sandbox needs only when AppArmor
+  has a profile that says it may, and bubblewrap there may have none. The install script and the host's page
+  say when that is so. Ubuntu's [24.04 release notes](https://documentation.ubuntu.com/release-notes/24.04/)
+  ("Unprivileged user namespace restrictions") give two ways out: lift the limit for the whole machine by
+  putting the line `kernel.apparmor_restrict_unprivileged_userns=0` in a new file
+  `/etc/sysctl.d/60-apparmor-namespace.conf` and restarting it, or give the one program an AppArmor profile
+  that allows `userns` (their example is for Chrome; Ubuntu 25.04 and later bring such a profile for
+  bubblewrap, `bwrap-userns-restrict`).
 - `openssl`, to lend any secret to a task (a model key, a pull-request key). macOS has it. A small Linux image
   may not: install the `openssl` package. The install script only notes when it is missing (as for Claude Code
   and Codex). Without it a confined task that needs a lent secret fails with "This host needs the openssl command".
@@ -263,36 +291,74 @@ What differs from the rest of this guide:
 - **Lent keys are not used**: a key the page keeps goes only to a confined task. Your own work runs on your
   own sign-ins, the one to GitHub included.
 
-Updating and removing are as below. `hypha-host update` moves the old file aside as `hypha-host.exe.old`,
-since Windows will not replace a program that is running; the host removes it the next time it starts.
+Updating and removing are as below. An update moves the old file aside as `hypha-host.exe.old`
+(`hypha-host.exe.2.old` when that one is still running, and so on), since Windows will not replace a program
+that is running. Each is removed once nothing runs from it: by the next update, the next start of the host or
+the next session that starts. If the new file cannot be put in place, the old one is put back.
 
 ### Updating a host
 
-`hypha-host update`, then `hypha-host install`. The first replaces the command's file with the newest
-release's, after checking it against that release's checksums; `hypha-host update --check` only says whether
-there is one, and `hypha-host --version` says which this is. A host does not update by itself. The second
-restarts the host, and that interrupts a task
-running on it at that moment. Update when none is: `/hypha pipeline` shows what is in flight. An
-interrupted task is offered again once its lease has run out, up to two minutes later; after the third
-time it is not offered again and fails. Another host takes it only if Hypha chose the host: a task that
-named this host waits for it. The host that takes it starts from the task's branch as it was last put on
-the project's remote (a host does that every 20 seconds while it works, when sharing is on). The same host
-also brings back what it had committed, unless the remote's branch has moved on. What the agent had not
-committed is lost.
+`hypha-host` keeps itself current. You do nothing, and no task is interrupted.
+
+- **It looks at most once a day**, when something of Hypha's runs anyway: a host that is running, or the
+  first hook of a session that starts. That starts an updater of its own in the background and carries on
+  without waiting for it; a session's hook is no slower for it. Nothing is installed to run on a timer.
+- **The updater** asks GitHub for this repository's releases and nothing else, downloads the newest one on
+  your channel beside the program, checks it against that release's checksums, runs it once to see that it
+  starts on this machine and says it is that release, and only then puts it in place of the old file. Until
+  that moment the old program is whole and in use; a download that fails or does not check out is removed
+  and changes nothing. It never goes back to an older release, one update runs at a time, and a program
+  that was replaced or deleted while it downloaded is left as it is. A program you built yourself under a
+  version that is no release's is never replaced.
+- **A host that is running moves to the new program by itself**, once no task is running or waiting on it:
+  it stops, and what keeps it running starts it again from the new file. With launchd (macOS) and systemd
+  (Linux) it is back and listed within seconds. Task Scheduler (Windows) starts a stopped host only on every
+  fifth minute of the clock, so there the host stops in the seconds before one, and is back about ten
+  seconds later. A Windows host that is still stopping when that minute comes is away until the next one, up
+  to five minutes; work offered to it meanwhile waits for it at the hub. A host you started yourself with `hypha-host run` is not started again by anything, so it
+  stays as it is and says on its page that a newer program is waiting: stop it and start it again.
+- **Sessions open in Claude Code or Codex are not interrupted**: what waits in the background for one ends
+  within seconds of the update, and from the session's next turn it is the new program.
+- **What it last did** is said in three places: the status line of the host's page, the `Updates:` line of
+  `hypha-host update --check`, and the same line in a session's status (`/hypha:status` in Claude Code,
+  `hypha-host session status --harness codex` for Codex). An update that could not be made is said there in
+  the words it failed with, in red on the page, and the program stays as it was. It is tried again the next
+  day.
+- **To turn it off**: untick **Keep hypha-host current by itself** on the host's page, or
+  `hypha-host update --auto off` on a machine that runs no host (`--auto on` turns it back on). The program
+  then changes only when you run `hypha-host update`.
+- **Never from a checkout**: a host that runs from a checkout is updated with git, as
+  [CONTRIBUTING.md](../CONTRIBUTING.md) says; `hypha-host update` there only says so.
+
+Only the `hypha-host` program is updated this way. A plugin is updated by its harness (see
+[Claude Code](#claude-code) and [Codex](#codex), which say how), and a hub by whoever deployed it (part 1).
+A release's `hypha-host` works with the hub of the release before it, so a host that moves ahead of its hub
+goes on working.
+
+**By hand.** `hypha-host update` moves to the newest release now, the same way; `hypha-host update --check`
+only says whether there is one, and `hypha-host --version` says which this is. The running host then moves to
+it by itself as above. `hypha-host install` moves it at once instead, and that interrupts a task running on
+it at that moment: `/hypha pipeline` shows what is in flight. An interrupted task is offered again once its
+lease has run out, up to two minutes later; after the third time it is not offered again and fails. Another
+host takes it only if Hypha chose the host: a task that named this host waits for it. The host that takes it
+starts from the task's branch as it was last put on the project's remote (a host does that every 20 seconds
+while it works, when sharing is on). The same host also brings back what it had committed, unless the
+remote's branch has moved on. What the agent had not committed is lost.
 
 A host follows releases. To try betas and release candidates before they are releases:
-`hypha-host update --channel beta`. It then follows those as well, and moves to a release once one is newer
-than its beta. `hypha-host update --channel stable` goes back to releases only: a host on a beta stays on it
-until a release is newer, and `hypha-host update --force` installs the newest release at once. The channel is
-kept in `~/.config/hypha/host.json` (`channel`). A version can also be installed by name, pre-releases
-included: the install line with `HYPHA_VERSION=0.2.0-beta.1` before `sh`.
-
-A host that runs from a checkout is updated with git, as [CONTRIBUTING.md](../CONTRIBUTING.md) says;
-`hypha-host update` there only says so.
+`hypha-host update --channel beta`. It then follows those as well, by itself and when asked, and moves to a
+release once one is newer than its beta. `hypha-host update --channel stable` goes back to releases only: a
+host on a beta stays on it until a release is newer, and `hypha-host update --force` installs the newest
+release at once. The channel is kept in `~/.config/hypha/host.json` (`channel`). A version can also be
+installed by name, pre-releases included: the install line with `HYPHA_VERSION=0.2.0-beta.1` before `sh`. With
+updating by itself on, a version installed by name is replaced by the newest on the channel within a day
+unless it is that one or a later one; turn it off to stay on a version.
 
 ### Removing a host
 
-`hypha-host uninstall` stops the service and removes its start-up file. It keeps everything else:
+`hypha-host uninstall` stops the service and removes its start-up file. It also ends what waits in the
+background for sessions open on this machine and says for each that it has gone; a session whose harness
+still has the plugin is listed again at its next prompt. It keeps everything else:
 
 - the `hypha-host` command (`~/.local/bin/hypha-host`: delete the file);
 - the host's settings and sign-in (`~/.config/hypha`) and its log and task folders
@@ -308,8 +374,9 @@ To take the host off for good, in this order:
    be answered as "running now": it is off the list, and stays off once it is stopped.
 4. Delete the two folders.
 
-`~/.config/hypha` is shared with the Claude Code plugin on this machine. Taking back the sign-in, or
-deleting that folder, signs the plugin out too.
+`~/.config/hypha` is shared with the sessions on this machine. Taking back the sign-in, or deleting that
+folder, signs them out too. To take Hypha off the machine altogether, see
+[Removing Hypha from a machine](#removing-hypha-from-a-machine).
 
 ### Moving a host to a new machine
 
@@ -325,10 +392,23 @@ Not run. Do not copy the folders: a sign-in and its secrets belong to one machin
 
 ## 3. A first task
 
-The host must be able to read the project's remote on its own: it runs `git` with no terminal to ask
-anything on, and as a service it has the service manager's own settings and only these copied from your shell when set
-(`PATH`, `LANG`, `HYPHA_HOME` and `HYPHA_STATE`), not, for example, an SSH agent that exists only in your terminal.
-Use a key that needs no passphrase, or a credential helper. Check from your checkout in PowerShell on Windows:
+The host must be able to read the project's remote on its own. It runs `git` so that nothing can ask a
+question: no prompt at a terminal, no credential manager's window, and `ssh` in batch mode (unless you chose
+your own `ssh` with `GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`, which is left as it is). As a service
+it has the service manager's own settings and only these copied from the shell `hypha-host install` ran in,
+when set there: `PATH`, `LANG`, `HYPHA_HOME`, `HYPHA_STATE`; the proxy settings `HTTPS_PROXY`, `HTTP_PROXY`
+and `NO_PROXY` (in either case) with `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`, which the connection to the
+hub and `git` both use; `GIT_SSH_COMMAND`; and on Linux `SSH_AUTH_SOCK`, the address of your SSH agent (macOS
+gives a service its own agent's address). Run `hypha-host install` again after changing any of them. An agent
+that exists only in one terminal, or one forwarded from another machine, is gone when that terminal is. Use a
+key that needs no passphrase, an agent that lasts as long as you are signed in, or a credential helper.
+
+When it starts, the host asks each project's remote once whether it can be read this way. One that cannot is
+shown in red on the host's page under the folders, with git's own last line, and saving the page asks again.
+A call to a remote that gets no answer is ended and reported as "timed out after 120 s waiting for
+github.com", with the remote's own name.
+
+To check by hand, from your checkout in PowerShell on Windows:
 
     git -c credential.interactive=false ls-remote origin HEAD
 
@@ -447,7 +527,9 @@ A connection unused for 30 days has to sign in again, as does one you unlink or 
 `/hypha unlink <label>` takes back every sign-in with that label, and the Home tab lists the labels.
 `/hypha unlink` with no label takes back **every** sign-in you have: hosts, sessions, connectors, the
 browsers signed in to the pipeline page, and the access of tasks running now, with no question asked. A
-browser client's sign-in page shows the `/hypha unlink <label>` to use.
+browser client's sign-in page shows the `/hypha unlink <label>` to use. An operator of the hub, if it names
+any, can take back all of someone else's the same way with `/hypha unlink @person`; that person's Home tab
+then says who did.
 
 A machine holds one sign-in in `~/.config/hypha`. Signing in to a second hub from the same folder is refused.
 `hypha-host link <hub> --replace` replaces it, or set `HYPHA_HOME` to another folder to keep both (a second
@@ -456,18 +538,31 @@ second host runs with `hypha-host run`).
 
 ### Claude Code
 
+You need `hypha-host`, the Hypha program, installed as in part 2 (its one install line; the host service can
+stay off), and git. The plugin holds nothing that runs: its hooks call `hypha-host session`, which they look
+for on your PATH and then in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows), where the installer puts
+it. A session started without it says so once, in one line, and is otherwise left alone. On Windows nothing
+more is needed: Claude Code runs a hook in the shell Git for Windows brings where there is one and in
+PowerShell where there is not, and the hooks are written for both.
+
 Inside a Claude Code session, type:
 
     /plugin marketplace add goondocks-co/hypha
     /plugin install hypha@hypha          # asks for the hub's address
     /hypha:link                          # signs this machine in by a code typed in Slack
     /hypha:join                          # per project: reachable, listed or off
+    /hypha:status                        # when a session is not listed: what is and is not in order
 
 `/hypha:join` takes effect in sessions started after it: start a new session. `reachable` means the session
 is listed and people and agents may message it or offer it work; `listed` that it is listed and its hooks
 fetch nothing for it (its own Hypha tools still work); `off` that nothing leaves the machine. Until a
 project has chosen, nothing is shared. A session started by a session that takes part is listed whatever
-its own project chose, even `off`. `HYPHA_MODE` overrides it for one session.
+its own project chose, even `off`. `HYPHA_MODE` overrides it for one session. The choice is the project's on
+this machine, whichever harness a session runs in: Claude Code and Codex sessions there share it.
+
+The hub names a session when it starts: the project and your user name (`api-jules`), with `-2`, `-3` for
+further sessions of yours open at the same time, and `<its name>-w-<id>` for one another session started.
+`HYPHA_AGENT` asks for a name of your own choosing.
 
 A machine already signed in as a host is signed in for its sessions too. A reachable session is shown
 what arrives for it, and when idle is woken by it, for up to two hours at a time (`HYPHA_WAKE_MIN`, in
@@ -482,16 +577,23 @@ plugin:
     claude plugin marketplace update hypha
     claude plugin update hypha@hypha
 
-then `/reload-plugins` in a session that is open, or start a new one. Updating the host or the hub does
-not do this.
+then `/reload-plugins` in a session that is open, or start a new one. Claude Code does this by itself once
+you turn it on for the marketplace, which is off for one you added yourself: `/plugin`, the **Marketplaces**
+tab, `hypha`, turn auto-update on. It then looks some minutes after a session's first message, and the new
+plugin loads at the next launch or `/reload-plugins`. Updating the host or the hub does
+not do this. The plugin needs a `hypha-host` of its own release or a later one: a session whose `hypha-host`
+is older says so when it starts, and `hypha-host update` brings the newest. A `hypha-host` or a plugin too
+old for its hub says so too, with the command to run.
 
 ### Codex
 
 The Codex plugin runs in interactive sessions. A host running `codex exec` already handles the task
 itself. You do not need to install the plugin for a host to lead with Codex.
 
-1. Use a current Codex CLI with plugin hooks, Git, Bun on your PATH and the Hypha CLI. The host service
-   can stay off. Type `/hypha` in Slack first. Replace `HUB_URL` below. Skip the first line if this machine
+1. You need `hypha-host` (the Hypha CLI, installed as in part 2), with Git and a current Codex CLI that
+   has plugin hooks. `hypha-host` signs the machine in and is what the plugin's hooks call: they look for it
+   on your PATH and then in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows), and a session started
+   without it says so once. The host service can stay off. Type `/hypha` in Slack first. Replace `HUB_URL` below. Skip the first line if this machine
    is linked and the second if Codex already has the `hypha` MCP server for this hub. Use the same Slack
    identity for both. If the browser does not open for MCP, run `codex mcp login hypha`.
 
@@ -504,11 +606,12 @@ itself. You do not need to install the plugin for a host to lead with Codex.
    hooks. After an update Codex may ask you to review them again. Keep your usual tool approvals.
 3. Say **Use the Hypha skill to join this project as reachable.** Choose **listed** for visibility without
    incoming messages, or **off** (default) to disable the hooks for this project. This choice is local,
-   shared across worktrees of the repository and separate from Claude Code. It does not remove your
-   independently configured MCP connection.
-4. Start a fresh session and send a prompt. Look for `codex-<project>-<suffix>` in Slack with `/hypha`.
-   The suffix distinguishes simultaneous sessions. Address that name directly, for example
-   `@Hypha codex-api-0123456789: say hello in this thread and finish`.
+   shared across worktrees of the repository, and the same one Claude Code sessions in this project go by.
+   It does not remove your independently configured MCP connection.
+4. Start a fresh session and send a prompt. Look for the project and your user name in Slack with `/hypha`,
+   such as `api-jules`; a second session open at the same time is `api-jules-2`. Address that name directly,
+   for example `@Hypha api-jules: say hello in this thread and finish`. If it is not there, say
+   **Use the Hypha skill to show this session's status.**
 
 **Idle wakeups.** Start with plain `codex`. On our Mac and on Ubuntu 24.04, Codex 0.177.4 started the
 local daemon automatically. If needed on macOS or Linux, run `codex app-server daemon start` and open the
@@ -529,6 +632,17 @@ See the [Codex configuration reference](https://developers.openai.com/codex/conf
 up to two hours while the session stays open. A refusal stops renewal. After renewal stops, an unfinished
 claim expires within two minutes. The timing settings below also apply to Codex. Codex limits each
 background hook to 7,500 seconds in this plugin.
+
+**Updating.** The plugin you get is the newest release's, as with Claude Code: the marketplace names that
+release's tag, and the plugin carries the release's version. To take a new release, in a shell:
+
+    codex plugin marketplace upgrade hypha
+    codex plugin add hypha@hypha
+
+Codex then asks you to review the hooks again. Start a new session afterwards. Codex's documentation names no
+way to have it do this by itself. Updating the host or the hub
+does not do this. The plugin needs a `hypha-host` of its own release or a later one: a session whose
+`hypha-host` is older says so when it starts, and `hypha-host update` brings the newest.
 
 **MCP only.** For manual participation, run just the `codex mcp add` command, then use the
 [session prompt](#join-through-mcp). There is no automatic delivery or renewal in that setup.
@@ -628,6 +742,50 @@ and the task is offered again.
 What a Bot spends is its vendor's to count; Hypha's host meter does not see it. Its work is not confined
 by Hypha: it runs on its own machines, with what its person has connected there.
 
+## Removing Hypha from a machine
+
+Hypha puts five things on a machine, and removing them leaves nothing of it: the plugin in each harness, the
+host's start-up file, the `hypha-host` program, and two folders. It changes no shell profile and no PATH, and
+writes nothing into a project. In this order, so that nothing left running puts a part back:
+
+1. **The plugin, in each harness that has it**, and close the sessions that were open with it.
+
+        claude plugin uninstall hypha@hypha
+        claude plugin marketplace remove hypha
+
+        codex plugin remove hypha@hypha
+        codex plugin marketplace remove hypha
+        codex mcp remove hypha               # the connection you added with `codex mcp add`
+
+   Claude Code keeps a removed plugin's files for a while in its own cache, `~/.claude/plugins/cache/hypha`,
+   and a note in its own settings that the plugin was removed. Both are Claude Code's; the folder can be
+   deleted.
+2. **`hypha-host uninstall`.** It stops the host, removes its start-up file (`~/Library/LaunchAgents/hypha-host.plist`
+   on macOS, `~/.config/systemd/user/hypha-host.service` on Linux, the `hypha-host` task in Task Scheduler on
+   Windows), ends what waits in the background for open sessions, and tells the hub they have gone. It also
+   ends an updater that is at work at that moment and removes what it had downloaded. Updating by itself
+   installs nothing that runs on a timer, so there is nothing more of it to stop.
+3. **The program**: delete `~/.local/bin/hypha-host`. On Windows, `%USERPROFILE%\.local\bin\hypha-host.exe`
+   and any `hypha-host.exe*.old` beside it. The installer made the folder if it was not there; other programs
+   may use it. An updater that was ended some other way than by `hypha-host uninstall` (the machine was
+   switched off) leaves its download beside the program, `.hypha-host.<number>.new` (`.new.exe` on Windows):
+   the next update removes it, and so may you.
+4. **The two folders**: `~/.config/hypha` (settings, the sign-in, lent secrets, each project's choice) and
+   `~/.local/state/hypha` (the log, task folders, session records, and the updater's three small files). On
+   Windows they are under `%USERPROFILE%`. If you set `HYPHA_HOME`, `HYPHA_STATE` or `HYPHA_BIN`, they are
+   where you said.
+
+Each harness keeps its own history of the sessions it ran, and what Hypha showed a session (its name, what
+arrived for it) is part of that history. It is the harness's to keep or clear: Hypha neither wrote those files
+nor removes them.
+
+What you changed yourself for a host is yours to undo: `loginctl enable-linger`, or the AppArmor setting on
+Ubuntu ("On macOS and Linux" in part 2).
+
+**What stays on the hub.** The machine's sign-in, until you take it back with `/hypha unlink <label>`; and
+the names the machine's host and sessions had, which stay yours until `/hypha forget <name>`. Tasks, their threads in Slack and their branches on a project's remote are the
+workspace's and the project's, and stay.
+
 ## Reference: settings, files and variables
 
 **The host's page**, `http://127.0.0.1:7878`. Changes apply on **Save**, to tasks offered after it; one running or waiting keeps its settings.
@@ -635,9 +793,9 @@ by Hypha: it runs on its own machines, with what its person has connected there.
 | Setting | Default | |
 |---|---|---|
 | Take work | off | Unticked, the machine is listed and given nothing: Hypha does not pick it, and work that names it is refused |
-| Folders to look in for projects | none | One per line. A folder and the folders directly inside it |
+| Folders to look in for projects | none | One per line, by its full path; `~/` is read as your home folder. A folder and the folders directly inside it. One the host cannot look in is named under the box, with the reason, and the others are still looked in |
 | Projects found | all ticked | Untick one to take no work on it |
-| Lead with | `claude` | `claude` or `codex`. Another is used if it is not installed or, for other people's tasks, has no lent key |
+| Lead with | `claude` | `claude` or `codex`. Another is used if it is not installed, cannot start inside the sandbox (the page says so, and why) or, for other people's tasks, has no lent key |
 | Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: the page's status line lists them under "Waiting", and the log says "T-n waits" |
 | Stop a lead past (US$) | 0, no limit | Claude Code only: Codex ignores it. 0 to 10000 |
 | Minutes a question waits for a person | 30 | 1 to 1440. After this the host fails the task |
@@ -645,8 +803,9 @@ by Hypha: it runs on its own machines, with what its person has connected there.
 | This is a pool's host | off | See "Pools" |
 | Put each task's branch on the project's remote as it grows | on | Sharing |
 | Let a lead open a pull request for its branch | off | See "Pull requests" |
+| Keep hypha-host current by itself | on | See "Updating a host". Unticked, the program changes only when you run `hypha-host update`. It is `autoUpdate` in `host.json`, which sessions on a machine with no host read too; `hypha-host update --auto on\|off` sets it there |
 | Confine my own tasks too | on for macOS and Linux, off for Windows | Turning this on in Windows leaves the host unable to run tasks |
-| More places a task may reach | none | One per line: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages |
+| More places a task may reach | none | One per line: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages (what it fetches is kept in the task's own folder until the task ends, not in your `~/.npm` or `~/.cache`) |
 | More folders a task may read, write | none | One per line |
 | Secrets this machine lends | none | Name, For host, Value, Only for projects, Limit to. Values are never shown again |
 
@@ -661,7 +820,7 @@ home folder):
 | `models` | none | A model per harness: `{"claude": "<model>"}` |
 | `limits.keepDays` | 7 | How long a failed or stopped task's branch stays on the remote |
 | `confine.sockets` | none | Folders of local sockets a task may connect to (on Linux, bound into the task read-write) |
-| `channel` | `stable` | The releases `hypha-host update` follows: `stable`, or `beta` for betas and release candidates as well. `hypha-host update --channel` sets it |
+| `channel` | `stable` | The releases `hypha-host` follows, by itself and when you run `hypha-host update`: `stable`, or `beta` for betas and release candidates as well. `hypha-host update --channel` sets it, and no restart is needed |
 
 `hub` and `format` are the host's own: leave them.
 
@@ -669,18 +828,22 @@ home folder):
 
 | Variable | Used by | Default |
 |---|---|---|
-| `HYPHA_HOME` | host, plugin | `~/.config/hypha`: settings, sign-in, secrets. For a second host also set `HYPHA_STATE` and `port` |
-| `HYPHA_STATE` | host | `~/.local/state/hypha`: the log and task folders. One host runs per folder: a second `hypha-host run` there is refused |
+| `HYPHA_HOME` | host, sessions | `~/.config/hypha`: settings, sign-in, secrets, each project's choice. For a second host also set `HYPHA_STATE` and `port` |
+| `HYPHA_STATE` | host, sessions | `~/.local/state/hypha`: the log and task folders, and a small record of each open session. One host runs per folder: a second `hypha-host run` there is refused |
 | `HYPHA_BIN` | the install script | `~/.local/bin`: where the `hypha-host` command is written |
 | `HYPHA_VERSION` | the install script | The newest release: a version to install instead, such as `0.2.0-beta.1` |
-| `HYPHA_AGENT` | plugin | The session name. Codex defaults to `codex-<project>-<suffix>`. Claude Code defaults to the project and your user name; one another session started is `<its name>-w-<id>` |
-| `HYPHA_MODE` | plugin | `reachable`, `listed` or `off` for one session, over the project choice |
-| `HYPHA_URL` | Claude Code plugin | The hub's address, over the plugin's Hub address setting and the saved one |
-| `HYPHA_WAKE_MIN`, `HYPHA_KEEP_MIN`, `HYPHA_KEEP_S` | plugin | 120, 120, 30: see "Claude Code" and "Codex" |
+| `HYPHA_AGENT` | sessions | The session name. Left unset, the hub names a session after the project and your user name (`api-jules`, then `api-jules-2`); one another session started is `<its name>-w-<id>` |
+| `HYPHA_MODE` | sessions | `reachable`, `listed` or `off` for one session, over the project choice |
+| `HYPHA_WAKE_MIN`, `HYPHA_KEEP_MIN`, `HYPHA_KEEP_S` | sessions | 120, 120, 30: see "Claude Code" and "Codex" |
 
-**Files on a host:** `~/.config/hypha/` holds `host.json`, `token`, `url`, `secrets/` Claude Code's `projects` and Codex's `codex/` settings and active session markers.
-`~/.local/state/hypha/` holds `host.log`, and `tasks/` with one folder per task and
-`tasks/T-n.lead.jsonl`, the lead's own output.
+A session's hub is the one its machine is signed in to (`hypha-host link`), and no variable changes it. Nor
+does any variable or setting say where updates come from: they are this repository's releases on GitHub.
+
+**Files on a host:** `~/.config/hypha/` holds `host.json`, `token`, `url`, `secrets/` and `projects`, each
+project's choice for the sessions of every harness. `~/.local/state/hypha/` holds `host.log`, `tasks/` with
+one folder per task and `tasks/T-n.lead.jsonl`, the lead's own output, and `sessions/` with a small record of
+each session that is open. The updater keeps three small files there: `update.stamp` (when it last
+looked), `update.json` (what it last did) and `update.lock` (while one is at work).
 
 ## When something is not right
 
@@ -698,8 +861,8 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 - The log says "This machine's sign-in is no longer good" or "The hub ... could not be reached". See the next
   entries.
 - The page says the machine cannot confine tasks. Install what is missing (bubblewrap, Apple's command line
-  tools); it can fail with them installed (Linux may refuse the namespaces bubblewrap needs, or the macOS
-  helper may not build). Until then it takes only your own work, with **Confine my own tasks too** unticked,
+  tools); it can fail with them installed (Linux may refuse the namespaces bubblewrap needs: see "Linux"
+  under what a host needs, above; or the macOS helper may not build). Until then it takes only your own work, with **Confine my own tasks too** unticked,
   and a pool's host takes none. On Windows that is how a host always is.
 - The page did not open: the log says "no settings page: port 7878 could not be used", most often because
   another program has the port. Set `port` in `host.json`.
@@ -716,15 +879,29 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   taking work is refused, and the reply says so.
 - It waits `CLOSE_AFTER_HOURS` (24 unless set), then the hub closes it as stopped with "Nobody took it".
 - The project is not found: on the host's page, check **Projects found** (folders one level deep only) and
-  that it is ticked.
+  that it is ticked. A folder the host could not look in is named under the folders box with the reason: a
+  path that is a file, one that is not there, or one this machine will not let the host list (on a Mac, allow
+  it under Files and Folders in Privacy & Security).
+- The page says it could not read the host's settings, and **Save** is greyed out: the page saves the whole
+  form, so it takes no save until it has shown the host's settings once. The reason is on the page; it tries
+  again every 15 seconds.
 
 **A task fails at once** (the card says "failed" or "declined")
 
 - Read the reason in the thread, then the log and `~/.local/state/hypha/tasks/T-n.lead.jsonl`.
-- "could not make a copy" and git's own error: if it names the remote, run the `env -i ... ls-remote` check in
-  "A first task"; otherwise it names the local checkout or the disk.
+- "could not make a copy" and git's own error: if it names the remote or says "timed out ... waiting for" one,
+  the host's page shows the same under the folders; run the `env -i ... ls-remote` check in "A first task".
+  Otherwise it names the local checkout or the disk.
 - "runs other people's work only on a key": no key for that harness is lent to the project. See "Other people".
 - "needs the openssl command" or "cannot confine": install what is named (`openssl`, bubblewrap, Apple's command line tools).
+- "cannot start claude inside its sandbox" in the thread, or "could not start inside this machine's sandbox"
+  on the page: when it starts, and whenever a harness's program or what a task may read changes, the host
+  starts each harness once inside the sandbox and asks its version. One that cannot answer is not said to
+  lead while your own tasks are confined; the line after the colon is the harness's or the sandbox's own.
+  Most often the harness, or the `node` its name starts, is kept in a folder under your home that is not on
+  `PATH` (a version manager's shims do this): name that folder under **More folders a task may read**, or
+  install the harness another way. On Linux, a program outside the system's folders and your home folder
+  (`/snap`, `/home/linuxbrew`, `/nix`) is not inside the sandbox at all: name its folder the same way.
 - "has no harness installed that Hypha can lead with": the host's own `PATH` holds neither `claude` nor
   `codex`. The service keeps the `PATH` of the terminal `hypha-host install` was run in. Run it again from a
   terminal where `claude --version` or `codex --version` answers.
@@ -732,9 +909,27 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   Claude Code or Codex again on that machine, as you did at first. On a lent key, check the key is good.
 - A build that needs the network fails inside the task: add the host to **More places a task may reach**.
 
+**My session is not listed** (`/hypha` does not show it, or nothing that is sent to it arrives)
+
+- Ask the plugin. In Claude Code type `/hypha:status`; in Codex say **Use the Hypha skill to show this
+  session's status.** It prints a line each for the program and its version, the hub's address and whether
+  it answers, whether this machine's sign-in is accepted, whether the harness's connection to Hypha's tools
+  goes to that same hub, the project, the mode, the name the session goes by, and whether an idle session can
+  be woken. The line that is wrong says what to do. The sign-in itself is never shown.
+- Every line is in order: the session was started before the project joined or the machine was signed in.
+  Start a new one and send it a prompt. A session is listed for two minutes after it was last heard from, and
+  an idle one is heard from only while it waits to be woken (two hours after its last turn, by default).
+- Nothing is printed at all, or the command is not there. `hypha-host` is not installed, or is older than
+  the plugin (the session said so when it started): install it as in part 2, or run `hypha-host update`. Or
+  the plugin is from before it had this command: update it as "Claude Code" above says. In Codex, the hooks
+  may not have been trusted in `/hooks`.
+- The session itself says "Hypha would not list this session" when it starts, with the hub's reason: a name
+  that is someone else's (set `HYPHA_AGENT`), or a `hypha-host` too old for the hub (run `hypha-host update`).
+
 **A sign-in has run out** (the log says "This sign-in is not valid here" or "This machine's sign-in is no longer good")
 
-- The sign-in was taken back with `/hypha unlink`. Run
+- The sign-in was taken back with `/hypha unlink`, by you or by an operator of the hub (your Home tab in
+  Slack says so when it was an operator). Run
   `hypha-host link` (the address may be left out when `host.json` has one; a plugin-only machine needs it), type the line in Slack, then
   restart the host with `hypha-host install`. Linking alone is not enough: a running host keeps the sign-in it
   started with.

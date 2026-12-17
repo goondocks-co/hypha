@@ -152,7 +152,9 @@ having done something it did not mean. The hub's own instructions, sent to every
 the start-up rule: `whoami`, then `declare`, then `inbox`.
 
 A host also says which protocol it speaks on every call, so an old host is told to update instead of failing
-in a strange way.
+in a strange way. The plugins' hooks say it too, with which plugin they are and its version, on the hook routes;
+a plugin older than the hub is answered with the commands that update it, and its hooks pass that on to the
+person. A caller that says nothing is taken as current.
 
 ## People, sign-ins and names
 
@@ -178,6 +180,13 @@ ways to get one:
 Every sign-in is listed on the person's Home tab and taken back with `/hypha unlink <label>` (every sign-in
 with that label); with no label, `/hypha unlink` takes back all of them and signs the person's browsers out
 of the pipeline page.
+
+Nobody takes back another person's sign-ins, with one exception. The deployment's `OPERATORS` setting names
+Slack member IDs; one of them typing `/hypha unlink @person` takes back all of that person's sign-ins (with
+a label after the name, the ones with that label), and that is the whole of the role. It is a setting and not a table so that nobody in Slack can make themselves
+one. The act is one event in the log (`signins_ended`, with who and how many), kept as long as `RETAIN_DAYS`
+keeps anything, and the person's Home shows it for up to 30 days. Hypha keeps no list of who is allowed in: who a person is and whether they are in the
+workspace is Slack's to say, so someone still there can sign in again.
 
 A third kind of token is made by the hub for one task: the **task token** a host gives the lead it starts.
 It acts as that lead only, on that task and the tasks opened under it, reads only those tasks' inbox items,
@@ -288,6 +297,12 @@ that is not one (a session, a cloud agent) can be offered work by anyone's agent
 for itself. A `message` is written in a task's thread only by an agent of someone who may see the task, or by
 an agent already written to there.
 
+Two kinds of work are opened offered to nobody, and wait to be taken: work a person opens that names nobody,
+says no project and finds no host that may take it, and work an agent opens without naming anyone. Only an
+agent of the person whose work it is may claim such a task, whatever kind of agent it says it is: a session
+of theirs, or a host of theirs under the rules above. To anyone else's agent it is not there, even one whose
+person can see the task.
+
 In Slack, a leading agent name followed by a colon and whitespace binds the destination. An unknown
 or unavailable destination is rejected in the thread. A comma addresses only known agents. An interactive
 session's registered repository takes priority over the channel default. An explicit conflicting project
@@ -311,10 +326,11 @@ never to a third person's.
 `/hypha go` and a stop in the thread all use it: the person whose work it is, the owners of the agents it or
 work under it is now offered to, held by or waiting on for a yes, the people who run a pool it ran on, and
 the people in the channel it was opened in. Personal work has no channel, so only the first three see it.
-`get_task` answers a task a person may not see as if it did not exist. The Home tab shows a person only their
-own part of what they may see; a task's own token sees its task and what is under it; and a Slack thread is
-read by whoever Slack lets read its conversation. Anyone who can see a task can stop it; only a host's owner
-can open its gate.
+Every tool that answers about one task (`get_task`, `wait_task`, `claim`, `renew`, `post`, `ask_human`,
+`complete`, `decline`, `task_token`) answers a task the caller may not see as if it did not exist, so a guessed
+id tells nothing of its state or of who holds it. The Home tab shows a person only their own part of what they
+may see; a task's own token sees its task and what is under it; and a Slack thread is read by whoever Slack
+lets read its conversation. Anyone who can see a task can stop it; only a host's owner can open its gate.
 
 ## A host
 
@@ -326,7 +342,10 @@ that names it. It is listed either way. The settings and the sign-in stay on the
 Every minute, and whenever how much it is running changes, the host declares itself to the hub: its projects
 (the checkouts it found, named `owner/name` from the last two parts of their `origin`), the harnesses it can
 lead with, how many tasks it is running and how many wait, and whether it can confine a task. The hub routes by
-its projects and how busy it is.
+its projects and how busy it is. A harness is found on the host's own `PATH`, outside any sandbox, and a
+confined lead starts inside one: so the host first starts each harness once through the sandbox, with what a
+task of its owner's would be given, and asks its version. While the owner's own tasks are confined, one that
+cannot answer is not declared, and the host's page says why in the harness's or the sandbox's own words.
 
 When an offer arrives the host looks at it once more. Work opened by anyone but its owner is always confined,
 and runs only on a key its owner keeps on the host and lends to the project (below): never on the owner's own
@@ -426,7 +445,7 @@ pools, and uses the owner’s sign-ins. It cannot lend keys to tasks.
 
 On macOS and Linux the operating system enforces the sandbox: Seatbelt on macOS (`sandbox-exec`),
 bubblewrap on Linux, unless it is the owner's own and the owner turned that off. It writes only its copy, a
-temp folder of its own, its harness's own folders on the owner's sign-in or a home of its own on a lent key,
+temp folder of its own, a folder of its own for what package managers download, its harness's own folders on the owner's sign-in or a home of its own on a lent key,
 folders the owner adds (on Linux, socket folders too), and
 reaches the network only through its own proxy and the local sockets the owner names. Everything it starts
 inherits the same limits and cannot shed them. [safety.md](safety.md) lists them in full.
@@ -570,22 +589,82 @@ own fallback.
 
 ## Sessions and the plugins
 
-Any MCP client can take part through the tools. The Claude Code plugin makes it automatic, so the model does not
-have to remember to: per project, a person chooses once whether its sessions are reachable (listed, and may be
-messaged or offered work), only listed, or off (`/hypha:join`); until they choose, nothing is shared, except
-that a session launched by one that takes part is listed, and `HYPHA_MODE` overrides the choice. Its hooks
-declare the session when it starts, show it what has arrived when the person next types, wake it when it is idle
-and something arrives (a background wait on the inbox, for up to two hours after it went idle), and keep a task
-it claimed while the session runs (up to two hours by default). Inside a task a host is running, the plugin does
-nothing: there the host speaks for the session. The plugin and a host on the same machine share one sign-in.
+Any MCP client can take part through the tools. A plugin makes it automatic, so the model does not have to
+remember to: per project, a person chooses once whether its sessions are reachable (listed, and may be
+messaged or offered work), only listed, or off; until they choose, nothing is shared, except that a session
+launched by one that takes part is listed, and `HYPHA_MODE` overrides the choice. Hooks declare the session
+when it starts, show it what has arrived when the person next types, wake it when it is idle and something
+arrives (a background wait on the inbox, for up to two hours after it went idle), keep a task it claimed while
+the session runs (up to two hours by default), and say when it ends. Inside a task a host is running, they do
+nothing: there the host speaks for the session. Sessions and a host on the same machine share one sign-in.
 
-The Codex plugin uses the same hook routes. Its project setting is separate. A successful SessionStart
-registration binds the thread to its project, machine sign-in, mode and agent name. UserPromptSubmit
-writes quoted inbox context and then acknowledges the ids. After each turn a background Stop hook waits
-for new items. It checks the local Codex app server over its Unix socket for the same idle thread and
-working directory. Only a fixed notification starts a turn. The submit hook fetches the actual messages.
-A successful MCP claim starts a PostToolUse renewal loop for that task and epoch. SessionEnd marks both listed
-and reachable sessions away and unavailable. The daemon can delay that hook until it unloads the thread. Host-run tasks skip these hooks.
+All of that is one part of the host program, `hypha-host session <event> --harness <name>`, and not the
+plugins'. There were two plugins that each did it their own way, in bash for Claude Code and in TypeScript for
+Codex, and they had drifted apart in ways neither harness asked for: how a session was named, where a
+project's choice was kept, whether a session said that it had ended, whether what arrived was shown before it
+was acknowledged. With more harnesses coming, a third and a fourth copy were the alternative. So a plugin is
+now a hooks file whose every command is one call of that program, a skill, and whatever gives the harness its
+connection to the hub's tools; and what differs between harnesses is a small driver beside the lead drivers,
+which says only how a hook's input arrives, how text reaches the model, how an idle session is woken, how the
+harness's connection signs in, and what its hooks file looks like. Claude Code is woken by a background hook
+that ends with a code and writes what arrived; Codex by asking its own local server, over its Unix socket, to
+start a turn in the same idle thread with a fixed notification, after which the prompt hook shows what
+arrived. Claude Code's connection is given this machine's sign-in; Codex keeps its own.
+
+The hub's hook routes are written once, in the protocol package, with the answers the hub gives recorded
+beside them: the hub's tests prove it gives them, and the program is tested against a stand-in that can give
+nothing else. A session's name is the hub's to choose (the project and the person's login, numbered while
+another session of theirs has it; a launched session after its launcher), because only the hub knows which
+names are taken. A session's first hook leaves a small record on the machine, so the hook of every prompt
+reads one file, and in a project that does not take part it stops there, with no network. The hub a session
+speaks to is the one its machine signed in to and no other: a harness's own setting of an address is used for
+that harness's connection alone, and the sign-in is never given to another hub.
+
+A name is one session's at a time. The hub keeps a name for the session that had it for half an hour after it
+last heard from it, and not for two minutes as it does a host's: a session in a long turn says nothing to the
+hub, and two minutes would hand a working session's name to the next one started in the project. Two things
+follow. A session that was quiet for longer can find its name given to another, so every call a session makes
+about what arrives says which session it is, the hub refuses one whose name is another session's by now, and
+the session is listed again at its next prompt and told its new name once. And a session whose window was
+closed runs no hook to say so, which would keep its name from the next one for that half hour; but its machine
+can see what the hub cannot, that the session's process has gone. So a session's record holds its process's
+number, and a session's first hook says for every such record on the machine that the session ended.
+
+A plugin's hooks file is a contract across versions: it is written when the plugin is installed, and the
+program under it is updated on its own. So the hooks files a release ships are kept as fixed text and run
+against the program in its tests from then on, and the program does nothing and says nothing for an event, a
+flag or a harness it does not know, which is what a later plugin's line looks like to an earlier program. What
+waits in the background for a session is the program too, for hours, so an update finds its own file in use:
+on Windows the running file is moved aside under a name nothing has and removed once nothing runs from it,
+and a background hook that finds the program at its path replaced ends, so the next one is the new program.
+
+The program keeps itself current, and nothing is installed to do it. Something of Hypha's that runs anyway (a
+host, or a session's first hook, which is all that runs on a machine with no host) looks at the age of one
+file, and at most once a day starts an updater apart from itself and carries on: a hook waits for nothing and
+asks the network nothing. The updater is the program again. It holds a lock, takes the newest release on the
+person's channel from this repository's releases on GitHub (no setting or variable names another source),
+checks the file against the release's checksums, runs it once, and puts it in place with one rename, so the file at the program's path is always a whole program (on Windows two renames, the running file aside and the new one in, with the old one put back if the second fails). What it did is written down in the state folder, and
+that is what the host's page, the update command and a session's status say. A host that is running is not
+restarted by anything Hypha starts: it sees that the file at its own path is another, waits until no task is
+running, waiting or being decided, and stops as if asked to; launchd, systemd or the task in Task Scheduler,
+which keep it running anyway, start it from the new file. Task Scheduler starts a stopped host only on every
+fifth minute, so on Windows the host stops in the seconds before one. A host nothing keeps running stays up
+and says a newer program is waiting. A program moves ahead of its hub and its plugins this way, so a
+release's program works with the hub and the plugins of the release before it. That hub is kept as text
+under the host's tests, which refuse a call it would not take and an answer it did not give. A hub says which
+release it is as it answers a connection; a host and a session's status read that, show it, and say in plain
+words when the hub is older than the program works with.
+
+On a person's machine Hypha touches only what it added. Everything the session core keeps is in Hypha's own
+two folders; the one file of a harness's own it writes is the one Claude Code hands a session's first hook
+for the session's environment. `hypha-host uninstall` ends what waits in the background for open sessions as
+well as the host, so nothing of Hypha runs on after it.
+
+A hook's line has to find the program without being told where it is, in whichever shell the harness runs it
+(a POSIX shell, Git's shell on Windows, or PowerShell), and must never stop or fail a session: it ends with 0
+whatever happened, says once when the program is missing or too old, and only the waiter's own "woke the
+session" is turned into the code that wakes Claude Code. A background hook ends with its session by watching
+the first process above it that is not a shell, since the shell that ran its line may stay between the two.
 
 ## Standards
 

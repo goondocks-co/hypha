@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { LABEL, stepFailure, unit } from "../src/service";
+import { LABEL, kept, startsSoon, stepFailure, unit } from "../src/service";
 
 const want = {
   home: "/home/owner",
@@ -8,6 +8,48 @@ const want = {
   env: { PATH: "/usr/bin:/home/owner/.local/bin", HYPHA_HOME: "/home/owner/a&b <c>" },
   log: "/home/owner/.local/state/hypha/host.log",
 };
+
+describe("what a host kept going is given from the shell it was installed in", () => {
+  const shell = {
+    PATH: "/usr/bin",
+    LANG: "en_GB.UTF-8",
+    HYPHA_HOME: "/home/owner/.config/hypha",
+    HTTPS_PROXY: "http://proxy.example.test:3128",
+    http_proxy: "http://proxy.example.test:3128",
+    NO_PROXY: "localhost,.example.test",
+    SSL_CERT_FILE: "/etc/ssl/example-ca.pem",
+    NODE_EXTRA_CA_CERTS: "/etc/ssl/example-ca.pem",
+    GIT_SSH_COMMAND: "ssh -i /home/owner/.ssh/work",
+    SSH_AUTH_SOCK: "/run/user/1000/ssh-agent.socket",
+    EDITOR: "vi",
+    MADE_UP_TOKEN: "not-for-the-unit",
+    HYPHA_STATE: "",
+  };
+  const { SSH_AUTH_SOCK, EDITOR, MADE_UP_TOKEN, HYPHA_STATE, ...common } = shell;
+
+  it("the way out of a network that has only a proxy, its certificates, and nothing it was not asked to keep", () => {
+    expect(kept("darwin", shell)).toEqual(common);
+    expect(kept("win32", shell)).toEqual(common);
+  });
+
+  it("on Linux the owner's ssh agent too, which macOS gives a host itself", () => {
+    expect(kept("linux", shell)).toEqual({ ...common, SSH_AUTH_SOCK });
+  });
+
+  it("on Windows, where a name is the same in either case, each once", () => {
+    // As Windows gives them: asked for in either case, the one value.
+    const env = { HTTPS_PROXY: "http://proxy.example.test:3128", https_proxy: "http://proxy.example.test:3128" };
+    expect(kept("win32", env)).toEqual({ HTTPS_PROXY: "http://proxy.example.test:3128" });
+    expect(Object.keys(kept("linux", env))).toEqual(["HTTPS_PROXY", "https_proxy"]);
+  });
+
+  it("is written into the unit", () => {
+    const u = unit({ ...want, platform: "linux", env: kept("linux", shell) })!;
+    expect(u.text).toContain('Environment="HTTPS_PROXY=http://proxy.example.test:3128"');
+    expect(u.text).toContain('Environment="SSH_AUTH_SOCK=/run/user/1000/ssh-agent.socket"');
+    expect(u.text).not.toContain("MADE_UP_TOKEN");
+  });
+});
 
 describe("keeping a host going", () => {
   it("on macOS: a launch agent of the owner's own, started at sign-in and again if it stops", () => {
@@ -106,4 +148,20 @@ describe("keeping a host going", () => {
     expect(() => unit({ ...w, env: { PATH: 'C:\\a" & calc & "' } })).toThrow("quotation mark");
     expect(() => unit({ ...w, user: "" })).toThrow("who is signed in");
   });
+});
+
+// The task's trigger and this are one fact said twice: Task Scheduler starts a stopped host on every fifth
+// minute of the clock, and a host that stops by itself to move to a newer program does so just before one.
+it("knows the seconds before Task Scheduler next starts a stopped host on Windows", () => {
+  const windows = unit({ ...want, platform: "win32", user: "S-1-5-21-1" })!;
+  expect(windows.text).toContain("<StartBoundary>2020-01-01T00:00:00</StartBoundary>");
+  expect(windows.text).toContain("<Interval>PT5M</Interval>");
+  const five = Date.UTC(2026, 5, 1, 12, 35, 0);
+  for (const before of [3, 5, 8, 11]) expect(startsSoon(five - before * 1000)).toBe(true);
+  // Not so near that stopping could still be under way when the minute comes, and not minutes ahead of it.
+  for (const before of [0, 1, 2.9, 11.1, 60, 150, 299]) expect(startsSoon(five - before * 1000)).toBe(false);
+  // A look every two seconds falls inside it at least three times.
+  let inside = 0;
+  for (let t = five - 300_000 + 700; t < five; t += 2000) if (startsSoon(t)) inside++;
+  expect(inside).toBeGreaterThanOrEqual(3);
 });

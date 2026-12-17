@@ -30,12 +30,14 @@ import {
   type Project,
   type Work,
   remember,
+  remove,
 } from "./git";
 import { offerDecided, type Hub } from "./hub";
 import { firstPrompt, instructions, read } from "./instructions";
 import { lead as startLead, type Finished, type Lead } from "./lead";
 import { start as startProxy, type Proxy, type ProxyEvent } from "./proxy";
 import type { Running, Sandbox } from "./sandbox";
+import { caches } from "./sandbox/shared";
 import { PRESETS, forProject, lend } from "./secrets";
 import { endTree, program } from "./tree";
 
@@ -601,6 +603,12 @@ async function cleanWork(
 ): Promise<void> {
   // Give the person's own checkout the branch when there is work on it.
   const handed = checked && !!progress?.ahead && mayHandBack() && (await handBack(s.project, work).catch(() => false));
+  // What the task's package managers downloaded goes with the task, whatever becomes of its commits.
+  try {
+    remove(join(work.root, CACHE));
+  } catch (e) {
+    log(`could not remove the task's package cache: ${String((e as Error).message).slice(0, 160)}`);
+  }
   // Handback carries only the task's own branch. A worker's branch needs a remote copy of its own.
   const localWorkers =
     progress && Object.entries(progress.heads).some(([b, sha]) => b !== work.branch && work.shared[b] !== sha);
@@ -612,6 +620,9 @@ async function cleanWork(
 
 const shared = (s: Settings, w: Work, p: Progress | undefined) =>
   s.share && !!p && Object.entries(p.heads).every(([b, sha]) => w.shared[b] === sha);
+
+/** In a task's folder: where its package managers keep what they download, from its first turn to its last. */
+const CACHE = "cache";
 
 type Held = { agent: string; task_id: string; epoch: number };
 
@@ -633,7 +644,8 @@ async function setUpLead(
   log: Settings["log"],
 ): Promise<TaskLead | { why: string }> {
   const taskId = work.task,
-    leadDir = join(work.root, "lead");
+    leadDir = join(work.root, "lead"),
+    cacheDir = join(work.root, CACHE);
   mkdirSync(leadDir, { recursive: true });
   const mine = forProject(s.secretsDir, s.project.name);
   const apiHost = `api.${s.project.remote.match(/^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^:/]+)/)?.[1] ?? ""}`;
@@ -714,6 +726,9 @@ async function setUpLead(
       // read. So git and the like are pointed at settings of the task's own, which start empty.
       writeFileSync(join(leadDir, "gitconfig"), "");
       Object.assign(env, { GIT_CONFIG_GLOBAL: join(leadDir, "gitconfig"), XDG_CONFIG_HOME: join(leadDir, "config") });
+      // And what package managers download is kept in the task's folder, not under a home it may not write.
+      mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+      Object.assign(env, caches(cacheDir));
       // The lead trusts this machine's authority only when a secret is lent: nothing else is opened on the way.
       if (lent.creds.length) Object.assign(env, trust(s.secretsDir, leadDir));
     }
@@ -734,7 +749,7 @@ async function setUpLead(
       inside = await s.sandbox.start({
         work: work.dir,
         read: [leadDir, ...own.read, ...s.read],
-        write: [...own.write, ...s.write],
+        write: [...own.write, cacheDir, ...s.write],
         proxyPort: proxy!.port,
         sockets: s.sockets,
         env,

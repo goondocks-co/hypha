@@ -1,4 +1,4 @@
-import { describe, expect, it, jest, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { host, leadName, serve, type Deps, type Host } from "../src/host";
 import type { Outcome, Run, Settings } from "../src/runner";
 import type { Sandbox } from "../src/sandbox";
 import { put } from "../src/secrets";
+import { asked, heldRefused } from "./held";
 
 const driver = (name: string) =>
   ({
@@ -51,6 +52,7 @@ function setup(over: Partial<Deps> = {}, cfg: Partial<Config> = {}, tasks: Recor
       close: async () => {},
       call: async (tool: string, args: any = {}): Promise<Result<any>> => {
         calls.push({ tool, args });
+        asked(tool, args);
         if (tool === "declare") declared.get(calls.filter((c) => c.tool === "declare").length)?.();
         if (tool === "agents")
           return {
@@ -121,6 +123,9 @@ function setup(over: Partial<Deps> = {}, cfg: Partial<Config> = {}, tasks: Recor
     declined: () => calls.filter((c) => c.tool === "decline").map((c) => c.args.reason as string),
   };
 }
+
+// Every call these tests make to their stand-in hub is one the oldest hub the program is held to work with takes.
+afterEach(() => expect(heldRefused()).toEqual([]));
 
 describe("a host", () => {
   it("says what it is and takes", async () => {
@@ -199,6 +204,32 @@ describe("a host", () => {
     const s = setup({}, { harnesses: ["something-else"] });
     await s.h.take([offer("T-1")]);
     expect(s.declined()[0]).toContain("no harness");
+  });
+
+  it("does not say it leads with a harness that cannot start inside its sandbox, and leads confined work with another", async () => {
+    const unfit = (name: string) =>
+      name === "claude" ? "made-up: its program is in a folder the sandbox shuts" : null;
+    const s = setup({ unfit });
+    await s.h.declare();
+    expect(s.calls[0]!.args.card.harnesses).toEqual(["codex"]);
+    expect(s.h.harnesses()).toEqual(["codex"]);
+    await s.h.take([offer("T-1")]);
+    expect(s.started[0]!.settings.driver.name).toBe("codex"); // not the default lead, which cannot start there
+
+    // With none that can, the task is refused with what the harness or the sandbox said.
+    const none = setup({ unfit, leads: () => [driver("claude")] });
+    await none.h.take([offer("T-2")]);
+    expect(none.started).toHaveLength(0);
+    expect(none.declined()[0]).toBe(
+      "`mac` cannot start claude inside its sandbox, so it can lead no confined task: made-up: its program is in a folder the sandbox shuts",
+    );
+
+    // The owner's own work, unconfined, starts it outside any sandbox, where it runs: it still leads that.
+    const off = setup({ unfit }, { confine: { ...defaults().confine, on: false } });
+    await off.h.declare();
+    expect(off.calls[0]!.args.card.harnesses).toEqual(["claude", "codex"]);
+    await off.h.take([offer("T-3")]);
+    expect(off.started[0]!.settings).toMatchObject({ driver: { name: "claude" }, sandbox: null });
   });
 
   it("runs its owner's work unconfined when the owner turned confinement off, and nobody else's", async () => {
@@ -313,6 +344,53 @@ describe("a host", () => {
     expect([s.h.running(), s.h.waiting()]).toEqual([["T-2"], []]);
     s.started[1]!.finish();
     await s.h.idle();
+  });
+
+  // What a host asks itself before it stops to move to a newer program (auto.ts).
+  it("is quiet only when nothing is running, waiting, or being decided at that moment", async () => {
+    const asked = Promise.withResolvers<void>(),
+      answer = Promise.withResolvers<void>();
+    const s = setup({}, { limits: { ...defaults().limits, tasks: 1 } });
+    const call = s.d.hub.call as (tool: string, args: any) => Promise<Result<any>>;
+    s.d.hub.call = (async (tool: string, args: any) => {
+      if (tool === "get_task") {
+        asked.resolve();
+        await answer.promise;
+      }
+      return call(tool, args);
+    }) as Deps["hub"]["call"];
+    expect(s.h.quiet()).toBe(true);
+    // An offer that has arrived and is still being looked at is neither running nor waiting yet.
+    const taking = s.h.take([offer("T-1", 1), offer("T-2", 2)]);
+    await asked.promise;
+    expect([s.h.running(), s.h.waiting(), s.h.quiet()]).toEqual([[], [], false]);
+    answer.resolve();
+    await taking;
+    expect([s.h.running(), s.h.waiting(), s.h.quiet()]).toEqual([["T-1"], ["T-2"], false]);
+    const next = s.whenStarted("T-2");
+    s.started[0]!.finish();
+    await next;
+    expect([s.h.waiting(), s.h.quiet()]).toEqual([[], false]);
+    s.started[1]!.finish();
+    await s.h.idle();
+    expect(s.h.quiet()).toBe(true);
+  });
+
+  it("takes nothing more once it is stopping, so what arrived then stays at the hub for when it is back", async () => {
+    const stop = new AbortController(),
+      inbox = Promise.withResolvers<Result<any>>();
+    const s = setup({
+      hub: {
+        close: async () => {},
+        call: async (tool: string) => (tool === "inbox" ? inbox.promise : { ok: true }),
+      } as Deps["hub"],
+    });
+    const serving = serve(s.h, s.d, stop.signal);
+    await Bun.sleep(10);
+    stop.abort();
+    inbox.resolve({ ok: true, items: [offer("T-1")] });
+    await serving;
+    expect([s.started, s.h.running(), s.h.quiet()]).toEqual([[], [], true]);
   });
 
   it("leaves a queued offer in the hub for a restart", async () => {

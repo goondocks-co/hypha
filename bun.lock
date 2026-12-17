@@ -24,6 +24,7 @@
       "devDependencies": {
         "@types/bun": "^1.4.0",
         "typescript": "^7.0.2",
+        "zod": "^4.6.7",
       },
     },
     "packages/hub": {
@@ -45,6 +46,10 @@
     },
     "packages/plugin": {
       "name": "@hypha/plugin",
+      "devDependencies": {
+        "@types/bun": "^1.4.0",
+        "typescript": "^7.0.2",
+      },
     },
     "packages/protocol": {
       "name": "@hypha/protocol",

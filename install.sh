@@ -84,6 +84,21 @@ chmod 755 "$tmp/$asset"
 version=$("$tmp/$asset" --version) || { echo "The downloaded host does not run on this machine. Nothing was installed." >&2; exit 1; }
 mv -f "$tmp/$asset" "$bin/hypha-host" || { echo "Could not install $bin/hypha-host. Any earlier one is unchanged." >&2; exit 1; }
 
+# bubblewrap can be installed and still not allowed to make a sandbox: the host then takes no task that needs
+# one. The same check the host makes when it starts; it is said here, and stops nothing.
+if [ "$os" = linux ] && ! bwrap --unshare-pid --unshare-net --ro-bind / / /bin/true >/dev/null 2>&1; then
+  echo "Note: bubblewrap is installed but could not make a sandbox on this machine, so the host cannot confine a task yet."
+  if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || true)" = 1 ]; then
+    cat <<'NOTE'
+    This system (Ubuntu 24.04 or later, or one set up like it) lets only programs AppArmor has a profile for
+    make the namespaces a sandbox needs. To lift that limit, as Ubuntu's 24.04 release notes give it:
+        echo 'kernel.apparmor_restrict_unprivileged_userns=0' | sudo tee /etc/sysctl.d/60-apparmor-namespace.conf
+    then restart the machine. The setup guide (docs/setup.md, "On macOS and Linux") gives a narrower way.
+NOTE
+  else
+    echo "    Run this to see why: bwrap --unshare-pid --unshare-net --ro-bind / / /bin/true"
+  fi
+fi
 have claude || have codex || echo "Note: neither Claude Code nor Codex was found. A host needs one of them, signed in, to lead a task."
 have openssl || echo "Note: openssl was not found. A host needs it to lend a secret (a model key, a token for pull requests) to a task; without it such a task fails."
 cmd=hypha-host

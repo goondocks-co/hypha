@@ -1,21 +1,26 @@
 #!/usr/bin/env bun
-// The host's command.   hypha-host link <hub address>   |   run   |   install   |   uninstall   |   update   |   wake <agent>
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+// The host's command.   hypha-host link <hub address>   |   run   |   install   |   uninstall   |   update   |   wake <agent>   |   session <what>
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { PROTOCOL_VERSION, type Task } from "@hypha/protocol";
 import { home, isToken, load, save, saveToken, signedInAt, state, token } from "./config";
 import { installed } from "./drivers";
-import { projects, sweep } from "./git";
+import { fitness } from "./fit";
+import { found, projects, sweep } from "./git";
 import { folders, host, serve } from "./host";
-import { connect } from "./hub";
+import { connect, hubSaid, releaseOf } from "./hub";
+import { remotes } from "./remotes";
 import { run } from "./runner";
 import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
 import { relay } from "./sandbox/relay";
-import { STOP, stepFailure, unit } from "./service";
-import { holder, other } from "./single";
-import { isChannel, update } from "./update";
+import { STOP, kept, startsSoon, stepFailure, unit } from "./service";
+import { leave, session } from "./session";
+import { program } from "./session/alive";
+import { holder, other, ours } from "./single";
+import { background, begin, end, files, holder as updating, locked, mover, standing, wish } from "./auto";
+import { clearOld, isChannel, update } from "./update";
 import { BUILT, VERSION } from "./version";
 
 const log = (text: string) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${text}`);
@@ -48,6 +53,17 @@ if (cmd === "relay") {
   relay(rest);
   await new Promise(() => {});
 }
+// What a harness's hooks call, for a session that takes part (session/index.ts). Before anything else: a
+// session uses none of the host's settings, and must not be held up or failed by them.
+if (cmd === "session")
+  process.exit(
+    await session(rest, {
+      env: process.env,
+      stdin: () => Bun.stdin.text(),
+      out: (text) => void writeSync(1, text),
+      cwd: process.cwd(),
+    }),
+  );
 const usage = `hypha-host <command>
 
   link [hub address] [--replace]   sign this machine in as you; the address may be left out once it is signed in
@@ -56,7 +72,9 @@ const usage = `hypha-host <command>
   run                              run the host here, in the foreground (what install starts)
   update [--check] [--channel stable|beta] [--force]
                                    move to the newest release; --channel says which releases to follow from now on
+  update --auto on|off             whether the program moves to a newer release by itself, once a day (it does unless turned off)
   wake <agent> [--off]             give Hypha the address that starts a cloud agent of yours, or take it away
+  session <what> --harness <name>  what a harness's plugin calls for a session of yours: join, status, its hooks
   --version                        which Hypha this is`;
 if (!cmd || cmd === "-h" || cmd === "--help") {
   console.log(usage);
@@ -64,6 +82,14 @@ if (!cmd || cmd === "-h" || cmd === "--help") {
 }
 if (cmd === "--version" || cmd === "-v") {
   console.log(VERSION);
+  process.exit(0);
+}
+// What a command started to keep the program current (auto.ts). Before the settings are loaded: it reads the
+// two it needs by itself, and a settings file this program cannot use must not stop the program being kept
+// current, which may be what mends it. Nobody reads what it says: what it did is written down, and shown by
+// `update --check`, the host's page and a session's status.
+if (cmd === "update" && rest.length === 1 && rest[0] === "--background") {
+  await background({ current: VERSION, self: process.execPath, built: BUILT });
   process.exit(0);
 }
 try {
@@ -148,16 +174,13 @@ if (cmd === "link") {
 
 if (cmd === "install" || cmd === "uninstall") {
   mkdirSync(state(), { recursive: true, mode: 0o700 });
-  const keep = Object.fromEntries(
-    ["PATH", "LANG", "HYPHA_HOME", "HYPHA_STATE"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])),
-  );
   const u = unit({
     platform: process.platform,
     home: homedir(),
     uid: userInfo().uid,
     // A release binary is the whole host in one file; from a checkout it is bun and this file.
     program: BUILT ? [process.execPath, "run"] : [process.execPath, join(import.meta.dir, "main.ts"), "run"],
-    env: keep,
+    env: kept(process.platform, process.env),
     log: join(state(), "host.log"),
     ...(windows && { user: windowsUser() }),
   });
@@ -173,8 +196,13 @@ if (cmd === "install" || cmd === "uninstall") {
   }
   if (cmd === "install") {
     mkdirSync(dirname(u.path), { recursive: true });
-    writeFileSync(u.path, u.encoding ? Buffer.from(`\ufeff${u.text}`, u.encoding) : u.text, { mode: 0o644 });
-    if (u.also) writeFileSync(u.also.path, u.also.text, { mode: 0o644 });
+    // The owner's alone to read: a proxy's address is kept in it, and one may carry a password.
+    const write = (path: string, data: string | Buffer) => {
+      writeFileSync(path, data, { mode: 0o600 });
+      chmodSync(path, 0o600); // one written by an earlier version was open to read
+    };
+    write(u.path, u.encoding ? Buffer.from(`\ufeff${u.text}`, u.encoding) : u.text);
+    if (u.also) write(u.also.path, u.also.text);
   }
   // Task Scheduler cannot stop a host: ending its task leaves the host running. So a host running on Windows
   // is asked to stop, given the 30 seconds a host has elsewhere to end its tasks and say so, and then ended
@@ -212,7 +240,23 @@ if (cmd === "install" || cmd === "uninstall") {
         } catch {
           Bun.sleepSync(300);
         }
-    console.log("The host is stopped and will not start again by itself. Its settings and sign-in are kept.");
+    // An updater that is at work is this program too: it is ended, and what it had downloaded removed.
+    end({ ...(BUILT && { self: process.execPath }), is: ours });
+    // What waits in the background for sessions open in a harness (a waiter, a keeper) is this program too,
+    // and would run on for up to two hours. Each is ended, and the hub told its session has gone.
+    const left = await leave(process.env),
+      one = left.sessions === 1;
+    console.log(
+      `The host is stopped and will not start again by itself. Its settings and sign-in are kept.${
+        left.sessions
+          ? `\n${one ? "One session" : `${left.sessions} sessions`} on this machine ${one ? "was" : "were"} listed in Hypha. What waited in the background for ${one ? "it" : "them"} ends within seconds${
+              left.told === left.sessions
+                ? `, and the hub is told ${one ? "it has" : "they have"} gone`
+                : ", but the hub could not be told just now"
+            }. A harness that still has the Hypha plugin lists its open sessions again at their next prompt: remove the plugin there to stop that.`
+          : ""
+      }`,
+    );
     process.exit(0);
   }
   console.log(
@@ -225,23 +269,40 @@ if (cmd === "update") {
   const cfg = load(),
     at = rest.indexOf("--channel"),
     named = at < 0 ? undefined : rest[at + 1],
-    known = ["--check", "--force", "--channel"];
-  if ((at >= 0 && !isChannel(named)) || rest.some((arg, i) => !known.includes(arg) && i !== at + 1)) {
-    console.error("hypha-host update [--check] [--channel stable|beta] [--force]");
+    auto = rest.indexOf("--auto"),
+    wanted = auto < 0 ? undefined : rest[auto + 1],
+    known = ["--check", "--force", "--channel", "--auto"];
+  if (
+    (at >= 0 && !isChannel(named)) ||
+    (auto >= 0 && wanted !== "on" && wanted !== "off") ||
+    rest.some((arg, i) => !known.includes(arg) && !(at >= 0 && i === at + 1) && !(auto >= 0 && i === auto + 1))
+  ) {
+    console.error("hypha-host update [--check] [--channel stable|beta] [--force]\nhypha-host update --auto on|off");
     process.exit(2);
   }
   // The channel named is the one this host follows from now on, whatever this run then finds to do.
-  const channel = isChannel(named) ? named : cfg.channel;
-  if (channel !== cfg.channel) save({ ...cfg, channel });
-  const r = await update({
-    channel,
-    check: rest.includes("--check"),
-    force: rest.includes("--force"),
-    current: VERSION,
-    self: process.execPath,
-    built: BUILT,
-  });
+  const channel = isChannel(named) ? named : cfg.channel,
+    autoUpdate = auto < 0 ? cfg.autoUpdate : wanted === "on";
+  if (channel !== cfg.channel || autoUpdate !== cfg.autoUpdate) save({ ...cfg, channel, autoUpdate });
+  // Turning it on or off is all that was asked: nothing is looked for now.
+  if (auto >= 0) {
+    console.log(standing({ built: BUILT }).line);
+    process.exit(0);
+  }
+  const check = rest.includes("--check"),
+    want = { channel, force: rest.includes("--force"), current: VERSION, self: process.execPath, built: BUILT };
+  // Looking changes nothing, so it needs no lock. A move is one at a time on a machine, with the updater
+  // the program starts by itself, and is written down as that one's are.
+  const r = check || !BUILT ? await update({ ...want, check }) : await locked(want);
+  if (!r) {
+    console.error(
+      `Another update is at work on this machine (process ${updating(files().lock) ?? "unknown"}). Nothing was done; try again in a few minutes.`,
+    );
+    process.exit(1);
+  }
   (r.ok ? console.log : console.error)(r.note);
+  // And what the program does by itself here, and how its last try went.
+  if (check) console.log(standing({ built: BUILT }).line);
   process.exit(r.ok ? 0 : 1);
 }
 
@@ -335,13 +396,14 @@ if (cmd === "run") {
   mkdirSync(state(), { recursive: true, mode: 0o700 });
   // What an update on Windows moved aside (see update.ts): it stays while the old host is still running.
   // And a request to stop that was never taken back, which would end this host as it started.
-  if (windows)
-    for (const left of [`${process.execPath}.old`, join(state(), STOP)])
-      try {
-        rmSync(left, { force: true });
-      } catch {
-        // Still in use: the next start removes it.
-      }
+  if (windows) {
+    if (BUILT) clearOld(process.execPath);
+    try {
+      rmSync(join(state(), STOP), { force: true });
+    } catch {
+      // Still in use: the next start removes it.
+    }
+  }
   const running = other(state());
   // Windows has no signal to ask a host to stop with, so it is asked with a file (see STOP in service.ts).
   // Until there are tasks to end, stopping is only going.
@@ -358,6 +420,10 @@ if (cmd === "run") {
     hub = await connect(hubUrl, signedIn!.token, `host ${cfg.name}`).catch((e) =>
       giveUp(`The hub at ${cfg.hub} could not be reached: ${String(e).slice(0, 160)}`),
     );
+  // A hub is updated by whoever deployed it, and this program by itself: said here and on the page when the
+  // hub is older than this program is held to work with.
+  const hubIs = hubSaid(hub.release, () => releaseOf(hubUrl, signedIn!.token));
+  if (hubIs.old()) log(hubIs.old()!);
   const who = await hub.call<"whoami", { person: string }>("whoami", {});
   const me = who.ok
     ? who
@@ -382,6 +448,25 @@ if (cmd === "run") {
       process.env[k] ? [[k, process.env[k]!]] : [],
     ),
   );
+  // Each harness is started once inside the sandbox before any work is read: one that cannot start there is
+  // not said to lead. Tried again when its program or what a task is given changes.
+  const fit = fitness({
+    sandbox: cannotConfine ? null : sandbox,
+    cfg,
+    env: { ...env, TERM: "dumb" },
+    installed,
+    dir: join(state(), "trial"),
+    changed: () => h.changed(),
+    log,
+  });
+  // And each project's remote is asked once, in the background, whether this machine can read it unattended.
+  const reach = remotes({
+    projects: async () =>
+      (await found(cfg.folders)).projects.filter(
+        (p) => !cfg.projects || cfg.projects.some((name) => name.toLowerCase() === p.name.toLowerCase()),
+      ),
+    log,
+  });
   const h = host({
     cfg,
     hub,
@@ -392,28 +477,72 @@ if (cmd === "run") {
     cannotConfine,
     projects: () => projects(cfg.folders),
     leads: installed,
+    unfit: fit.why,
     start: run,
     ...at,
     env: { ...env, TERM: "dumb" },
     log,
   });
+  const stop = new AbortController();
+  const stopping = () => {
+    if (stop.signal.aborted) return;
+    log("stopping");
+    stop.abort();
+  };
+  // A new program put in place changes nothing for this process: it moves to it by stopping when nothing
+  // is in hand here, for what keeps it running to start it again (auto.ts). From a checkout there is no
+  // file of its own to watch.
+  const move = mover({
+    same: BUILT ? program(process.execPath) : () => true,
+    idle: () => h.quiet(),
+    kept: !!process.env.HYPHA_SERVICE,
+    ...(windows && { when: startsSoon }),
+    go: stopping,
+    log,
+  });
+  // Which releases to follow and whether to move to them unasked are the file's to say: `hypha-host update`
+  // writes both while this host runs, and the updater reads them there. The page shows and keeps what is so.
+  const follow = () => {
+    const w = wish();
+    cfg.channel = w.channel;
+    cfg.autoUpdate = w.on;
+  };
   // The page is a convenience: a port already in use must not stop the machine taking work.
   try {
     const page = servePage(
       {
         cfg,
-        save,
+        save: (c) => save({ ...c, channel: wish().channel }),
         secretsDir: at.secretsDir,
-        changed: h.changed,
-        facts: async () => ({
-          signedInAs: me.person,
-          projects: (await projects(cfg.folders)).map((p) => p.name),
-          harnesses: installed().map((l) => l.name),
-          cannotConfine,
-          unlisted: h.unlisted(),
-          running: h.running(),
-          waiting: h.waiting(),
-        }),
+        changed: () => {
+          h.changed();
+          // A save is also how the owner says "look again".
+          void fit.check(true);
+          void reach.check(true);
+        },
+        facts: async () => {
+          const here = await found(cfg.folders),
+            updates = standing({ built: BUILT });
+          follow();
+          return {
+            version: VERSION,
+            updates: updates.line,
+            updateFailed: updates.failed,
+            newer: move.waiting(),
+            hub: await hubIs.release(),
+            hubOld: hubIs.old(),
+            signedInAs: me.person,
+            projects: here.projects.map((p) => p.name),
+            unread: here.unread,
+            harnesses: h.harnesses(),
+            unfit: fit.unfit(),
+            unreached: reach.failing(),
+            cannotConfine,
+            unlisted: h.unlisted(),
+            running: h.running(),
+            waiting: h.waiting(),
+          };
+        },
       },
       cfg.port,
     );
@@ -449,12 +578,6 @@ if (cmd === "run") {
   };
   const tidyAgain = () => void tidy().finally(() => setTimeout(tidyAgain, 3_600_000).unref());
   tidyAgain();
-  const stop = new AbortController();
-  const stopping = () => {
-    if (stop.signal.aborted) return;
-    log("stopping");
-    stop.abort();
-  };
   // SIGHUP on Windows is its console window being closed.
   for (const s of windows ? (["SIGINT", "SIGHUP", "SIGBREAK"] as const) : (["SIGINT", "SIGTERM"] as const))
     process.on(s, stopping);
@@ -465,6 +588,18 @@ if (cmd === "run") {
     await hub.close().catch(() => {});
     process.exit(0);
   });
+  // Bounded: a harness that does not answer is ended after a few seconds, so this cannot keep the host from starting.
+  await fit.check();
+  void reach.check();
+  setInterval(() => {
+    void fit.check();
+    void reach.check(); // only a project found since is asked
+    // Once a day this starts an updater; every other time it is one look at a file's age.
+    if (begin({ built: BUILT })) log("looking for a newer hypha-host (at most once a day)");
+  }, 60_000).unref();
+  if (begin({ built: BUILT })) log("looking for a newer hypha-host (at most once a day)");
+  // Often enough to fall inside the few seconds Windows leaves it (see startsSoon).
+  setInterval(() => move.look(), 2_000).unref();
   await serve(h, { hub, cfg, log }, stop.signal);
   // Stopped: what ends the tasks here and closes the line is still at work, and ends the process when it is done.
   await new Promise(() => {});
