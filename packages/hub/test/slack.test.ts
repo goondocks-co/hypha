@@ -464,6 +464,7 @@ describe("out: a person's Home", () => {
     world(async ({ c, calls, send }) => {
       const laptop = await people.issue(c, "U2", "laptop");
       await people.issue(c, "U2", "vm");
+      await people.issue(c, "U2", "old pc");
       await people.issue(c, "U1", "mac");
       c.sql.exec("INSERT INTO web_sessions (hash, person, expires) VALUES ('h', 'U2', ?)", c.now() + 60_000);
       slack.onEvent(c, opened("E1", "U2"));
@@ -478,8 +479,19 @@ describe("out: a person's Home", () => {
       // A bare word is a sign-in's label, also one that reads like a member ID or a name.
       expect(slack.onCommand(c, "U1", "unlink U2", "", ["U1"]).text).toContain("Nothing to take back.");
       expect(slack.onCommand(c, "U1", "unlink @bo", "", ["U1"]).text).toContain("Nothing to take back.");
-      expect(kept()).toEqual(["laptop", "vm"]);
+      expect(kept()).toEqual(["laptop", "vm", "old pc"]);
       expect(text(published(calls, "U2").at(-1)!.body.view)).not.toContain("operator");
+
+      // One label of theirs: a lost machine. A label they do not have answers with the ones they do.
+      expect(slack.onCommand(c, "U1", "unlink <@U2|bo> desktop", "", ["U1"]).text).toBe(
+        "<@U2> has no sign-in labelled `desktop`. Theirs: `laptop`, `vm`, `old pc`.",
+      );
+      expect(slack.onCommand(c, "U3", "unlink <@U2|bo> old pc", "", ["U1"]).text).toContain("Only an operator");
+      expect(slack.onCommand(c, "U1", "unlink <@U2|bo> old pc", "", ["U1"]).text).toContain(
+        "Took back 1 sign-in of <@U2>'s.",
+      );
+      expect(kept()).toEqual(["laptop", "vm"]);
+      expect(c.sql.exec("SELECT COUNT(*) AS n FROM web_sessions WHERE person = 'U2'").one().n).toBe(1); // their browsers stay
 
       expect(slack.onCommand(c, "U1", "unlink <@U2|bo>", "", ["U1"]).text).toBe(
         "Took back 2 sign-ins of <@U2>'s. Their Home tab says that you did. They can sign in again for as long as they are in this workspace.",
@@ -488,7 +500,8 @@ describe("out: a person's Home", () => {
       expect(await people.whoIs(c, laptop)).toBeNull();
       expect(c.sql.exec("SELECT COUNT(*) AS n FROM web_sessions WHERE person = 'U2'").one().n).toBe(0);
       expect(people.signIns(c, "U1").map((s) => s.label)).toEqual(["mac"]); // the operator's own are untouched
-      expect(c.sql.exec("SELECT actor, data FROM events WHERE type = 'signins_ended'").toArray()).toEqual([
+      expect(c.sql.exec("SELECT actor, data FROM events WHERE type = 'signins_ended' ORDER BY id").toArray()).toEqual([
+        { actor: "person:U1", data: JSON.stringify({ person: "U2", count: 1, label: "old pc" }) },
         { actor: "person:U1", data: JSON.stringify({ person: "U2", count: 2 }) },
       ]);
       await slack.project(c, send);
@@ -503,6 +516,8 @@ describe("out: a person's Home", () => {
       expect(text(slack.homeView(later(c, 31 * 24 * 60 * 60 * 1000), "U2"))).not.toContain("operator");
 
       // Their own name means their own sign-ins, as no name does. Only an operator is told of the command.
+      await people.issue(c, "U1", "vm");
+      expect(slack.onCommand(c, "U1", "unlink <@U1> vm", "", ["U1"]).text).toBe("Took back 1 sign-in. 1 left.");
       expect(slack.onCommand(c, "U1", "unlink <@U1>", "", ["U1"]).text).toBe("Took back 1 sign-in. 0 left.");
       expect(slack.onCommand(c, "U1", "", "", ["U1"]).text).toContain("`/hypha unlink @person`");
       expect(slack.onCommand(c, "U1", "nonsense", "", ["U1"]).text).toContain("`/hypha unlink @person`");

@@ -119,8 +119,8 @@ machine is lost and they are away), name one or two people who can do it for the
     npx wrangler secret put OPERATORS      # Slack member IDs, separated by commas or spaces: U012AB3CD, U045EF6GH
 
 A member ID is in a person's Slack profile, under the three dots: Copy member ID. An operator types
-`/hypha unlink @person`, which takes back every sign-in of that person's, and can do nothing else: no
-reading anyone's work, no settings. The person's Home tab says who did it, and the hub keeps a line of it.
+`/hypha unlink @person`, which takes back every sign-in of that person's (`/hypha unlink @person <label>`
+only the ones with that label), and can do nothing else: no reading anyone's work, no settings. The person's Home tab says who did it, and the hub keeps a line of it.
 It keeps nobody out: someone still in the workspace can sign in again, so a person who should not come back
 is removed from the Slack workspace, which is where Hypha learns who anyone is. Until the setting names
 someone, nobody can take back another person's sign-ins. It is set the way the secrets are, not in

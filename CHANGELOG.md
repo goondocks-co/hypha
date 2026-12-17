@@ -7,8 +7,9 @@ release they lead to.
 
 ## Unreleased
 
-- A hub can name operators: people who can take back someone else's sign-ins with `/hypha unlink @person`,
-  for a person who has left or a machine that is lost, and who can do nothing else. Whoever deployed the hub
+- A hub can name operators: people who can take back someone else's sign-ins with `/hypha unlink @person`
+  (all of them, or with a label after the name the ones for one machine), for a person who has left or a
+  machine that is lost, and who can do nothing else. Whoever deployed the hub
   names them (`npx wrangler secret put OPERATORS`, Slack member IDs); until then nobody can. The person's
   Home tab says who did it. Needs the hub of this release.
 

@@ -864,23 +864,29 @@ const HELP = [
   "In a channel: `/hypha here` what is attached · `/hypha project add|remove owner/name` · `/hypha offer|withdraw <host>` let the people here ask your host · `/hypha pool attach|detach <name>` let the people here use a pool",
 ].join("\n");
 
-const OPERATOR_HELP = "You are an operator of this Hypha: `/hypha unlink @person` takes back every sign-in of theirs.";
+const OPERATOR_HELP =
+  "You are an operator of this Hypha: `/hypha unlink @person` takes back every sign-in of theirs, `/hypha unlink @person <label>` the ones with that label.";
 const help = (user: string, operators: string[]) => (operators.includes(user) ? `${HELP}\n${OPERATOR_HELP}` : HELP);
 
 /**
- * An operator takes back every sign-in of someone else's: a person who has left, a machine that is lost. It
- * is written down, and the person's Home says who did it. It does not keep anyone out: whoever is still in
+ * An operator takes back someone else's sign-ins, all or those with one label: a person who has left, a
+ * machine that is lost. It is written down, and the person's Home says who did it. It does not keep anyone out: whoever is still in
  * the Slack workspace can sign in again, since who a person is stays Slack's to say.
  */
-function unlinkOther(c: Ctx, by: string, person: string, operators: string[]): string {
+function unlinkOther(c: Ctx, by: string, person: string, label: string | undefined, operators: string[]): string {
   if (!operators.includes(by))
     return operators.length
       ? `Only an operator of this Hypha takes back someone else's sign-ins: ${operators.map((o) => `<@${o}>`).join(", ")}. \`/hypha unlink\` with no name takes back your own.`
       : "Nobody can take back someone else's sign-ins here: this Hypha names no operator. Whoever deployed the hub names them in its `OPERATORS` setting.";
-  const n = people.revoke(c, person);
-  pipeline.signOutAll(c, person);
-  if (!n) return `<@${person}> has no sign-ins to take back.`;
-  tasks.record(c, null, "signins_ended", `person:${by}`, { person, count: n });
+  const n = people.revoke(c, person, label);
+  if (!label) pipeline.signOutAll(c, person);
+  if (!n) {
+    const theirs = people.signIns(c, person).map((s) => `\`${s.label}\``);
+    return label && theirs.length
+      ? `<@${person}> has no sign-in labelled \`${label}\`. Theirs: ${theirs.join(", ")}.`
+      : `<@${person}> has no sign-ins to take back.`;
+  }
+  tasks.record(c, null, "signins_ended", `person:${by}`, { person, count: n, ...(label && { label }) });
   stale(c, person);
   return `Took back ${n} sign-in${n === 1 ? "" : "s"} of <@${person}>'s. Their Home tab says that you did. They can sign in again for as long as they are in this workspace.`;
 }
@@ -950,9 +956,9 @@ export function onCommand(
       return arg ? { text: "", link: arg } : { text: "Give the code the machine showed: `/hypha link ABCD-EFGH`" };
     case "unlink": {
       // A person is named the way Slack sends one, never by a bare word: a bare word is a sign-in's label.
-      const other = rest.match(/^<@([UW][A-Z0-9]+)(?:\|[^>]*)?>$/)?.[1];
-      if (other && other !== user) return { text: unlinkOther(c, user, other, operators) };
-      if (other) rest = ""; // their own name: all of their own
+      const [, other, label] = rest.match(/^<@([UW][A-Z0-9]+)(?:\|[^>]*)?>(?:\s+(.+))?$/) ?? [];
+      if (other && other !== user) return { text: unlinkOther(c, user, other, label, operators) };
+      if (other) rest = label ?? ""; // their own name: as if it were not there
       const n = people.revoke(c, user, rest || undefined);
       if (!rest) pipeline.signOutAll(c, user); // every sign-in: the browsers reading the pipeline page too
       return {

@@ -194,7 +194,7 @@ thread's first task and the work under it) or with `/hypha cancel T-n`.
 | Anyone, until a pool exists; then only people who run a pool | Change the price list. It is one list for the workspace and every pool's budget is counted with it, so anyone who makes a pool can then change it |
 | Anyone typing it in a channel | `/hypha usage`: what work opened there used in the last 30 days, by person and where it ran |
 | Only the person themselves | `/hypha unlink`, which takes back their own sign-ins |
-| Only an operator: a person named in the hub's `OPERATORS` setting by whoever deployed it | `/hypha unlink @person`, which takes back every sign-in of someone else's. Nothing else: an operator reads and changes no more than anyone |
+| Only an operator: a person named in the hub's `OPERATORS` setting by whoever deployed it | `/hypha unlink @person [label]`, which takes back someone else's sign-ins, all or those with one label, and shows that person's labels. Nothing else: an operator reads and changes no more than anyone |
 
 Using a pool takes more than being in a channel it is attached to: a person must be on the pool's own list,
 which the people who run it keep. Everyone in the channel sees the work, though.

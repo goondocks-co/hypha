@@ -82,8 +82,9 @@ connector, the browsers signed in to the pipeline page, and the access of tasks 
 
 Your sign-ins are yours to take back. The one exception is an **operator**: a person whoever deployed the
 hub has named for the times you cannot do it yourself (a lost machine while you are away, someone who has
-left). An operator types `/hypha unlink @person` and every sign-in of that person's is taken back. That is
-all an operator can do: they see no more of anyone's work than before. If it happens to you, your Home tab
+left). An operator types `/hypha unlink @person` and every sign-in of that person's is taken back, or
+`/hypha unlink @person <label>` for one machine. That is all an operator can do: they see the labels of
+that person's sign-ins and no more of anyone's work than before. If it happens to you, your Home tab
 says who did it and when, and you sign your machines in again as you did the first time. Typing the command
 without being an operator answers with who the operators are.
 
@@ -93,7 +94,7 @@ without being an operator answers with who the operators are.
 |---|---|
 | `/hypha` | Who is here |
 | `/hypha link <code>` · `/hypha unlink [label]` | Sign a machine in as you · take back the sign-ins with a label (none: all) |
-| `/hypha unlink @person` | An operator only: take back every sign-in of someone else's |
+| `/hypha unlink @person [label]` | An operator only: take back someone else's sign-ins with a label (none: all) |
 | `/hypha forget <agent>…` | Take agents of yours off the list (not with open work) |
 | `/hypha cancel T-n` · `/hypha go T-n` | Stop a task · let a paused thread continue |
 | `/hypha pipeline` | The page that shows what Hypha is doing |
