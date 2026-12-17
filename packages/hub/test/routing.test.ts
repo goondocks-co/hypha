@@ -379,6 +379,162 @@ async function run(w: World, taskId: string, host = "pool-1", owner = "UP") {
   };
 }
 
+describe("work that starts from or waits for other work", () => {
+  it("is given to a host only when the host says it can start from other tasks' branches", () =>
+    world(async (w) => {
+      w.host("U1", "host-old");
+      w.host("U1", "host-new", { startsFrom: true });
+      const u1 = await w.as("U1");
+      await u1("declare", { agent: "ann-s", kind: "session", available: true });
+      const first = { agent: "ann-s", ask: "First", project: PROJECT };
+      await u1("create_task", { ...first, assignee: "host-new" });
+      // A host from before it could: the task is not opened, and the refusal says what to run.
+      expect(await u1("create_task", { ...first, ask: "Next", assignee: "host-old", from: ["T-1"] })).toEqual({
+        ok: false,
+        error: "no_host",
+        message:
+          "`host-old` cannot start a task from other tasks' branches: its program is older than that. Run `hypha-host update` on that machine and open the task again, or open it without `from`.",
+      });
+      expect(w.get("T-2")).toBeUndefined();
+      // Waiting for a task asks nothing new of a host. Starting from one asks nothing of an agent that is not a host.
+      expect(await u1("create_task", { ...first, ask: "Next", assignee: "host-old", after: ["T-1"] })).toMatchObject({
+        ok: true,
+        task: { id: "T-2", waiting: true },
+      });
+      expect(await u1("create_task", { ...first, ask: "Next", assignee: "ann-s", from: ["T-1"] })).toMatchObject({
+        ok: true,
+        task: { id: "T-3", from: ["T-1"], waiting: true },
+      });
+      expect(await u1("create_task", { ...first, ask: "Next", assignee: "host-new", from: ["T-1"] })).toMatchObject({
+        ok: true,
+        task: { id: "T-4", from: ["T-1"], waiting: true },
+      });
+      expect([offers(w, "host-old"), offers(w, "host-new"), offers(w, "ann-s")]).toEqual([[], ["T-1"], []]);
+
+      // A host cannot take what is held back, and asking does not move the work on or end it.
+      expect(await u1("claim", { agent: "host-new", task_id: "T-4" })).toEqual({
+        ok: false,
+        error: "wrong_state",
+        message: "T-4 waits for T-1 to be completed. It is offered then, and nobody can take it before.",
+      });
+      expect(w.get("T-4")).toMatchObject({ state: "submitted", assignee: "host-new", waiting: true });
+      const { epoch } = await u1("claim", { agent: "host-new", task_id: "T-1" });
+      await u1("complete", { agent: "host-new", task_id: "T-1", epoch, result: "Done." });
+      expect([offers(w, "host-old"), offers(w, "host-new"), offers(w, "ann-s")]).toEqual([
+        ["T-2"],
+        ["T-1", "T-4"],
+        ["T-3"],
+      ]);
+      expect(tasks.inbox(w.c, "host-new").at(-1)!.body).toEqual({ ask: "Next", resume: false, from: ["T-1"] });
+      expect(await u1("claim", { agent: "host-new", task_id: "T-4" })).toMatchObject({ ok: true });
+    }));
+
+  it("keeps the owner's yes and the wait apart: neither offers the work while the other is still to come", () =>
+    world(async (w) => {
+      const { cmd, say, press, get, host, as } = w;
+      host("U1", "host-a");
+      host("U3", "host-c");
+      inChannel(w, "C1", "U1", "U3");
+      cmd("U1", "C1", `project add ${PROJECT}`);
+      cmd("U3", "C1", "offer host-c");
+      const u1 = await as("U1"),
+        u3 = await as("U3");
+      const whole = await say("U1", "C1", "host-a: do the whole thing");
+      const held = await u1("claim", { agent: "host-a", task_id: whole.id });
+      const part = (over: Record<string, unknown>) =>
+        u1("create_task", { agent: "host-a", ask: "A part", parent_id: whole.id, assignee: "host-a", ...over });
+      const done = async (id: string) => {
+        const { epoch } = await u1("claim", { agent: "host-a", task_id: id });
+        await u1("complete", { agent: "host-a", task_id: id, epoch, result: "Done." });
+      };
+      await w.shown();
+
+      // The yes comes first. The question is asked as the task is opened, so its owner can answer while it waits.
+      const one = (await part({})).task,
+        yesFirst = (await part({ assignee: "host-c", after: [one.id] })).task;
+      expect(yesFirst).toMatchObject({ state: "auth-required", gate: "host-c", waiting: true });
+      press("U3", yesFirst, "approve");
+      expect(get(yesFirst.id)).toMatchObject({ state: "submitted", gate: null, waiting: true });
+      expect(offers(w, "host-c")).toEqual([]); // the yes offers nothing: it is still held back
+      expect(await u3("claim", { agent: "host-c", task_id: yesFirst.id })).toMatchObject({
+        ok: false,
+        error: "wrong_state",
+      });
+      expect((await w.shown()).slice(-3)).toEqual([
+        `*${yesFirst.id}* opened by \`host-a\` for \`host-c\`, to be offered once ${one.id} is completed: A part`,
+        `*${yesFirst.id}* <@U1> asks to run this on \`host-c\`. <@U3>, may it? Nothing reaches the host until you say.`,
+        `*${yesFirst.id}* <@U3> said yes. It is offered to \`host-c\` once ${one.id} is completed.`,
+      ]);
+      await done(one.id);
+      expect(get(yesFirst.id)).toMatchObject({ state: "submitted", waiting: false });
+      expect(offers(w, "host-c")).toEqual([yesFirst.id]);
+      expect((await w.shown()).at(-1)).toBe(`*${yesFirst.id}* ${one.id} is completed: offered to \`host-c\`.`);
+
+      // The wait ends first. The task is no longer held back, and still nothing reaches the host before the yes.
+      const two = (await part({})).task,
+        waitFirst = (await part({ assignee: "host-c", after: [two.id] })).task;
+      w.clock.at += 60_000;
+      await done(two.id);
+      expect(get(waitFirst.id)).toMatchObject({
+        state: "auth-required",
+        gate: "host-c",
+        waiting: false,
+        updatedAt: w.clock.at, // its time to be answered starts with the release
+      });
+      expect(offers(w, "host-c")).toEqual([yesFirst.id]);
+      expect((await w.shown()).at(-1)).toBe(
+        `*${waitFirst.id}* ${two.id} is completed: this is offered to \`host-c\` once its owner has said yes.`,
+      );
+      press("U3", waitFirst, "approve");
+      expect(offers(w, "host-c")).toEqual([yesFirst.id, waitFirst.id]);
+      expect((await w.shown()).at(-1)).toBe(`*${waitFirst.id}* <@U3> said yes. Offered to \`host-c\`.`);
+
+      // A no while it waits ends it, and what waited for it in turn.
+      const three = (await part({})).task,
+        refused = (await part({ assignee: "host-c", after: [three.id] })).task,
+        behind = (await part({ after: [refused.id] })).task;
+      press("U3", refused, "decline");
+      expect(get(refused.id)).toMatchObject({ state: "rejected", waiting: false });
+      expect(get(behind.id)).toMatchObject({
+        state: "canceled",
+        result: `${refused.id}, which this waited for, ended (rejected).`,
+      });
+      expect(get(whole.id)).toMatchObject({ state: "working", lease: { epoch: held.epoch } });
+    }));
+
+  it("is not moved on or ended for being asked about while it waits, whatever has changed for its host since", () =>
+    world(async (w) => {
+      const { cmd, say, get } = w;
+      pool(w);
+      cmd("UP", "C1", "pool team member add <@U2>");
+      const whole = await say("U2", "C1", "do the whole thing");
+      await run(w, whole.id);
+      const up = await w.as("UP");
+      const part = async (over: Record<string, unknown> = {}) =>
+        (await up("create_task", { agent: "pool-1", ask: "A part", parent_id: whole.id, assignee: "pool-1", ...over }))
+          .task;
+      const one = await part(),
+        held = await up("claim", { agent: "pool-1", task_id: one.id }),
+        next = await part({ after: [one.id] });
+      // The pool may no longer take this person's work. An offer it tried to take now would be ended there.
+      cmd("UP", "C1", "pool team member remove <@U2>");
+      expect(await up("claim", { agent: "pool-1", task_id: next.id })).toEqual({
+        ok: false,
+        error: "wrong_state",
+        message: `${next.id} waits for ${one.id} to be completed. It is offered then, and nobody can take it before.`,
+      });
+      expect(get(next.id)).toMatchObject({ state: "submitted", assignee: "pool-1", waiting: true });
+      // Once it is offered, it is an offer like any other, under the rules of that moment.
+      await up("complete", { agent: "pool-1", task_id: one.id, epoch: held.epoch, result: "Done." });
+      expect(offers(w, "pool-1")).toContain(next.id);
+      expect(await up("claim", { agent: "pool-1", task_id: next.id })).toMatchObject({ ok: false });
+      expect(get(next.id)).toMatchObject({
+        state: "canceled",
+        result: expect.stringContaining("is not on pool `team`'s list"),
+      });
+    }));
+});
+
 describe("work offered to nobody", () => {
   /** What a caller is told of a task that does not exist. */
   const gone = (id: string) => ({ ok: false, error: "not_found", message: `There is no task ${id}.` });

@@ -298,6 +298,8 @@ describe("a task's own token", () => {
   it("keeps the inbox of each lead run separate and signs it out when the lease ends", () =>
     world(async ({ c, as, clock }) => {
       const ann = await as("U1");
+      // A host: it keeps its task by renewing. (A session's claim would not lapse while the part below is open.)
+      await ann("declare", { agent: "host-a", kind: "host" });
       await ann("create_task", { agent: "host-a", ask: "One" });
       await ann("create_task", { agent: "host-a", ask: "Two" });
       const run = await ann("claim", { agent: "host-a", task_id: "T-1" });
@@ -319,6 +321,290 @@ describe("a task's own token", () => {
       const resumed = await ann("claim", { agent: "host-a", task_id: "T-1" });
       expect(resumed).toMatchObject({ ok: true, epoch: run.epoch + 1 });
       expect(people.current(c, who)).toBe(false);
+    }));
+});
+
+describe("the tasks of one thread", () => {
+  it("are listed by get_task, oldest first and cut short, to whoever may see the task", () =>
+    world(async ({ as }) => {
+      const ann = await as("U1"),
+        bob = await as("U2"),
+        cat = await as("U3");
+      await ann("declare", { agent: "ann-s", kind: "session" });
+      await bob("declare", { agent: "bob-s", kind: "session", available: true });
+      await ann("create_task", { agent: "ann-s", ask: "Whole. ".repeat(100), assignee: "ann-s" });
+      await ann("claim", { agent: "ann-s", task_id: "T-1" });
+      await ann("create_task", { agent: "ann-s", ask: "Part", parent_id: "T-1", assignee: "bob-s" });
+      // An id written as its branch is (hypha/t-2) is still that task's.
+      await ann("create_task", {
+        agent: "ann-s",
+        ask: "Next part",
+        parent_id: "T-1",
+        assignee: "ann-s",
+        from: ["t-2"],
+      });
+      await ann("create_task", { agent: "ann-s", ask: "Something else of Ann's" }); // T-4: another thread
+
+      const got = await ann("get_task", { task_id: "T-3" });
+      expect(got.task).toMatchObject({ id: "T-3", from: ["T-2"], after: ["T-2"], waiting: true });
+      const whole = "Whole. ".repeat(100).trim();
+      expect(got.thread).toEqual([
+        {
+          id: "T-1",
+          state: "working",
+          ask: `${whole.slice(0, 200)}…`,
+          assignee: "ann-s",
+          holder: "ann-s",
+          parentId: null,
+          from: [],
+          after: [],
+          waiting: false,
+          result: null,
+        },
+        {
+          id: "T-2",
+          state: "submitted",
+          ask: "Part",
+          assignee: "bob-s",
+          holder: null,
+          parentId: "T-1",
+          from: [],
+          after: [],
+          waiting: false,
+          result: null,
+        },
+        {
+          id: "T-3",
+          state: "submitted",
+          ask: "Next part",
+          assignee: "ann-s",
+          holder: null,
+          parentId: "T-1",
+          from: ["T-2"],
+          after: ["T-2"],
+          waiting: true,
+          result: null,
+        },
+      ]);
+      // A first task with nothing under it is a thread of one. Waiting for a task lists nothing.
+      expect((await ann("get_task", { task_id: "T-4" })).thread.map((t: any) => t.id)).toEqual(["T-4"]);
+      expect(await ann("wait_task", { task_id: "T-3" })).not.toHaveProperty("thread");
+
+      // Bob, whose agent a part is offered to, sees the thread that part belongs to, and nothing else of Ann's.
+      expect((await bob("get_task", { task_id: "T-2" })).thread.map((t: any) => t.id)).toEqual(["T-1", "T-2", "T-3"]);
+      expect(await bob("get_task", { task_id: "T-4" })).toMatchObject({ ok: false, error: "not_found" });
+      // Someone with no part in it is told of none of them.
+      for (const id of ["T-1", "T-2", "T-3"])
+        expect(await cat("get_task", { task_id: id })).toEqual({
+          ok: false,
+          error: "not_found",
+          message: `There is no task ${id}.`,
+        });
+
+      // A result is cut short too: the whole of it is the task's own to give.
+      const { epoch } = await bob("claim", { agent: "bob-s", task_id: "T-2" });
+      await bob("complete", { agent: "bob-s", task_id: "T-2", epoch, result: "r".repeat(1000) });
+      const after = await ann("get_task", { task_id: "T-1" });
+      expect(after.thread[1]).toMatchObject({ id: "T-2", state: "completed", result: `${"r".repeat(300)}…` });
+      expect(after.thread[2]).toMatchObject({ id: "T-3", waiting: false });
+    }));
+
+  it("can be started from and waited for only when the caller may see them, eight at most", () =>
+    world(async ({ as }) => {
+      const ann = await as("U1"),
+        bob = await as("U2");
+      await ann("create_task", { agent: "ann-s", ask: "One of Ann's" });
+      await bob("create_task", { agent: "bob-s", ask: "One of Bob's" });
+      // Bob's task is not there for Ann, as an id that was never used is not.
+      for (const id of ["T-2", "T-9"])
+        for (const how of ["from", "after"])
+          expect(await ann("create_task", { agent: "ann-s", ask: "Next", [how]: ["T-1", id] })).toEqual({
+            ok: false,
+            error: "not_found",
+            message: `There is no task ${id}.`,
+          });
+      expect(await ann("create_task", { agent: "ann-s", ask: "Next", after: ["T-1"] })).toMatchObject({
+        ok: true,
+        task: { id: "T-3", from: [], after: ["T-1"], waiting: true },
+      });
+      const nine = Array.from({ length: 9 }, () => "T-1");
+      for (const how of ["from", "after"])
+        expect(await ann("create_task", { agent: "ann-s", ask: "Next", [how]: nine })).toEqual({
+          ok: false,
+          error: "invalid",
+          message: `${how}: Name at most 8 tasks.`,
+        });
+      // Without either, a task and what tells of it are what they were, with the three new facts saying "none".
+      const plain = await ann("create_task", { agent: "ann-s", ask: "Plain", assignee: "ann-s" });
+      expect(plain.task).toMatchObject({ from: [], after: [], waiting: false });
+      expect((await ann("inbox", { agent: "ann-s" })).items.at(-1).body).toEqual({ ask: "Plain", resume: false });
+      expect((await ann("get_task", { task_id: plain.task.id })).events[0].data).toEqual({
+        assignee: "ann-s",
+        parentId: null,
+      });
+    }));
+
+  it("can be read and written in by a task's own token, which still changes only its own task and what is under it", () =>
+    world(async ({ c, as }) => {
+      const ann = await as("U1");
+      await ann("declare", { agent: "ann-s", kind: "session" });
+      for (const name of ["host-a", "host-b"]) await ann("declare", { agent: name, kind: "host", available: true });
+      await ann("create_task", { agent: "ann-s", ask: "Whole", assignee: "ann-s" });
+      await ann("claim", { agent: "ann-s", task_id: "T-1" });
+      await ann("create_task", { agent: "ann-s", ask: "One part", parent_id: "T-1", assignee: "host-a" });
+      await ann("create_task", { agent: "ann-s", ask: "Other part", parent_id: "T-1", assignee: "host-b" });
+      await ann("create_task", { agent: "ann-s", ask: "Something else of Ann's", assignee: "host-b" }); // T-4
+      const { epoch } = await ann("claim", { agent: "host-a", task_id: "T-2" });
+      const other = await ann("claim", { agent: "host-b", task_id: "T-3" });
+      const { token } = await ann("task_token", { agent: "host-a", task_id: "T-2", epoch, lead: "host-a-lead" });
+      const who = (await people.whoIs(c, token))!,
+        lead = (tool: string, args?: unknown): Promise<any> => api.call(c, who, tool, args);
+      const me = { agent: "host-a-lead" };
+
+      // It reads the whole thread: the task beside its own, and the one both were opened under.
+      const beside = await lead("get_task", { task_id: "T-3" });
+      expect(beside).toMatchObject({ ok: true, task: { id: "T-3", lease: { holder: "host-b" } } });
+      expect(beside.thread.map((t: any) => [t.id, t.holder])).toEqual([
+        ["T-1", "ann-s"],
+        ["T-2", "host-a"],
+        ["T-3", "host-b"],
+      ]);
+      expect(await lead("get_task", { task_id: "T-1" })).toMatchObject({ ok: true, task: { id: "T-1" } });
+      expect(await lead("wait_task", { task_id: "T-3" })).toMatchObject({ ok: true, done: false });
+      // And it writes to whoever holds one of them, in that task's name.
+      expect(
+        await lead("message", { ...me, to: "host-b", text: "I renamed the config file.", task_id: "T-3" }),
+      ).toEqual({ ok: true });
+      expect(tasks.inbox(c, "host-b").at(-1)).toMatchObject({
+        kind: "message",
+        taskId: "T-3",
+        body: { from: "host-a-lead", text: "I renamed the config file." },
+      });
+
+      // Another thread is not its to read or write in, though the same person's and the same host's.
+      for (const [tool, args] of [
+        ["get_task", { task_id: "T-4" }],
+        ["wait_task", { task_id: "T-4" }],
+        ["message", { ...me, to: "host-b", text: "Hello.", task_id: "T-4" }],
+      ] as const)
+        expect(await lead(tool, args), tool).toEqual({
+          ok: false,
+          error: "not_yours",
+          message: "This token is for T-2 only.",
+        });
+
+      // Nothing that changes a task reaches further than it did: not the task beside its own, nor the one above.
+      const held = { ...me, task_id: "T-3", epoch: other.epoch };
+      for (const [tool, args] of [
+        ["post", { ...me, task_id: "T-3", text: "Not mine to say." }],
+        ["post", { ...held, text: "Not mine to say." }],
+        ["renew", held],
+        ["ask_human", { ...held, question: "May I?" }],
+        ["complete", { ...held, result: "Mine now." }],
+        ["decline", { ...me, task_id: "T-3", reason: "No." }],
+        ["claim", { ...me, task_id: "T-3" }],
+        ["post", { ...me, task_id: "T-1", text: "Not mine to say." }],
+        ["complete", { ...me, task_id: "T-1", epoch: 1, result: "Mine now." }],
+      ] as const)
+        expect(await lead(tool, args), `${tool} ${args.task_id}`).toEqual({
+          ok: false,
+          error: "not_yours",
+          message:
+            "This token changes only T-2 and what was opened under it. It may read the other tasks of its thread (get_task, wait_task) and message whoever holds one.",
+        });
+      expect(await lead("create_task", { ...me, ask: "Under another", parent_id: "T-3" })).toMatchObject({
+        ok: false,
+        error: "not_yours",
+      });
+      expect(tasks.get(c, "T-3")).toMatchObject({ state: "working", lease: { holder: "host-b", epoch: other.epoch } });
+      expect(tasks.events(c, "T-3").map((e) => e.type)).toEqual(["created", "claimed", "message"]);
+
+      // What it opens under its own task may wait for a task of its thread, and for none outside it.
+      expect(await lead("create_task", { ...me, ask: "After the other part", after: ["T-3"] })).toMatchObject({
+        ok: true,
+        task: { id: "T-5", parentId: "T-2", after: ["T-3"], waiting: true },
+      });
+      expect(await lead("create_task", { ...me, ask: "After another thread", after: ["T-4"] })).toEqual({
+        ok: false,
+        error: "not_found",
+        message: "There is no task T-4.",
+      });
+      expect(await lead("create_task", { ...me, ask: "After itself", after: ["T-2"] })).toMatchObject({
+        ok: false,
+        error: "invalid",
+      });
+    }));
+
+  it("tell a lead what it opened under its own task, how each ended, and under which task that was", () =>
+    world(async ({ c, as }) => {
+      const ann = await as("U1");
+      for (const name of ["host-a", "host-b"])
+        await ann("declare", { agent: name, kind: "host", available: true, card: { startsFrom: true } });
+      await ann("declare", { agent: "ann-s", kind: "session" });
+      await ann("create_task", { agent: "ann-s", ask: "Whole", assignee: "host-a", project: "acme/app" });
+      const { epoch } = await ann("claim", { agent: "host-a", task_id: "T-1" });
+      const { token } = await ann("task_token", { agent: "host-a", task_id: "T-1", epoch, lead: "host-a-lead" });
+      const who = (await people.whoIs(c, token))!,
+        lead = (tool: string, args?: unknown): Promise<any> => api.call(c, who, tool, args);
+      const me = { agent: "host-a-lead" };
+      await lead("create_task", { ...me, ask: "One part", assignee: "host-b" }); // T-2
+      await lead("create_task", { ...me, ask: "Next part", assignee: "host-b", from: ["T-2"] }); // T-3
+      await ann("create_task", { agent: "ann-s", ask: "Something else of Ann's" }); // T-4: not of this thread
+
+      // Its own task, read with its own token, lists what was opened under it: what a host parks a run on.
+      const under = async () =>
+        (await lead("get_task", { task_id: "T-1" })).thread.filter((t: any) => t.parentId === "T-1");
+      expect(await under()).toEqual([
+        {
+          id: "T-2",
+          state: "submitted",
+          ask: "One part",
+          assignee: "host-b",
+          holder: null,
+          parentId: "T-1",
+          from: [],
+          after: [],
+          waiting: false,
+          result: null,
+        },
+        {
+          id: "T-3",
+          state: "submitted",
+          ask: "Next part",
+          assignee: "host-b",
+          holder: null,
+          parentId: "T-1",
+          from: ["T-2"],
+          after: ["T-2"],
+          waiting: true,
+          result: null,
+        },
+      ]);
+
+      // The first part ends. Its result goes to the lead that opened it, by the name the host gave that lead,
+      // and says which task it was opened under: the host gives it to the run of that task.
+      const one = await ann("claim", { agent: "host-b", task_id: "T-2" });
+      await ann("complete", { agent: "host-b", task_id: "T-2", epoch: one.epoch, result: "Part done." });
+      expect(tasks.get(c, "T-2")!.createdBy).toBe("agent:host-a-lead");
+      const news = (await lead("inbox", me)).items;
+      expect(news.map((i: any) => [i.agent, i.kind, i.taskId])).toEqual([["host-a-lead", "result", "T-2"]]);
+      expect(news[0].body).toEqual({ state: "completed", result: "Part done.", parent: "T-1" });
+      expect((await ann("inbox", { agent: "host-a" })).items.filter((i: any) => i.kind === "result")).toEqual([]);
+
+      // The next part is offered, and whoever takes it is told what it starts from on the task itself too.
+      const two = await ann("claim", { agent: "host-b", task_id: "T-3" });
+      expect(two).toMatchObject({ ok: true, resume: false, task: { id: "T-3", from: ["T-2"], after: ["T-2"] } });
+      expect(two.task.waiting).toBe(false);
+      await ann("complete", { agent: "host-b", task_id: "T-3", epoch: two.epoch, state: "failed", result: "No." });
+      expect((await under()).map((t: any) => [t.id, t.state, t.waiting, t.after, t.result])).toEqual([
+        ["T-2", "completed", false, [], "Part done."],
+        ["T-3", "failed", false, ["T-2"], "No."],
+      ]);
+      expect((await lead("inbox", me)).items.at(-1)).toMatchObject({
+        kind: "result",
+        taskId: "T-3",
+        body: { state: "failed", result: "No.", parent: "T-1" },
+      });
     }));
 });
 

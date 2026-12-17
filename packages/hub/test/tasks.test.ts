@@ -1,5 +1,5 @@
 // The hub's core, driven directly: each test gets its own object, and a clock the test moves.
-import { env, runInDurableObject } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { CLOUD_LEASE_MS, IDLE_CLOSE_MS, LEASE_MS, MAX_REOFFERS, STOP_GRACE_MS, isTraceparent } from "@hypha/protocol";
 import type { Ctx } from "../src/db";
@@ -341,11 +341,427 @@ describe("time", () => {
     }));
 });
 
+describe("a task that starts from or waits for other tasks", () => {
+  const APP = "acme/app";
+  /** Claim a task and end it. */
+  const end = (c: Ctx, id: string, agent: string, state: "completed" | "failed" | "canceled" = "completed") => {
+    const { epoch } = ok(tasks.claim(c, id, agent));
+    return ok(tasks.complete(c, id, agent, epoch, state, `${id} ${state}.`)).task;
+  };
+
+  it("is exactly what a task was when it names none", () =>
+    world((c) => {
+      expect(open(c)).toMatchObject({ from: [], after: [], waiting: false });
+      expect(tasks.inbox(c, "host-a")[0]!.body).toEqual({ ask: "Fix the build", resume: false });
+      expect(tasks.events(c, "T-1")[0]!.data).toEqual({ assignee: "host-a", parentId: null });
+    }));
+
+  it("is held back until every task it names is completed, and is then offered with what it starts from", () =>
+    world((c, clock) => {
+      open(c, { project: APP });
+      open(c, { project: APP, assignee: "host-b" });
+      // Named twice, or in both lists, a task counts once; what it starts from it also waits for.
+      const t = open(c, { project: APP, assignee: "host-c", from: ["T-1", "T-1"], after: ["T-2", "T-1"] });
+      expect(t).toMatchObject({ state: "submitted", assignee: "host-c", waiting: true });
+      expect([t.from, t.after]).toEqual([["T-1"], ["T-1", "T-2"]]);
+      expect(tasks.events(c, "T-3")[0]!.data).toEqual({ assignee: "host-c", parentId: null, waits: ["T-1", "T-2"] });
+
+      // Nobody is offered it, and nobody can take it: not even the one it is for.
+      expect(tasks.inbox(c, "host-c")).toEqual([]);
+      expect(tasks.claim(c, "T-3", "host-c")).toEqual({
+        ok: false,
+        error: "wrong_state",
+        message: "T-3 waits for T-1 and T-2 to be completed. It is offered then, and nobody can take it before.",
+      });
+      expect(tasks.claim(c, "T-3", "host-b")).toMatchObject({ ok: false, error: "not_yours" });
+
+      // One of the two is done: it still waits, for the other.
+      end(c, "T-1", "host-a");
+      expect(tasks.get(c, "T-3")).toMatchObject({ state: "submitted", waiting: true });
+      expect(tasks.inbox(c, "host-c")).toEqual([]);
+      expect(tasks.claim(c, "T-3", "host-c")).toMatchObject({
+        ok: false,
+        message: "T-3 waits for T-2 to be completed. It is offered then, and nobody can take it before.",
+      });
+
+      // The last one is done: it is offered, and says what it starts from.
+      clock.at += 5_000;
+      end(c, "T-2", "host-b");
+      expect(tasks.get(c, "T-3")).toMatchObject({ state: "submitted", waiting: false, updatedAt: clock.at });
+      const offers = tasks.inbox(c, "host-c");
+      expect(offers).toMatchObject([{ kind: "offer", taskId: "T-3" }]);
+      expect(offers[0]!.body).toEqual({ ask: "Fix the build", resume: false, from: ["T-1"] });
+      expect(tasks.events(c, "T-3").map((e) => [e.type, e.actor])).toEqual([
+        ["created", "person:U1"],
+        ["released", "hub"],
+      ]);
+      expect(tasks.events(c, "T-3")[1]!.data).toEqual({ after: ["T-1", "T-2"], assignee: "host-c" });
+      expect(ok(tasks.claim(c, "T-3", "host-c")).task).toMatchObject({ state: "working", from: ["T-1"] });
+    }));
+
+  it("is offered at once when everything it names is completed already", () =>
+    world((c) => {
+      open(c, { project: APP });
+      end(c, "T-1", "host-a");
+      expect(open(c, { project: APP, assignee: "host-b", from: ["T-1"] })).toMatchObject({
+        from: ["T-1"],
+        after: ["T-1"],
+        waiting: false,
+      });
+      expect(tasks.inbox(c, "host-b")[0]!.body).toEqual({ ask: "Fix the build", resume: false, from: ["T-1"] });
+      expect(tasks.events(c, "T-2").map((e) => e.type)).toEqual(["created"]);
+      expect(tasks.events(c, "T-2")[0]!.data).toEqual({ assignee: "host-b", parentId: null });
+    }));
+
+  it("refuses to name a task that is not there, one that ended any other way, or one it is opened under", () =>
+    world((c) => {
+      const follow = (over: Partial<tasks.NewTask>) =>
+        tasks.create(c, { ask: "Next", createdBy: "agent:host-a", assignee: "host-b", ...over });
+      for (const how of ["from", "after"] as const) {
+        expect(follow({ [how]: ["T-9"] })).toEqual({ ok: false, error: "not_found", message: "There is no task T-9." });
+      }
+      // The three ends that are not "completed": failed, stopped, declined.
+      open(c);
+      end(c, "T-1", "host-a", "failed");
+      ok(tasks.stop(c, open(c).id, "person:U1", "Never mind."));
+      ok(tasks.decline(c, open(c).id, "host-a", "No room."));
+      for (const [id, state] of [
+        ["T-1", "failed"],
+        ["T-2", "canceled"],
+        ["T-3", "rejected"],
+      ])
+        for (const how of ["from", "after"] as const)
+          expect(follow({ [how]: [id!] }), `${how} ${id}`).toEqual({
+            ok: false,
+            error: "wrong_state",
+            message: `${id} ended as ${state}: nothing can start from it or wait for it. Leave it out, or have that work done again and name the new task.`,
+          });
+
+      // The task it is opened under cannot be completed while it waits: nor can the one above that.
+      open(c);
+      ok(tasks.claim(c, "T-4", "host-a"));
+      expect(follow({ parentId: "T-4", after: ["T-4"] })).toEqual({
+        ok: false,
+        error: "invalid",
+        message:
+          "T-4 is the task this one is opened under: it cannot be completed while a task under it waits for it. Name only tasks opened beside this one, or leave T-4 out.",
+      });
+      ok(follow({ parentId: "T-4", assignee: "host-a" })); // T-5
+      ok(tasks.claim(c, "T-5", "host-a"));
+      expect(follow({ parentId: "T-5", from: ["T-4"] })).toMatchObject({
+        ok: false,
+        error: "invalid",
+        message: expect.stringContaining("T-4 is above the task this one is opened under"),
+      });
+      // One opened beside it is what it is for.
+      ok(follow({ parentId: "T-4" })); // T-6
+      expect(ok(follow({ parentId: "T-4", from: ["T-6"] })).task).toMatchObject({ waiting: true, from: ["T-6"] });
+      expect(c.sql.exec("SELECT COUNT(*) AS n FROM tasks").one().n).toBe(7); // a refusal opens nothing
+    }));
+
+  it("starts only from tasks of its own project, and may wait for any", () =>
+    world((c) => {
+      open(c, { project: APP });
+      const other = { ask: "Next", createdBy: "person:U1" as const, project: "acme/site" };
+      expect(tasks.create(c, { ...other, from: ["T-1"] })).toEqual({
+        ok: false,
+        error: "invalid",
+        message:
+          "T-1 is work on acme/app and this task is for acme/site: a task starts from branches of its own project. Give this task the same project, or name T-1 in `after` to wait for it without its branch.",
+      });
+      expect(tasks.create(c, { ...other, project: null, from: ["T-1"] })).toMatchObject({
+        ok: false,
+        error: "invalid",
+      });
+      expect(ok(tasks.create(c, { ...other, after: ["T-1"] })).task).toMatchObject({ from: [], after: ["T-1"] });
+      expect(ok(tasks.create(c, { ...other, project: "Acme/App", from: ["T-1"] })).task.from).toEqual(["T-1"]);
+      // A task opened under another is of its project, as ever: so it may start from one opened beside it.
+      ok(tasks.claim(c, "T-1", "host-a"));
+      ok(tasks.create(c, { ask: "Part", createdBy: "agent:host-a", parentId: "T-1", assignee: "host-b" }));
+      expect(
+        ok(tasks.create(c, { ask: "Next part", createdBy: "agent:host-a", parentId: "T-1", from: ["T-4"] })).task,
+      ).toMatchObject({ project: APP, from: ["T-4"], waiting: true });
+    }));
+
+  it("is canceled when a task it waits for ends any other way, and so is what waits for it; the opener hears of each", () =>
+    world((c) => {
+      open(c);
+      ok(tasks.claim(c, "T-1", "host-a"));
+      const part = (over: Partial<tasks.NewTask>) =>
+        ok(tasks.create(c, { ask: "Part", createdBy: "agent:host-a", parentId: "T-1", ...over })).task;
+      part({ assignee: "host-b" }); // T-2
+      part({ assignee: "host-c", after: ["T-2"] }); // T-3
+      part({ assignee: "host-d", from: ["T-3"] }); // T-4
+      end(c, "T-2", "host-b", "failed");
+      expect(tasks.get(c, "T-3")).toMatchObject({
+        state: "canceled",
+        waiting: false,
+        result: "T-2, which this waited for, ended (failed).",
+      });
+      expect(tasks.get(c, "T-4")).toMatchObject({
+        state: "canceled",
+        result: "T-3, which this waited for, ended (canceled).",
+      });
+      expect(tasks.events(c, "T-3").map((e) => [e.type, e.actor])).toEqual([
+        ["created", "agent:host-a"],
+        ["canceled", "hub"],
+      ]);
+      // Neither was ever offered. Whoever opened them is told how each ended, and under which task it was opened.
+      expect([tasks.inbox(c, "host-c"), tasks.inbox(c, "host-d")]).toEqual([[], []]);
+      expect(
+        tasks
+          .inbox(c, "host-a")
+          .filter((i) => i.kind === "result")
+          .map((i) => [i.taskId, i.body]),
+      ).toEqual([
+        ["T-2", { state: "failed", result: "T-2 failed.", parent: "T-1" }],
+        ["T-3", { state: "canceled", result: "T-2, which this waited for, ended (failed).", parent: "T-1" }],
+        ["T-4", { state: "canceled", result: "T-3, which this waited for, ended (canceled).", parent: "T-1" }],
+      ]);
+      expect(tasks.get(c, "T-1")!.state).toBe("working"); // the work they were part of goes on
+    }));
+
+  it("can be stopped while it waits, and ends with the task it was opened under", () =>
+    world((c) => {
+      open(c);
+      const { epoch } = ok(tasks.claim(c, "T-1", "host-a"));
+      for (const after of [[], ["T-2"], ["T-3"], ["T-2"]])
+        ok(tasks.create(c, { ask: "Part", createdBy: "agent:host-a", parentId: "T-1", assignee: "host-b", after }));
+      expect(ok(tasks.stop(c, "T-3", "person:U1", "Not needed.")).task).toMatchObject({
+        state: "canceled",
+        result: "Not needed.",
+      });
+      expect(tasks.get(c, "T-4")).toMatchObject({
+        state: "canceled",
+        result: "T-3, which this waited for, ended (canceled).",
+      });
+      expect(tasks.get(c, "T-5")).toMatchObject({ state: "submitted", waiting: true });
+      ok(tasks.complete(c, "T-1", "host-a", epoch, "completed", "Done."));
+      expect(tasks.get(c, "T-5")).toMatchObject({
+        state: "canceled",
+        waiting: false,
+        result: "T-1 ended (completed).",
+      });
+    }));
+
+  it("says under which task an ended task was opened, to whoever opened it: none for a first task", () =>
+    world((c) => {
+      open(c, { createdBy: "agent:ann-s" });
+      end(c, "T-1", "host-a");
+      expect(tasks.inbox(c, "ann-s")[0]).toMatchObject({ kind: "result", taskId: "T-1" });
+      expect(tasks.inbox(c, "ann-s")[0]!.body).toEqual({ state: "completed", result: "T-1 completed.", parent: null });
+    }));
+
+  it("is not closed for being idle while it waits: its time to be taken starts when it is offered", () =>
+    world((c, clock) => {
+      const hour = 3_600_000;
+      people.declare(c, "U1", { name: "host-a", kind: "host" });
+      open(c);
+      open(c, { assignee: "host-b", after: ["T-1"] });
+      const { epoch } = ok(tasks.claim(c, "T-1", "host-a"));
+      // The first is worked on for longer than a task may sit untaken. The one that waits for it is left alone.
+      for (let i = 0; i < 3 * (hour / LEASE_MS); i++) {
+        clock.at += LEASE_MS - 1_000;
+        ok(tasks.renew(c, "T-1", "host-a", epoch));
+        tasks.tick(c, undefined, hour);
+        expect(tasks.nextDue(c, hour)).toBe(clock.at + LEASE_MS); // only the lease is due: nothing about the one that waits
+      }
+      expect(tasks.get(c, "T-2")).toMatchObject({ state: "submitted", waiting: true });
+
+      ok(tasks.complete(c, "T-1", "host-a", epoch, "completed", "Done."));
+      const offered = clock.at;
+      expect(tasks.nextDue(c, hour)).toBe(offered + hour);
+      clock.at = offered + hour - 1;
+      tasks.tick(c, undefined, hour);
+      expect(tasks.get(c, "T-2")!.state).toBe("submitted");
+      clock.at += 1;
+      tasks.tick(c, undefined, hour);
+      expect(tasks.get(c, "T-2")).toMatchObject({ state: "canceled", result: "Nobody took it in an hour." });
+    }));
+});
+
+describe("holding a task without a heartbeat", () => {
+  /** What the alarm does, and then: nothing is due at once, and every claim left standing is one `leaseCurrent` agrees with. */
+  const alarm = (c: Ctx, clock: { at: number }) => {
+    tasks.tick(c);
+    const due = tasks.nextDue(c);
+    expect(due === null || due > clock.at, `due at ${due}, and it is ${clock.at}`).toBe(true);
+    for (const r of c.sql.exec("SELECT id FROM tasks WHERE holder IS NOT NULL AND stop_by IS NULL").toArray())
+      expect(tasks.leaseCurrent(c, tasks.get(c, r.id as string)!), `${r.id} is still held`).toBe(true);
+    return due;
+  };
+  const part = (c: Ctx, by: string, over: Partial<tasks.NewTask> = {}) =>
+    ok(tasks.create(c, { ask: "Part", createdBy: `agent:${by}`, parentId: "T-1", assignee: "host-b", ...over })).task;
+
+  it("lets a session keep its task as a cloud agent does: by what it says, and through a wait for a person", () =>
+    world((c, clock) => {
+      people.declare(c, "U1", { name: "ann-s", kind: "session" });
+      people.declare(c, "U1", { name: "ann-s-w-1a2b", kind: "worker" }); // a session that one launched is a session
+      open(c, { assignee: "ann-s" });
+      open(c, { assignee: "ann-s-w-1a2b" });
+      expect(ok(tasks.claim(c, "T-2", "ann-s-w-1a2b")).expires).toBe(clock.at + CLOUD_LEASE_MS);
+      ok(tasks.stop(c, "T-2", "person:U1", "Only the first is followed here."));
+      const held = ok(tasks.claim(c, "T-1", "ann-s"));
+      expect(held.expires).toBe(clock.at + CLOUD_LEASE_MS);
+      clock.at += STOP_GRACE_MS;
+      expect(alarm(c, clock)).toBe(held.expires);
+
+      clock.at = held.expires - 1;
+      ok(tasks.post(c, "T-1", "ann-s", held.epoch, "progress", "Half way."));
+      clock.at += CLOUD_LEASE_MS - 1;
+      alarm(c, clock);
+      expect(tasks.get(c, "T-1")!.state).toBe("working"); // the post kept it
+      expect(ok(tasks.renew(c, "T-1", "ann-s", held.epoch)).expires).toBe(clock.at + CLOUD_LEASE_MS);
+
+      ok(tasks.ask(c, "T-1", "ann-s", held.epoch, "Which branch?"));
+      clock.at += 3 * CLOUD_LEASE_MS;
+      alarm(c, clock);
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "input-required", lease: { holder: "ann-s" } });
+      ok(tasks.answer(c, "T-1", "person:U1", "main"));
+      expect(tasks.get(c, "T-1")!.lease!.expires).toBe(clock.at + CLOUD_LEASE_MS);
+
+      // A session that went away says nothing more: half an hour on, its task is offered again.
+      clock.at += CLOUD_LEASE_MS;
+      alarm(c, clock);
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "submitted", lease: null, reoffers: 1 });
+      expect(tasks.post(c, "T-1", "ann-s", held.epoch, "progress", "late")).toMatchObject({
+        ok: false,
+        error: "stale_epoch",
+      });
+    }));
+
+  for (const kind of ["session", "cloud"] as const)
+    it(`keeps a ${kind === "cloud" ? "cloud agent" : "session"}'s claim while a task opened under its own is open, and starts its time again when one ends`, () =>
+      world((c, clock) => {
+        people.declare(c, "U1", { name: "lead", kind });
+        open(c, { assignee: "lead" });
+        const held = ok(tasks.claim(c, "T-1", "lead"));
+        part(c, "lead"); // T-2
+        part(c, "lead", { assignee: "host-c", after: ["T-2"] }); // T-3: held back, and still open
+        const opened = clock.at;
+
+        // Hours pass with not a word from the holder. It is waiting for them, as it would for a person.
+        clock.at += 6 * CLOUD_LEASE_MS;
+        expect(alarm(c, clock)).toBe(opened + IDLE_CLOSE_MS); // only "nobody took T-2" is ahead
+        expect(tasks.get(c, "T-1")).toMatchObject({ state: "working", lease: { holder: "lead", epoch: held.epoch } });
+        expect(tasks.get(c, "T-1")!.lease!.expires).toBeLessThan(clock.at);
+        expect(tasks.leaseCurrent(c, tasks.get(c, "T-1")!)).toBe(true);
+
+        // The first of them ends: the holder has half an hour from now, though the other is still open.
+        const one = ok(tasks.claim(c, "T-2", "host-b"));
+        ok(tasks.complete(c, "T-2", "host-b", one.epoch, "completed", "Part done."));
+        expect(tasks.get(c, "T-1")!.lease!.expires).toBe(clock.at + CLOUD_LEASE_MS);
+        expect(tasks.inbox(c, "host-c")).toMatchObject([{ kind: "offer", taskId: "T-3" }]);
+        clock.at += 4 * CLOUD_LEASE_MS;
+        alarm(c, clock);
+        expect(tasks.get(c, "T-1")!.state).toBe("working");
+
+        // The last one ends: from then the claim lasts as long as any, and what the holder says is taken.
+        const two = ok(tasks.claim(c, "T-3", "host-c"));
+        ok(tasks.complete(c, "T-3", "host-c", two.epoch, "completed", "Other part done."));
+        expect(tasks.nextDue(c)).toBe(clock.at + CLOUD_LEASE_MS);
+        clock.at += CLOUD_LEASE_MS - 1;
+        alarm(c, clock);
+        ok(tasks.post(c, "T-1", "lead", held.epoch, "progress", "Both parts are in."));
+        ok(tasks.complete(c, "T-1", "lead", held.epoch, "completed", "All done."));
+        expect(alarm(c, clock)).toBeNull();
+      }));
+
+  it("offers the task again when its holder never comes back for what it waited for", () =>
+    world((c, clock) => {
+      people.declare(c, "U1", { name: "ann-s", kind: "session" });
+      open(c, { assignee: "ann-s" });
+      ok(tasks.claim(c, "T-1", "ann-s"));
+      part(c, "ann-s"); // T-2: nobody takes it
+      part(c, "ann-s", { after: ["T-2"] }); // T-3
+      clock.at += IDLE_CLOSE_MS - 1;
+      alarm(c, clock);
+      expect([tasks.get(c, "T-1")!.state, tasks.get(c, "T-2")!.state]).toEqual(["working", "submitted"]);
+      // The part nobody took is closed, and what waited for it with it. Nothing is open under the first any more.
+      clock.at += 1;
+      expect(alarm(c, clock)).toBe(clock.at + CLOUD_LEASE_MS);
+      expect([tasks.get(c, "T-2")!.state, tasks.get(c, "T-3")!.state]).toEqual(["canceled", "canceled"]);
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "working", lease: { holder: "ann-s" } });
+      clock.at += CLOUD_LEASE_MS;
+      alarm(c, clock);
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "submitted", lease: null, reoffers: 1 });
+      expect(tasks.inbox(c, "ann-s").at(-1)).toMatchObject({ kind: "offer", taskId: "T-1", body: { resume: true } });
+    }));
+
+  it("leaves a host's claim as it was: a host renews, whatever is open under its task", () =>
+    world((c, clock) => {
+      people.declare(c, "U1", { name: "host-a", kind: "host" });
+      open(c);
+      const held = ok(tasks.claim(c, "T-1", "host-a"));
+      expect(held.expires).toBe(clock.at + LEASE_MS);
+      part(c, "host-a");
+      clock.at += LEASE_MS - 1;
+      alarm(c, clock);
+      expect(tasks.leaseCurrent(c, tasks.get(c, "T-1")!)).toBe(true);
+      clock.at += 1;
+      expect(tasks.leaseCurrent(c, tasks.get(c, "T-1")!)).toBe(false);
+      alarm(c, clock);
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "submitted", lease: null, reoffers: 1 });
+      // And the end of a part gives a host no time it did not renew for.
+      const again = ok(tasks.claim(c, "T-1", "host-a"));
+      clock.at += LEASE_MS - 1;
+      const one = ok(tasks.claim(c, "T-2", "host-b"));
+      ok(tasks.complete(c, "T-2", "host-b", one.epoch, "completed", "Part done."));
+      expect(tasks.get(c, "T-1")!.lease!.expires).toBe(again.expires);
+    }));
+
+  it("still ends on a stop within the minute, whatever its holder waits for", () =>
+    world((c, clock) => {
+      people.declare(c, "U1", { name: "ann-s", kind: "session" });
+      open(c, { assignee: "ann-s" });
+      const held = ok(tasks.claim(c, "T-1", "ann-s"));
+      part(c, "ann-s");
+      clock.at += 2 * CLOUD_LEASE_MS;
+      ok(tasks.stop(c, "T-1", "person:U1", "Wrong repo."));
+      expect(tasks.renew(c, "T-1", "ann-s", held.epoch)).toMatchObject({ ok: false, error: "stopped" });
+      expect(tasks.nextDue(c)).toBe(clock.at + STOP_GRACE_MS);
+      clock.at += STOP_GRACE_MS;
+      expect(tasks.leaseCurrent(c, tasks.get(c, "T-1")!)).toBe(false);
+      alarm(c, clock);
+      expect([tasks.get(c, "T-1")!.state, tasks.get(c, "T-2")!.state]).toEqual(["canceled", "canceled"]);
+    }));
+});
+
 describe("the object", () => {
   it("can be used as a plain object without being mistaken for a promise", async () => {
     const hub = env.HUB.getByName("plain-object");
     expect(await runInDurableObject(hub, (obj) => typeof Reflect.get(obj, "then"))).toBe("undefined");
   });
+  it("is not woken at once, again and again, by work that only waits for other work", async () => {
+    const hub = env.HUB.getByName("held-back"),
+      ann = await hub.issue("U1", "test");
+    await hub.call(ann, "declare", { agent: "ann-s", kind: "session", available: true });
+    await hub.call(ann, "create_task", { agent: "ann-s", ask: "Whole", assignee: "ann-s" });
+    await hub.call(ann, "claim", { agent: "ann-s", task_id: "T-1" });
+    await hub.call(ann, "create_task", { agent: "ann-s", ask: "Part", parent_id: "T-1", assignee: "ann-s" });
+    await hub.call(ann, "create_task", { agent: "ann-s", ask: "Next", parent_id: "T-1", after: ["T-2"] });
+    // As if days had passed without a word: the first task's claim is long past its time, and the one held back
+    // was last touched long ago. Neither is anything for time to act on while the part between them is open.
+    await runInDurableObject(hub, (_obj, state) => {
+      state.storage.sql.exec("UPDATE tasks SET lease_expires = 1 WHERE id = 'T-1'");
+      state.storage.sql.exec("UPDATE tasks SET updated_at = 1 WHERE id = 'T-3'");
+    });
+    expect(await runDurableObjectAlarm(hub)).toBe(true);
+    const states = async () => {
+      const r = (await hub.call(ann, "get_task", { task_id: "T-1" })) as any;
+      return r.thread.map((t: any) => [t.id, t.state, t.holder, t.waiting]);
+    };
+    expect(await states()).toEqual([
+      ["T-1", "working", "ann-s", false],
+      ["T-2", "submitted", null, false],
+      ["T-3", "submitted", null, true],
+    ]);
+    // What is next due is far off: housekeeping within the hour, and the part nobody took a day on.
+    await expect
+      .poll(() => runInDurableObject(hub, async (_obj, state) => ((await state.storage.getAlarm()) ?? 0) - Date.now()))
+      .toBeGreaterThan(30 * 60_000);
+  });
+
   it("keeps one workspace's tasks apart from another's", async () => {
     await env.HUB.getByName("ws-a").createTask({ ask: "A", createdBy: "person:U1" });
     const other = env.HUB.getByName("ws-b"),

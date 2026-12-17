@@ -68,15 +68,20 @@ const STATE_WORDS: Record<Task["state"], string> = {
   rejected: "declined",
 };
 
-function card(t: Task): Record<string, unknown>[] {
+/** What a task's state is called. One held back for other tasks says which: nobody has been offered it yet. */
+const stateWords = (c: Ctx, t: Task) =>
+  t.waiting && t.state === "submitted" ? `waiting for ${tasks.listed(tasks.waitsFor(c, t))}` : STATE_WORDS[t.state];
+const are = (ids: unknown[]) => (ids.length === 1 ? "is" : "are");
+
+function card(c: Ctx, t: Task): Record<string, unknown>[] {
   return [
-    { type: "section", text: { type: "mrkdwn", text: `*${t.id}* · ${STATE_WORDS[t.state]}\n${t.ask.slice(0, 2800)}` } },
+    { type: "section", text: { type: "mrkdwn", text: `*${t.id}* · ${stateWords(c, t)}\n${t.ask.slice(0, 2800)}` } },
     {
       type: "context",
       elements: [
         {
           type: "mrkdwn",
-          text: `Opened by ${who(t.createdBy)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.state === "completed" || t.state === "failed" ? "run by" : "offered to"} \`${t.assignee}\`` : ""}${t.project ? ` · ${t.project}` : ""}`,
+          text: `Opened by ${who(t.createdBy)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.state === "completed" || t.state === "failed" ? "run by" : t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""}${t.project ? ` · ${t.project}` : ""}`,
         },
       ],
     },
@@ -122,10 +127,21 @@ function line(e: TaskEvent, t: Task): { text: string; blocks?: Record<string, un
     ],
   });
   switch (e.type) {
+    // A first task has its card. One opened under it gets a line, which says what it is held back for, if anything.
     case "created":
       return child
-        ? said(`${sub}opened by ${who(e.actor)}${t.assignee ? ` for \`${t.assignee}\`` : ""}:`, t.ask, 2800)
+        ? said(
+            `${sub}opened by ${who(e.actor)}${t.assignee ? ` for \`${t.assignee}\`` : ""}${Array.isArray(d.waits) && d.waits.length ? `, to be offered once ${tasks.listed(d.waits)} ${are(d.waits)} completed` : ""}:`,
+            t.ask,
+            2800,
+          )
         : null;
+    case "released": {
+      const after: string[] = Array.isArray(d.after) ? d.after : [];
+      return {
+        text: `${sub}${tasks.listed(after)} ${are(after)} completed: ${d.gate ? `this is offered to \`${d.gate}\` once its owner has said yes` : d.assignee ? `offered to \`${d.assignee}\`` : "this can be taken now"}.`,
+      };
+    }
     case "claimed":
       return { text: `${sub}${who(e.actor)} ${d.resume ? "picked this up where it was left" : "took this"}.` };
     case "post":
@@ -140,7 +156,12 @@ function line(e: TaskEvent, t: Task): { text: string; blocks?: Record<string, un
     case "gate_asked":
       return yesNo(`${sub}${d.question}`);
     case "gate_answered":
-      return { text: `${sub}${who(e.actor)} said yes. Offered to \`${d.host}\`.` };
+      return {
+        text:
+          Array.isArray(d.waits) && d.waits.length
+            ? `${sub}${who(e.actor)} said yes. It is offered to \`${d.host}\` once ${tasks.listed(d.waits)} ${are(d.waits)} completed.`
+            : `${sub}${who(e.actor)} said yes. Offered to \`${d.host}\`.`,
+      };
     case "gate_not_yours":
       return {
         text: `${sub}Only ${d.owner ? `<@${d.owner}>` : "the host's owner"} can decide whether this runs on \`${d.host}\`.`,
@@ -454,7 +475,7 @@ async function show(c: Ctx, send: Send, e: TaskEvent, t: Task, root: Task | unde
       c,
       send,
       `root:${context}`,
-      { channel: th.channel as string, text: `${front.id}: ${front.ask.slice(0, 200)}`, blocks: card(front) },
+      { channel: th.channel as string, text: `${front.id}: ${front.ask.slice(0, 200)}`, blocks: card(c, front) },
       meta,
     );
     // A message sent to a person lands in a conversation with its own id, and replies there name that id.
@@ -488,7 +509,7 @@ async function show(c: Ctx, send: Send, e: TaskEvent, t: Task, root: Task | unde
       channel: th.channel,
       ts: th.thread_ts,
       text: `${t.id}: ${t.ask.slice(0, 200)}`,
-      blocks: card(t),
+      blocks: card(c, t),
     }).catch((err) => {
       holdThread(c, context, err);
       console.error("card", String(err));
@@ -595,7 +616,7 @@ export function homeView(c: Ctx, person: string): { type: "home"; blocks: Record
       listed(
         work.map(
           (t) =>
-            `• *${t.id}* · ${STATE_WORDS[t.state]}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · offered to \`${t.assignee}\`` : ""} · ${t.ask.slice(0, 120).replace(/\s+/g, " ")}`,
+            `• *${t.id}* · ${stateWords(c, t)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""} · ${t.ask.slice(0, 120).replace(/\s+/g, " ")}`,
         ),
         "_Nothing open._",
       ),

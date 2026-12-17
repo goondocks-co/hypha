@@ -119,6 +119,8 @@ export interface Card {
   /** What is waited for is a yes or no; `gate`: from the host's owner, on whether it may run there at all. */
   approval: boolean;
   gate: boolean;
+  /** The tasks it is held back for, while it is: nobody has been offered it yet. */
+  waits: string[];
   last: string | null;
   updated: number;
   usd: number;
@@ -177,7 +179,8 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
       id: t.id,
       stage,
       state: t.state,
-      stalled: t.state === "working" && !!t.lease && t.lease.expires < c.now(),
+      // A holder with no heartbeat that waits for a task opened under its own is not late, whatever the clock says.
+      stalled: t.state === "working" && !!t.lease && !tasks.leaseCurrent(c, t),
       ask: plain(c, t.ask).slice(0, 400),
       project: t.project,
       by: says(c, t.createdBy),
@@ -191,6 +194,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
             : nameOf(c, routing.asker(c, t).person ?? "whoever opened it"),
       approval: !!t.gate || t.state === "auth-required",
       gate: !!t.gate,
+      waits: tasks.waitsFor(c, t),
       question: stage === "needs" && !t.gate && t.question ? plain(c, t.question).slice(0, 300) : null,
       last: last ? plain(c, String(last.data.text)).slice(0, 200) : null,
       updated: t.updatedAt,
@@ -278,7 +282,7 @@ export function render(b: Board, project: string | null): string {
     t: Card,
     part = false,
   ): string => `<article class="${part ? "part " : ""}${t.stage} ${t.stalled ? "stalled" : esc(t.state)}">
-<header><b>${esc(t.id)}</b>${isTerminal(t.state) ? ` <i class="tag ${esc(t.state)}">${esc(MARK[t.state])}</i>` : t.stalled ? ' <i class="tag stalled">not reporting</i>' : ""}<span>${esc(ago(t.updated))}</span></header>
+<header><b>${esc(t.id)}</b>${isTerminal(t.state) ? ` <i class="tag ${esc(t.state)}">${esc(MARK[t.state])}</i>` : t.stalled ? ' <i class="tag stalled">not reporting</i>' : t.waits.length ? ` <i class="tag">waits for ${esc(tasks.listed(t.waits))}</i>` : ""}<span>${esc(ago(t.updated))}</span></header>
 <p class="ask">${esc(t.ask.length > 180 ? `${t.ask.slice(0, 180)}…` : t.ask)}</p>
 ${t.waitingFor ? `<p class="wait">Waiting for <b>${esc(t.waitingFor)}</b>${t.gate ? ` to say whether this may run on ${esc(t.on ?? "their host")}` : t.approval ? " to say yes or no" : " to answer"}${t.question ? `: ${esc(t.question)}` : ""}</p>` : ""}
 ${t.last && t.stage !== "finished" ? `<p class="last">${esc(t.last)}</p>` : ""}${t.result ? `<p class="last">${esc(t.result)}</p>` : ""}

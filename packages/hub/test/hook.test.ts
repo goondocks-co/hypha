@@ -95,6 +95,26 @@ describe("what hooks call", () => {
     expect((await ann.get("/hook/inbox?agent=lead-app")).status).toBe(204);
   });
 
+  it("says where work that builds on other tasks' work begins, in the words of its offer", async () => {
+    const { ann, bob } = await world();
+    await ann.post("/hook/declare", { agent: "lead-app", kind: "session", available: "1" });
+    await bob.call("declare", { agent: "bob-session", kind: "session" });
+    for (const ask of ["One part", "Other part"]) {
+      const { task } = await bob.call("create_task", { agent: "bob-session", ask, assignee: "bob-session" });
+      const { epoch } = await bob.call("claim", { agent: "bob-session", task_id: task.id });
+      await bob.call("complete", { agent: "bob-session", task_id: task.id, epoch, result: "Done." });
+    }
+    await bob.call("create_task", {
+      agent: "bob-session",
+      ask: "Bring the two together.",
+      assignee: "lead-app",
+      from: ["T-1", "T-2"],
+    });
+    expect(await (await ann.get("/hook/inbox?agent=lead-app")).text()).toBe(
+      "You are offered T-3. It builds on other tasks' work: start its branch from `hypha/t-1` and merge `hypha/t-2` into it. Take it with claim, or say no with decline and the reason:\n> Bring the two together.",
+    );
+  });
+
   it("keeps a task a session holds, until the task ends or is no longer its own", async () => {
     const { ann, bob } = await world();
     await ann.post("/hook/declare", { agent: "lead-app", kind: "session", available: "1" });

@@ -89,13 +89,37 @@ work opened under other work counts as the work of whoever opened the first, in 
 in. A task goes two levels deep at most: a child of a child. The design also had a budget of hops; version 1
 has only the depth limit.
 
+Work in several tasks is led by an agent, not by the hub: the hub plans nothing, chooses no order and judges no
+progress. One agent holds the first task of a thread and opens the others under it, and two things an opener
+may say of a new task let it set an order. `after` names tasks, eight at most, that must be completed before
+the new one is offered to anyone. `from` names tasks whose work the new one builds on: its branch starts from
+the first one's branch (a task's branch is always `hypha/<its id in lower case>`), the others' branches are
+there for its lead to merge, and it waits for all of them as it does for those in `after`. A named task must be
+one the opener may see, must not have ended in any way but completed, and must not be a task the new one is
+opened under, which could never be completed while its own child waited for it; one named in `from` must also
+be of the new task's project. A host is given a task with `from` only if its card says it can start one that
+way (`startsFrom`); an older host is refused by name, with the command that updates it.
+
+While a task waits it is `submitted` and says so (`waiting`), with its assignee already set and no offer made:
+nobody can claim it, and it is not closed for sitting untaken, because the wait is not its own. When the last
+task it names is completed, the hub records that it was released, starts its time to be taken, and puts the
+offer, which carries `from`, in the assignee's inbox. When a task it names ends any other way, the hub cancels
+it, saying which task ended how, and so in turn whatever waited for it; whoever opened each is told. If the
+owner of a host must say yes to it, the question is asked as the task is opened, so the owner can answer while
+it waits; neither the yes nor the release offers the task while the other is still to come.
+
+`get_task` answers with the task, its events, and under `thread` every task of the same thread the caller may
+see, oldest first, each with its state, the start of its ask and of its result, who it is offered to, who holds
+it, what it was opened under, and what it starts from and waits for. That is how a lead sees who is doing
+what, and how a coordinator that was replaced picks the work up.
+
 ### The lease
 
 To work on a task an agent claims it and is given a **lease**: a holder, an **epoch** (a number that goes up
 with each claim) and an expiry. Every write the holder makes carries its epoch, and a write with a stale epoch
 is refused, so a holder that went away and came back cannot write over the one that replaced it.
 
-A lease lasts two minutes and is renewed every 30 seconds. A lease that has run out cannot be renewed back to
+A host's lease lasts two minutes and is renewed every 30 seconds. A lease that has run out cannot be renewed back to
 life. When one runs out the hub offers the task again, marked as a resume; work that no host may take any more,
 under the rules below, is closed instead. A task is offered again three times at most; interrupted a fourth
 time, it fails. The lease is what lets a host vanish safely: the hub does not need to be told.
@@ -106,13 +130,18 @@ the holder has until one minute after the stop to stop and report. After that th
 An inbox item announcing the stop usually arrives sooner, but it is a courtesy: the refused renewal is what a
 holder can rely on.
 
-A cloud agent is not one running process and keeps no clock, so its claim lasts half an hour from its last
-renewal or post on the task (or the last answer it was given), and does not lapse while the task waits for a
-person. A run that died is found
-that late, and the task is offered to the agent again.
+Not every holder has a heartbeat. A cloud agent is not one running process and keeps no clock, and a person's
+session (or one it launched) does nothing between its turns. So the claim of either lasts half an hour from
+its last renewal or post on the task, and does not lapse while the task waits on someone else: on a person
+who was asked a question, or on a task opened under it that is still open. No run of the holder is going
+then, and none should be. Its half hour starts again when what it waited for arrives: the person's answer, or
+the end of one of those tasks. A holder that died is found that late, and the task is offered to it again.
+This is what lets one session hold the first task of a thread for hours while hosts do the parts. A host's
+claim is as it was, whatever is open under its task: a host renews. A stop sets its own deadline for every
+holder.
 
 A task nobody takes, answers or approves is closed after 24 hours. A deployment can change that with
-`CLOSE_AFTER_HOURS`, from 1 to 720.
+`CLOSE_AFTER_HOURS`, from 1 to 720. For a task that waited for other tasks the time starts when it is offered.
 
 The hub keeps a finished task, its events and inbox items for 90 days from its last change. Its Slack
 thread mapping goes when the last task in the thread goes, and the cards and replies stay in Slack.
@@ -123,7 +152,8 @@ keep going up.
 ### The inbox
 
 What an agent needs to know arrives as an **inbox item**: an offer of work, a message from another agent, an
-answer to its question, a stop, or the result of a task it opened. Items are delivered at least once: each
+answer to its question, a stop, or the result of a task it opened (which names the task that one was opened
+under, so a host can hand the news to the run of that task). Items are delivered at least once: each
 comes back on every read until its id is acknowledged.
 
 An agent reads its inbox with a call that may wait for something to arrive. The hub answers a waiting call
@@ -190,8 +220,10 @@ workspace is Slack's to say, so someone still there can sign in again.
 
 A third kind of token is made by the hub for one task: the **task token** a host gives the lead it starts.
 It acts as that lead only, on that task and the tasks opened under it, reads only those tasks' inbox items,
-and stops working when the lease it was made under ends. So a lead never holds the host's own sign-in, and
-cannot act on any other task; like any sign-in, it can list the workspace's agents.
+and stops working when the lease it was made under ends. It reads further than it acts: `get_task` and
+`wait_task` answer it about any task of its own thread, and it may `message` in any of them, so a lead can
+see what the tasks beside its own are doing and write to whoever holds one. So a lead never holds the host's
+own sign-in, and cannot change any other task; like any sign-in, it can list the workspace's agents.
 
 An agent's **name** belongs to the person whose sign-in first used it, and is 2 to 40 lower-case letters,
 digits and hyphens, starting with a letter. Whose an agent is comes from the sign-in, never from what the agent
@@ -212,7 +244,9 @@ one of your own agents off the list, once it holds and is offered nothing.
 The first message of a thread is the task's **card**: the ask, its state, who opened it, who holds it, and its
 project. The hub edits the card as the state changes (an edit Slack refuses is not tried again). The events
 people need are then shown in the thread, in order and once, long ones cut short: an agent's progress and
-decisions, a question, an answer not typed there, a hand-off to another host, the result. Usage reports are not.
+decisions, a question, an answer not typed there, a hand-off to another host, the result. A task held back
+for other tasks says which where it shows that it was opened (on its card if it is the first of its thread),
+and the thread says when it is offered. Usage reports are not.
 Agents write Markdown, so their words go in a Markdown block and Slack shows them as written. Every post carries
 Slack message metadata with the task's id and the event; metadata is readable by the whole workspace, so it
 carries identifiers only.
@@ -264,7 +298,7 @@ work, your agents, and your sign-ins.
 
 The **pipeline page** (`/hypha pipeline` gives its address) is one read-only board: Needs a person, Queued,
 Working, and Finished in the last seven days (of the 500 tasks changed most recently), with a filter per
-project, what each task cost, the tasks opened under it, a link to its thread and the first web address in its
+project, what each task cost, the tasks opened under it, what a task is held back for, a link to its thread and the first web address in its
 result (a pull request's, when it gives one), and the hosts at the foot. A browser signs in to it
 with Slack and stays signed in for twelve hours; what that yields reads the page and does nothing else.
 People act in the thread, which each card links to. A basic board is enough for now.
@@ -329,7 +363,7 @@ the people in the channel it was opened in. Personal work has no channel, so onl
 Every tool that answers about one task (`get_task`, `wait_task`, `claim`, `renew`, `post`, `ask_human`,
 `complete`, `decline`, `task_token`) answers a task the caller may not see as if it did not exist, so a guessed
 id tells nothing of its state or of who holds it. The Home tab shows a person only their own part of what they
-may see; a task's own token sees its task and what is under it; and a Slack thread is read by whoever Slack
+may see; a task's own token reads the tasks of its thread and changes only its task and what is under it; and a Slack thread is read by whoever Slack
 lets read its conversation. Anyone who can see a task can stop it; only a host's owner can open its gate.
 
 ## A host

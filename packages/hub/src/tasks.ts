@@ -22,6 +22,7 @@ import {
   type TaskEvent,
   type TaskState,
   type TerminalState,
+  type ThreadTask,
 } from "@hypha/protocol";
 import { first, rows, type Ctx, type Row } from "./db";
 import { revokeForTask } from "./people";
@@ -51,6 +52,9 @@ const toTask = (r: Row): Task => ({
   result: r.result as string | null,
   stopBy: r.stop_by as number | null,
   reoffers: r.reoffers as number,
+  from: JSON.parse(r.starts_from as string) as string[],
+  after: JSON.parse(r.waits_for as string) as string[],
+  waiting: !!r.waiting,
   traceparent: r.traceparent as string,
   createdAt: r.created_at as number,
   updatedAt: r.updated_at as number,
@@ -60,6 +64,32 @@ export const get = (c: Ctx, id: string): Task | undefined => {
   const r = first(c, "SELECT * FROM tasks WHERE id = ?", id);
   return r && toTask(r);
 };
+
+/** Task ids as a sentence names them: `T-3`, `T-3 and T-4`, `T-3, T-4 and T-5`. */
+export const listed = (ids: string[]): string =>
+  ids.length < 2 ? ids.join("") : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;
+
+// ---------- the tasks of one thread ----------
+
+const start = (s: string, most: number) => (s.length > most ? `${s.slice(0, most)}…` : s);
+
+/** Every task of a thread, oldest first: the first task and all that was opened under it. */
+export const thread = (c: Ctx, contextId: string): Task[] =>
+  rows(c, "SELECT * FROM tasks WHERE context_id = ? ORDER BY created_at, rowid", contextId).map(toTask);
+
+/** A task as `get_task` lists it among the tasks of its thread: who is doing what and in what order, with long text cut short. */
+export const brief = (t: Task): ThreadTask => ({
+  id: t.id,
+  state: t.state,
+  ask: start(t.ask, 200),
+  assignee: t.assignee,
+  holder: t.lease?.holder ?? null,
+  parentId: t.parentId,
+  from: t.from ?? [],
+  after: t.after ?? [],
+  waiting: !!t.waiting,
+  result: t.result === null ? null : start(t.result, 300),
+});
 
 // ---------- the event log and the inbox ----------
 
@@ -157,6 +187,62 @@ export interface NewTask {
   channel?: string | null;
   /** Do not offer it to the assignee yet: something must be settled first. */
   hold?: boolean;
+  /** The tasks whose branches it starts from. It waits for them too, as for those in `after`. */
+  from?: string[];
+  /** The tasks that must be completed before it is offered to anyone. */
+  after?: string[];
+}
+
+/**
+ * May a new task start from, or wait for, these tasks? Each must be there, must not be a task the new one is
+ * opened under, and must not have ended in any way but completed; one it starts from must be of its project.
+ * Answers with those not completed yet: what the new task waits for.
+ */
+function mayFollow(
+  c: Ctx,
+  after: string[],
+  from: string[],
+  parent: Task | undefined,
+  project: string | null,
+): Result<{ waits: string[] }> {
+  const above: string[] = [];
+  for (let p = parent; p; p = p.parentId ? get(c, p.parentId) : undefined) above.push(p.id);
+  const waits: string[] = [];
+  for (const id of after) {
+    const t = get(c, id);
+    if (!t) return fail("not_found", `There is no task ${id}.`);
+    if (above.includes(id))
+      return fail(
+        "invalid",
+        `${id} is ${id === parent!.id ? "the task" : "above the task"} this one is opened under: it cannot be completed while a task under it waits for it. Name only tasks opened beside this one, or leave ${id} out.`,
+      );
+    if (from.includes(id) && (t.project ?? "").toLowerCase() !== (project ?? "").toLowerCase())
+      return fail(
+        "invalid",
+        `${id} is work on ${t.project ?? "no project"} and this task is for ${project ?? "no project"}: a task starts from branches of its own project. Give this task the same project, or name ${id} in \`after\` to wait for it without its branch.`,
+      );
+    if (isTerminal(t.state) && t.state !== "completed")
+      return fail(
+        "wrong_state",
+        `${id} ended as ${t.state}: nothing can start from it or wait for it. Leave it out, or have that work done again and name the new task.`,
+      );
+    if (t.state !== "completed") waits.push(id);
+  }
+  return { ok: true, waits };
+}
+
+/** The tasks this one is still held back for: those it names that are not completed yet. */
+export const waitsFor = (c: Ctx, t: Task): string[] =>
+  // One that is no longer kept had ended long ago, and completed: any other end would have ended this task too.
+  t.waiting ? (t.after ?? []).filter((id) => (get(c, id)?.state ?? "completed") !== "completed") : [];
+
+/**
+ * Put the offer of a task in an agent's inbox. Every offer is made here, so that one rule holds on every
+ * path: a task still waiting for other tasks is offered to nobody. It is offered when it is released.
+ */
+export function offer(c: Ctx, t: Task, to: string, resume = t.reoffers > 0): void {
+  if (t.waiting) return;
+  deliver(c, to, "offer", t.id, { ask: t.ask, resume, ...(t.from?.length ? { from: t.from } : {}) });
 }
 
 export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
@@ -171,6 +257,11 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
     if (parent.depth + 1 > MAX_DEPTH)
       return fail("too_deep", `${parent.id} is already ${parent.depth} deep; a task goes no deeper than ${MAX_DEPTH}.`);
   }
+  const project = a.project ?? parent?.project ?? null,
+    from = [...new Set(a.from ?? [])],
+    after = [...new Set([...from, ...(a.after ?? [])])];
+  const follows = mayFollow(c, after, from, parent, project);
+  if (!follows.ok) return follows;
   const n = Number(first(c, "SELECT v FROM meta WHERE k = 'next_task'")?.v ?? 1);
   c.sql.exec(
     "INSERT INTO meta (k, v) VALUES ('next_task', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
@@ -179,8 +270,8 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
   const id = `T-${n}`,
     now = c.now();
   c.sql.exec(
-    `INSERT INTO tasks (id, context_id, state, ask, created_by, assignee, parent_id, depth, project, channel, traceparent, created_at, updated_at)
-     VALUES (?, ?, 'submitted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tasks (id, context_id, state, ask, created_by, assignee, parent_id, depth, project, channel, traceparent, created_at, updated_at, starts_from, waits_for, waiting)
+     VALUES (?, ?, 'submitted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     parent?.contextId ?? id,
     ask,
@@ -188,40 +279,67 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
     a.assignee ?? null,
     parent?.id ?? null,
     parent ? parent.depth + 1 : 0,
-    a.project ?? parent?.project ?? null,
+    project,
     parent ? parent.channel : (a.channel ?? null),
     traceparent(parent?.traceparent ?? a.traceparent),
     now,
     now,
+    JSON.stringify(from),
+    JSON.stringify(after),
+    follows.waits.length ? 1 : 0,
   );
   const task = get(c, id)!;
-  record(c, task, "created", a.createdBy, { assignee: task.assignee, parentId: task.parentId });
-  if (task.assignee && !a.hold) deliver(c, task.assignee, "offer", id, { ask, resume: false });
+  record(c, task, "created", a.createdBy, {
+    assignee: task.assignee,
+    parentId: task.parentId,
+    ...(follows.waits.length ? { waits: follows.waits } : {}),
+  });
+  if (task.assignee && !a.hold) offer(c, task, task.assignee, false);
   return { ok: true, task };
 }
 
 // ---------- the lease ----------
 
-/** How long a claim lasts without a word from its holder: see CLOUD_LEASE_MS for why a cloud agent's is long. */
-const cloud = (c: Ctx, agent: string) => first(c, "SELECT kind FROM agents WHERE name = ?", agent)?.kind === "cloud";
-const leaseMs = (c: Ctx, agent: string) => (cloud(c, agent) ? CLOUD_LEASE_MS : LEASE_MS);
-/** A cloud agent's claim does not lapse while its task waits for a person: no run of it is going, and none should be. */
-const WAITING_CLOUD =
-  "(state IN ('input-required', 'auth-required') AND holder IN (SELECT name FROM agents WHERE kind = 'cloud'))";
-/** A cloud agent keeps its lease while waiting for a person. A stop imposes its own deadline. */
+/**
+ * Who holds a task without a heartbeat. A host renews its lease every 30 seconds for as long as it runs. A
+ * person's session (or one that session launched) and a cloud agent keep no such clock: they work in turns
+ * and runs that start and end, with nothing going in between. So their claim lasts CLOUD_LEASE_MS from the
+ * last thing they said about the task, and does not lapse while the task waits on someone else: on a person,
+ * or on a task opened under it.
+ */
+const NO_HEARTBEAT = "('session', 'worker', 'cloud')";
+const noHeartbeat = (c: Ctx, agent: string) =>
+  !!first(c, `SELECT 1 AS n FROM agents WHERE name = ? AND kind IN ${NO_HEARTBEAT}`, agent);
+/** How long a claim lasts without a word from its holder. */
+const leaseMs = (c: Ctx, agent: string) => (noHeartbeat(c, agent) ? CLOUD_LEASE_MS : LEASE_MS);
+/**
+ * The same rule as SQL over `tasks`, for what time does (`tick`, `nextDue`): a claim held without a heartbeat
+ * while its task waits for a person, or for a task opened under it that is still open. Nobody is working
+ * then, and nobody should be. `leaseCurrent` says the same of one task, and the three must agree.
+ */
+const HELD_WAITING = `(holder IN (SELECT name FROM agents WHERE kind IN ${NO_HEARTBEAT})
+  AND (state IN ('input-required', 'auth-required')
+    OR EXISTS (SELECT 1 FROM tasks under WHERE under.parent_id = tasks.id AND under.${OPEN_SQL})))`;
+const waitsOnOthers = (c: Ctx, t: Task) =>
+  t.state === "input-required" ||
+  t.state === "auth-required" ||
+  !!first(c, `SELECT 1 AS n FROM tasks WHERE parent_id = ? AND ${OPEN_SQL} LIMIT 1`, t.id);
+/** Whether the holder's claim still stands. A stop imposes its own deadline, whoever holds the task. */
 export function leaseCurrent(c: Ctx, t: Task): boolean {
   const now = c.now();
   return (
     !!t.lease &&
     !isTerminal(t.state) &&
     (t.stopBy === null || t.stopBy > now) &&
-    (t.lease.expires > now ||
-      (t.stopBy === null && (t.state === "input-required" || t.state === "auth-required") && cloud(c, t.lease.holder)))
+    (t.lease.expires > now || (t.stopBy === null && noHeartbeat(c, t.lease.holder) && waitsOnOthers(c, t)))
   );
 }
-/** A cloud agent keeps its claim by anything it says about the task. */
+/**
+ * A holder without a heartbeat keeps its claim by anything it says about the task, and its time starts again
+ * when what it waited for arrives: a person's answer, or the end of a task opened under its own.
+ */
 const heard = (c: Ctx, t: Task, agent: string) => {
-  if (t.stopBy === null && cloud(c, agent))
+  if (t.stopBy === null && noHeartbeat(c, agent))
     c.sql.exec("UPDATE tasks SET lease_expires = ? WHERE id = ?", c.now() + CLOUD_LEASE_MS, t.id);
 };
 
@@ -235,6 +353,13 @@ export function claim(
   if (t.state !== "submitted")
     return fail("wrong_state", t.lease ? `${t.id} is held by ${t.lease.holder}.` : `${t.id} is ${t.state}.`);
   if (t.assignee && t.assignee !== agent) return fail("not_yours", `${t.id} is offered to ${t.assignee}.`);
+  if (t.waiting) {
+    const open = waitsFor(c, t);
+    return fail(
+      "wrong_state",
+      `${t.id} waits for ${listed(open.length ? open : (t.after ?? []))} to be completed. It is offered then, and nobody can take it before.`,
+    );
+  }
   const epoch = (first(c, "SELECT epoch FROM tasks WHERE id = ?", taskId)!.epoch as number) + 1,
     expires = c.now() + leaseMs(c, agent);
   c.sql.exec(
@@ -337,7 +462,7 @@ export function answer(c: Ctx, taskId: string, by: Actor, text: string, inThread
 
 export function close(c: Ctx, t: Task, state: TerminalState, result: string, actor: Actor): Task {
   const changed = c.sql.exec(
-    `UPDATE tasks SET state = ?, result = ?, holder = NULL, lease_expires = NULL, stop_by = NULL, question = NULL, gate = NULL, updated_at = ? WHERE id = ? AND ${OPEN_SQL}`,
+    `UPDATE tasks SET state = ?, result = ?, holder = NULL, lease_expires = NULL, stop_by = NULL, question = NULL, gate = NULL, waiting = 0, updated_at = ? WHERE id = ? AND ${OPEN_SQL}`,
     state,
     result,
     c.now(),
@@ -347,12 +472,45 @@ export function close(c: Ctx, t: Task, state: TerminalState, result: string, act
   if (!changed) return task;
   record(c, task, state, actor, { result });
   revokeForTask(c, t.id);
-  // Whoever opened it hears how it ended, if that was an agent. A person sees it in Slack.
-  if (t.createdBy.startsWith("agent:")) deliver(c, t.createdBy.slice(6), "result", t.id, { state, result });
-  // A task that ends takes its unfinished children with it.
-  for (const r of rows(c, `SELECT id FROM tasks WHERE parent_id = ? AND ${OPEN_SQL}`, t.id))
+  // Whoever opened it hears how it ended, if that was an agent. A person sees it in Slack. `parent` says which
+  // task it was opened under, so a host can give the news to the run of that task.
+  if (t.createdBy.startsWith("agent:"))
+    deliver(c, t.createdBy.slice(6), "result", t.id, { state, result, parent: t.parentId });
+  // Whoever holds the task it was opened under may have been waiting for it without a heartbeat: their time
+  // starts again now, as it does when a person answers.
+  const above = t.parentId ? get(c, t.parentId) : undefined;
+  if (above?.lease && !isTerminal(above.state)) heard(c, above, above.lease.holder);
+  // A task that ends takes its unfinished children with it. Those held back for others go first, so each
+  // says it ended with this task, and not with the one beside it that it waited for.
+  for (const r of rows(
+    c,
+    `SELECT id FROM tasks WHERE parent_id = ? AND ${OPEN_SQL} ORDER BY waiting DESC, rowid`,
+    t.id,
+  ))
     stop(c, r.id as string, "hub", `${t.id} ended (${state}).`);
+  // What waited for it: completed, and nothing else is waited for, it is offered now. Any other end ends it too.
+  for (const r of rows(
+    c,
+    `SELECT id FROM tasks WHERE waiting = 1 AND ${OPEN_SQL} AND EXISTS (SELECT 1 FROM json_each(tasks.waits_for) WHERE value = ?)`,
+    t.id,
+  )) {
+    const w = get(c, r.id as string)!;
+    if (!w.waiting || isTerminal(w.state)) continue;
+    if (state !== "completed") close(c, w, "canceled", `${t.id}, which this waited for, ended (${state}).`, "hub");
+    else if (!waitsFor(c, w).length) release(c, w);
+  }
   return task;
+}
+
+/**
+ * A task that waited for others stops waiting. Its time to be taken starts now: the wait was not its own. It
+ * is offered, unless a host's owner has still to say yes; then the yes offers it (routing.settle).
+ */
+function release(c: Ctx, w: Task): void {
+  c.sql.exec("UPDATE tasks SET waiting = 0, updated_at = ? WHERE id = ?", c.now(), w.id);
+  const t = get(c, w.id)!;
+  record(c, t, "released", "hub", { after: t.after ?? [], assignee: t.assignee, ...(t.gate ? { gate: t.gate } : {}) });
+  if (t.assignee && !t.gate) offer(c, t, t.assignee);
 }
 
 export function complete(
@@ -412,11 +570,11 @@ export function tick(
     close(c, toTask(r), "canceled", "Stopped. The holder did not report in time.", "hub");
   for (const r of rows(
     c,
-    `SELECT id FROM tasks WHERE ${OPEN_SQL} AND holder IS NOT NULL AND stop_by IS NULL AND lease_expires <= ? AND NOT ${WAITING_CLOUD}`,
+    `SELECT id FROM tasks WHERE ${OPEN_SQL} AND holder IS NOT NULL AND stop_by IS NULL AND lease_expires <= ? AND NOT ${HELD_WAITING}`,
     now,
   )) {
     const t = get(c, r.id as string)!;
-    if (!t.lease || t.stopBy !== null) continue;
+    if (!t.lease || t.stopBy !== null || leaseCurrent(c, t)) continue;
     if (t.reoffers >= MAX_REOFFERS) {
       close(c, t, "failed", `Interrupted ${t.reoffers + 1} times; not offered again.`, "hub");
       continue;
@@ -428,12 +586,14 @@ export function tick(
       t.id,
     );
     record(c, t, "lease_expired", "hub", { holder: t.lease!.holder, epoch: t.lease!.epoch });
-    const to = reoffer(c, get(c, t.id)!);
-    if (to && !isTerminal(get(c, t.id)!.state)) deliver(c, to, "offer", t.id, { ask: t.ask, resume: true });
+    const to = reoffer(c, get(c, t.id)!),
+      again = get(c, t.id)!;
+    if (to && !isTerminal(again.state)) offer(c, again, to, true);
   }
+  // A task held back for other tasks is not closed for being idle: the wait is not its own.
   for (const r of rows(
     c,
-    `SELECT * FROM tasks WHERE state IN ('submitted', 'input-required', 'auth-required') AND updated_at <= ?`,
+    `SELECT * FROM tasks WHERE state IN ('submitted', 'input-required', 'auth-required') AND waiting = 0 AND updated_at <= ?`,
     now - idleMs,
   )) {
     const t = toTask(r),
@@ -449,15 +609,19 @@ export function tick(
   }
 }
 
-/** When `tick` next has something to do. */
+/**
+ * When `tick` next has something to do. Nothing that `tick` leaves alone may count here, or the alarm would
+ * fire, find nothing to do, and be due again at once: so a task held back for others, and a claim that does
+ * not lapse while it waits, are left out of both.
+ */
 export function nextDue(c: Ctx, idleMs = IDLE_CLOSE_MS): number | null {
   const r = first(
     c,
     `
     SELECT MIN(due) AS due FROM (
       SELECT MIN(stop_by) AS due FROM tasks WHERE stop_by IS NOT NULL
-      UNION ALL SELECT MIN(lease_expires) FROM tasks WHERE holder IS NOT NULL AND stop_by IS NULL AND NOT ${WAITING_CLOUD}
-      UNION ALL SELECT MIN(updated_at) + ${idleMs} FROM tasks WHERE state IN ('submitted', 'input-required', 'auth-required')
+      UNION ALL SELECT MIN(lease_expires) FROM tasks WHERE holder IS NOT NULL AND stop_by IS NULL AND NOT ${HELD_WAITING}
+      UNION ALL SELECT MIN(updated_at) + ${idleMs} FROM tasks WHERE state IN ('submitted', 'input-required', 'auth-required') AND waiting = 0
     )`,
   );
   return r?.due == null ? null : Number(r.due);
