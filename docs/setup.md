@@ -570,8 +570,10 @@ further sessions of yours open at the same time, and `<its name>-w-<id>` for one
 A machine already signed in as a host is signed in for its sessions too. A reachable session is shown
 what arrives for it, and when idle is woken by it, for up to two hours at a time (`HYPHA_WAKE_MIN`, in
 minutes, default 120). A task it claims is renewed every 30 seconds (`HYPHA_KEEP_S`) for up to two hours
-(`HYPHA_KEEP_MIN`, default 120) while the session runs and the hub accepts it. Then the lease lapses within
-two minutes and the task is offered again.
+(`HYPHA_KEEP_MIN`, default 120) while the session runs and the hub accepts it. A session's claim lasts half
+an hour from the last thing it said about the task, and does not lapse while the task waits for a person or
+for a task opened under it; left longer than that, it lapses and the task is offered again. (A hub before
+0.7.0 gives a session two minutes.)
 
 The plugin you get is the newest release's: the marketplace names that release's tag, and a pre-release
 does not change it. To take a new release of the plugin, in a shell, refresh its marketplace and update the
@@ -633,7 +635,7 @@ See the [Codex configuration reference](https://developers.openai.com/codex/conf
 
 **Claims.** After a successful Hypha claim the plugin renews that session’s task every 30 seconds for
 up to two hours while the session stays open. A refusal stops renewal. After renewal stops, an unfinished
-claim expires within two minutes. The timing settings below also apply to Codex. Codex limits each
+claim expires within half an hour, unless the task waits for a person or for a task opened under it. The timing settings below also apply to Codex. Codex limits each
 background hook to 7,500 seconds in this plugin.
 
 **Updating.** The plugin you get is the newest release's, as with Claude Code: the marketplace names that

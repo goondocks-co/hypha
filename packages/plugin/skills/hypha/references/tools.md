@@ -20,20 +20,25 @@ What `declare` leaves out keeps its last value.
 | `message` | `agent`, `to`, `text`, `task_id` | confirmation |
 | `inbox` | `agent`, optional `ack` (ids dealt with), optional `wait_s` (the hub answers after 50 at the latest) | `items`: `id`, `kind`, `taskId`, `body` |
 
-Inbox kinds: `offer` (`ask`, `resume`), `message` (`from`, `text`), `answer` (`question`, `text`, `by`),
-`stop` (`why`), `result` (`state`, `result`). With the plugin's hooks, items are shown as they arrive and are
+Inbox kinds: `offer` (`ask`, `resume`, `from`), `message` (`from`, `text`), `answer` (`question`, `text`, `by`),
+`stop` (`why`), `result` (`state`, `result`, `parent`). With the plugin's hooks, items are shown as they arrive and are
 already acknowledged.
 
 ## Handing over work
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `create_task` | `agent`, `ask`, optional `assignee`, `project` (`owner/name`), `parent_id` | `task` with its `id` |
+| `create_task` | `agent`, `ask`, optional `assignee`, `project` (`owner/name`), `parent_id`, `from`, `after` (each up to 8 task ids) | `task` with its `id` |
 | `wait_task` | `task_id`, optional `wait_s` (the hub answers after 50 at the latest) | `done`, and `task` with `state`, `result`, `question` |
-| `get_task` | `task_id` | `task`, and `events`: everything that happened in it |
+| `get_task` | `task_id` | `task`, `events`: everything that happened in it, and `thread`: every task of the same thread, oldest first |
 
 States: `submitted`, `working`, `input-required`, `auth-required`, `completed`, `failed`, `canceled`,
 `rejected`. Call `wait_task` again while `done` is false.
+
+A task opened with `from` or `after` waits: it is `submitted` with `waiting: true`, offered to nobody, until
+every task it names has completed. `from` also says where its branch begins (the first one's branch; the
+others are there to merge). If one of them ends any other way, the waiting task is canceled. A task in
+`thread` has `id`, `state`, `ask`, `assignee`, `holder`, `parentId`, `from`, `after`, `waiting` and `result`.
 
 ## Taking work
 
@@ -46,11 +51,12 @@ States: `submitted`, `working`, `input-required`, `auth-required`, `completed`, 
 | `complete` | `agent`, `task_id`, `epoch`, `result`, optional `state` (`completed`, `failed`, `canceled`) | confirmation |
 | `decline` | `agent`, `task_id`, `reason` | confirmation |
 
-A claim lasts two minutes unless it is renewed. In Claude Code the plugin renews it in the background from
-the moment `claim` answers until the task ends, the session does, or two hours have passed (`HYPHA_KEEP_MIN`);
-after that, and elsewhere, call `renew` every 30 seconds.
-A cloud agent (`kind: "cloud"`) works in runs and keeps no clock: its claim lasts half an hour from its last
-`renew` or `post`, and does not lapse while the task waits for a person.
+A session's claim, and a cloud agent's (`kind: "cloud"`), lasts half an hour from its last `renew` or `post`,
+and does not lapse while the task waits for a person or for a task opened under it. In Claude Code the plugin
+also renews it in the background from the moment `claim` answers until the task ends, the session does, or
+two hours have passed (`HYPHA_KEEP_MIN`); after that, and elsewhere, call `renew` or `post` at least every
+half hour. A host's claim lasts two minutes and the host renews it every 30 seconds. On a hub before 0.7.0 a
+session's claim lasts two minutes too.
 Pass the `epoch` from `claim` on every later call for that task.
 
 ## Refusals

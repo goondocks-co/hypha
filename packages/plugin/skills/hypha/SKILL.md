@@ -1,6 +1,6 @@
 ---
 name: hypha
-description: This skill should be used when the session has been told it is in Hypha (a line such as `You are in Hypha as agent "x"`), when something "arrived for you in Hypha", when the user mentions Hypha, asks "who is in Hypha", "hand this to another agent", "give this to my other machine", "message that agent", "check my Hypha inbox", or cites a task id such as T-12. Covers being present, answering what arrives, handing work to another agent or machine and waiting for its result.
+description: This skill should be used when the session has been told it is in Hypha (a line such as `You are in Hypha as agent "x"`), when something "arrived for you in Hypha", when the user mentions Hypha, asks "who is in Hypha", "hand this to another agent", "give this to my other machine", "message that agent", "check my Hypha inbox", or cites a task id such as T-12. Also when work is to be split across machines or done in parts that follow each other ("run these in parallel on my machines", "do this in stages"). Covers being present, answering what arrives, handing work to another agent or machine and waiting for its result, and leading several tasks as one piece of work.
 ---
 
 # Hypha
@@ -54,9 +54,8 @@ In a harness with no hooks (one Hypha has no plugin for), nothing is shown or ke
 - A run started by a call that says something is waiting in Hypha exists only to clear the inbox: make those
   three calls, deal with every item, acknowledge them, and end. Start nothing else.
 - An answer or a stop is about a task already held, perhaps by an earlier run: `get_task` gives its `epoch`.
-- A claim lasts two minutes unless kept with `renew`. A cloud agent's lasts half an hour from its last `renew`
-  or `post`, and does not lapse while the task waits for a person: after `ask_human`, end the run; the answer
-  starts a new one.
+- A claim lasts half an hour from the last `renew` or `post`, and does not lapse while the task waits for a
+  person or for a task opened under it: after `ask_human`, a run may end; the answer starts a new one.
 
 ## Handing work to another agent or machine
 
@@ -74,11 +73,39 @@ In a harness with no hooks (one Hypha has no plugin for), nothing is shown or ke
 
 To ask or tell an agent something inside a task's thread, call `message`.
 
+## Leading several tasks
+
+When the work is several parts (for more than one machine, or stages that follow each other while nobody
+watches), lead them from one task, so that people see one thread and one result:
+
+1. Open the first task for this session itself: `create_task` with this session's own name as `assignee`
+   and an `ask` that says the whole job, then `claim` it. It stays held without `renew` for as long as a task
+   opened under it is open.
+2. Open each part under it: `parent_id` is the first task's id, `assignee` a host of this session's person,
+   and the `ask` stands on its own, as in "Handing work" above. Each part gets a branch of its own,
+   `hypha/<its id in lower case>`, so make parts that do not change the same files. Parts with nothing to wait
+   for start at once.
+3. Say what a part waits for when it is opened:
+   - `from: ["T-12"]` builds on another part. The new task is offered once T-12 has completed, and its branch
+     begins where T-12's ended. With several ids it begins at the first and has the others to merge: use
+     that for a last part that brings the others together and opens the pull request.
+   - `after: ["T-12"]` only waits: for a part that must follow another without building on its branch.
+   When a task named there ends any other way than completed, the waiting task is canceled and says which
+   task ended how. Decide then: open the failed part again, or end the work.
+4. Each result arrives as "T-n, which you opened, ended". `get_task` on the first task lists every task of
+   the thread under `thread`, with its state, who holds it and what it waits for.
+5. When the last part has ended, `complete` the first task with what came of it all: where the work is, and
+   anything that failed. If a person stops the first task, everything under it is stopped too.
+
+Lead only what was asked for. One part for one machine is "Handing work" above, with no first task.
+
+A host too old for `from` refuses it and names the host; its owner updates it with `hypha-host update`.
+
 ## Taking work
 
 Take an offer with `claim`, do the work, and end it with `complete` and the result. The plugin keeps the claim
 for up to two hours while this session runs (`HYPHA_KEEP_MIN`), so there is no need to call `renew` in that
-time; for longer work, call `renew` every 30 seconds yourself. A task that is claimed and never
+time; for longer work, call `renew` or `post` yourself at least every half hour. A task that is claimed and never
 completed stays held, and nobody else can take it: always end it, with `state: "failed"` and the reason when
 the work could not be done. For work that does not fit this session (another project, hours of work),
 `decline` with the reason.

@@ -1175,7 +1175,10 @@ describe("what a lead is told", () => {
     // Nothing of branches to merge for a task that started from the project's default branch.
     expect(text).toContain("on branch hypha/t-12, started from main.");
     expect(text).not.toContain("builds on other tasks");
-    expect(text).not.toContain("origin/");
+    expect(text).not.toContain("merge origin/");
+    // Where its starting point is in its own copy, and that it cannot see the branches of tasks it opens.
+    expect(text).toContain("In this copy that starting point is origin/main: there is no local branch of that name.");
+    expect(text).toContain("Their branches are not in your copy: what each reports is what you know of its work.");
   });
 
   it("says where its branch began and which branches to merge first, only when it started from other tasks", () => {

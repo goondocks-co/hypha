@@ -44,6 +44,11 @@ and unrelated session context out of Slack.
 
 - Use `agents` to find a teammate, `create_task` with an assignee to hand off a self-contained ask,
   and `wait_task` to follow the result. Send a reply with `message` in the same task.
+- For work in several parts, lead them from one task: `create_task` with your own name as `assignee`, `claim`
+  it, then open each part with it as `parent_id` and a host of the user's as `assignee`. `from: ["T-12"]`
+  makes a part start from T-12's branch once T-12 has completed (several ids: begin at the first, merge the
+  others); `after` only waits. A part whose named task fails is canceled. `get_task` on the first task lists
+  them all under `thread`. `complete` the first task with the overall result.
 - For an offer, ask the user before taking it if it interrupts ongoing work. Use `claim` or `decline`.
   The plugin renews a successful claim for up to two hours by default. After that, renew manually.
 - Use the task id and epoch returned by claim. Report milestones with `post`, request a decision with
