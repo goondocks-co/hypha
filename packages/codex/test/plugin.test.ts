@@ -27,11 +27,16 @@ it("holds nothing of its own to run, and tells the model to call the program", (
     .map((f) => f.replaceAll("\\", "/"))
     .filter((f) => !/^(node_modules|test)(\/|$)|^(package|tsconfig)\.json$/.test(f) && /\.[a-z]+$/.test(f));
   expect(files.sort()).toEqual([".codex-plugin/plugin.json", "hooks/hooks.json", "skills/hypha/SKILL.md"]);
-  const skill = read("skills/hypha/SKILL.md");
-  expect(skill).toContain("hypha-host session join --harness codex reachable");
-  expect(skill).toContain("hypha-host session status --harness codex");
+  // The skill is one instruction to ask the program what to do, so the words are never older than the program.
+  const skill = read("skills/hypha/SKILL.md"),
+    guide = SESSION_DRIVERS.codex!.guide.main;
+  expect(skill).toContain("    hypha-host session guide --harness codex\n");
   expect(skill).toContain("~/.local/bin/hypha-host");
-  expect(skill).not.toMatch(/\bbun\b|session\.ts/);
+  expect(skill).not.toMatch(/\bbun\b|session\.ts|create_task/);
+  expect(guide).toContain("hypha-host session join --harness codex reachable");
+  expect(guide).toContain("hypha-host session status --harness codex");
+  expect(guide).toContain("~/.local/bin/hypha-host");
+  expect(guide).not.toMatch(/\bbun\b|session\.ts/);
 });
 
 describe.each(SHELLS.map((s) => [s.name, s] as const))("a thread's day, by the lines as shipped, in %s", (_, shell) => {

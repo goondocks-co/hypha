@@ -5,6 +5,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { VERSION } from "../../version";
+import main from "./guide/codex.md" with { type: "text" };
 import { powershell, sh, type Input, type SessionDriver } from "./index";
 
 /** Codex's local server, where there is one (not on Windows, and not in every way of running Codex). */
@@ -64,9 +65,11 @@ async function nudge(threadId: string, cwd: string, current: () => boolean, env:
 export const codex: SessionDriver = {
   name: "codex",
   title: "Codex",
+  guide: { main },
   words: {
     join: "asking for it here (the Hypha skill joins a project)",
     link: "`hypha-host link <hub address>` in a terminal",
+    reread: "run `hypha-host session guide --harness codex`",
   },
 
   read(_event, stdin) {

@@ -157,6 +157,11 @@ export type Entry =
        * told the name it is given then.
        */
       lost?: true;
+      /**
+       * A mark of the guidance this session was last given, or was last told had changed. Absent until it is
+       * given any.
+       */
+      guide?: string;
     };
 
 /** A session as the hub is told of it and as its record is filed: nothing of the harness's own id leaves the machine. */

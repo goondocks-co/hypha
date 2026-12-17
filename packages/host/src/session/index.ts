@@ -7,9 +7,11 @@
 //   wake      in the background while the session is idle: wait for something to arrive and wake it
 //   keep      after the claim tool, in the background: keep the task while the session lives
 //   end       the session ends: say so
+//   skill     after the harness loaded a skill: when it is Hypha's, give the session what to do in Hypha
 // and a person, or a command the plugin gives them, calls:
 //   join [reachable|listed|off]         choose whether sessions in this project take part
 //   status [session id] [hub address]   say why a session here is or is not in Hypha
+//   guide [tools]                       print what a session is told of Hypha, which the plugin's skill asks for
 //   headers [project folder]            the sign-in for the harness's connection to the hub's tools
 //   hooks                               the harness's hooks file, as its plugin ships it
 //   connector                           the file that gives the harness its connection to the hub's tools
@@ -184,6 +186,8 @@ async function enter(
     as: place.listedAs(at, s.project.name, s.mode),
     harness: d.name,
     ...pidOf(fresh ? null : before),
+    // A session that was listed before, and was given the guidance then, still has that text and no other.
+    ...(before && !before.off && before.guide && { guide: before.guide }),
   };
   place.record(k, entry);
   d.started?.({ agent: entry.agent, sid: place.short(input.session) }, io.env);
@@ -669,12 +673,74 @@ function headers(d: SessionDriver, args: string[], io: Io): number {
   return 0;
 }
 
+// ---------- what a session is told of Hypha ----------
+
+/** A mark of the guidance this program carries for a harness: it changes when a word of it does. */
+const guideMark = (d: SessionDriver) => place.sha(d.guide.main + "\n" + (d.guide.tools ?? "")).slice(0, 16);
+
+/**
+ * Print what a session is told of Hypha. The words are this program's, which updates itself, so a session
+ * never needs its plugin loaded again to have them. Where the harness has a hook for a skill being loaded the
+ * session is given them there (`skill`, below); this is for a harness that has none, and for a model that was
+ * not given them.
+ */
+function guide(d: SessionDriver, args: string[], io: Io): number {
+  if (io.env.HYPHA_TASK_ID) {
+    io.out("This is a task a host is running: go by the instructions the host gave for it, not by a session's.\n");
+    return 0;
+  }
+  const tools = args.includes("tools");
+  if (tools && !d.guide.tools) {
+    io.out(`There is no separate list of tools for ${d.title}: each tool of the hypha connector says what it takes.\n`);
+    return 0;
+  }
+  const text = tools ? d.guide.tools! : d.guide.main;
+  io.out(text.endsWith("\n") ? text : text + "\n");
+  return 0;
+}
+
+/** Keep, in a listed session's record, which guidance it has. */
+function guideGiven(d: SessionDriver, input: Input): void {
+  if (!input.session) return;
+  const k = place.key(d.name, input.session),
+    e = place.entry(k),
+    now = guideMark(d);
+  if (e && !e.off && e.guide !== now) place.record(k, { ...e, guide: now });
+}
+
+/**
+ * The harness loaded a skill. When it is Hypha's, give the session the guidance right behind it, with no
+ * command for the model to run and nothing for its person to allow, and keep which text that was. A helper
+ * inside a session is given it too. Any other skill: nothing.
+ */
+function skill(d: SessionDriver, input: Input, io: Io): void {
+  if (!/(^|:)hypha$/.test(input.skill ?? "")) return;
+  io.out(d.say("skill", d.guide.main));
+  guideGiven(d, input);
+}
+
+/**
+ * What to tell a session that was given guidance which is no longer this program's: it was open while the
+ * program was updated. Nothing for a session that was never given any (it is given the newest when it asks),
+ * nor for one that is not listed. `told` marks it as said, so it is said once.
+ */
+function guideChanged(d: SessionDriver, input: Input): { text: string; told: () => void } | null {
+  const had = place.entry(place.key(d.name, input.session)),
+    now = guideMark(d);
+  if (!had || had.off || !had.guide || had.guide === now) return null;
+  return {
+    text: `What Hypha tells a session to do has changed since this session read it: hypha-host has been updated (it is ${VERSION} now). Before the next thing you do in Hypha, ${d.words.reread}, and go by that in place of the earlier text.`,
+    told: () => guideGiven(d, input),
+  };
+}
+
 // ---------- the command ----------
 
 const USAGE = `hypha-host session <what> --harness <${Object.keys(SESSION_DRIVERS).join("|")}>
 
   join [reachable|listed|off]         choose whether sessions in this project take part in Hypha
   status [session id] [hub address]   say why a session here is or is not in Hypha
+  guide [tools]                       print what a session is told of Hypha, which the plugin's skill asks for
   hooks                               print the harness's hooks file, as its plugin ships it
   connector                           print the file that gives the harness its connection to the hub's tools
   ${EVENTS.join(", ")}, headers
@@ -686,7 +752,7 @@ export async function session(argv: string[], io: Io): Promise<number> {
   const at = argv.indexOf("--harness"),
     d = at >= 0 ? SESSION_DRIVERS[argv[at + 1] ?? ""] : undefined,
     [what, ...args] = at >= 0 ? [...argv.slice(0, at), ...argv.slice(at + 2)] : argv;
-  const person = ["join", "status", "hooks", "connector"].includes(what ?? "");
+  const person = ["join", "status", "guide", "hooks", "connector"].includes(what ?? "");
   if (!what || (person && !d)) {
     io.out(USAGE);
     return what ? 2 : 0;
@@ -696,6 +762,7 @@ export async function session(argv: string[], io: Io): Promise<number> {
   if (!d) return (what === "headers" && io.out("{}\n"), 0);
   if (what === "join") return join(d, args, io);
   if (what === "status") return status(d, args, io);
+  if (what === "guide") return guide(d, args, io);
   if (what === "hooks") return (io.out(JSON.stringify(d.hooks(), null, 2) + "\n"), 0);
   if (what === "connector") {
     // A harness that keeps its own connection (Codex: its person adds the hub's address and signs in) has none.
@@ -717,10 +784,19 @@ export async function session(argv: string[], io: Io): Promise<number> {
   try {
     if (io.env.HYPHA_TASK_ID) return 0;
     const input = d.read(what as Event, await io.stdin(), io.env);
+    if (what === "skill") return (skill(d, input, io), 0);
     if (!input.session || input.helper) return 0;
     if (what === "declare") await declare(d, input, io);
-    else if (what === "context") await context(d, input, io);
-    else if (what === "wake") return await wake(d, input, io);
+    else if (what === "context") {
+      // Guidance that changed under an open session is said first, in the same words for the model as what
+      // arrived, and once: it is marked as said only when the hook got as far as saying it.
+      const changed = guideChanged(d, input);
+      let said = false;
+      const first = (text: string) => (said ? text : ((said = true), `${changed!.text}\n\n${text}`));
+      await context(changed ? { ...d, say: (event, text) => d.say(event, first(text)) } : d, input, io);
+      if (changed && !said) io.out(d.say("context", changed.text));
+      changed?.told();
+    } else if (what === "wake") return await wake(d, input, io);
     else if (what === "keep") await keep(d, input, io);
     else await end(d, input, io);
   } catch {

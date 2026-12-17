@@ -3,6 +3,8 @@
 // on stderr; and the plugin's connection to the hub's tools signs in with this machine's sign-in, which the
 // `headers` action hands it.
 import { appendFileSync } from "node:fs";
+import main from "./guide/claude.md" with { type: "text" };
+import tools from "./guide/claude-tools.md" with { type: "text" };
 import { either, headers, type Input, type SessionDriver } from "./index";
 
 /** The text of a tool's answer. Claude Code gives an MCP tool's answer as its list of parts, or as one string. */
@@ -17,7 +19,8 @@ function text(response: unknown): string | undefined {
 export const claude: SessionDriver = {
   name: "claude",
   title: "Claude Code",
-  words: { join: "/hypha:join", link: "/hypha:link" },
+  words: { join: "/hypha:join", link: "/hypha:link", reread: "load the Hypha skill again (`hypha:hypha`)" },
+  guide: { main, tools },
 
   read(_event, stdin) {
     const j = JSON.parse(stdin || "{}") as Record<string, unknown>,
@@ -28,12 +31,18 @@ export const claude: SessionDriver = {
       cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
       helper: typeof j.agent_id === "string" && j.agent_id !== "",
     };
+    const skill = (j.tool_input as { skill?: unknown } | undefined)?.skill;
+    if (j.tool_name === "Skill" && typeof skill === "string") input.skill = skill;
     if (typeof args?.agent === "string" && typeof args.task_id === "string" && answer !== undefined)
       input.claim = { agent: args.agent, task: args.task_id, answer };
     return input;
   },
 
-  say: (_event, text) => text + "\n",
+  // The first hook's and the prompt hook's plain output is the model's. After a tool, only this is.
+  say: (event, text) =>
+    event === "skill"
+      ? JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } }) + "\n"
+      : text + "\n",
 
   // Claude Code reads this file into the environment of every command the session runs, so what it launches
   // knows who launched it. Other marks already there are kept. It is the one file of a harness's own that
@@ -89,7 +98,11 @@ export const claude: SessionDriver = {
       hooks: {
         SessionStart: [{ hooks: [run("declare", { timeout: 15 }), wait] }],
         UserPromptSubmit: [{ hooks: [run("context", { timeout: 15 })] }],
-        PostToolUse: [{ matcher: "mcp__.*hypha__claim", hooks: [run("keep", { async: true })] }],
+        PostToolUse: [
+          { matcher: "mcp__.*hypha__claim", hooks: [run("keep", { async: true })] },
+          // Every skill the session loads comes by here; the program answers for Hypha's own and no other.
+          { matcher: "Skill", hooks: [run("skill", { timeout: 10 })] },
+        ],
         Stop: [{ hooks: [wait] }],
         SessionEnd: [{ hooks: [run("end", { timeout: 3 })] }],
       },

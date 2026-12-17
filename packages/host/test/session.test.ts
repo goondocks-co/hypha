@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { CORE_AGENT, HOOK_EXCHANGES, PROTOCOL_VERSION } from "@hypha/protocol";
+import { CORE_AGENT, HOOK_EXCHANGES, PROTOCOL_VERSION, TOOLS } from "@hypha/protocol";
 import { SESSION_DRIVERS, WOKE } from "../src/drivers/session";
 import { HUB_FROM } from "../src/hub";
 import { asset, clearOld, update } from "../src/update";
@@ -898,7 +898,7 @@ it("prints each harness's hooks file, every command one call of this program for
     );
     expect(commands.length).toBeGreaterThanOrEqual(5);
     for (const c of commands) {
-      expect(c).toMatch(new RegExp(`hypha-host session (declare|context|wake|keep|end) --harness ${name}\\b`));
+      expect(c).toMatch(new RegExp(`hypha-host session (declare|context|wake|keep|end|skill) --harness ${name}\\b`));
       expect(c).toEndWith("; exit 0");
       expect(c).not.toMatch(/\bbash\b|\bcurl\b|\bbun\b/);
     }
@@ -915,4 +915,105 @@ it("prints each harness's hooks file, every command one call of this program for
   expect(await run(["declare"], { harness: "a-harness-of-a-later-release" })).toEqual([0, "", ""]);
   expect(await run(["headers"], { harness: "a-harness-of-a-later-release", input: "" })).toEqual([0, "{}\n", ""]);
   expect((await run(["join"], { harness: "a-harness-of-a-later-release", input: "" }))[0]).toBe(2);
+});
+
+// ---------- what a session is told of Hypha ----------
+
+it("prints what a session is told of Hypha, for the plugin's skill to ask for, and names every tool", async () => {
+  const [code, out, err] = await run(["guide"]);
+  expect([code, err]).toEqual([0, ""]);
+  expect(out).toBe(SESSION_DRIVERS.claude!.guide.main);
+  expect(out).toContain("## Leading several tasks");
+  const [, tools] = await run(["guide", "tools"]);
+  expect(tools).toBe(SESSION_DRIVERS.claude!.guide.tools!);
+  for (const tool of Object.keys(TOOLS)) expect(tools).toContain(`\`${tool}\``);
+  // Codex has one text, and is told so rather than given nothing.
+  expect((await run(["guide"], { harness: "codex" }))[1]).toBe(SESSION_DRIVERS.codex!.guide.main);
+  expect((await run(["guide", "tools"], { harness: "codex" }))[1]).toContain("no separate list of tools");
+  // A harness this program does not know is not a hook's line here: a person or a model reads the usage.
+  expect((await run(["guide"], { harness: "another" }))[0]).toBe(2);
+  // It asks the hub nothing and keeps nothing: a model may run it where it can write nowhere.
+  expect(records()).toEqual([]);
+  expect(hub.calls).toEqual([]);
+});
+
+it("gives a session the guidance when it loads the skill, and tells it once when that has changed since", async () => {
+  const loads = (skill: string, more: object = {}) =>
+    run(["skill"], { input: stdin({ tool_name: "Skill", tool_input: { skill }, ...more }) });
+  // Not listed, a helper inside a session, the skill by its bare name: the words are given all the same.
+  for (const more of [{}, { agent_id: "a-helper" }]) {
+    const [code, out, err] = await loads("hypha", more);
+    expect([code, err]).toEqual([0, ""]);
+    expect(JSON.parse(out).hookSpecificOutput).toEqual({
+      hookEventName: "PostToolUse",
+      additionalContext: SESSION_DRIVERS.claude!.guide.main,
+    });
+  }
+  // Claude Code gives a model a hook's words whole only up to 10,000 characters.
+  expect(SESSION_DRIVERS.claude!.guide.main.length).toBeLessThan(9000);
+  // Another skill, another tool, and a task a host is running: nothing.
+  expect(await loads("another:skill")).toEqual([0, "", ""]);
+  expect(await run(["skill"], { input: stdin({ tool_name: "Bash", tool_input: { skill: "hypha" } }) })).toEqual([
+    0,
+    "",
+    "",
+  ]);
+  expect(
+    await run(["skill"], {
+      input: stdin({ tool_name: "Skill", tool_input: { skill: "hypha" } }),
+      env: { HYPHA_TASK_ID: "T-1" },
+    }),
+  ).toEqual([0, "", ""]);
+  expect((await run(["guide"], { env: { HYPHA_TASK_ID: "T-1" } }))[1]).toStartWith("This is a task a host is running");
+  expect(records()).toEqual([]);
+
+  // A listed session that never loaded the skill is told nothing about it, whatever the program becomes.
+  await run(["declare"]);
+  hub.given = ["nothing waiting"];
+  expect(record().guide).toBeUndefined();
+  expect(await run(["context"])).toEqual([0, "", ""]);
+  // It loads the skill: its record holds which text it was given.
+  await loads("hypha:hypha");
+  expect(record().guide).toMatch(/^[0-9a-f]{16}$/);
+  expect(await run(["context"])).toEqual([0, "", ""]);
+  // The program is updated under it, with other words: said first, with what arrived, and only once.
+  const file = join(
+      state,
+      "sessions",
+      records().find((f) => f.endsWith(".json"))!,
+    ),
+    earlier = () => writeFileSync(file, JSON.stringify({ ...record(), guide: "0000000000000000" }));
+  earlier();
+  hub.given = ["an offer waiting"];
+  const [, out] = await run(["context"]);
+  expect(out).toStartWith(
+    `What Hypha tells a session to do has changed since this session read it: hypha-host has been updated (it is ${VERSION} now). Before the next thing you do in Hypha, load the Hypha skill again (\`hypha:hypha\`), and go by that in place of the earlier text.\n\nThis arrived for you in Hypha`,
+  );
+  expect(out).toContain("You are offered T-1.");
+  hub.given = ["nothing waiting"];
+  expect(await run(["context"])).toEqual([0, "", ""]);
+  // With nothing arriving it is said alone.
+  earlier();
+  expect((await run(["context"]))[1]).toMatch(/^What Hypha tells a session to do has changed [^\n]+\n$/);
+  // Listed again (it resumed), it keeps the mark it had: what it read is still what it has.
+  earlier();
+  hub.given = ["a session listed"];
+  await run(["declare"]);
+  expect(record().guide).toBe("0000000000000000");
+});
+
+it("tells a Codex thread that its guidance changed as Codex takes its context", async () => {
+  await run(["declare"], { harness: "codex" });
+  const file = join(
+    state,
+    "sessions",
+    records().find((f) => f.endsWith(".json"))!,
+  );
+  writeFileSync(file, JSON.stringify({ ...record(), guide: "0000000000000000" }));
+  hub.given = ["an offer waiting"];
+  const [, shown] = await run(["context"], { harness: "codex" });
+  expect(shown).toMatch(/^[\x20-\x7e]+\n$/);
+  const said = JSON.parse(shown).hookSpecificOutput.additionalContext as string;
+  expect(said).toContain("run `hypha-host session guide --harness codex`, and go by that");
+  expect(said).toContain("You are offered T-1.");
 });

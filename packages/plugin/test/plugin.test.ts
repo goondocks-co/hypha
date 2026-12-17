@@ -1,12 +1,14 @@
 // The Claude Code plugin holds nothing that runs: a hooks file whose every command is one call of
 // `hypha-host session`, three commands and a skill that tell the model to call it, and the connector to the
-// hub's tools. What a session does in Hypha is the program's, and is tested there
+// hub's tools. The skill holds nothing to go by either: what a session is told of Hypha is the program's, which
+// updates itself, so that no open session waits for its plugin to be loaded again. What a session does in Hypha is the program's, and is tested there
 // (packages/host/test/session.test.ts). Here: the files are the ones the program makes for Claude Code, and
 // the lines as shipped take a session through its day, in each shell Claude Code may run them in.
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { version } from "../../../package.json";
+import { TOOLS } from "../../protocol/src";
 import { SESSION_DRIVERS } from "../../host/src/drivers/session";
 import { CONNECTOR_SHELLS, SHELLS, TOKEN, machine } from "../../host/test/standin";
 
@@ -36,17 +38,23 @@ it("holds nothing of its own to run, and tells the model to call the program", (
     "commands/status.md",
     "hooks/hooks.json",
     "skills/hypha/SKILL.md",
-    "skills/hypha/references/tools.md",
   ]);
   expect(read("commands/join.md")).toContain("`hypha-host session join --harness claude $ARGUMENTS`");
   expect(read("commands/status.md")).toContain(
     '`hypha-host session status --harness claude "${CLAUDE_SESSION_ID}" "${user_config.hub}"`',
   );
   expect(read("commands/link.md")).toContain('`hypha-host link "${user_config.hub}"`');
+  const skill = read("skills/hypha/SKILL.md");
+  expect(skill).toContain("    hypha-host session guide --harness claude\n");
+  // It asks for nothing to be allowed: a skill that does has to be allowed itself before it loads.
+  expect(skill).not.toContain("allowed-tools");
+  // And nothing of what to do with the hub's tools, which would be older than the program one day.
+  for (const tool of Object.keys(TOOLS)) expect(skill).not.toContain(`\`${tool}\``);
+  expect(claude.guide.main).toContain("`create_task`");
   for (const file of files.filter((f) => f !== "hooks/hooks.json" && f !== ".mcp.json")) {
     expect(read(file)).not.toMatch(/CLAUDE_PLUGIN_ROOT|scripts\/|\bcurl\b/);
     // Where the program is when a shell does not find it, for every command that runs it.
-    if (file.startsWith("commands/")) expect(read(file)).toContain("~/.local/bin/hypha-host");
+    if (/^(commands|skills)\//.test(file)) expect(read(file)).toContain("~/.local/bin/hypha-host");
   }
 });
 
@@ -112,6 +120,21 @@ describe.each(SHELLS.map((s) => [s.name, s] as const))(
       await m.until(() => hub.routes().filter((r) => r === "renew").length >= 2);
       hub.given = ["a claim ended"];
       expect((await keeper.done).code).toBe(0);
+    }, 120_000);
+
+    it("is given what to do in Hypha when it loads the skill, by the hook after the Skill tool, and nothing for another skill", async () => {
+      expect(hooks.PostToolUse![1]!.matcher).toBe("Skill");
+      const after = hooks.PostToolUse![1]!.hooks[0]!.command;
+      // As Claude Code names a plugin's skill, with no session started: the words need none.
+      const loaded = await m.run(shell, after, { tool_name: "Skill", tool_input: { skill: "hypha:hypha" } });
+      expect(loaded.code).toBe(0);
+      expect(JSON.parse(loaded.out).hookSpecificOutput).toEqual({
+        hookEventName: "PostToolUse",
+        additionalContext: claude.guide.main,
+      });
+      const other = await m.run(shell, after, { tool_name: "Skill", tool_input: { skill: "another:skill" } });
+      expect([other.code, other.out]).toEqual([0, ""]);
+      expect(m.hub.calls).toEqual([]);
     }, 120_000);
   },
 );
