@@ -104,8 +104,9 @@ shown later when you set the token.
 Optional settings in `packages/hub/wrangler.jsonc` under `vars`:
 
 - `CLOSE_AFTER_HOURS`: how long a task may wait for someone to take it, answer it or approve it before
-  the hub closes it. 24 unless set; 1 to 720. This is the hub's outer limit. A host has a shorter one of
-  its own for questions: 30 minutes (see "Minutes a question waits for a person" below).
+  the hub closes it. 24 unless set; 1 to 720. This is the hub's outer limit. A host has one of its own for
+  questions, 24 hours too unless its owner sets it shorter (see "Minutes a question waits for a person"
+  below).
 - `RETAIN_DAYS` sets how long the hub keeps a finished task and its events and inbox items after the
   task's last change. The default is 90 days. Both time settings use their default when missing or
   invalid and keep positive values within 1 to 720. The hub keeps usage for this long or 30 days,
@@ -297,7 +298,9 @@ the next session that starts. If the new file cannot be put in place, the old on
   that was replaced or deleted while it downloaded is left as it is. A program you built yourself under a
   version that is no release's is never replaced.
 - **A host that is running moves to the new program by itself**, once no task is running or waiting on it:
-  it stops, and what keeps it running starts it again from the new file. With launchd (macOS) and systemd
+  it stops, and what keeps it running starts it again from the new file. A task parked on it counts: one
+  that waits for a person's answer (up to a day, by default) or for tasks its lead opened keeps the host on
+  the old program until it ends. With launchd (macOS) and systemd
   (Linux) it is back and listed within seconds. Task Scheduler (Windows) starts a stopped host only on every
   fifth minute of the clock, so there the host stops in the seconds before one, and is back about ten
   seconds later. A Windows host that is still stopping when that minute comes is away until the next one, up
@@ -780,9 +783,9 @@ workspace's and the project's, and stay.
 | Folders to look in for projects | none | One per line, by its full path; `~/` is read as your home folder. A folder and the folders directly inside it. One the host cannot look in is named under the box, with the reason, and the others are still looked in |
 | Projects found | all ticked | Untick one to take no work on it |
 | Lead with | `claude` | `claude` or `codex`. Another is used if it is not installed, cannot start inside the sandbox (the page says so, and why) or, for other people's tasks, has no lent key |
-| Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: the page's status line lists them under "Waiting", and the log says "T-n waits" |
+| Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: the page's status line lists them under "Waiting", and the log says "T-n waits". A task begun here that waits for a person's answer, or for tasks its lead opened, is parked and does not count: the status line lists it under "Parked" |
 | Stop a lead past (US$) | 0, no limit | Claude Code only: Codex ignores it. 0 to 10000 |
-| Minutes a question waits for a person | 30 | 1 to 1440. After this the host fails the task |
+| Minutes a question waits for a person | 1440 | 1 to 1440. While it waits the task keeps its work and its place is free, so another task can run; when the answer comes it goes on as soon as there is room, ahead of tasks waiting to start. After this long with no answer the host fails the task |
 | Minutes to keep working without the hub | 15 | 1 to 1440, counted from the first failed renewal. Once the last confirmed lease runs out, the host pauses new pushes and hand-back. A confined lead can reach its harness provider and the hub through the proxy. An unconfined lead can still write outside the machine using the owner's sign-ins. The host resumes sharing if the hub renews the lease, or stops the run as lost when this limit is reached |
 | This is a pool's host | off | See "Pools" |
 | Put each task's branch on the project's remote as it grows | on | Sharing |

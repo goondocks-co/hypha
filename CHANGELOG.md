@@ -7,6 +7,20 @@ release they lead to.
 
 ## Unreleased
 
+- A task on a host that waits for a person's answer no longer holds one of the host's places ("Tasks at
+  once"): another task runs meanwhile, and the waiting one goes on when the answer comes, ahead of tasks
+  waiting to start. The host's page lists such tasks as "Parked".
+- On a new host a question waits a day for its answer before the host fails the task, not 30 minutes. A
+  host that was set up before keeps the 30 written in its settings: change "Minutes a question waits for a
+  person" on its page to 1440 for the same.
+- A host can start a task from other tasks' branches: the task's branch begins where the first one ended,
+  the others are in its copy for the lead to merge, and the result counts only the task's own commits.
+- A lead on a host can open tasks for other machines and wait for them without holding a place: it ends its
+  turn with `VERDICT: waiting`, and is told how each task ended when it does. Leads are told how to see the
+  other tasks of their thread and how to reach their holders.
+- A task parked on a host keeps it from moving to a newer `hypha-host` by itself until the task ends, which
+  can now be a day or more.
+
 ## v0.6.1 — 2026-12-16
 
 [Full notes](docs/releases/v0.6.1.md)
