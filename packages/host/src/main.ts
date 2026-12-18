@@ -3,7 +3,7 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { PROTOCOL_VERSION, type Task } from "@hypha/protocol";
+import { PROTOCOL_VERSION, isTerminal, type Task } from "@hypha/protocol";
 import { home, isToken, load, save, saveToken, signedInAt, state, token } from "./config";
 import { installed } from "./drivers";
 import { fitness } from "./fit";
@@ -13,11 +13,12 @@ import { waits } from "./waiting";
 import { folders, host, serve } from "./host";
 import { connect, hubSaid, releaseOf } from "./hub";
 import { remotes } from "./remotes";
-import { run } from "./runner";
+import { clearLeft, run } from "./runner";
 import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
 import { shown as keptSecrets } from "./secrets";
 import { relay } from "./sandbox/relay";
+import { tether } from "./tether";
 import { STOP, kept, startsSoon, stepFailure, unit } from "./service";
 import { leave, session } from "./session";
 import { program } from "./session/alive";
@@ -54,6 +55,12 @@ const [cmd, ...rest] = process.argv.slice(2);
 // for a person, so it is not in the list below. It runs until the task's command ends, and ends with its code.
 if (cmd === "relay") {
   relay(rest);
+  await new Promise(() => {});
+}
+// What stands between this host and a lead of its owner's that is not confined, so that the lead ends when
+// the host does (tether.ts). Not a command for a person either. It ends with the lead's code.
+if (cmd === "tether") {
+  tether(rest);
   await new Promise(() => {});
 }
 // What a harness's hooks call, for a session that takes part (session/index.ts). Before anything else: a
@@ -620,6 +627,16 @@ if (cmd === "run") {
         `${g.task}: ${g.why === "merged" ? "merged" : `ended more than ${cfg.limits.keepDays} days ago`}, so ${g.branches.join(", ")} left ${g.project}'s remote`,
       );
     }
+    // And the folders of tasks that were cut off at work here, once they have ended: until then one is kept
+    // as it is, for the task to go on in if it comes back to this host.
+    await clearLeft(at.tasksDir, {
+      ended: async (task) => {
+        const r = await hub.call<"get_task", { task: Task }>("get_task", { task_id: task });
+        return r.ok ? isTerminal(r.task.state) : null;
+      },
+      here: (task) => h.running().includes(task) || h.waiting().includes(task) || waits(at.tasksDir, task),
+      log,
+    }).catch((e) => log(`clearing up: ${String(e).slice(0, 160)}`));
   };
   const tidyAgain = () => void tidy().finally(() => setTimeout(tidyAgain, 3_600_000).unref());
   tidyAgain();

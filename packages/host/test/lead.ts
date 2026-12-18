@@ -40,10 +40,12 @@ export function harness(
     },
     read(line, turn) {
       onLine?.(line);
+      // A harness says which session a turn is in as the turn begins, long before it ends.
+      if (line.startsWith("SESSION ")) turn.session = line.slice(8);
       if (line.startsWith("SAY ")) {
         turn.text = line.slice(4).replace(/\\n/g, "\n");
         turn.status = "ok";
-        turn.session = "s-1";
+        turn.session ??= "s-1";
         turn.usage = { input: 10, cached: 0, written: 0, output: 5 };
       }
       return [];
@@ -80,10 +82,8 @@ export function world(driver: Driver, h: Hub, more: Partial<Settings> = {}) {
     read: [],
     write: [],
     sockets: [],
-    pullRequests: false,
     // A place of its own, as a host with room gives: left and taken again without waiting.
     place: { leave() {}, take: async () => {} },
-    unreachableMs: 60_000,
     env: { PATH: process.env.PATH!, HOME: top },
     log: (t) => logs.push(t),
     ...more,

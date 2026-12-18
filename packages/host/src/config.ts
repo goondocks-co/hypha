@@ -30,10 +30,6 @@ export interface Config {
   limits: {
     /** Tasks at once. More wait their turn. */
     tasks: number;
-    /** Stop a lead whose own estimate of its spend passes this, where the harness can. 0: no limit. */
-    budgetUsd: number;
-    /** How long work goes on when the hub cannot be reached. */
-    unreachableMinutes: number;
     /** How long a failed or cancelled task's branch stays on the remote. */
     keepDays: number;
   };
@@ -51,8 +47,6 @@ export interface Config {
    * Every task, the owner's own included, then runs confined and only on a key lent to its project.
    */
   pool: boolean;
-  /** Let a lead open a pull request, when a secret for the project's API is kept here. */
-  pullRequests: boolean;
   /** The port, on this machine only, of the host's own page. */
   port: number;
   /** The releases this program follows, by itself and when asked: stable ones, or betas and release candidates as well. */
@@ -108,12 +102,11 @@ export const defaults = (): Config => ({
   lead: "claude",
   models: {},
   accounts: {},
-  limits: { tasks: 2, budgetUsd: 0, unreachableMinutes: 15, keepDays: 7 },
+  limits: { tasks: 2, keepDays: 7 },
   // The owner's own work runs as the owner does, with the owner's whole set-up: it is their machine. Running
   // it in the sandbox is theirs to choose. Other people's work is confined whatever this says.
   confine: { on: false, reach: [], read: [], write: [], sockets: [] },
   pool: false,
-  pullRequests: false,
   port: 7878,
   channel: "stable",
   autoUpdate: true,
@@ -142,6 +135,13 @@ export function load(): Config {
   // A question once waited a set number of minutes for a person. It waits as long as it takes now, so what a
   // file written then says of it means nothing, and is not written again.
   delete (merged.limits as { answerMinutes?: unknown }).answerMinutes;
+  // Three more that were settings once and are not kept from an older file. A lead is no longer stopped at a
+  // sum of dollars (budgets are a pool's, kept by the hub). A lead opens a pull request whenever it can: a key
+  // kept here for the project's API is the permission. And work goes on without the hub for as long as the
+  // hub is away, with nothing leaving the machine meanwhile.
+  delete (merged.limits as { budgetUsd?: unknown }).budgetUsd;
+  delete (merged.limits as { unreachableMinutes?: unknown }).unreachableMinutes;
+  delete (merged as { pullRequests?: unknown }).pullRequests;
   if (merged.channel !== "beta") merged.channel = "stable";
   merged.autoUpdate = merged.autoUpdate !== false; // only a plain false turns it off
   const meant = (l: string[]) => l.map(underHome);

@@ -525,9 +525,11 @@ that and do not remove it.
 ### Pull requests
 
 The agent doing the work opens the pull request, and the host, not the agent, sends the branch to the forge.
-When the host's owner allows it and lends the project a key for the forge's API, the lead may open one pull
-request per run when it judges the work ready for a person; its instructions say from its own branch, and the
-key's limit holds it to the project's repository, not to a branch. On GitHub the key reaches the
+A lead opens one pull request per run when it judges the work ready for a person and it can. A lead that is
+not confined is its owner's own work and uses the owner's own sign-in for the forge. A confined lead can when
+the host keeps a key for the forge's API for the project: keeping it there is the owner's permission, and
+there is no setting beside it (there was one; it said the same thing twice). Its instructions say from its own
+branch, and the key's limit holds it to the project's repository, not to a branch. On GitHub the key reaches the
 task, unless its owner limits it otherwise, only for reading the project, its branches, pull requests and
 issues, and opening one pull request. The lead looks for an open pull request first; that is all the duplicate
 check there is.
@@ -567,6 +569,15 @@ and every process that may write it is in the task, however it detached. A small
 on the host from its source on first use, asks that question. It is not a documented interface, and
 `sandbox-exec` is marked deprecated; both work today. On Linux a task dies with its host; on macOS a host
 that starts again after being killed ends what its tasks left running.
+
+**A lead that is not confined is held to its host by a pipe.** The owner's own work runs outside any sandbox
+unless they choose one, so nothing above ends it. A plain child of a killed program goes on running, and a
+killed program can run nothing to stop it. So the host starts such a lead through itself (`hypha-host
+tether`): one small process between the two that holds the reading end of a pipe whose writing end only the
+host has. When the host goes, by any means, the system closes its end; the process reads the end of the pipe
+and ends the lead, with what the lead started (its process group on macOS and Linux, its process tree on
+Windows), then goes too. The same means on all three systems, and nothing that needs building or installing.
+What the lead started in a group or session of its own is beyond it.
 
 **What it protects.** A confined task cannot read the owner's home folder, the projects in it, the host's
 own sign-in or its secrets file, or another task's files, unless the owner gives it a folder that holds them,
@@ -665,14 +676,41 @@ no new push or hand-back, and the confined lead's proxy closes connections to ev
 provider and the hub. A push already underway can finish. An unconfined lead can still write outside this
 machine using the owner's sign-ins.
 If the hub renews the lease again, the proxy restores its usual access and the host retries any skipped push.
-By default the host stops the run as lost 15 minutes after the first failed renewal and leaves commits that were not pushed
-on disk. Its owner can change that limit.
+The work goes on for as long as the hub is away: no number of minutes ends it (there was a limit, 15 minutes
+by default; a host is its owner's machine doing its owner's work, and a hub that cannot be reached is no
+reason to throw that work away). When the hub answers again it says whose the task is. Still this host's: the
+lease is confirmed and what was held back is sent. Another's, because the lease ran out and the task was
+offered again: the run is ended first, so that two leads never work in one folder, the log says so, and the
+task's folder is kept exactly as it is.
 
-The next host to take the task, this one or another, starts from the task's branches as they were last put on
-the remote. The same host also keeps what it committed in its own copy and never pushed, and carries it into the
-new run where it carries on from what the remote has. The new lead is told the task was interrupted, and is
-given the branch's commits and, when the hub can give them, the decisions posted so far. A helper that was
-running is not moved: what it had not committed is done again. What any lead had not committed is lost.
+**A task's session is continued across a stop of its host, whether it was waiting or at work.** A run that is
+cut off in the middle of a turn has lost nothing that matters: the work folder is on this machine, committed
+or not, and so is the harness's session. From the moment a run's lead is set up the host keeps a few facts
+in `going.json` in the task's folder: the harness, the session id as soon as a turn says it, the owner's
+account it runs on, the work folder and what of the branch is on the remote. The file goes when the run ends
+with a result. A run that ends without one (the host was stopped or updated itself, it was killed, the
+machine restarted, a laptop was closed past the lease, the hub could not be reached and gave the claim up)
+leaves the file and the folder as they are. The hub, for its part, keeps which host the task's session is on
+(`session.host`) and gives it with the claim. So when a host claims a task whose session the hub has on that
+host, and the folder is still there, it makes no new copy and gives no first prompt: the lead's next turn
+continues the kept session (`claude -p --resume`, `codex exec resume`) in the kept folder, on the account it
+was begun on, told only that it was cut off and to carry on. The host leads it with the harness the session
+is in, whatever it leads with first, while that harness can still lead it here. If the harness no longer has
+the session, or its account is unticked or signed out, a new session begins in the same folder and is told the
+ask, the commits, the decisions posted, and that its own changes are there. The task is one claim further
+on at the hub (a new epoch); it is the same piece of work to its lead. This needs nothing new of the hub.
+
+A task that goes to another host begins anew there, from the task's branches as they were last put on the
+remote: the first host's folder and session are that machine's. The same holds on the first host when
+another has worked on the task since (the hub then has the session on that other host), or when the hub has
+no session of this host's for it: the same host keeps what it committed in its own copy and never pushed, and
+carries it into the new copy where it carries on from what the remote has. The new lead is told the task was
+interrupted, and is given the branch's commits and, when the hub can give them, the decisions posted so far.
+A helper that was running is not moved: what it had not committed is done again.
+
+A folder kept this way is cleared up once its task has ended, here or elsewhere, and never while the task is
+open: the host asks the hub now and then, and then deals with the folder as the end of a run does (one that
+holds commits that reached neither the remote nor the checkout stays).
 
 ## Cloud agents
 

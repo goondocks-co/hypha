@@ -7,6 +7,33 @@ release they lead to.
 
 ## Unreleased
 
+- Three settings are gone from a host, and a `host.json` that still holds them is read without them:
+  - "Stop a lead past (US$)". It worked for Claude Code only and counted an estimate, not money spent on a
+    subscription. A budget is a pool's, kept by the hub, and is unchanged.
+  - "Let a lead open a pull request for its branch". A lead opens one when the work is ready and it can: a
+    task of yours that is not confined with your own sign-in, a confined one when a key for the project's
+    API is kept on the host, which is the permission.
+  - "Minutes to keep working without the hub". A host that cannot reach the hub keeps its tasks working for
+    as long as that lasts, pushing nothing once its lease can no longer be confirmed. When the hub answers,
+    a task that is still the host's goes on and what was held back is sent; one the hub has offered again
+    is ended here with its folder kept, and goes on in it when the offer comes (below).
+- A task that was at work when its host stopped goes on where it was. A host that is stopped, updated,
+  killed or restarted in the middle of a turn, a laptop closed past its two-minute lease, or a hub that could
+  not be reached no longer means the task begins again: the host that is offered the task again, and still
+  has its folder, continues the same harness session in the same folder, with what was changed and not
+  committed still there. The folder of a run that was cut off is kept until its task has ended. A task that
+  goes to another host begins there from the branch on the remote, as before.
+- A lead that is not confined ends when its host does, however the host goes (stopped, killed, the machine
+  shutting down), with what the lead started. It used to keep running after a host that was killed. macOS,
+  Linux and Windows.
+- A lead that is not confined is told so: that it works as the machine's owner does, and to open a pull
+  request with the owner's sign-in. It was told it was confined and given the calls of a lent key.
+- The install script no longer stops on a machine without the sandbox's program (bubblewrap, Apple's command
+  line tools): it says in one line that confining a task needs it, and goes on. A Mac without Apple's tools
+  is still asked for a git that runs.
+- Fixed: a finished task whose push was held back while the hub was away could report without its branch,
+  when the hub answered at the moment a push was on its way.
+
 ## v0.9.0 — 2026-12-18
 
 [Full notes](docs/releases/v0.9.0.md)

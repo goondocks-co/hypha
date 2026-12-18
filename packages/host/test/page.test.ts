@@ -141,7 +141,10 @@ describe("the host's own page", () => {
       folders: ["/code", " "],
       projects: ["acme/app"],
       lead: "codex",
-      limits: { tasks: 99, budgetUsd: 5, answerMinutes: 10, unreachableMinutes: "x" }, // a page from before sends the minutes a question waited
+      // A page from before sends a sum of dollars to stop a lead at, and minutes a question waited and work
+      // went on without the hub: none is a setting now.
+      limits: { tasks: 99, budgetUsd: 5, answerMinutes: 10, unreachableMinutes: 20 },
+      pullRequests: true, // once a setting; a key kept for the project's API is the permission
       confine: { on: false, reach: ["registry.example.test"] },
       autoUpdate: false,
       channel: "beta",
@@ -151,6 +154,8 @@ describe("the host's own page", () => {
     });
     expect(await r.json()).toEqual({ ok: true });
     expect(cfg).not.toHaveProperty("share");
+    expect(cfg).not.toHaveProperty("pullRequests");
+    expect(cfg.limits).toEqual({ tasks: 16, keepDays: 7 });
     expect(cfg).toMatchObject({
       available: true,
       autoUpdate: false, // on until its box is unticked
@@ -158,7 +163,7 @@ describe("the host's own page", () => {
       folders: ["/code"],
       projects: ["acme/app"],
       lead: "codex",
-      limits: { tasks: 16, budgetUsd: 5, unreachableMinutes: 15 },
+      limits: { tasks: 16 },
       confine: { on: false, reach: ["registry.example.test"], read: [] },
     });
     expect([cfg.name, cfg.hub]).toEqual(["mac", "https://hub.example.test"]); // not the page's to change

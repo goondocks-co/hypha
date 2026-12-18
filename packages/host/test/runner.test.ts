@@ -2,14 +2,15 @@ import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { InboxItem, Result, ThreadTask } from "@hypha/protocol";
 import { defaults } from "../src/config";
 import type { Driver, Narrow } from "../src/drivers";
 import { host } from "../src/host";
 import type { Hub } from "../src/hub";
 import { instructions, read } from "../src/instructions";
-import { masked, meter, run, type Place, type Settings } from "../src/runner";
+import * as going from "../src/going";
+import { clearLeft, masked, meter, run, type Place, type Settings } from "../src/runner";
 import { fileOf, one } from "../src/waiting";
 import { pick, type Sandbox, type Spec } from "../src/sandbox";
 import * as proxy from "../src/proxy";
@@ -229,7 +230,7 @@ describe("a partitioned task", () => {
           if (line === "ready") ready.resolve();
         },
       );
-      const w = world(d, h, { leaseMs: 100, renewEveryMs: 50, unreachableMs: 300, leaseNow: () => performance.now() });
+      const w = world(d, h, { leaseMs: 100, renewEveryMs: 50, leaseNow: () => performance.now() });
       jest.useFakeTimers();
       const r = run(w.settings, "T-1");
       try {
@@ -250,15 +251,27 @@ describe("a partitioned task", () => {
           expect(hasBranch(w.checkout)).toBe(true);
           expect(of("complete")[0].result).toContain("on the remote");
         } else if (mode === "hang") {
-          await tick(250);
-          expect(await r.done).toMatchObject({
-            ended: "lost",
-            detail: expect.stringContaining("the hub could not be reached"),
-          });
+          // However long the hub is away, the run is not given up: it holds what it made and reports nothing.
+          let ended = false;
+          void r.done.then(() => (ended = true));
+          await tick(20 * 60_000); // past any number of minutes a host once gave a run up after
+          expect(ended).toBe(false);
           expect(hasBranch(w.remote)).toBe(false);
           expect(hasBranch(w.checkout)).toBe(false);
           expect(sh(local, "log", "-1", "--format=%s")).toBe("add made.txt");
           expect(of("complete")).toHaveLength(0);
+          expect(w.logs.filter((line) => line.includes("the hub cannot be reached"))).toHaveLength(1);
+          // And when the hub answers that the task is still this host's, it is handed back as it would have been.
+          // The renewal that was on its way is answered long after its own lease ran out, so it confirms
+          // nothing: the next one, sent and answered now, does.
+          final = true;
+          nextRenewal.resolve({ ok: true });
+          await tick(0);
+          await tick(50);
+          expect((await r.done).ended).toBe("completed");
+          expect(of("complete")[0].result).toContain("on the remote");
+          expect(hasBranch(w.remote)).toBe(true);
+          expect(w.logs.filter((line) => line.includes("the hub answers again"))).toHaveLength(1);
         } else {
           final = true;
           nextRenewal.resolve({ ok: false, error: mode === "stopped" ? "stopped" : "not_yours", message: mode });
@@ -266,6 +279,14 @@ describe("a partitioned task", () => {
           expect(of("complete").map((call) => call.state)).toEqual(mode === "stopped" ? ["canceled"] : []);
           expect(hasBranch(w.remote)).toBe(false);
           expect(hasBranch(w.checkout)).toBe(false);
+          // A task the hub gave to someone else while this host could not reach it: the run is dropped, said
+          // in the log, and its folder is kept as it is.
+          if (mode === "lost") {
+            expect(
+              w.logs.some((line) => line.includes("gave this task to someone else") && line.includes(dirname(local))),
+            ).toBe(true);
+            expect(sh(local, "log", "-1", "--format=%s")).toBe("add made.txt");
+          }
         }
       } finally {
         r.abandon("test is over");
@@ -935,65 +956,67 @@ describe("a task on a host", () => {
 
   // A lent key goes by the proxy, which makes its certificates with openssl.
   (windows ? it.skip : it).each([
-    { enabled: false, stored: true, only: undefined },
-    { enabled: true, stored: false, only: undefined },
-    { enabled: true, stored: true, only: undefined },
-    { enabled: true, stored: true, only: ["GET /repos/{project}"] },
-  ])("only lends the project API key for allowed pull requests (%j)", async ({ enabled, stored, only }) => {
-    const { h } = hub(),
-      driver = harness(["printf '%s\\n' 'SAY VERDICT: done'"]),
-      w = world(driver, h);
-    const remote = "https://example.test/acme/app.git",
-      api = "api.example.test";
-    if (stored)
-      put(w.settings.secretsDir, {
-        name: "PROJECT_KEY",
-        host: api,
-        value: "made-up-project-key",
-        projects: ["acme/app"],
-        ...(only && { only: [...only] }),
-      });
-    const started = spyOn(proxy, "start").mockResolvedValue({ port: 0, restrict: () => {}, stop: async () => {} });
-    const box = {
-      start: async (spec) => ({
-        process: Bun.spawn(spec.command, {
-          cwd: spec.work,
-          env: spec.env,
-          stdin: "ignore",
-          stdout: "pipe",
-          stderr: "pipe",
+    { stored: false, only: undefined },
+    { stored: true, only: undefined },
+    { stored: true, only: ["GET /repos/{project}"] },
+  ])(
+    "lends a confined task the project API key for pull requests alone, when one is kept (%j)",
+    async ({ stored, only }) => {
+      const { h } = hub(),
+        driver = harness(["printf '%s\\n' 'SAY VERDICT: done'"]),
+        w = world(driver, h);
+      const remote = "https://example.test/acme/app.git",
+        api = "api.example.test";
+      if (stored)
+        put(w.settings.secretsDir, {
+          name: "PROJECT_KEY",
+          host: api,
+          value: "made-up-project-key",
+          projects: ["acme/app"],
+          ...(only && { only: [...only] }),
+        });
+      const started = spyOn(proxy, "start").mockResolvedValue({ port: 0, restrict: () => {}, stop: async () => {} });
+      const box = {
+        start: async (spec) => ({
+          process: Bun.spawn(spec.command, {
+            cwd: spec.work,
+            env: spec.env,
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "pipe",
+          }),
+          end: async () => 0,
         }),
-        end: async () => 0,
-      }),
-    } as Sandbox;
-    const prepare = spyOn(driver, "prepare");
-    const vars = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${w.remote}.insteadOf`, GIT_CONFIG_VALUE_0: remote };
-    const previous = Object.keys(vars).map((key) => [key, process.env[key]] as const);
-    Object.assign(process.env, vars);
-    try {
-      const result = await run(
-        { ...w.settings, project: { ...w.settings.project, remote }, sandbox: box, pullRequests: enabled },
-        "T-1",
-      ).done;
-      expect(result.ended).toBe("completed");
-      const lent = started.mock.calls[0]![0].creds;
-      const instructions = prepare.mock.calls[0]![0].instructions;
-      if (enabled && stored) {
-        expect(lent).toMatchObject([{ name: "PROJECT_KEY", host: api, only: only ?? PRESETS.pr }]);
-        expect(instructions).toContain("open one pull request");
-      } else {
-        expect(lent).toEqual([]);
-        expect(instructions).toContain("Do not open pull requests");
+      } as Sandbox;
+      const prepare = spyOn(driver, "prepare");
+      const vars = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${w.remote}.insteadOf`, GIT_CONFIG_VALUE_0: remote };
+      const previous = Object.keys(vars).map((key) => [key, process.env[key]] as const);
+      Object.assign(process.env, vars);
+      try {
+        const result = await run({ ...w.settings, project: { ...w.settings.project, remote }, sandbox: box }, "T-1")
+          .done;
+        expect(result.ended).toBe("completed");
+        const lent = started.mock.calls[0]![0].creds;
+        const instructions = prepare.mock.calls[0]![0].instructions;
+        // Keeping the key here for the project is the permission: there is no setting beside it.
+        if (stored) {
+          expect(lent).toMatchObject([{ name: "PROJECT_KEY", host: api, only: only ?? PRESETS.pr }]);
+          expect(instructions).toContain("open one pull request");
+          expect(instructions).toContain("the key lent for this is good for these calls only");
+        } else {
+          expect(lent).toEqual([]);
+          expect(instructions).toContain("Do not open pull requests");
+        }
+      } finally {
+        started.mockRestore();
+        prepare.mockRestore();
+        for (const [key, value] of previous) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
       }
-    } finally {
-      started.mockRestore();
-      prepare.mockRestore();
-      for (const [key, value] of previous) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    }
-  });
+    },
+  );
 
   it.skipIf(windows)(
     "keeps what a confined task's package managers download in the task's own folder, from turn to turn, and removes it with the task",
@@ -1452,8 +1475,10 @@ describe("a wait that is written down", () => {
     expect(await again.acknowledged).toBe(true); // what arrives for it now is nobody's here
     expect(await again.done).toMatchObject({ ended: "lost", detail: "T-1 has a newer holder." });
     expect(gone.of("complete")).toEqual([]);
-    // Nothing was committed, so nothing of it is kept.
-    expect([existsSync(fileOf(w.settings.tasksDir, "T-1")), existsSync(kept.work.dir)]).toEqual([false, false]);
+    // The wait is over. The folder stays as it is, with the session it was worked in written down: the task
+    // is still open, and goes on here if it comes back to this host.
+    expect([existsSync(fileOf(w.settings.tasksDir, "T-1")), existsSync(kept.work.dir)]).toEqual([false, true]);
+    expect(going.one(w.settings.tasksDir, "T-1")).toMatchObject({ harness: kept.harness, session: kept.session });
     expect(d.prompts).toHaveLength(1);
 
     const d2 = harness([ask]);
@@ -1479,7 +1504,8 @@ describe("a wait that is written down", () => {
     expect(await again.done).toMatchObject({ ended: "lost" });
     expect(one(w.settings.tasksDir, "T-1")).toEqual(kept);
     expect(existsSync(kept.work.dir)).toBe(true);
-    // The same when the hub is lost for too long while a run waits: the wait is kept for when it is back.
+    // A run that waits while the hub cannot be reached goes on waiting, however long: no number of minutes
+    // ends it. The wait is kept, and is still there when the host itself goes away.
     const d2 = harness([ask]);
     const lost = hub({
       renew: () => {
@@ -1487,8 +1513,16 @@ describe("a wait that is written down", () => {
         return { ok: true };
       },
     });
-    const w2 = world(d2, lost.h, { renewEveryMs: 20, unreachableMs: 60 });
-    expect(await run(w2.settings, "T-1").done).toMatchObject({ ended: "lost" });
+    const w2 = world(d2, lost.h, { renewEveryMs: 20 });
+    const waits = run(w2.settings, "T-1");
+    let ended = false;
+    void waits.done.then(() => (ended = true));
+    for (let i = 0; i < 100 && !w2.logs.some((l) => l.includes("the hub cannot be reached")); i++) await Bun.sleep(20);
+    await Bun.sleep(200);
+    expect(ended).toBe(false);
+    expect(w2.logs.filter((l) => l.includes("the hub cannot be reached"))).toHaveLength(1);
+    waits.abandon("this host is going away");
+    expect(await waits.done).toMatchObject({ ended: "lost" });
     expect(one(w2.settings.tasksDir, "T-1")).toMatchObject({ question: "Tabs or spaces?", session: "s-1" });
     expect(existsSync(join(w2.settings.tasksDir, "T-1", "work"))).toBe(true);
     expect(w2.logs).toContain("T-1 its wait is kept here, to be taken up again");
@@ -1590,6 +1624,161 @@ describe("a wait that is written down", () => {
     expect(of("complete")).toMatchObject([{ task_id: "T-1", state: "completed", epoch: 1 }]);
     expect([d.sessions, second.parked()]).toEqual([[undefined, "s-1"], []]);
     expect(d.prompts[1]).toContain("Spaces.");
+  }, 30_000);
+});
+
+describe("a task that was cut off at work", () => {
+  // A hub that keeps a task's session: the oldest hub this program works with would refuse the post that
+  // says it, which is why it is said only to a hub whose task has a place for it (below). Those refusals
+  // are counted here and let go.
+  afterEach(() => void heldRefused());
+  const claimed = (epoch: number, session: unknown, resume = epoch > 1) => ({
+    claim: (a: any) => ({
+      ok: true,
+      epoch,
+      resume,
+      task: { id: a.task_id, ask: "Add a file called made.txt", traceparent: "", session },
+    }),
+  });
+  const atWork = "echo half > half.txt; echo 'SESSION s-7'; echo ready; exec sleep 30";
+  const here = { harness: "stand-in", id: "s-7", host: "test-host" };
+
+  /** A run stopped in the middle of its first turn, as a host that is stopped leaves it. */
+  async function cutOff(d: Driver, more: Partial<Settings> = {}) {
+    const first = hub(claimed(1, null)),
+      w = world(d, first.h, more),
+      r = run(w.settings, "T-1"),
+      dir = join(w.settings.tasksDir, "T-1", "work");
+    await until(() => going.one(w.settings.tasksDir, "T-1")?.session === "s-7" && existsSync(join(dir, "half.txt")));
+    // Written down while the turn runs: a host that is killed outright leaves exactly this, and runs nothing more.
+    expect(going.one(w.settings.tasksDir, "T-1")).toMatchObject({
+      v: 1,
+      task: "T-1",
+      harness: "stand-in",
+      session: "s-7",
+      work: { dir, branch: "hypha/t-1" },
+    });
+    expect(first.of("post").filter((p) => p.kind === "session")[0].text).toStartWith(
+      '{"harness":"stand-in","id":"s-7"',
+    );
+    r.abandon("this host was stopped");
+    expect(await r.done).toMatchObject({ ended: "lost", detail: "this host was stopped" });
+    // Nothing was said of the task, and its folder is as the lead left it, with what it had not committed.
+    expect(first.of("complete")).toEqual([]);
+    expect(existsSync(join(dir, "half.txt"))).toBe(true);
+    expect(going.one(w.settings.tasksDir, "T-1")).toMatchObject({ session: "s-7" });
+    expect(w.logs.some((l) => l.includes("to go on in if the task comes back to this host"))).toBe(true);
+    return { w, dir };
+  }
+
+  it("goes on in the same session and the same folder when the host that was stopped is offered it again", async () => {
+    const d = harness([atWork, commitAndSay("Finished it.\\nVERDICT: done")]);
+    const { w, dir } = await cutOff(d);
+    const second = hub(claimed(2, here)),
+      again = run({ ...w.settings, hub: second.h }, "T-1");
+    expect(again.info()).toMatchObject({ harness: "stand-in" });
+    expect((await again.done).ended).toBe("completed");
+    // One session throughout: the turn after the stop continues it, told only that it was cut off.
+    expect(d.sessions).toEqual([undefined, "s-7"]);
+    expect(d.prompts[1]).toStartWith("The host this task runs on stopped");
+    expect(d.prompts[1]).not.toContain("Add a file called made.txt");
+    expect(
+      w.logs.some((l) => l.includes(`goes on in the folder it was at work in when it was cut off (${dirname(dir)})`)),
+    ).toBe(true);
+    // What was not committed when it was cut off was there for that turn.
+    expect(sh(w.remote, "show", "--name-only", "--format=", "hypha/t-1").split("\n").sort()).toEqual([
+      "half.txt",
+      "made.txt",
+    ]);
+    expect(second.of("complete")[0]).toMatchObject({ state: "completed", epoch: 2 });
+    // The session is the one the hub has: it is not said again. And the task has ended, so nothing is kept.
+    expect(second.of("post").filter((p) => p.kind === "session")).toEqual([]);
+    expect([existsSync(going.fileOf(w.settings.tasksDir, "T-1")), existsSync(dir)]).toEqual([false, false]);
+  }, 30_000);
+
+  it("begins a new session in the same folder, told what is known, when the session was not kept", async () => {
+    // The harness will not continue it: the turn ends at once with nothing said.
+    const d = harness([atWork, "exit 3", commitAndSay("Finished it.\\nVERDICT: done")]);
+    const { w } = await cutOff(d);
+    const second = hub(claimed(2, here)),
+      again = run({ ...w.settings, hub: second.h }, "T-1");
+    expect((await again.done).ended).toBe("completed");
+    expect(d.sessions).toEqual([undefined, "s-7", undefined]);
+    expect(d.prompts[2]).toStartWith("Add a file called made.txt");
+    expect(d.prompts[2]).toContain("Decisions recorded:\n- Use a text file.");
+    expect(d.prompts[2]).toContain("the session you worked in could not be continued, so this is a new one");
+    expect(d.prompts[2]).toContain("What you had changed is here as you left it");
+    expect(sh(w.remote, "show", "--name-only", "--format=", "hypha/t-1").split("\n").sort()).toEqual([
+      "half.txt",
+      "made.txt",
+    ]);
+    // The new session is said to the hub, which had the old one.
+    expect(
+      second
+        .of("post")
+        .filter((p) => p.kind === "session")
+        .map((p) => p.text),
+    ).toEqual(['{"harness":"stand-in","id":"s-1"}']);
+
+    // And one on an account the task no longer runs on is not continued at all: a harness keeps a session
+    // in the folder of the account it was begun on.
+    const d2 = harness([atWork, commitAndSay("Finished it.\\nVERDICT: done")]);
+    const other = await cutOff(d2, { account: { name: "work", dir: "/accounts/work" } });
+    expect(going.one(other.w.settings.tasksDir, "T-1")!.account).toEqual({ name: "work", dir: "/accounts/work" });
+    const moved = run(
+      { ...other.w.settings, hub: hub(claimed(2, here)).h, account: { name: "default", dir: null } },
+      "T-1",
+    );
+    expect((await moved.done).ended).toBe("completed");
+    expect(d2.sessions).toEqual([undefined, undefined]);
+    expect(d2.prompts[1]).toContain("the session you worked in could not be continued");
+  }, 30_000);
+
+  it("begins anew from the remote when another host has worked on the task since, or the hub has no session of this host's", async () => {
+    for (const session of [{ ...here, host: "another-host" }, null]) {
+      const d = harness([atWork, commitAndSay("Finished it.\\nVERDICT: done")]);
+      const { w, dir } = await cutOff(d);
+      const second = hub(claimed(2, session)),
+        again = run({ ...w.settings, hub: second.h }, "T-1");
+      expect((await again.done).ended).toBe("completed");
+      expect(d.sessions).toEqual([undefined, undefined]);
+      expect(d.prompts[1]).toStartWith("Add a file called made.txt");
+      expect(d.prompts[1]).toContain("This task was begun before and interrupted");
+      expect(w.logs.some((l) => l.includes("goes on in the folder"))).toBe(false);
+      // A copy made anew: what the run before had not committed is not in it.
+      expect(sh(w.remote, "show", "--name-only", "--format=", "hypha/t-1")).toBe("made.txt");
+      expect(existsSync(dir)).toBe(false);
+    }
+  }, 30_000);
+
+  it("keeps the folder of a task that is still open, and clears it up once the task has ended", async () => {
+    const d = harness([atWork]);
+    const { w, dir } = await cutOff(d);
+    let ended: boolean | null = false;
+    const o = { ended: async () => ended, here: () => false, log: w.settings.log };
+    expect(await clearLeft(w.settings.tasksDir, o)).toEqual([]);
+    ended = null; // the hub could not say
+    expect(await clearLeft(w.settings.tasksDir, o)).toEqual([]);
+    ended = true;
+    expect(await clearLeft(w.settings.tasksDir, { ...o, here: () => true })).toEqual([]); // it is running here again
+    expect(existsSync(join(dir, "half.txt"))).toBe(true);
+    expect(await clearLeft(w.settings.tasksDir, o)).toEqual(["T-1"]);
+    expect(existsSync(dirname(dir))).toBe(false);
+
+    // One that holds commits that reached nowhere else is kept, as at the end of any run, and is not looked at again.
+    const d2 = harness([
+      "echo 'SESSION s-7'; echo made > made.txt && git add -A && git commit -q -m 'add made.txt'; echo half > half.txt; exec sleep 30",
+    ]);
+    const kept = await cutOff(d2),
+      o2 = { ...o, log: kept.w.settings.log };
+    expect(await clearLeft(kept.w.settings.tasksDir, o2)).toEqual([]);
+    expect(sh(kept.dir, "log", "-1", "--format=%s")).toBe("add made.txt");
+    expect(existsSync(going.fileOf(kept.w.settings.tasksDir, "T-1"))).toBe(false);
+    expect(
+      kept.w.logs.filter((l) => l.includes("commits that reached neither the remote nor the checkout are kept in")),
+    ).toHaveLength(1);
+    expect(await clearLeft(kept.w.settings.tasksDir, o2)).toEqual([]);
+    expect(kept.w.logs.filter((l) => l.includes("are kept in"))).toHaveLength(1);
   }, 30_000);
 });
 
@@ -1699,6 +1888,28 @@ describe("what a lead is told", () => {
     );
     // A pull request still goes to the project's default branch, whatever the work started from.
     expect(three).toContain("open one pull request from hypha/t-12 into main");
+  });
+
+  it("tells a lead that is not confined that it works as its owner does, and opens a pull request with the owner's sign-in", () => {
+    const own = instructions({ ...brief, from: [], confined: false, pullRequests: true });
+    expect(own).toContain("You work as the person whose machine this is");
+    expect(own).toContain("Do not push: the host puts the branch on the remote for you.");
+    expect(own).not.toContain("You are confined");
+    expect(own).not.toContain("You can reach only the places this host allows");
+    expect(own).toContain("open one pull request from hypha/t-12 into main");
+    expect(own).toContain("gh pr create --head hypha/t-12 --base main");
+    expect(own).toContain("If this machine is not signed in for that, open none and say so in your summary.");
+    // Nothing of a lent key, which such a lead has none of.
+    expect(own).not.toContain("key lent");
+    expect(own).not.toContain("are refused");
+    // A confined lead is told what it always was: of its limits, and of the calls its lent key allows.
+    const held = instructions({ ...brief, from: [], confined: true, pullRequests: true });
+    expect(held).toContain("You are confined to this folder and what the host gives you.");
+    expect(held).toContain("the key lent for this is good for these calls only");
+    expect(held).toContain("The `gh pr` commands go another way and are refused.");
+    expect(instructions({ ...brief, from: [], pullRequests: true })).toBe(held);
+    // And one with no key for the project's API opens none.
+    expect(instructions({ ...brief, from: [], confined: true })).toContain("- Do not open pull requests");
   });
 
   it("reads that a lead waits for tasks it opened", () => {
