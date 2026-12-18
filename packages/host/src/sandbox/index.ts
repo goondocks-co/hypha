@@ -18,6 +18,18 @@ export interface Spec {
   read: string[];
   /** More it may write (and read). */
   write: string[];
+  /**
+   * What it may not read though it lies inside something given to read: other work's records in a folder a
+   * harness needs for its settings. A folder given to write inside one of these stays open. macOS only yet:
+   * the Linux driver refuses a spec that names any, so that nothing is left open by not being understood.
+   */
+  hide?: string[];
+  /**
+   * Files it may write in a folder it may not otherwise write: each a path, and every path that begins with
+   * it, because a program replaces a file by writing another beside it under a longer name. macOS only yet,
+   * as `hide` is.
+   */
+  files?: string[];
   /** The port on this machine its proxy listens on. Nothing else on the network is reachable. */
   proxyPort: number;
   /** Folders of local sockets it may connect to. */

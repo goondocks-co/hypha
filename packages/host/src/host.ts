@@ -27,6 +27,9 @@ export interface Deps {
   leads(): Driver[];
   /** Why a harness cannot start inside this machine's sandbox, when it was tried and could not (see fit.ts); null otherwise. */
   unfit?(harness: string): string | null;
+  /** May a task with this harness be held to its own part of the harness's folders, and what to say when one held so lost its session (see fit.ts). */
+  narrow?(harness: string): boolean;
+  widen?(harness: string, why: string): void;
   start(s: Settings, taskId: string): Run;
   /** Folders the host keeps: tasks' copies, and secrets. */
   tasksDir: string;
@@ -264,6 +267,8 @@ export function host(d: Deps): Host {
       sockets: cfg.confine.sockets,
       write: cfg.confine.write,
       read: [...programs(d.env.PATH ?? "", d.env.HOME ?? "", [driver.bin]), ...cfg.confine.read],
+      narrow: () => d.narrow?.(driver.name) ?? false,
+      widen: (why) => d.widen?.(driver.name, why),
       share: cfg.share,
       pullRequests: cfg.pullRequests,
       place: place(taskId),

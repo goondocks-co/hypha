@@ -95,6 +95,73 @@ describe("Claude Code", () => {
   });
 });
 
+// What a task with Claude Code may reach of Claude Code's own folder. The names are Claude Code's own.
+describe("Claude Code's own folders for one task", () => {
+  const mac = process.platform === "darwin";
+  it.skipIf(!mac)(
+    "on macOS: its own sessions to write, the sign-in file, and other projects' sessions kept from it",
+    () => {
+      const n = claude.narrow!("/Users/pat", "/Users/pat/code/my.app_1 two")!;
+      const own = "/Users/pat/.claude";
+      expect(n.sessions).toBe(`${own}/projects/-Users-pat-code-my-app-1-two`);
+      expect(n.write).toEqual([n.sessions]);
+      // Every other project's sessions, and what else is kept of sessions: the names known in Claude Code 2.1.
+      expect(n.hide).toEqual(
+        [
+          "projects",
+          "history.jsonl",
+          "file-history",
+          "paste-cache",
+          "image-cache",
+          "debug",
+          "plans",
+          "tasks",
+          "todos",
+          "teams",
+          "jobs",
+          "sessions",
+          "session-env",
+          "shell-snapshots",
+          "transcripts",
+          "backups",
+          "telemetry",
+          "daemon",
+        ].map((name) => `${own}/${name}`),
+      );
+      // Not what Claude Code needs to run as its owner set it up.
+      for (const name of [
+        "settings.json",
+        "plugins",
+        "skills",
+        "hooks",
+        "commands",
+        "agents",
+        "rules",
+        ".credentials.json",
+      ])
+        expect(n.hide).not.toContain(`${own}/${name}`);
+      expect(n.read).toEqual(["/Users/pat/Library/Keychains", own, "/Users/pat/.claude.json"]);
+      expect(n.files).toEqual(
+        [".credentials.json", ".storage-write.lock", ".oauth_refresh.lock"].map((f) => `${own}/${f}`),
+      );
+      // All of its folders are still what it is given when the rule cannot be relied on.
+      expect(claude.folders("/Users/pat").write).toEqual([own, "/Users/pat/.claude.json"]);
+    },
+  );
+  it.skipIf(!mac)("on macOS: not for a work folder whose session folder Claude Code names by another rule", () => {
+    expect(claude.narrow!("/Users/pat", `/Users/pat/code/${"long-".repeat(40)}`)).toBeNull();
+    expect(claude.narrow!("/Users/pat", "/Users/pat/code/caf\u00e9")).toBeNull();
+    expect(claude.narrow!("/Users/pat", "relative/path")).toBeNull();
+  });
+  it.skipIf(mac)("on Linux and Windows: all of its folders, as before", () => {
+    expect(claude.narrow!("/home/pat", "/home/pat/code/app")).toBeNull();
+  });
+  it("Codex is given all of its folders everywhere", () => {
+    expect(codex.narrow).toBeUndefined();
+    expect(codex.probe).toBeUndefined();
+  });
+});
+
 describe("Codex", () => {
   it("is started with its own sandbox off, instructions and Hypha's tools as settings, and no token on the command line", () => {
     const s = setup(),
@@ -146,6 +213,33 @@ describe("a lead", () => {
     await l.turn("two");
     expect(seen[0]).not.toContain("resume");
     expect(seen[1]!.slice(4, 6)).toEqual(["resume", "t-7"]);
+  });
+  it("begins a new session when the one it would continue is no longer there", async () => {
+    const seen: string[][] = [],
+      asked: string[] = [];
+    let there = true;
+    const l = lead(
+      codex,
+      setup(),
+      (cmd) => {
+        seen.push(cmd);
+        return fake(
+          `${out({ type: "thread.started", thread_id: `t-${seen.length}` })}; ${out({ type: "item.completed", item: { type: "agent_message", text: "ok" } })}; ${out({ type: "turn.completed", usage: {} })}`,
+        )();
+      },
+      {
+        kept(session) {
+          asked.push(session);
+          return there;
+        },
+      },
+    );
+    await l.turn("one"); // a first turn has nothing to continue: nothing is asked
+    await l.turn("two");
+    there = false;
+    expect(await l.turn("three")).toMatchObject({ status: "ok", session: "t-3" });
+    expect(asked).toEqual(["t-1", "t-2"]);
+    expect(seen.map((cmd) => cmd.includes("resume"))).toEqual([false, true, false]);
   });
   it("calls a turn failed when the harness ends without a result, with what it printed", async () => {
     const r = await lead(codex, setup(), fake("echo 'not signed in' >&2; exit 3")).turn("one");

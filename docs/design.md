@@ -508,7 +508,12 @@ and cannot reach a place that is not on its list.
 **What it does not.** The owner's own tasks may run unconfined if the owner turns confinement off for them;
 other people's never do. A confined task that runs on the owner's own harness sign-in must be able to use that
 sign-in: it can write the harness's own folders, and on macOS read the login keychain where Claude Code keeps
-its sign-in. A task on a lent key runs in a home folder of its own inside the task, reaches of its harness's
+its sign-in. With Claude Code on macOS it is held to less of them: it reads Claude Code's settings, writes
+only the folder its own sessions are kept in and the sign-in file, and cannot read other projects' sessions or
+the other records Claude Code keeps of sessions (prompt history, copies of edited files, pasted text, logs, plans and task lists; [safety.md](safety.md) names them). Where a session is kept is Claude Code's own rule, so the host tries
+it on each machine when it starts, and gives a task all of the folders, as before, on a machine where the
+trial's session was not found; it says so in its log and on its page. With Codex, and on Linux, a task has all
+of the harness's folders. A task on a lent key runs in a home folder of its own inside the task, reaches of its harness's
 services only the key's own, not its sign-in pages, and has no access to the owner's sign-in or keychain. Every
 task of another person, and every task on a pool's host, runs that way; so does the owner's own once a key for
 its harness is lent to its project.
