@@ -246,8 +246,13 @@ export async function call(
       if (d.epoch !== undefined)
         return d.kind === "usage"
           ? routing.used(c, d.task_id, me, d.epoch, d.text)
-          : tasks.post(c, d.task_id, me, d.epoch, d.kind ?? "progress", d.text);
+          : d.kind === "session"
+            ? tasks.session(c, d.task_id, me, d.epoch, d.text)
+            : tasks.post(c, d.task_id, me, d.epoch, d.kind ?? "progress", d.text);
       if (!who.taskId) return no("invalid", "Pass the epoch from claim.");
+      // Which session a lead works in is its host's to say, with the epoch it holds the task by.
+      if (d.kind === "session")
+        return no("invalid", "A post of kind session is the holder's, with the epoch from claim.");
       const task = tasks.get(c, d.task_id);
       if (!task) return no("not_found", `There is no task ${d.task_id}.`);
       tasks.record(c, task, "post", `agent:${me}`, { kind: d.kind ?? "progress", text: d.text });

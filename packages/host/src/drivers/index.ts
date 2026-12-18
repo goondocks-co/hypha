@@ -108,6 +108,8 @@ export interface Driver {
   prepare(s: Setup): Record<string, string>;
   /** The command for one turn: the first, or another in the session given. */
   turn(s: Setup, prompt: string, session?: string): string[];
+  /** What a person types in the task's work folder to take that session up themselves. */
+  byHand?(session: string): string;
   /** Read one line of the harness's output into `turn`. */
   read(line: string, turn: Turn): Step[];
 }

@@ -9,6 +9,7 @@ import { installed } from "./drivers";
 import { fitness } from "./fit";
 import { accounts as findAccounts, keyOf, shown as folderShown, ticked } from "./accounts";
 import { found, projects, sweep } from "./git";
+import { waits } from "./waiting";
 import { folders, host, serve } from "./host";
 import { connect, hubSaid, releaseOf } from "./hub";
 import { remotes } from "./remotes";
@@ -501,6 +502,7 @@ if (cmd === "run") {
     narrow: fit.narrow,
     widen: fit.widen,
     accounts: acct.usable,
+    accountsAsked: () => acct.look(),
     start: run,
     ...at,
     env: { ...env, TERM: "dumb" },
@@ -575,6 +577,14 @@ if (cmd === "run") {
             running: h.running().filter((task) => !h.parked().includes(task)),
             waiting: h.waiting(),
             parked: h.parked(),
+            tasks: h.tasks().map(({ account, ...t }) => {
+              const driver = installed().find((l) => l.name === t.harness),
+                typed = t.session && driver?.byHand?.(t.session);
+              // Another account than the default is a folder named to the harness in its own variable.
+              const named =
+                account?.dir && driver?.home ? `${driver.home.variable}=${JSON.stringify(account.dir)} ` : "";
+              return { ...t, ...(account && { account: account.name }), ...(typed && { byHand: named + typed }) };
+            }),
           };
         },
       },
@@ -596,7 +606,8 @@ if (cmd === "run") {
         const r = await hub.call<"get_task", { task: Task }>("get_task", { task_id: task });
         return r.ok ? r.task : null;
       },
-      running: (task) => h.running().includes(task) || h.waiting().includes(task),
+      // A task that waits here and has not been taken up again yet is one this host still has.
+      running: (task) => h.running().includes(task) || h.waiting().includes(task) || waits(at.tasksDir, task),
       keepMs: cfg.limits.keepDays * 86_400_000,
       scratch: join(state(), "sweep"),
       log: (t) => log(`clearing up ${t}`),

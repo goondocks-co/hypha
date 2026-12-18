@@ -24,12 +24,16 @@ describe("a host's settings", () => {
     expect(load()).toMatchObject({ hub: "https://hub.example.test", limits: { tasks: 5, keepDays: 7 } });
   });
 
-  it("let a question wait a day for a person, and keep what a file written before says", () => {
+  it("set no limit to how long a question waits for a person, and take a file written when there was one", () => {
     const dir = fresh();
-    expect(load().limits.answerMinutes).toBe(1440);
-    // A host set up when the wait was half an hour has that in its file: it is its owner's to change.
-    writeFileSync(join(dir, "host.json"), JSON.stringify({ format: 1, limits: { answerMinutes: 30 } }));
-    expect(load().limits).toMatchObject({ answerMinutes: 30, tasks: 2 });
+    expect(load().limits).toEqual({ tasks: 2, budgetUsd: 0, unreachableMinutes: 15, keepDays: 7 });
+    // A host set up when a question waited a set number of minutes has that in its file. It loads as it is,
+    // the number means nothing any more, and the next save leaves it out.
+    writeFileSync(join(dir, "host.json"), JSON.stringify({ format: 1, limits: { answerMinutes: 30, tasks: 3 } }));
+    const c = load();
+    expect(c.limits).toEqual({ tasks: 3, budgetUsd: 0, unreachableMinutes: 15, keepDays: 7 });
+    save(c);
+    expect(readFileSync(join(dir, "host.json"), "utf8")).not.toContain("answerMinutes");
   });
 
   it("keep the program current by itself unless the file plainly says not to, on the stable channel unless it says beta", () => {

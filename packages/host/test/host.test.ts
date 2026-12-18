@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxItem, Result } from "@hypha/protocol";
@@ -9,6 +9,7 @@ import { host, leadName, serve, type Deps, type Host } from "../src/host";
 import type { Outcome, Run, Settings } from "../src/runner";
 import type { Sandbox } from "../src/sandbox";
 import { put } from "../src/secrets";
+import { fileOf, keep, type Waiting } from "../src/waiting";
 import { asked, heldRefused } from "./held";
 
 const driver = (name: string) =>
@@ -35,6 +36,8 @@ function setup(over: Partial<Deps> = {}, cfg: Partial<Config> = {}, tasks: Recor
       finish(o?: Partial<Outcome>): void;
       got: InboxItem[];
       abandoned?: string;
+      /** What had been kept of the task, when it is one taken up again and not one begun. */
+      waited?: Waiting;
     }[] = [],
     logs: string[] = [];
   const starts = new Map<string, () => void>(),
@@ -87,16 +90,23 @@ function setup(over: Partial<Deps> = {}, cfg: Partial<Config> = {}, tasks: Recor
       { name: "acme/site", path: "/code/site", remote: "git@example.test:acme/site.git" },
     ],
     leads: () => [driver("claude"), driver("codex")],
-    start(settings, taskId): Run {
+    start(settings, taskId, waited): Run {
       let finish!: (o?: Partial<Outcome>) => void;
       const got: InboxItem[] = [],
-        entry = { taskId, settings, got, finish: (o: Partial<Outcome> = {}) => finish(o) } as (typeof started)[number];
+        entry = {
+          taskId,
+          settings,
+          got,
+          finish: (o: Partial<Outcome> = {}) => finish(o),
+          ...(waited && { waited }),
+        } as (typeof started)[number];
       started.push(entry);
       starts.get(taskId)?.();
       return {
         task: taskId,
         acknowledged: Promise.resolve(true),
         deliver: (i) => got.push(i),
+        info: () => ({ harness: settings.driver.name }),
         abandon: (why) => {
           entry.abandoned = why;
           finish({ ended: "lost" });
@@ -512,7 +522,8 @@ describe("a host", () => {
     expect([s.h.running(), s.h.waiting(), s.h.parked()]).toEqual([["T-1", "T-2"], ["T-3"], ["T-1"]]);
     expect(load()).toEqual([1, 1, 1]); // one place taken of one: the hub sends nothing more here yet
     expect(s.logs).toContain("T-1 parked: its place is free while it waits");
-    // A host with a parked run is not quiet: it would end that run if it stopped to move to a new program.
+    // A parked run does not keep a host from stopping to move to a new program: it is written down (waiting.ts),
+    // and taken up again after. The task that has its place does.
     expect(s.h.quiet()).toBe(false);
     // The answer has come and there is no room: T-1 waits, ahead of T-3.
     let back = false;
@@ -548,7 +559,7 @@ describe("a host", () => {
     const s = setup({}, { limits: { ...defaults().limits, tasks: 1 } });
     await s.h.take([offer("T-1", 1), offer("T-2", 2)]);
     s.started[0]!.settings.place.leave(); // T-2 starts in its place
-    // Nobody answered: T-1 ends parked. Its place was T-2's already, so nothing more starts.
+    // Stopped by a person: T-1 ends parked. Its place was T-2's already, so nothing more starts.
     s.started[0]!.finish({ ended: "failed" });
     await Bun.sleep(0);
     expect([s.h.running(), s.h.parked()]).toEqual([["T-2"], []]);
@@ -588,6 +599,147 @@ describe("a host", () => {
     // task was opened under: there is nobody to tell, and each is dealt with all the same.
     expect(await s.h.take([result(4, { parent: "T-404" }), result(5, {})])).toEqual([4, 5]);
     expect([s.started[0]!.got, s.started[1]!.got]).toEqual([[mine], []]);
+  });
+
+  /** What a host keeps of a task that waits for a person: here made up, with no folder behind it. */
+  const waits = (id: string, more: Partial<Waiting> = {}): Waiting => ({
+    v: 1,
+    task: { id, contextId: id, project: "acme/app", createdBy: "person:UOWNER" } as unknown as Waiting["task"],
+    epoch: 3,
+    harness: "codex",
+    session: "s-9",
+    work: { root: `/state/tasks/${id}`, dir: `/state/tasks/${id}/work` } as Waiting["work"],
+    for: "answer",
+    question: "Which one?",
+    summary: "",
+    told: [],
+    usage: null,
+    arrived: [],
+    ...more,
+  });
+  const answerFor = (taskId: string, id: number): InboxItem => ({
+    id,
+    agent: "mac",
+    kind: "answer",
+    taskId,
+    body: { by: "person:UOWNER", text: "The first." },
+    at: 0,
+  });
+
+  it("takes up again what waited here when it starts: parked, led by the harness its session is in, before anything is read to it", async () => {
+    const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
+    keep(tasksDir, waits("T-9"));
+    const s = setup({ tasksDir }, { limits: { ...defaults().limits, tasks: 1 } });
+    // An answer read before the task is here again is not said to be read: it stays at the hub.
+    expect(await s.h.take([answerFor("T-9", 5)])).toEqual([]);
+    await s.h.restore();
+    await Bun.sleep(0);
+    expect(s.started).toMatchObject([{ taskId: "T-9", waited: { epoch: 3, session: "s-9" } }]);
+    // This machine would lead a new task with Claude Code. The session is Codex's, so Codex goes on with it.
+    expect([s.d.cfg.lead, s.started[0]!.settings.driver.name]).toEqual(["claude", "codex"]);
+    // It takes no place and holds nothing up: an offer starts beside it, and the host could stop.
+    expect([s.h.running(), s.h.parked(), s.h.quiet()]).toEqual([["T-9"], ["T-9"], true]);
+    expect(s.h.tasks()).toEqual([{ task: "T-9", parked: true, harness: "codex" }]);
+    expect(await s.h.take([answerFor("T-9", 5), offer("T-1", 6)])).toEqual([5, 6]);
+    expect([s.started[0]!.got.map((i) => i.id), s.h.running()]).toEqual([[5], ["T-9", "T-1"]]);
+    // Asked again, it leaves alone what it has already taken up.
+    await s.h.restore();
+    expect(s.started).toHaveLength(2);
+    expect(s.calls.filter((c) => c.tool === "claim" || c.tool === "decline")).toEqual([]);
+  });
+
+  it("takes a waiting task up on the account its session began on, and on another in a new session only when that one may not be used", async () => {
+    const account = (name: string, dir: string | null) => ({ harness: "codex", name, dir, signedIn: true });
+    const work = account("work", "/Users/pat/.codex-work"),
+      first = account("default", null),
+      on = { name: "work", dir: "/Users/pat/.codex-work" };
+    const kept = (usable: ReturnType<typeof account>[], cfg: Partial<Config> = {}) => {
+      const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
+      keep(tasksDir, waits("T-9", { account: on }));
+      let asked = 0;
+      const s = setup(
+        {
+          tasksDir,
+          accounts: (h) => (h === "codex" ? usable : [first]),
+          accountsAsked: async () => void asked++,
+        },
+        cfg,
+      );
+      return { s, asked: () => asked };
+    };
+    // Both may be used. In turn it would be the default one's; the session is on the work account, and stays.
+    const both = kept([first, work]);
+    await both.s.h.restore();
+    expect(both.asked()).toBe(1); // only the default account is known until each harness has been asked
+    expect(both.s.started[0]).toMatchObject({ settings: { account: on }, waited: { session: "s-9", account: on } });
+    expect(both.s.h.tasks()).toEqual([{ task: "T-9", parked: true, harness: "codex" }]);
+    // It counts as that account's: the next task of the owner's begins on the other, though the work one is
+    // the first found and nothing else is on either.
+    const counted = kept([work, first], { lead: "codex" });
+    await counted.s.h.restore();
+    await counted.s.h.take([offer("T-1", 2)]);
+    expect(counted.s.started[1]!.settings).toMatchObject({ driver: { name: "codex" }, account: { name: "default" } });
+
+    // The work account was unticked, or is signed out: the task goes on with one that may be used, and its
+    // session, which is in the other's folder, is not continued.
+    const other = kept([first]);
+    await other.s.h.restore();
+    expect(other.s.started[0]!.settings.account).toEqual({ name: "default", dir: null });
+    expect(other.s.started[0]!.waited).toMatchObject({ question: "Which one?", account: on });
+    expect(other.s.started[0]!.waited!.session).toBeUndefined();
+    expect(other.s.logs.join("\n")).toContain(
+      "T-9 waited on codex's work account, which is not ticked or not signed in now: it goes on in a new session on the default account",
+    );
+
+    // None may be used: it keeps its own, and the harness says what is wrong when the turn is made.
+    const none = kept([]);
+    await none.s.h.restore();
+    expect(none.s.started[0]).toMatchObject({ settings: { account: on }, waited: { session: "s-9" } });
+    expect(none.s.calls.filter((c) => c.tool === "complete")).toEqual([]);
+  });
+
+  it("says so, and keeps the folder, when a task that waited here cannot go on as the machine now is", async () => {
+    const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
+    keep(tasksDir, waits("T-9"));
+    const s = setup({ tasksDir, leads: () => [driver("claude")] });
+    await s.h.restore();
+    expect(s.started).toEqual([]);
+    expect(s.calls.filter((c) => c.tool === "complete")).toEqual([
+      {
+        tool: "complete",
+        args: {
+          agent: "mac",
+          task_id: "T-9",
+          epoch: 3,
+          state: "failed",
+          result:
+            "This task waited on `mac`, which cannot go on with it now: `mac` no longer leads with codex, which this task's session was begun in.",
+        },
+      },
+    ]);
+    expect(existsSync(fileOf(tasksDir, "T-9"))).toBe(false);
+    expect(s.logs.join("\n")).toContain("Its folder is kept: /state/tasks/T-9");
+  });
+
+  it("looks for what waited here before it reads what has arrived", async () => {
+    const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
+    keep(tasksDir, waits("T-9"));
+    const stop = new AbortController(),
+      begun: number[] = [];
+    const s = setup({
+      tasksDir,
+      hub: {
+        close: async () => {},
+        call: async (tool: string) => {
+          if (tool !== "inbox") return { ok: true };
+          begun.push(s.started.length);
+          stop.abort();
+          return { ok: true, items: [] };
+        },
+      } as Deps["hub"],
+    });
+    await serve(s.h, s.d, stop.signal);
+    expect(begun[0]).toBe(1);
   });
 
   it("takes nothing more once it is stopping, so what arrived then stays at the hub for when it is back", async () => {

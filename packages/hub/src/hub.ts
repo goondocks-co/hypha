@@ -31,7 +31,7 @@ export class Hub extends DurableObject<Env> {
   private c: Ctx;
   /** Calls that are waiting for something to change, by what they wait for. */
   private waiting = new Map<string, Set<() => void>>();
-  /** How long a task may wait to be taken, answered or approved: a day, or what this deployment sets (an hour to 30 days). */
+  /** How long a task nobody holds may wait to be taken or approved: a day, or what this deployment sets (an hour to 30 days). */
   private get idleMs(): number {
     return duration(this.env.CLOSE_AFTER_HOURS, HOUR_MS, IDLE_CLOSE_MS);
   }

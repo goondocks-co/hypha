@@ -15,20 +15,27 @@ export const sh = (cwd: string, ...args: string[]) => {
 };
 
 /** A stand-in harness: each turn runs the shell script the test gave for it, and prints what a harness would. */
-export function harness(turns: string[], onLine?: (line: string) => void): Driver & { prompts: string[] } {
-  const prompts: string[] = [];
+export function harness(
+  turns: string[],
+  onLine?: (line: string) => void,
+): Driver & { prompts: string[]; sessions: (string | undefined)[] } {
+  const prompts: string[] = [],
+    sessions: (string | undefined)[] = [];
   return {
     name: "stand-in",
     bin: "sh",
     reports: { cost: false, running: false },
     prompts,
+    /** The session each turn was to continue: none for one that begins a session. */
+    sessions,
     folders: () => ({ read: [], write: [] }),
     tmpEnv: [],
     reach: [],
     key: { secret: "EXAMPLE_API_KEY", host: "api.example.test", env: "EXAMPLE_KEY" },
     prepare: () => ({}),
-    turn(_s, prompt) {
+    turn(_s, prompt, session) {
       prompts.push(prompt);
+      sessions.push(session);
       return [SH, "-c", turns[prompts.length - 1] ?? "exit 9"];
     },
     read(line, turn) {
@@ -76,7 +83,6 @@ export function world(driver: Driver, h: Hub, more: Partial<Settings> = {}) {
     pullRequests: false,
     // A place of its own, as a host with room gives: left and taken again without waiting.
     place: { leave() {}, take: async () => {} },
-    answerMs: 2_000,
     unreachableMs: 60_000,
     env: { PATH: process.env.PATH!, HOME: top },
     log: (t) => logs.push(t),

@@ -188,7 +188,8 @@ describe(`the hub of ${HELD}, kept as text`, () => {
       log: (text) => logs.push(text),
     };
     const h = host(d);
-    // A newer program is in place from the start: the host moves to it only when nothing is in hand.
+    // A newer program is in place from the start: the host moves to it when nothing is at work. A task that
+    // waits for a person is not in its way: it is written down, and the host that starts takes it up again.
     let gone = false;
     const move = mover({
       same: () => false,
@@ -202,14 +203,14 @@ describe(`the hub of ${HELD}, kept as text`, () => {
     try {
       // The lead has asked its question and the task waits on a person, kept all the while.
       await until(() => hub.of("ask_human").length === 1 && hub.of("renew").length >= 2);
+      await until(() => h.parked().length === 1);
+      expect([h.running(), h.quiet(), gone]).toEqual([["T-1"], true, false]);
       move.look();
-      expect([h.running(), h.quiet(), gone, !!move.waiting()]).toEqual([["T-1"], false, false, true]);
+      expect(gone).toBe(true);
       hub.answers();
       await until(() => hub.of("complete").length === 1 && hub.of("decline").length === 1);
       await h.idle();
       await until(() => h.quiet());
-      move.look();
-      expect(gone).toBe(true);
     } finally {
       stop.abort();
       await serving;

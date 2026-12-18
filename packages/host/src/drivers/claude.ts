@@ -83,6 +83,8 @@ export const claude: Driver = {
     return { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
   },
 
+  byHand: (session: string) => `claude --resume ${session}`,
+
   turn(s: Setup, prompt: string, session?: string) {
     const f = files(s);
     return [
