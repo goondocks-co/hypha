@@ -20,6 +20,7 @@ import {
   type Result,
   type Task,
   type TaskEvent,
+  type TaskSession,
   type TaskState,
   type TerminalState,
   type ThreadTask,
@@ -55,6 +56,7 @@ const toTask = (r: Row): Task => ({
   from: JSON.parse(r.starts_from as string) as string[],
   after: JSON.parse(r.waits_for as string) as string[],
   waiting: !!r.waiting,
+  session: r.session ? (JSON.parse(r.session as string) as TaskSession) : null,
   traceparent: r.traceparent as string,
   createdAt: r.created_at as number,
   updatedAt: r.updated_at as number,
@@ -304,8 +306,13 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
  * Who holds a task without a heartbeat. A host renews its lease every 30 seconds for as long as it runs. A
  * person's session (or one that session launched) and a cloud agent keep no such clock: they work in turns
  * and runs that start and end, with nothing going in between. So their claim lasts CLOUD_LEASE_MS from the
- * last thing they said about the task, and does not lapse while the task waits on someone else: on a person,
- * or on a task opened under it.
+ * last thing they said about the task, and does not lapse while the task waits on a task opened under it.
+ *
+ * Nobody's claim lapses while the task waits for a person: nobody is working then, the person may answer in
+ * a minute or in a week, and the machine that asked may be off until then. A host's claim also stands once
+ * the person has answered, until the host has read the answer: a host that was away takes the task up again
+ * with the answer when it is back, and the answer is not handed to anyone else meanwhile. (A holder without a
+ * heartbeat has CLOUD_LEASE_MS from the answer, as from anything else.) Stopping the task ends any of these.
  */
 const NO_HEARTBEAT = "('session', 'worker', 'cloud')";
 const noHeartbeat = (c: Ctx, agent: string) =>
@@ -313,17 +320,26 @@ const noHeartbeat = (c: Ctx, agent: string) =>
 /** How long a claim lasts without a word from its holder. */
 const leaseMs = (c: Ctx, agent: string) => (noHeartbeat(c, agent) ? CLOUD_LEASE_MS : LEASE_MS);
 /**
- * The same rule as SQL over `tasks`, for what time does (`tick`, `nextDue`): a claim held without a heartbeat
- * while its task waits for a person, or for a task opened under it that is still open. Nobody is working
- * then, and nobody should be. `leaseCurrent` says the same of one task, and the three must agree.
+ * The same rule as SQL over `tasks`, for what time does (`tick`, `nextDue`): a claim on a task that waits for
+ * a person; one held without a heartbeat while a task opened under it is still open; a host's while the
+ * person's answer is unread in its inbox. `leaseCurrent` says the same of one task, and the three must agree.
  */
-const HELD_WAITING = `(holder IN (SELECT name FROM agents WHERE kind IN ${NO_HEARTBEAT})
-  AND (state IN ('input-required', 'auth-required')
-    OR EXISTS (SELECT 1 FROM tasks under WHERE under.parent_id = tasks.id AND under.${OPEN_SQL})))`;
+const HELD_WAITING = `(state IN ('input-required', 'auth-required')
+  OR CASE WHEN holder IN (SELECT name FROM agents WHERE kind IN ${NO_HEARTBEAT})
+    THEN EXISTS (SELECT 1 FROM tasks under WHERE under.parent_id = tasks.id AND under.${OPEN_SQL})
+    ELSE EXISTS (SELECT 1 FROM inbox WHERE inbox.task_id = tasks.id AND inbox.agent = tasks.holder AND inbox.kind = 'answer' AND inbox.acked = 0)
+  END)`;
 const waitsOnOthers = (c: Ctx, t: Task) =>
   t.state === "input-required" ||
   t.state === "auth-required" ||
-  !!first(c, `SELECT 1 AS n FROM tasks WHERE parent_id = ? AND ${OPEN_SQL} LIMIT 1`, t.id);
+  (noHeartbeat(c, t.lease!.holder)
+    ? !!first(c, `SELECT 1 AS n FROM tasks WHERE parent_id = ? AND ${OPEN_SQL} LIMIT 1`, t.id)
+    : !!first(
+        c,
+        "SELECT 1 AS n FROM inbox WHERE task_id = ? AND agent = ? AND kind = 'answer' AND acked = 0 LIMIT 1",
+        t.id,
+        t.lease!.holder,
+      ));
 /** Whether the holder's claim still stands. A stop imposes its own deadline, whoever holds the task. */
 export function leaseCurrent(c: Ctx, t: Task): boolean {
   const now = c.now();
@@ -331,7 +347,7 @@ export function leaseCurrent(c: Ctx, t: Task): boolean {
     !!t.lease &&
     !isTerminal(t.state) &&
     (t.stopBy === null || t.stopBy > now) &&
-    (t.lease.expires > now || (t.stopBy === null && noHeartbeat(c, t.lease.holder) && waitsOnOthers(c, t)))
+    (t.lease.expires > now || (t.stopBy === null && waitsOnOthers(c, t)))
   );
 }
 /**
@@ -412,6 +428,39 @@ export function post(c: Ctx, taskId: string, agent: string, epoch: number, kind:
   const h = held(c, taskId, agent, epoch);
   if (!h.ok) return h;
   record(c, h.task, "post", `agent:${agent}`, { kind, text });
+  heard(c, h.task, agent);
+  return { ok: true };
+}
+
+/**
+ * The harness session the holder's lead works in: kept with the task, and said again when it changes. Whoever
+ * reads the task can then see what to continue, and on which machine.
+ */
+export function session(c: Ctx, taskId: string, agent: string, epoch: number, text: string): Result {
+  const h = held(c, taskId, agent, epoch);
+  if (!h.ok) return h;
+  let said: Partial<TaskSession> | null = null;
+  try {
+    said = JSON.parse(text) as Partial<TaskSession> | null;
+  } catch {
+    // Said below.
+  }
+  const short = (v: unknown): v is string => typeof v === "string" && !!v && v.length <= 400;
+  if (!said || !short(said.harness) || !short(said.id) || (said.account !== undefined && !short(said.account)))
+    return fail(
+      "invalid",
+      'A session post is JSON: {"harness": "claude", "id": "<the harness\'s session id>"}, and "account" when it is on one.',
+    );
+  const kept: TaskSession = {
+    harness: said.harness,
+    id: said.id,
+    host: agent,
+    ...(said.account && { account: said.account }),
+  };
+  if (JSON.stringify(h.task.session) !== JSON.stringify(kept)) {
+    c.sql.exec("UPDATE tasks SET session = ? WHERE id = ?", JSON.stringify(kept), taskId);
+    record(c, h.task, "session", `agent:${agent}`, { ...kept });
+  }
   heard(c, h.task, agent);
   return { ok: true };
 }
@@ -555,10 +604,14 @@ export function stop(c: Ctx, taskId: string, by: Actor, why: string): Result<{ t
 
 // ---------- time ----------
 
+/** A task nobody holds that waits for somebody: to be taken, or for a host's owner to say it may run there. */
+const NOBODYS = `(state = 'submitted' OR (state IN ('input-required', 'auth-required') AND holder IS NULL))`;
+
 /**
  * Everything that happens because time passed. Run from the object's alarm.
  * `reoffer` says who an interrupted task is offered to now; left out, it is whoever had it.
- * `idleMs` is how long a task may wait for someone to take it, answer it or approve it before it is closed.
+ * `idleMs` is how long a task may wait for someone to take it, or for a host's owner to let it run there,
+ * before it is closed. A task someone holds is not closed for waiting on a person's answer, however long.
  */
 export function tick(
   c: Ctx,
@@ -590,12 +643,9 @@ export function tick(
       again = get(c, t.id)!;
     if (to && !isTerminal(again.state)) offer(c, again, to, true);
   }
-  // A task held back for other tasks is not closed for being idle: the wait is not its own.
-  for (const r of rows(
-    c,
-    `SELECT * FROM tasks WHERE state IN ('submitted', 'input-required', 'auth-required') AND waiting = 0 AND updated_at <= ?`,
-    now - idleMs,
-  )) {
+  // A task held back for other tasks is not closed for being idle: the wait is not its own. Nor is one that
+  // someone holds and has asked a person about: it goes on whenever the answer comes.
+  for (const r of rows(c, `SELECT * FROM tasks WHERE ${NOBODYS} AND waiting = 0 AND updated_at <= ?`, now - idleMs)) {
     const t = toTask(r),
       hours = Math.round(idleMs / 3_600_000),
       span = hours === 1 ? "an hour" : `${hours} hours`;
@@ -621,7 +671,7 @@ export function nextDue(c: Ctx, idleMs = IDLE_CLOSE_MS): number | null {
     SELECT MIN(due) AS due FROM (
       SELECT MIN(stop_by) AS due FROM tasks WHERE stop_by IS NOT NULL
       UNION ALL SELECT MIN(lease_expires) FROM tasks WHERE holder IS NOT NULL AND stop_by IS NULL AND NOT ${HELD_WAITING}
-      UNION ALL SELECT MIN(updated_at) + ${idleMs} FROM tasks WHERE state IN ('submitted', 'input-required', 'auth-required') AND waiting = 0
+      UNION ALL SELECT MIN(updated_at) + ${idleMs} FROM tasks WHERE ${NOBODYS} AND waiting = 0
     )`,
   );
   return r?.due == null ? null : Number(r.due);

@@ -54,6 +54,19 @@ export interface PageDeps {
     running: string[];
     waiting: string[];
     parked: string[];
+    /**
+     * Each task begun here: what leads it and on which account, the harness's own id for its session, the folder it works in, and
+     * what to type there to take the session up by hand. Enough to find the work whatever has stopped.
+     */
+    tasks: {
+      task: string;
+      parked: boolean;
+      harness: string;
+      account?: string;
+      session?: string;
+      dir?: string;
+      byHand?: string;
+    }[];
   }>;
   /** Tell the hub at once when what this machine takes has changed. */
   changed(): void;
@@ -91,7 +104,6 @@ function changes(cfg: Config, b: Record<string, any>): Config {
       ...cfg.limits,
       tasks: Math.round(count(b.limits.tasks, 1, 16, cfg.limits.tasks)),
       budgetUsd: count(b.limits.budgetUsd, 0, 10_000, cfg.limits.budgetUsd),
-      answerMinutes: count(b.limits.answerMinutes, 1, 24 * 60, cfg.limits.answerMinutes),
       unreachableMinutes: count(b.limits.unreachableMinutes, 1, 24 * 60, cfg.limits.unreachableMinutes),
     };
   }
@@ -185,7 +197,7 @@ const HTML = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="v
 :root{color-scheme:light dark;--line:color-mix(in srgb,currentColor 18%,transparent);--soft:color-mix(in srgb,currentColor 60%,transparent)}
 body{font:15px/1.5 system-ui,sans-serif;max-width:46rem;margin:2.5rem auto;padding:0 1rem}
 h1{font-size:1.4rem;margin:0}h2{font-size:1.05rem;margin:2rem 0 .5rem;padding-top:1rem;border-top:1px solid var(--line)}
-p.note,small{color:var(--soft)}label{display:block;margin:.7rem 0 .2rem;font-weight:600}
+.note,small{color:var(--soft)}label{display:block;margin:.7rem 0 .2rem;font-weight:600}
 input[type=text],input[type=password],input[type=number],textarea,select{font:inherit;width:100%;box-sizing:border-box;padding:.4rem .5rem;border:1px solid var(--line);border-radius:6px;background:transparent;color:inherit}
 textarea{min-height:3.2rem;font-family:ui-monospace,monospace;font-size:13px}
 .row{display:flex;gap:1rem;flex-wrap:wrap}.row>div{flex:1;min-width:9rem}
@@ -195,7 +207,7 @@ button.main{background:currentColor}button.main span{filter:invert(1)}button:dis
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.35rem .5rem .35rem 0;border-bottom:1px solid var(--line);vertical-align:top}
 code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;color:var(--soft)}.warn{color:#b3261e}
 </style>
-<h1>Hypha host <code id="name"></code></h1><p class="note" id="status"></p><p class="note" id="updates"></p><p class="warn" id="warn"></p>
+<h1>Hypha host <code id="name"></code></h1><p class="note" id="status"></p><div class="note" id="begun"></div><p class="note" id="updates"></p><p class="warn" id="warn"></p>
 
 <h2>What this machine takes</h2>
 <label class="check"><input type="checkbox" id="available"> Take work. Unticked, the machine is listed and given nothing.</label>
@@ -207,8 +219,8 @@ code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;c
 <label>Accounts my own tasks run on</label><div id="accounts"></div><small>A harness keeps each sign-in in a folder of its own, so you can have more than one account of it here. Each is listed once its harness says that folder is signed in. Your tasks go across the ticked ones in turn. Other people's tasks never run on any of them.</small>
 <div class="warn" id="unfit"></div>
 <div class="warn" id="wide"></div>
-<div class="row"><div><label for="answer">Minutes a question waits for a person</label><input type="number" id="answer" min="1"></div><div><label for="unreachable">Minutes to keep working without the hub</label><input type="number" id="unreachable" min="1"></div></div>
-<small>A task whose lead has asked a question keeps its work and gives up its place among the tasks at once until the answer comes, so another can run. With no answer after this long, the task fails.</small>
+<div class="row"><div><label for="unreachable">Minutes to keep working without the hub</label><input type="number" id="unreachable" min="1"></div></div>
+<small>A task whose lead has asked a person a question waits for the answer as long as it takes. It keeps its work, gives up its place among the tasks at once so another can run, and goes on when the answer comes, also after this host has been stopped and started or the machine has been off.</small>
 <label class="check"><input type="checkbox" id="pool"> This is a pool's host. Every task, mine included, runs confined and only on a key kept here; never on my sign-in. A pool takes only a host that says this.</label>
 <label class="check"><input type="checkbox" id="prs"> Let a lead open a pull request for its branch. Needs a secret for the project's API host, below.</label>
 <label class="check"><input type="checkbox" id="auto"> Keep hypha-host current by itself. It looks for a newer release at most once a day, and this host moves to it when no task is running or waiting. Unticked, it changes only when you run <code>hypha-host update</code>.</label>
@@ -246,6 +258,7 @@ async function fill() {
   const c = state.config;
   $("name").textContent = c.name;
   $("status").textContent = "Signed in as " + state.signedInAs + " at " + c.hub + (state.hub ? " (Hypha " + state.hub + ")" : "") + ". Running: " + (state.running.join(", ") || "nothing") + (state.parked.length ? ". Parked, waiting for an answer or for other tasks: " + state.parked.join(", ") : "") + (state.waiting.length ? ". Waiting: " + state.waiting.join(", ") : "") + ".";
+  $("begun").replaceChildren(...state.tasks.map((t) => el("div", t.task + (t.parked ? ", waiting" : "") + ": led by " + t.harness + (t.account ? " on its " + t.account + " account" : "") + (t.session ? ", session " + t.session : ", no session yet") + (t.dir ? ", in " + t.dir : "") + (t.byHand && t.dir ? ". To take it up by hand: " + t.byHand + " in that folder." : "."))));
   $("updates").textContent = "This host is hypha-host " + state.version + ". " + state.updates + (state.newer ? " " + state.newer : "");
   $("warn").textContent = [state.unlisted, state.hubOld, state.updateFailed ? "The last update of hypha-host could not be made: " + state.updateFailed : "", state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work, unconfined: " + state.cannotConfine : ""].filter(Boolean).join(" ");
   $("available").checked = c.available; $("folders").value = c.folders.join("\\n");
@@ -258,7 +271,7 @@ async function fill() {
   $("wide").replaceChildren(...state.wide.map((x) => el("div", "A task with " + x.harness + " can read and write all of " + x.harness + "'s own folders on this machine, as before: " + x.why)));
   // The harness chosen stays the choice while it cannot lead here (not installed, or shut out by the sandbox): shown as such, so a save does not quietly choose another.
   $("lead").replaceChildren(...(state.harnesses.includes(c.lead) ? state.harnesses : [c.lead, ...state.harnesses]).map((h) => { const o = el("option", state.harnesses.includes(h) ? h : h + " (cannot lead here now)", { value: h }); o.selected = h === c.lead; return o; }));
-  $("tasks").value = c.limits.tasks; $("budget").value = c.limits.budgetUsd; $("answer").value = c.limits.answerMinutes; $("unreachable").value = c.limits.unreachableMinutes;
+  $("tasks").value = c.limits.tasks; $("budget").value = c.limits.budgetUsd; $("unreachable").value = c.limits.unreachableMinutes;
   $("pool").checked = c.pool; $("prs").checked = c.pullRequests; $("auto").checked = c.autoUpdate; $("confine").checked = c.confine.on;
   $("reach").value = c.confine.reach.join("\\n"); $("read").value = c.confine.read.join("\\n"); $("write").value = c.confine.write.join("\\n");
   $("sonly").replaceChildren(el("option", "any request to that host", { value: "" }), ...state.presets.map((p) => el("option", p === "pr" ? "reading the project and opening pull requests" : p, { value: p })));
@@ -278,7 +291,7 @@ $("save").onclick = async () => {
     accounts,
     available: $("available").checked, folders: lines("folders"), projects: boxes.length && ticked.length < boxes.length ? ticked : null, lead: $("lead").value,
     pool: $("pool").checked, pullRequests: $("prs").checked, autoUpdate: $("auto").checked,
-    limits: { tasks: +$("tasks").value, budgetUsd: +$("budget").value, answerMinutes: +$("answer").value, unreachableMinutes: +$("unreachable").value },
+    limits: { tasks: +$("tasks").value, budgetUsd: +$("budget").value, unreachableMinutes: +$("unreachable").value },
     confine: { on: $("confine").checked, reach: lines("reach"), read: lines("read"), write: lines("write") },
   });
   $("said").textContent = r.ok ? "Saved." : r.message; load();

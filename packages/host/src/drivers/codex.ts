@@ -25,6 +25,8 @@ export const codex: Driver = {
     return {};
   }, // everything goes on the command line
 
+  byHand: (session: string) => `codex resume ${session}`,
+
   turn(s: Setup, prompt: string, session?: string) {
     const settings = [
       "-c",

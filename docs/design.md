@@ -137,12 +137,30 @@ its last renewal or post on the task, and does not lapse while the task waits on
 who was asked a question, or on a task opened under it that is still open. No run of the holder is going
 then, and none should be. Its half hour starts again when what it waited for arrives: the person's answer, or
 the end of one of those tasks. A holder that died is found that late, and the task is offered to it again.
-This is what lets one session hold the first task of a thread for hours while hosts do the parts. A host's
-claim is as it was, whatever is open under its task: a host renews. A stop sets its own deadline for every
-holder.
+This is what lets one session hold the first task of a thread for hours while hosts do the parts. A stop
+sets its own deadline for every holder.
 
-A task nobody takes, answers or approves is closed after 24 hours. A deployment can change that with
+A host renews, and its claim runs out when it does not, with one exception: **a task that has asked a
+person a question is its holder's until the answer has been read**, host or not, renewed or not. A question
+is a workflow put down until a person is there, in thirty seconds or in a week, and nothing about the wait
+is a failure. So the hub does not expire that claim, offer the task to another host, or close it for age;
+a host that was off for days comes back to tasks that are still its own, and to the answers given
+meanwhile, unread in its inbox. The claim is on the clock again once the host has read the answer. Only a
+person's stop ends a waiting task, within the minute as for any other. A host's claim on a task that waits
+for tasks opened under it is as it was: the host must be there to renew it.
+
+A task nobody takes or approves is closed after 24 hours. A deployment can change that with
 `CLOSE_AFTER_HOURS`, from 1 to 720. For a task that waited for other tasks the time starts when it is offered.
+A task somebody holds is never closed for age.
+
+**The session a task is worked on in.** The holder of a task tells the hub which harness leads it and that
+harness's own id for the session, as soon as a turn gives one and again when it changes: a `post` of kind
+`session` whose text is `{"harness", "id"}`, and `account`, the short name of the owner's account of that
+harness the task runs on ("default", "work"), when it runs on one and not on a lent key. The hub
+keeps the last one with the task, with the name of the host that said it, records the change as a `session`
+event, and gives it as `session` in `claim` and `get_task`. It is what a person, or the host that takes the
+task up again, needs to continue the work where it stands rather than from the branch alone. A host sends
+it only to a hub whose tasks carry `session`, so a hub of 0.8.0 or before is never sent a post it would refuse.
 
 The hub keeps a finished task, its events and inbox items for 90 days from its last change. Its Slack
 thread mapping goes when the last task in the thread goes, and the cards and replies stay in Slack.
@@ -470,8 +488,25 @@ because the sandbox does that job.
 What reaches a person is a decision: a choice that belongs to them, a change of scope, something that cannot
 be undone. The lead ends its turn with `VERDICT: blocked` and one `QUESTION:` line; the host asks it in the
 thread, and the answer, typed in the thread, is the lead's next turn. Anyone who can reply in the thread can
-answer. While the question waits, the task's place on its host is free for another task. A question that
-has no answer within a day (the host's owner can set less) ends the task as failed.
+answer. While the question waits, the task's place on its host is free for another task. A question waits
+until it is answered or a person stops the task: there is no time after which it fails.
+
+**A wait is written down.** When a run begins to wait, for a person or for tasks its lead opened, the host
+writes what it would need to go on to `waiting.json` in the task's folder: the task, the epoch it holds it
+under, the harness, the owner's account of it the task runs on and the session id, the work folder and
+branch, the question, what the lead last said,
+what the run has used, and each inbox item that arrives for it, written before the hub is told the item
+was read. Nothing else is kept, and the file goes when the run goes on or ends. A host that stops (to
+update itself, with the machine, or because the hub was out of reach too long) leaves the file and the
+work folder as they are, and reports nothing. When it starts, before it reads its inbox, it takes each such
+task up again: it renews with the kept epoch in place of claiming, and waits as before, in no place among
+the running tasks. If the hub says the task is no longer its own, it lets the wait go; if a person stopped
+it meanwhile, it reports that. When the answer comes the lead's next turn continues the kept session
+(`claude -p --resume`, `codex exec resume`) on the account it was begun on, not the next in turn: a session
+is continued only from the folder it was begun in. If the harness no longer has it, or that account is no
+longer ticked or signed in while another is, one new session is given
+the task, the decisions recorded, the branch's log, what the lead had said, its question and the answer.
+This is why a parked task does not keep a host from moving to a newer program.
 
 A lead posts each decision that shapes the rest of the work as it makes it, as a `decision` post. A lead that
 picks the task up is given those first, when the hub can give them: what a lead decided but never said is lost

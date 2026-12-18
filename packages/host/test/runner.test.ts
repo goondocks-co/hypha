@@ -10,6 +10,7 @@ import { host } from "../src/host";
 import type { Hub } from "../src/hub";
 import { instructions, read } from "../src/instructions";
 import { masked, meter, run, type Place, type Settings } from "../src/runner";
+import { fileOf, one } from "../src/waiting";
 import { pick, type Sandbox, type Spec } from "../src/sandbox";
 import * as proxy from "../src/proxy";
 import { PRESETS, put } from "../src/secrets";
@@ -357,13 +358,31 @@ describe("a task on a host", () => {
     expect(d.prompts[1]).toContain("Spaces.");
   });
 
-  it("gives up when nobody answers", async () => {
-    const d = harness(["printf '%s\\n' 'SAY VERDICT: blocked\\nQUESTION: Which one?'"]),
-      { h, of } = hub(),
-      w = world(d, h, { answerMs: 300 });
-    expect((await run(w.settings, "T-1").done).ended).toBe("failed");
-    expect(of("complete")[0].result).toContain("Nobody answered");
-  });
+  it("waits for the answer as long as it takes: nothing ends a question but its answer, or a stop", async () => {
+    jest.useFakeTimers();
+    try {
+      const d = harness([
+          "printf '%s\\n' 'SAY VERDICT: blocked\\nQUESTION: Which one?'",
+          "printf '%s\\n' 'SAY The first, then.\\nVERDICT: done'",
+        ]),
+        { h, of } = hub(),
+        w = world(d, h);
+      const r = run(w.settings, "T-1");
+      jest.useRealTimers();
+      await until(() => of("ask_human").length === 1);
+      await Bun.sleep(50);
+      jest.useFakeTimers();
+      // Thirty days on, with the lease renewed all the while, the question still stands.
+      for (let day = 0; day < 30; day++) await tick(86_400_000);
+      expect(of("complete")).toEqual([]);
+      jest.useRealTimers();
+      r.deliver(item("answer", { by: "person:U1", text: "The first." }));
+      expect((await r.done).ended).toBe("completed");
+      expect(d.prompts[1]).toContain("The first.");
+    } finally {
+      jest.useRealTimers();
+    }
+  }, 30_000);
 
   it("asks once for a verdict when the lead gave none", async () => {
     const d = harness([
@@ -1185,14 +1204,19 @@ describe("a task that waits", () => {
     expect(machine.parked()).toEqual([]);
   }, 30_000);
 
-  it("does not take a place to say that nobody answered, or that it was stopped", async () => {
+  it("does not take a place to say that it was stopped", async () => {
+    // Stopped while it waits for its answer: it reports from where it is parked.
     const quiet = place(),
       d = harness([say("VERDICT: blocked\\nQUESTION: Which one?")]),
       a = hub(),
-      w = world(d, a.h, { place: quiet.p, answerMs: 300 });
-    expect((await run(w.settings, "T-1").done).ended).toBe("failed");
-    expect(a.of("complete")[0].result).toContain("Nobody answered");
+      w = world(d, a.h, { place: quiet.p });
+    const first = run(w.settings, "T-1");
+    await until(() => quiet.did.length === 1);
+    first.deliver(item("stop", { why: "No longer wanted." }));
+    expect((await first.done).ended).toBe("canceled");
+    expect(a.of("complete")[0].result).toContain("Stopped: No longer wanted.");
     expect(quiet.did).toEqual(["leave"]);
+    expect(existsSync(fileOf(w.settings.tasksDir, "T-1"))).toBe(false);
 
     // Stopped while it waits for room to go on: it reports at once, without the place it was waiting for.
     const never = place(new Promise<void>(() => {})),
@@ -1302,6 +1326,294 @@ describe("a task that waits", () => {
       "The lead waits for tasks it opened, and this host could not see how they stand: There is no task T-1.\n\nOpened a part.",
     );
   });
+});
+
+describe("a wait that is written down", () => {
+  const ask = say("I looked at both.\\nVERDICT: blocked\\nQUESTION: Tabs or spaces?");
+  const answered = (id = 1): InboxItem => ({ ...item("answer", { by: "person:U1", text: "Spaces." }), id });
+  /** A run that has asked its question and been ended as a stopping host ends it. Gives what was kept of it. */
+  async function stoppedWhileItWaited(d: Driver, more: Partial<Settings> = {}) {
+    const first = hub(),
+      w = world(d, first.h, more),
+      r = run(w.settings, "T-1");
+    await until(() => !!one(w.settings.tasksDir, "T-1"));
+    await Bun.sleep(20);
+    r.abandon("this host was stopped");
+    expect(await r.done).toMatchObject({ ended: "lost", detail: "this host was stopped" });
+    return { first, w, kept: one(w.settings.tasksDir, "T-1")! };
+  }
+
+  it("keeps what a waiting run needs in the task's folder, and goes on from it when the host is started again", async () => {
+    const d = harness([ask, commitAndSay("Used spaces.\\nVERDICT: done")]);
+    const { first, w, kept } = await stoppedWhileItWaited(d);
+    const dir = join(w.settings.tasksDir, "T-1", "work");
+    expect(kept).toMatchObject({
+      v: 1,
+      task: { id: "T-1", ask: "Add a file called made.txt" },
+      epoch: 1,
+      harness: "stand-in",
+      session: "s-1",
+      work: { dir, branch: "hypha/t-1" },
+      for: "answer",
+      question: "Tabs or spaces?",
+      summary: "I looked at both.",
+      told: [],
+      usage: { run: 1, reported: { input: 10, output: 5 } },
+      arrived: [],
+    });
+    expect(kept.account).toBeUndefined(); // this host says nothing of accounts: the harness's default folder
+    // Nothing was said of the task as the host stopped, and its folder is as the lead left it.
+    expect(first.of("complete")).toEqual([]);
+    writeFileSync(join(dir, "notes.txt"), "not committed yet\n");
+
+    // Started again, days later for all it knows: the task is not claimed again, nothing is fetched or made
+    // anew, and the question is not asked twice. It is this host's still by the epoch it had.
+    const second = hub(),
+      again = run({ ...w.settings, hub: second.h }, "T-1", kept);
+    expect(await again.acknowledged).toBe(true);
+    expect([second.of("claim"), second.of("ask_human")]).toEqual([[], []]);
+    expect(second.of("renew")[0]).toEqual({ agent: "test-host", task_id: "T-1", epoch: 1 });
+    expect(again.info()).toEqual({ harness: "stand-in", session: "s-1", dir });
+    again.deliver(answered());
+    expect((await again.done).ended).toBe("completed");
+    // The lead's next turn continues the session it asked in, with only the answer.
+    expect(d.sessions).toEqual([undefined, "s-1"]);
+    expect(d.prompts[1]).toStartWith("The answer to your question, from a person, U1: Spaces.");
+    expect(second.of("complete")[0]).toMatchObject({ state: "completed", epoch: 1 });
+    // What was in the folder was still there for that turn, and what the run reports it used counts on.
+    expect(sh(w.remote, "show", "--name-only", "--format=", "hypha/t-1")).toContain("notes.txt");
+    const used = second.of("post").filter((p) => p.kind === "usage");
+    expect(JSON.parse(used.at(-1).text)).toMatchObject({ run: 1, reported: { input: 20, output: 10 } });
+    expect(existsSync(fileOf(w.settings.tasksDir, "T-1"))).toBe(false);
+  }, 30_000);
+
+  it("keeps the account the task runs on with its wait, and tells the hub its name with the session", async () => {
+    const d = harness([ask]);
+    const keeps = hub({
+      claim: (a) => ({
+        ok: true,
+        epoch: 1,
+        resume: false,
+        task: { id: a.task_id, ask: "Look around", traceparent: "", session: null },
+      }),
+    });
+    const account = { name: "work", dir: "/Users/pat/.stand-in-work" },
+      w = world(d, keeps.h, { account }),
+      r = run(w.settings, "T-1");
+    await until(() => !!one(w.settings.tasksDir, "T-1"));
+    expect(one(w.settings.tasksDir, "T-1")!.account).toEqual(account);
+    expect(r.info()).toMatchObject({ harness: "stand-in", session: "s-1", account });
+    expect(
+      keeps
+        .of("post")
+        .filter((p) => p.kind === "session")
+        .map((p) => p.text),
+    ).toEqual(['{"harness":"stand-in","id":"s-1","account":"work"}']);
+    expect(heldRefused()).toHaveLength(1); // the post a hub before this would refuse, sent to one that takes it
+    r.abandon("this host was stopped");
+    await r.done;
+    // Taken up again, it says which account it is on before any turn has run.
+    const again = run({ ...w.settings, hub: hub().h }, "T-1", one(w.settings.tasksDir, "T-1")!);
+    expect(await again.acknowledged).toBe(true);
+    expect(again.info()).toMatchObject({ session: "s-1", account });
+    again.abandon("this host was stopped");
+    await again.done;
+  }, 30_000);
+
+  it("writes down what arrives for a waiting run before it is read, and takes an answer given twice as one", async () => {
+    const never = place(new Promise<void>(() => {})),
+      d = harness([ask, say("Used spaces.\\nVERDICT: done")]),
+      a = hub(),
+      w = world(d, a.h, { place: never.p }),
+      r = run(w.settings, "T-1");
+    await until(() => never.did.length === 1);
+    r.deliver(answered(7));
+    // It is in the task's folder by the time the host could tell the hub it was read.
+    expect(one(w.settings.tasksDir, "T-1")!.arrived).toMatchObject([{ id: 7, kind: "answer" }]);
+    // The answer is in hand and there is no room to go on: the host stops now.
+    await until(() => never.did.length === 2);
+    r.abandon("this host was stopped");
+    await r.done;
+    const b = hub(),
+      again = run({ ...w.settings, hub: b.h, place: place().p }, "T-1", one(w.settings.tasksDir, "T-1")!);
+    again.deliver(answered(7)); // the hub was never told it was read, and gives it again
+    expect((await again.done).ended).toBe("completed");
+    expect(d.prompts).toHaveLength(2);
+    expect(d.prompts[1]).toContain("Spaces.");
+  }, 30_000);
+
+  it("lets a wait go when the hub says the task is no longer this host's, and reports one that was stopped", async () => {
+    const d = harness([ask]);
+    const { w, kept } = await stoppedWhileItWaited(d);
+    const gone = hub({ renew: () => ({ ok: false, error: "stale_epoch", message: "T-1 has a newer holder." }) });
+    const again = run({ ...w.settings, hub: gone.h }, "T-1", kept);
+    expect(await again.acknowledged).toBe(true); // what arrives for it now is nobody's here
+    expect(await again.done).toMatchObject({ ended: "lost", detail: "T-1 has a newer holder." });
+    expect(gone.of("complete")).toEqual([]);
+    // Nothing was committed, so nothing of it is kept.
+    expect([existsSync(fileOf(w.settings.tasksDir, "T-1")), existsSync(kept.work.dir)]).toEqual([false, false]);
+    expect(d.prompts).toHaveLength(1);
+
+    const d2 = harness([ask]);
+    const other = await stoppedWhileItWaited(d2);
+    const halted = hub({ renew: () => ({ ok: false, error: "stopped", message: "T-1 has been stopped." }) });
+    const last = run({ ...other.w.settings, hub: halted.h }, "T-1", other.kept);
+    expect((await last.done).ended).toBe("canceled");
+    expect(halted.of("complete")[0]).toMatchObject({ state: "canceled", epoch: 1 });
+    expect(halted.of("complete")[0].result).toContain("Stopped: T-1 has been stopped.");
+    expect(existsSync(fileOf(other.w.settings.tasksDir, "T-1"))).toBe(false);
+  }, 30_000);
+
+  it("touches nothing when the hub cannot be reached as it is taken up: it still waits here", async () => {
+    const d = harness([ask]);
+    const { w, kept } = await stoppedWhileItWaited(d);
+    const away = hub({
+      renew: () => {
+        throw new Error("fetch failed");
+      },
+    });
+    const again = run({ ...w.settings, hub: away.h }, "T-1", kept);
+    expect(await again.acknowledged).toBe(false); // nothing that arrives for it may be said to be read
+    expect(await again.done).toMatchObject({ ended: "lost" });
+    expect(one(w.settings.tasksDir, "T-1")).toEqual(kept);
+    expect(existsSync(kept.work.dir)).toBe(true);
+    // The same when the hub is lost for too long while a run waits: the wait is kept for when it is back.
+    const d2 = harness([ask]);
+    const lost = hub({
+      renew: () => {
+        if (one(w2.settings.tasksDir, "T-1")) throw new Error("fetch failed");
+        return { ok: true };
+      },
+    });
+    const w2 = world(d2, lost.h, { renewEveryMs: 20, unreachableMs: 60 });
+    expect(await run(w2.settings, "T-1").done).toMatchObject({ ended: "lost" });
+    expect(one(w2.settings.tasksDir, "T-1")).toMatchObject({ question: "Tabs or spaces?", session: "s-1" });
+    expect(existsSync(join(w2.settings.tasksDir, "T-1", "work"))).toBe(true);
+    expect(w2.logs).toContain("T-1 its wait is kept here, to be taken up again");
+  }, 30_000);
+
+  it("begins a new session, told what the old one knew, when the session that waited cannot be continued", async () => {
+    // The harness no longer has the session: the turn that would continue it ends at once with nothing said.
+    const d = harness([
+      ask,
+      "echo 'No conversation found with that id' >&2; exit 1",
+      say("Used spaces.\\nVERDICT: done"),
+    ]);
+    const { w, kept } = await stoppedWhileItWaited(d);
+    const b = hub(),
+      again = run({ ...w.settings, hub: b.h }, "T-1", kept);
+    again.deliver(answered());
+    expect((await again.done).ended).toBe("completed");
+    expect(d.sessions).toEqual([undefined, "s-1", undefined]);
+    for (const part of [
+      "Add a file called made.txt",
+      "you are picking it up",
+      "Decisions recorded:\n- Use a text file.",
+      "could not be continued, so this is a new one",
+      "I looked at both.",
+      "And you had asked a person: Tabs or spaces?",
+      "The answer to your question, from a person, U1: Spaces.",
+    ])
+      expect(d.prompts[2]).toContain(part);
+    expect(w.logs.join("\n")).toContain(
+      "the lead's session could not be continued (No conversation found with that id)",
+    );
+    expect(b.of("complete")).toHaveLength(1);
+  }, 30_000);
+
+  it("takes up again a lead that waited for tasks it opened, and looks at how they stand now", async () => {
+    const d = harness([say("Opened T-2.\\nVERDICT: waiting"), say("All in.\\nVERDICT: done")]);
+    const a = hub({ get_task: () => ({ ok: true, events: [], thread: [part("T-2", "working")] }) }),
+      w = world(d, a.h, { lookEveryMs: 40 }),
+      r = run(w.settings, "T-1");
+    await until(() => one(w.settings.tasksDir, "T-1")?.for === "tasks");
+    r.abandon("this host was stopped");
+    await r.done;
+    const b = hub({
+      get_task: () => ({ ok: true, events: [], thread: [part("T-2", "completed", { result: "Part done." })] }),
+    });
+    const again = run({ ...w.settings, hub: b.h }, "T-1", one(w.settings.tasksDir, "T-1")!);
+    expect((await again.done).ended).toBe("completed");
+    expect(d.sessions).toEqual([undefined, "s-1"]);
+    expect(d.prompts[1]).toContain("- T-2 completed: Part done.");
+  }, 30_000);
+
+  it("goes on after its host stopped and started while a person was asked, with the answer that came meanwhile", async () => {
+    const d = harness([ask, commitAndSay("Used spaces.\\nVERDICT: done")]);
+    // The task as a hub gives it, whole: what is kept of a waiting task says whose it is and what it is part of.
+    const task = (id: string) => ({
+      id,
+      contextId: id,
+      ask: "Add a file called made.txt",
+      project: "acme/app",
+      state: "submitted",
+      createdBy: "person:U1",
+      traceparent: "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+    });
+    const { h, of } = hub({
+      get_task: (a) => ({ ok: true, events: [], task: task(a.task_id) }),
+      claim: (a) => ({ ok: true, epoch: 1, resume: false, task: task(a.task_id) }),
+    });
+    const { settings } = world(d, h),
+      cfg = defaults();
+    const deps = {
+      ...settings,
+      cfg: { ...cfg, name: "test-host", available: true, confine: { ...cfg.confine, on: false } },
+      owner: "U1",
+      cannotConfine: null,
+      projects: async () => [settings.project],
+      leads: () => [d],
+      start: run,
+    };
+    const first = host(deps);
+    expect(await first.take([item("offer", {})])).toEqual([1]);
+    await until(() => first.parked().length === 1);
+    // Parked and written down, it is not in the way of a host that wants to stop for a newer program.
+    expect(first.quiet()).toBe(true);
+    const dir = join(settings.tasksDir, "T-1", "work");
+    expect(first.tasks()).toEqual([{ task: "T-1", parked: true, harness: "stand-in", session: "s-1", dir }]);
+    await first.leave("this host was stopped");
+    expect([of("complete"), first.running()]).toEqual([[], []]);
+
+    // The person answers while the machine is off. A host that starts has not taken the task up yet when the
+    // answer is read to it: it is left unread at the hub, and is given to the task once that is here again.
+    const second = host(deps),
+      answer = { ...answered(), id: 3 };
+    expect(await second.take([answer])).toEqual([]);
+    await until(() => second.parked().length === 1);
+    expect([second.running(), second.quiet()]).toEqual([["T-1"], true]);
+    expect(await second.take([answer])).toEqual([3]);
+    await second.idle();
+    expect(of("claim")).toHaveLength(1);
+    expect(of("complete")).toMatchObject([{ task_id: "T-1", state: "completed", epoch: 1 }]);
+    expect([d.sessions, second.parked()]).toEqual([[undefined, "s-1"], []]);
+    expect(d.prompts[1]).toContain("Spaces.");
+  }, 30_000);
+});
+
+describe("the session a lead works in", () => {
+  it("is told to a hub that keeps a task's session as soon as a turn gives it, and not to a hub that says nothing of one", async () => {
+    const d = harness([say("Nothing to change.\\nVERDICT: done")]);
+    const keeps = hub({
+      claim: (a) => ({
+        ok: true,
+        epoch: 4,
+        resume: false,
+        task: { id: a.task_id, ask: "Look around", traceparent: "", session: null },
+      }),
+    });
+    expect((await run(world(d, keeps.h).settings, "T-1").done).ended).toBe("completed");
+    expect(keeps.of("post").filter((p) => p.kind === "session")).toEqual([
+      { agent: "test-host", task_id: "T-1", epoch: 4, kind: "session", text: '{"harness":"stand-in","id":"s-1"}' },
+    ]);
+    // The hub of the oldest release this program works with would refuse that post: so it is sent only to a
+    // hub whose task says it has a place for it.
+    expect(heldRefused()).toHaveLength(1);
+    const d2 = harness([say("Nothing to change.\\nVERDICT: done")]),
+      old = hub();
+    expect((await run(world(d2, old.h).settings, "T-1").done).ended).toBe("completed");
+    expect(old.of("post").filter((p) => p.kind === "session")).toEqual([]);
+  }, 30_000);
 });
 
 // A hub is often older than the program (see held.ts). The hub of the release before says nothing of what a

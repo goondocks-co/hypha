@@ -158,7 +158,7 @@ describe("the lease", () => {
         state: "input-required",
         lease: { holder: "bot-ann", epoch: held.epoch },
       });
-      expect(tasks.nextDue(c)).toBeGreaterThan(clock.at);
+      expect(tasks.nextDue(c)).toBeNull(); // not even the day a task nobody holds is given
       // The answer starts the clock again, for the run it starts.
       ok(tasks.answer(c, "T-1", "person:U1", "main"));
       expect(tasks.get(c, "T-1")!.lease!.expires).toBe(clock.at + CLOUD_LEASE_MS);
@@ -300,6 +300,39 @@ describe("child tasks", () => {
     }));
 });
 
+describe("the session a task is worked on in", () => {
+  it("is kept as its holder says it, said again when it changes, and given with the task", () =>
+    world((c) => {
+      open(c);
+      expect(tasks.get(c, "T-1")!.session).toBeNull();
+      const { epoch } = ok(tasks.claim(c, "T-1", "host-a"));
+      const say = (s: unknown) => tasks.session(c, "T-1", "host-a", epoch, JSON.stringify(s));
+      ok(say({ harness: "claude", id: "0b1c-1" }));
+      expect(tasks.get(c, "T-1")!.session).toEqual({ harness: "claude", id: "0b1c-1", host: "host-a" });
+      ok(say({ harness: "claude", id: "0b1c-1" })); // said twice, kept once
+      ok(say({ harness: "claude", id: "0b1c-2", account: "work" }));
+      expect(tasks.get(c, "T-1")!.session).toEqual({
+        harness: "claude",
+        id: "0b1c-2",
+        host: "host-a",
+        account: "work",
+      });
+      expect(
+        tasks
+          .events(c, "T-1")
+          .filter((e) => e.type === "session")
+          .map((e) => e.data.id),
+      ).toEqual(["0b1c-1", "0b1c-2"]);
+      // Only the holder says it, and only as what it is.
+      expect(tasks.session(c, "T-1", "host-b", epoch, '{"harness":"codex","id":"x"}')).toMatchObject({ ok: false });
+      expect(say({ harness: "claude" })).toMatchObject({ ok: false, error: "invalid" });
+      expect(tasks.session(c, "T-1", "host-a", epoch, "not json")).toMatchObject({ ok: false, error: "invalid" });
+      // It stays with the task when its holder goes away: whoever takes it up sees where it was worked on.
+      ok(tasks.complete(c, "T-1", "host-a", epoch, "completed", "Done."));
+      expect(tasks.get(c, "T-1")!.session).toMatchObject({ id: "0b1c-2", host: "host-a" });
+    }));
+});
+
 describe("time", () => {
   it("closes an idle child only once when the parent closes in the same sweep", () =>
     world((c, clock) => {
@@ -311,7 +344,7 @@ describe("time", () => {
       expect(tasks.inbox(c, "lead-a").filter((i) => i.kind === "result")).toHaveLength(1);
       expect(tasks.get(c, child.id)?.result).toContain(`${root.id} ended`);
     }));
-  it("closes a task nobody took, and one nobody answered", () =>
+  it("closes a task nobody took, and never one that someone holds and has asked a person about", () =>
     world((c, clock) => {
       people.declare(c, "U1", { name: "host-a", kind: "cloud" });
       open(c);
@@ -323,8 +356,13 @@ describe("time", () => {
       expect([tasks.get(c, "T-1")!.state, tasks.get(c, "T-2")!.state]).toEqual(["submitted", "input-required"]);
       clock.at += 1;
       tasks.tick(c);
-      expect([tasks.get(c, "T-1")!.state, tasks.get(c, "T-2")!.state]).toEqual(["canceled", "canceled"]);
+      expect([tasks.get(c, "T-1")!.state, tasks.get(c, "T-2")!.state]).toEqual(["canceled", "input-required"]);
       expect(tasks.get(c, "T-1")!.result).toBe("Nobody took it in 24 hours.");
+      // A month on the question still stands, nothing is due for it, and the answer is taken.
+      clock.at += 30 * IDLE_CLOSE_MS;
+      tasks.tick(c);
+      expect(tasks.nextDue(c)).toBeNull();
+      expect(ok(tasks.answer(c, "T-2", "person:U1", "The first.")).task.state).toBe("working");
     }));
 
   it("closes after as long as the deployment says", () =>
@@ -708,6 +746,59 @@ describe("holding a task without a heartbeat", () => {
       const one = ok(tasks.claim(c, "T-2", "host-b"));
       ok(tasks.complete(c, "T-2", "host-b", one.epoch, "completed", "Part done."));
       expect(tasks.get(c, "T-1")!.lease!.expires).toBe(again.expires);
+    }));
+
+  it("keeps a host's claim while its task waits for a person, with the host away and nothing renewed", () =>
+    world((c, clock) => {
+      people.declare(c, "U1", { name: "host-a", kind: "host" });
+      open(c);
+      const held = ok(tasks.claim(c, "T-1", "host-a"));
+      ok(tasks.ask(c, "T-1", "host-a", held.epoch, "Tabs or spaces?"));
+      // Two days with the machine off: the task is neither offered again nor closed, and nothing is due.
+      clock.at += 2 * IDLE_CLOSE_MS;
+      expect(alarm(c, clock)).toBeNull();
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "input-required", lease: { holder: "host-a" }, reoffers: 0 });
+      // The answer comes while it is still away. It waits in the host's inbox, and the claim stands until it is read.
+      ok(tasks.answer(c, "T-1", "person:U1", "Spaces."));
+      clock.at += 2 * IDLE_CLOSE_MS;
+      expect(alarm(c, clock)).toBeNull();
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "working", lease: { holder: "host-a" }, reoffers: 0 });
+      // Back: it renews by the epoch it kept, then reads the answer. From then on its claim is a host's again.
+      const at = clock.at;
+      expect(ok(tasks.renew(c, "T-1", "host-a", held.epoch)).expires).toBe(at + LEASE_MS);
+      const got = tasks.inbox(c, "host-a").filter((i) => i.kind === "answer");
+      expect(got).toMatchObject([{ taskId: "T-1", body: { question: "Tabs or spaces?", text: "Spaces." } }]);
+      tasks.inbox(c, "host-a", [got[0]!.id]);
+      expect(alarm(c, clock)).toBe(at + LEASE_MS);
+      clock.at += LEASE_MS;
+      alarm(c, clock);
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "submitted", lease: null, reoffers: 1 });
+    }));
+
+  it("ends a host's waiting task on a stop within the minute, and hands on an answer a host read and did nothing with", () =>
+    world((c, clock) => {
+      people.declare(c, "U1", { name: "host-a", kind: "host" });
+      open(c);
+      open(c);
+      const one = ok(tasks.claim(c, "T-1", "host-a")),
+        two = ok(tasks.claim(c, "T-2", "host-a"));
+      ok(tasks.ask(c, "T-1", "host-a", one.epoch, "Which one?"));
+      ok(tasks.ask(c, "T-2", "host-a", two.epoch, "And here?"));
+      clock.at += 3 * IDLE_CLOSE_MS;
+      ok(tasks.stop(c, "T-1", "person:U1", "No longer wanted."));
+      expect(tasks.nextDue(c)).toBe(clock.at + STOP_GRACE_MS);
+      clock.at += STOP_GRACE_MS;
+      alarm(c, clock);
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "canceled" });
+      // A host that reads the answer and never renews is found as any host that went away is.
+      ok(tasks.answer(c, "T-2", "person:U1", "Yes."));
+      tasks.inbox(
+        c,
+        "host-a",
+        tasks.inbox(c, "host-a").map((i) => i.id),
+      );
+      alarm(c, clock);
+      expect(tasks.get(c, "T-2")).toMatchObject({ state: "submitted", lease: null, reoffers: 1 });
     }));
 
   it("still ends on a stop within the minute, whatever its holder waits for", () =>

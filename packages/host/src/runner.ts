@@ -20,7 +20,7 @@ import {
 } from "@hypha/protocol";
 import { trust } from "./authority";
 import { leaseNow } from "./clock";
-import type { Driver, Setup } from "./drivers";
+import type { Driver, Setup, Step } from "./drivers";
 import {
   branchOf,
   collect,
@@ -43,6 +43,8 @@ import type { Running, Sandbox } from "./sandbox";
 import { caches } from "./sandbox/shared";
 import { PRESETS, forProject, lend } from "./secrets";
 import { endTree, program } from "./tree";
+import * as waiting from "./waiting";
+import type { Waiting } from "./waiting";
 
 /** A run's place among the tasks its host runs at once (`limits.tasks`). The host gives each run its own. */
 export interface Place {
@@ -94,8 +96,6 @@ export interface Settings {
   /** May the lead open a pull request? Needs a secret for the project's API host. */
   pullRequests: boolean;
   place: Place;
-  /** How long a question waits for a person before the task is given up. */
-  answerMs: number;
   /** How long this host keeps working when it cannot reach the hub. */
   unreachableMs: number;
   /** Lease length and renewal interval. Tests can shorten them. */
@@ -183,6 +183,11 @@ export interface Run {
   acknowledged: Promise<boolean>;
   /** Something from the inbox that is about this task. */
   deliver(item: InboxItem): void;
+  /**
+   * What leads it and where: enough for its owner to take the session up by hand. The id once a turn has said
+   * it; the account when the task runs on one of its owner's.
+   */
+  info(): { harness: string; session?: string; account?: { name: string; dir: string | null }; dir?: string };
   /** Stop working on it here without reporting: the host is going away. The task is offered again when its lease runs out. */
   abandon(why: string): void;
   done: Promise<Outcome>;
@@ -210,15 +215,24 @@ const LOOK_EVERY_MS = 5 * 60_000;
 /** A service that refuses a key says part of it back, starred out. That part stays out of what is reported. */
 export const masked = (text: string) => text.replace(/[A-Za-z0-9_-]{2,16}\*{6,}[A-Za-z0-9_-]{0,8}/g, "[part of a key]");
 
-export function run(s: Settings, taskId: string): Run {
-  const inbox: InboxItem[] = [],
+/**
+ * Run a task from an offer, or take one up again that waited here (`waited`: what `waiting.ts` kept of it)
+ * when this host stopped. One taken up again is not claimed: it is held by the epoch it had, if the hub
+ * still says so, and goes on in the folder and the session it was left in.
+ */
+export function run(s: Settings, taskId: string, waited?: Waiting): Run {
+  // What had arrived for it while it waited comes first. The hub gives again what it was not told was read.
+  const inbox: InboxItem[] = [...(waited?.arrived ?? [])],
+    had = new Set(inbox.map((x) => x.id)),
     hooks: Hooks = {};
   const claim = Promise.withResolvers<boolean>();
   const deliver = (item: InboxItem) => {
+    if (had.has(item.id)) return;
+    hooks.arrived?.(item);
     inbox.push(item);
     hooks.wake?.();
   };
-  const done = go(s, taskId, inbox, hooks, claim.resolve).catch((e) => {
+  const done = go(s, taskId, inbox, hooks, claim.resolve, waited).catch((e) => {
     claim.resolve(false);
     return { task: taskId, ended: "failed" as const, detail: String(e) };
   });
@@ -226,6 +240,13 @@ export function run(s: Settings, taskId: string): Run {
     task: taskId,
     acknowledged: claim.promise,
     deliver,
+    info: () =>
+      hooks.info?.() ?? {
+        harness: s.driver.name,
+        ...(waited?.session && { session: waited.session }),
+        ...(waited?.account && { account: waited.account }),
+        ...(waited && { dir: waited.work.dir }),
+      },
     abandon: (why) => {
       hooks.leaving = why;
       hooks.abandon?.(why);
@@ -239,6 +260,9 @@ interface Hooks {
   leaving?: string;
   wake?: () => void;
   abandon?: (why: string) => void;
+  /** Something is about to be given to the run: a run that waits writes it down first. */
+  arrived?: (item: InboxItem) => void;
+  info?: () => ReturnType<Run["info"]>;
 }
 
 async function go(
@@ -247,20 +271,55 @@ async function go(
   inbox: InboxItem[],
   hooks: Hooks,
   acknowledge: (settled: boolean) => void,
+  waited?: Waiting,
 ): Promise<Outcome> {
   const log = (text: string) => s.log(`${taskId} ${text}`);
   const now = s.leaseNow ?? leaseNow,
     leaseMs = s.leaseMs ?? LEASE_MS;
+  // The wait that is written down for this run now: while there is one, what arrives is added to it before
+  // the hub is told it was read, so that a host that stops between the two has lost nothing.
+  let standing = waited;
+  hooks.arrived = (item) => {
+    if (!standing || item.kind === "stop") return;
+    standing.arrived.push(item);
+    waiting.keep(s.tasksDir, standing);
+  };
   const claimedAt = now();
-  const claimed = await s.hub.call<"claim", { epoch: number; resume: boolean; task: Task }>("claim", {
-    agent: s.host,
-    task_id: taskId,
-  });
-  acknowledge(offerDecided(claimed));
-  if (!claimed.ok) return { task: taskId, ended: "not-claimed", detail: claimed.message };
+  let claimed: { epoch: number; resume: boolean; task: Task };
+  // What the hub said of a task taken up again: it has been stopped, or it is no longer this host's.
+  let halted: string | undefined, gone: string | undefined;
+  if (waited) {
+    let r: Result;
+    try {
+      r = await s.hub.call("renew", { agent: s.host, task_id: taskId, epoch: waited.epoch });
+    } catch (e) {
+      // Nothing is known, so nothing is touched: it is tried again when the hub can be reached.
+      acknowledge(false);
+      return {
+        task: taskId,
+        ended: "lost",
+        detail: `the hub could not be reached (${String(e).slice(0, 120)}); the task still waits here`,
+      };
+    }
+    acknowledge(true);
+    if (!r.ok) {
+      if (r.error === "stopped") halted = r.message;
+      else gone = r.message;
+    }
+    claimed = { epoch: waited.epoch, resume: false, task: waited.task };
+    log(gone ? "waited here, and is no longer this host's" : "taken up again where it waited");
+  } else {
+    const c = await s.hub.call<"claim", { epoch: number; resume: boolean; task: Task }>("claim", {
+      agent: s.host,
+      task_id: taskId,
+    });
+    acknowledge(offerDecided(c));
+    if (!c.ok) return { task: taskId, ended: "not-claimed", detail: c.message };
+    claimed = c;
+    log(`claimed${claimed.resume ? " (resuming)" : ""}`);
+  }
   const { epoch, task } = claimed,
     held = { agent: s.host, task_id: taskId, epoch };
-  log(`claimed${claimed.resume ? " (resuming)" : ""}`);
 
   // ---- holding the lease: a stop, or the loss of the task, arrives as the answer to a renewal ----
   let over: { how: "stopped" | "lost"; why: string } | undefined;
@@ -269,6 +328,8 @@ async function go(
     outageTimer: ReturnType<typeof setTimeout> | undefined,
     finished = false;
   let outage: { until: number; why: string } | undefined;
+  // The hub said the task is not this host's any more: what waited here for it is not kept for later.
+  let refused = !!gone;
   let deadline = claimedAt + leaseMs,
     unconfirmed = false,
     leaseTimer: ReturnType<typeof setTimeout> | undefined;
@@ -315,6 +376,8 @@ async function go(
     wakeNow?.();
   };
   hooks.abandon = (why) => end("lost", why);
+  if (gone) end("lost", gone);
+  else if (halted) end("stopped", halted);
   if (hooks.leaving !== undefined) hooks.abandon(hooks.leaving);
   else hooks.wake();
   let renewing = false;
@@ -330,6 +393,7 @@ async function go(
       clearTimeout(outageTimer);
       outage = undefined;
       if (!r.ok) {
+        refused ||= r.error !== "stopped";
         end(r.error === "stopped" ? "stopped" : "lost", r.message);
         return;
       }
@@ -418,39 +482,87 @@ async function go(
     return { task: taskId, ended: state, detail: result.slice(0, 300) };
   };
 
+  // The harness's own id for the lead's session is said to the hub as soon as a turn gives it, and again when
+  // a new session is begun: the task then says where it is being worked on, not only this machine's folder.
+  // A hub that gives a task's `session` keeps one; a hub before that is not told, and would refuse the post.
+  const sayWhere = (id: string) => {
+    if (!("session" in task) || over || finished) return;
+    const on = running?.account?.name;
+    const text = JSON.stringify({ harness: s.driver.name, id, ...(on && { account: on }) });
+    s.hub.call("post", { ...held, kind: "session", text }).then(
+      (r) => r.ok || log(`could not tell the hub which session the lead works in: ${r.message}`),
+      (e) => log(`could not tell the hub which session the lead works in: ${String(e).slice(0, 160)}`),
+    );
+  };
+  hooks.info = () => {
+    const session = running?.lead.session ?? waited?.session,
+      account = running ? running.account : waited?.account;
+    return {
+      harness: s.driver.name,
+      ...(session && { session }),
+      ...(account && { account }),
+      ...(work && { dir: work.dir }),
+    };
+  };
+
   try {
-    // Report an earlier run before preparing a new checkout, which replaces the old folder.
-    while (existsSync(usageFile)) {
-      const saved = readFileSync(usageFile, "utf8");
-      const left = JSON.parse(saved) as UsageReport;
-      try {
-        const result = await report(JSON.stringify({ ...left, reported: left.reported ?? null }));
-        if (!result.ok) throw new Error(result.message);
-        rmSync(usageFile, { force: true }); // Older files did not have a reported field.
-        break;
-      } catch (e) {
-        log(`could not report previous usage: ${String(e).slice(0, 160)}`);
-        if (!over) await wait(usageEvery);
-        if (over) {
-          if (over.how === "lost") return { task: taskId, ended: "lost", detail: over.why };
-          return await finish("canceled", `Stopped: ${over.why}`);
+    if (waited) {
+      // Taken up again: the folder is as it was left, and nothing is fetched or made.
+      work = waited.work;
+      if (gone) {
+        // Whoever has the task now works from what reached the remote. What did not is kept, as for any lost run.
+        branchChecked = false;
+        try {
+          progress = await collect(work);
+          branchChecked = true;
+        } catch (e) {
+          log(`could not check the branch: ${String((e as Error).message)}`);
+        }
+        return { task: taskId, ended: "lost", detail: gone };
+      }
+      if (!existsSync(work.dir)) {
+        const at = work.root;
+        work = undefined;
+        return await finish(
+          "failed",
+          `This task waited on \`${s.host}\`, and the folder its work was kept in (${at}) is no longer there.`,
+        );
+      }
+    } else {
+      // Report an earlier run before preparing a new checkout, which replaces the old folder.
+      while (existsSync(usageFile)) {
+        const saved = readFileSync(usageFile, "utf8");
+        const left = JSON.parse(saved) as UsageReport;
+        try {
+          const result = await report(JSON.stringify({ ...left, reported: left.reported ?? null }));
+          if (!result.ok) throw new Error(result.message);
+          rmSync(usageFile, { force: true }); // Older files did not have a reported field.
+          break;
+        } catch (e) {
+          log(`could not report previous usage: ${String(e).slice(0, 160)}`);
+          if (!over) await wait(usageEvery);
+          if (over) {
+            if (over.how === "lost") return { task: taskId, ended: "lost", detail: over.why };
+            return await finish("canceled", `Stopped: ${over.why}`);
+          }
         }
       }
-    }
-    try {
-      // A hub before 0.7.0 says nothing of what a task starts from: it starts from the project's default branch.
-      work = await prepare(s.project, taskId, root, (task.from ?? []).map(branchOf));
-    } catch (e) {
-      return await finish(
-        "failed",
-        `This host could not make a copy of ${s.project.name} to work in: ${String((e as Error).message)}`,
-      );
+      try {
+        // A hub before 0.7.0 says nothing of what a task starts from: it starts from the project's default branch.
+        work = await prepare(s.project, taskId, root, (task.from ?? []).map(branchOf));
+      } catch (e) {
+        return await finish(
+          "failed",
+          `This host could not make a copy of ${s.project.name} to work in: ${String((e as Error).message)}`,
+        );
+      }
     }
     const ready = await setUpLead(
       s,
       work,
       task,
       held,
+      { from: waited?.session, say: sayWhere },
       (e) => {
         const k = `${e.secret} ${e.host} ${e.model}`,
           t = tally.get(k) ?? {
@@ -534,6 +646,16 @@ async function go(
     // It is said at the end of each turn, and at an interval while a turn goes on: what the proxy has counted grows
     // as the lead works, and a pool at its budget stops the task on the report that reaches it.
     const reported = { input: 0, cached: 0, written: 0, output: 0, costUsd: 0 };
+    if (waited?.usage) {
+      // Reports are totals for the run, and the run is the same one: it counts on from where it began to wait.
+      for (const c of waited.usage.counted) tally.set(`${c.secret} ${c.host} ${c.model}`, { ...c });
+      reportedUsage = waited.usage.reported;
+      if (reportedUsage) {
+        for (const k of ["input", "cached", "written", "output"] as const) reported[k] = reportedUsage[k];
+        reported.costUsd = reportedUsage.costUsd ?? 0;
+      }
+      saveTally();
+    }
     usage = meter(report, totals, usageEvery, log);
     const used = async (t: Finished) => {
       if (t.usage)
@@ -548,14 +670,17 @@ async function go(
       await usage!.now();
     };
     // ---- the turns ----
-    let prompt: string;
-    if (claimed.resume || work.resumed) {
+    const kept = work;
+    /** The ask, with what a lead that picks the task up needs to know of what was done before. */
+    const picked = async () => {
       const history = await s.hub.call<"get_task", { events: TaskEvent[] }>("get_task", { task_id: taskId });
       const decisions = history.ok
         ? history.events.filter((e) => e.type === "post" && e.data.kind === "decision").map((e) => String(e.data.text))
         : [];
-      prompt = firstPrompt(task.ask, { decisions, log: (await collect(work)).log });
-    } else prompt = firstPrompt(task.ask);
+      return firstPrompt(task.ask, { decisions, log: (await collect(kept)).log });
+    };
+    // A run taken up again has no first prompt: its next turn is what it waited for.
+    const prompt = waited ? "" : claimed.resume || work.resumed ? await picked() : firstPrompt(task.ask);
 
     const turns = await runTurns(s, work, prompt, {
       lead: ready.lead,
@@ -569,6 +694,29 @@ async function go(
       wake: () => wakeNow?.(),
       where,
       finish,
+      ...(waited && { waited }),
+      park(w) {
+        standing = {
+          v: 1,
+          task,
+          epoch,
+          harness: s.driver.name,
+          ...(ready.lead.session && { session: ready.lead.session }),
+          ...(ready.account && { account: ready.account }),
+          work: kept,
+          ...w,
+          usage: totals(),
+          arrived: standing?.arrived ?? [],
+        };
+        waiting.keep(s.tasksDir, standing);
+      },
+      going() {
+        if (!standing) return;
+        standing = undefined;
+        waiting.drop(s.tasksDir, taskId);
+      },
+      afresh: async (next, before) =>
+        `${await picked()}\n\nThe session you were working in could not be continued, so this is a new one. Before it ended you had said:\n${before.summary.slice(0, 4000) || "(nothing)"}${before.question ? `\n\nAnd you had asked a person: ${before.question}` : ""}\n\n${next}`,
     });
     stopSharing();
     if (turns.outcome) return turns.outcome;
@@ -625,8 +773,14 @@ async function go(
     stopSharing?.();
     await running?.end();
     await running?.closeProxy();
-    if (work)
-      await cleanWork(s, work, progress, branchChecked, () => over?.how !== "lost" && confirmed(), usageFile, log);
+    // A run that waits and is ended because this host is going away, or cannot reach the hub, has lost
+    // nothing: what it wrote down stays, with its folder as it is, for the host to take up again.
+    if (standing && over?.how === "lost" && !refused) log("its wait is kept here, to be taken up again");
+    else {
+      waiting.drop(s.tasksDir, taskId);
+      if (work)
+        await cleanWork(s, work, progress, branchChecked, () => over?.how !== "lost" && confirmed(), usageFile, log);
+    }
   }
 }
 
@@ -670,6 +824,8 @@ interface TaskLead {
   end(): Promise<void>;
   closeProxy(): Promise<void>;
   restrictProxy(): void;
+  /** The owner's account the lead runs on. Left out: it runs on a key lent to the task. */
+  account?: NonNullable<Settings["account"]>;
 }
 
 async function setUpLead(
@@ -677,6 +833,8 @@ async function setUpLead(
   work: Work,
   task: Task,
   held: Held,
+  /** `from`: the session a run that waited goes on in. `say`: told the session's id when a turn gives one. */
+  session: { from?: string | undefined; say(id: string): void },
   count: (e: Extract<ProxyEvent, { type: "usage" }>) => void,
   confirmed: () => boolean,
   log: Settings["log"],
@@ -821,11 +979,12 @@ async function setUpLead(
         clearing = undefined;
       }));
 
-    const theLead = startLead(s.driver, setup, start, {
-      line: (l) => appendFileSync(join(s.tasksDir, `${taskId}.lead.jsonl`), l + "\n"),
+    const on = {
+      session: session.say,
+      line: (l: string) => appendFileSync(join(s.tasksDir, `${taskId}.lead.jsonl`), l + "\n"),
       // The rule for where a session is kept held in the trial and not for this task: its next turn begins
       // a session again with all of the harness's folders, and so does every later task, rather than fail.
-      kept(session) {
+      kept(session: string) {
         if (!narrow || existsSync(join(narrow.sessions, `${session}.jsonl`))) return true;
         log(
           `the lead's session was not kept where ${s.driver.name} was expected to keep it, so its next turn begins again`,
@@ -834,12 +993,14 @@ async function setUpLead(
         narrow = null;
         return false;
       },
-      step: (st) => {
+      step: (st: Step) => {
         if (st.kind === "tools") log(`the lead's Hypha tools did not connect: ${st.missing.join(", ")}`);
       },
-    });
+    };
+    const theLead = startLead(s.driver, setup, start, on, session.from);
     return {
       lead: theLead,
+      ...(account && { account }),
       clear,
       closeProxy,
       restrictProxy: () => proxy?.restrict(),
@@ -854,6 +1015,14 @@ async function setUpLead(
   }
 }
 
+/** What a lead had said when it began to wait: a session begun anew is told it. */
+interface Before {
+  question?: string;
+  summary: string;
+}
+/** How a wait ended: with the lead's next prompt, with the task's end, or (null) with the run stopped. */
+type Waited = { prompt: string; after?: Before } | { outcome: Outcome } | null;
+
 interface Turns {
   lead: Lead;
   held: Held;
@@ -867,6 +1036,14 @@ interface Turns {
   wake(): void;
   where(): string;
   finish(state: "completed" | "failed", text: string, details?: () => string | Promise<string>): Promise<Outcome>;
+  /** The run begins to wait: what it waits for is written down, before its place is given up. */
+  park(w: Pick<Waiting, "for" | "question" | "summary" | "told">): void;
+  /** It goes on: the wait is over, and what was written down of it goes. */
+  going(): void;
+  /** All a new session needs to go on with `prompt`, when the session that waited cannot be continued. */
+  afresh(prompt: string, before: Before): Promise<string>;
+  /** The wait this run is taken up in, by a host that stopped while it waited. */
+  waited?: Pick<Waiting, "for" | "question" | "summary" | "told">;
 }
 
 async function runTurns(
@@ -880,8 +1057,9 @@ async function runTurns(
     const i = inbox.findIndex((x) => kinds.includes(x.kind));
     return i < 0 ? undefined : inbox.splice(i, 1)[0];
   };
-  const waitFor = async (kinds: InboxItem["kind"][], ms: number) => {
-    const until = Date.now() + ms;
+  /** The next thing of these kinds to arrive. Nothing when the run is stopped first, or `ms` pass: left out, it waits as long as it takes. */
+  const waitFor = async (kinds: InboxItem["kind"][], ms?: number) => {
+    const until = ms === undefined ? Infinity : Date.now() + ms;
     for (;;) {
       const item = next(kinds);
       if (item || stopped() || Date.now() >= until) return item;
@@ -907,12 +1085,136 @@ async function runTurns(
     return r.thread ? r.thread.filter((x) => x.parentId === held.task_id) : null;
   };
   /** The tasks the lead has been told the end of. */
-  const told = new Set<string>();
-
+  const told = new Set<string>(t.waited?.told ?? []);
   const nudged = new Set<"blocked" | "missing" | "waiting">();
+
+  /**
+   * Wait for a person's answer to a question that has been asked. There is no limit to it: the person may
+   * answer in half a minute or next week, and the task goes on then. Only a stop ends the wait otherwise.
+   */
+  const forAnswer = async (b: Before): Promise<Waited> => {
+    t.park({ for: "answer", ...(b.question && { question: b.question }), summary: b.summary, told: [...told] });
+    // Nothing runs here until a person answers, so the place is another task's meanwhile.
+    s.place.leave();
+    const answer = await waitFor(["answer"]);
+    if (stopped() || !answer) return null;
+    await back();
+    return {
+      prompt: `The answer to your question, from ${String(answer.body.by).replace(/^person:/, "a person, ")}: ${String(answer.body.text)}\n\nContinue.`,
+      after: b,
+    };
+  };
+
+  /**
+   * The lead has opened tasks and waits for them. How each ends is sent to this run (a `result`), and the
+   * hub is asked how they all stand: when the lead says it waits, on each result, and now and then.
+   * `text`: what the task ends saying when there turns out to be nothing to wait for.
+   */
+  const forTasks = async (b: Before, text: string): Promise<Waited> => {
+    while (next(["result"]));
+    let mine: ThreadTask[] | null;
+    try {
+      mine = await opened();
+    } catch (e) {
+      return {
+        outcome: await finish(
+          "failed",
+          `The lead waits for tasks it opened, and this host could not see how they stand: ${String((e as Error).message)}\n\n${b.summary}`,
+          where,
+        ),
+      };
+    }
+    const open = () => (mine ?? []).filter((x) => !isTerminal(x.state)),
+      news = () => (mine ?? []).filter((x) => isTerminal(x.state) && !told.has(x.id));
+    if (!mine || (!open().length && !news().length)) {
+      // Nothing this host can wait for. Said once; a lead that waits again all the same has lost its way.
+      if (nudged.has("waiting"))
+        return {
+          outcome: await finish(
+            "failed",
+            `${text}\n\n${mine ? "The lead said it was waiting for tasks it opened, and none of them is open." : "The lead said it was waiting for tasks it opened. This hub does not tell a host how they stand: it has to be Hypha 0.7.0 or later for that."}`,
+            where,
+          ),
+        };
+      nudged.add("waiting");
+      return {
+        prompt: mine
+          ? `No task opened under ${held.task_id} is still open, so there is nothing to wait for. Go on with the work, and finish as before.`
+          : `This hub does not tell this host when the tasks you opened end. Wait for each yourself: call the wait_task tool of the hypha server with its task id, and again until it answers done. Then go on with the work, and finish as before.`,
+      };
+    }
+    const arrived: string[] = [];
+    let after: Before | undefined;
+    if (!news().length) {
+      t.park({ for: "tasks", summary: b.summary, told: [...told] });
+      after = b;
+      s.place.leave();
+      while (open().length && !news().length && !arrived.length) {
+        const item = await waitFor(["result", "message"], s.lookEveryMs ?? LOOK_EVERY_MS);
+        if (stopped()) break;
+        // A result is only the sign to look: the hub says how every one of them stands now.
+        for (let m = item; m; m = next(["result", "message"])) if (m.kind === "message") arrived.push(note(m));
+        mine = (await opened().catch(() => null)) ?? mine;
+      }
+      if (stopped()) return null;
+      await back();
+    }
+    const ended = news(),
+      still = open();
+    for (const x of ended) told.add(x.id);
+    return {
+      prompt: [
+        arrived.length ? `While you waited, this arrived for you:\n${arrived.join("\n")}` : "",
+        ended.length
+          ? `Of the tasks you opened, these have ended:\n${ended.map((x) => `- ${x.id} ${x.state}: ${(x.result ?? "it gave no result").slice(0, 500)}`).join("\n")}\nThe get_task tool gives a task's whole result.`
+          : "",
+        still.length
+          ? `Still open: ${still.map((x) => `${x.id} (${x.waiting ? `waits for ${x.after.join(", ")}` : x.state})`).join(", ")}. Do what this calls for now. If you still wait for them, end with "VERDICT: waiting" again.`
+          : "None is still open. Go on with the work, and finish as before.",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      ...(after && { after }),
+    };
+  };
+
   let last: Finished | undefined;
-  while (!stopped()) {
+  // A run taken up again by a host that had stopped begins in the wait it was left in.
+  const before = t.waited && { ...(t.waited.question && { question: t.waited.question }), summary: t.waited.summary };
+  let pending: Waited | undefined =
+    before && !stopped()
+      ? await (t.waited!.for === "answer" ? forAnswer(before) : forTasks(before, before.summary))
+      : undefined;
+  /** What the lead had said before the wait that has just ended, until its next turn has begun. */
+  let after: Before | undefined;
+  for (;;) {
+    if (pending !== undefined) {
+      if (pending === null) break;
+      if ("outcome" in pending) return { outcome: pending.outcome };
+      prompt = pending.prompt;
+      after = pending.after;
+      pending = undefined;
+    }
+    if (stopped()) break;
+    // A session is kept by its harness on this machine, and a task may have waited for weeks: by then it may
+    // be gone. The turn then begins a new session, told the ask, what was done and what the old one had said.
+    let whole = false;
+    if (after && !lead.continues()) {
+      prompt = await t.afresh(prompt, after);
+      whole = true;
+    }
+    t.going();
     last = await lead.turn(prompt);
+    // And one that is there but will not be continued ends the turn at once with nothing said: tried once more, anew.
+    if (after && !whole && last.status === "error" && !last.text && !stopped()) {
+      s.log(
+        `${held.task_id} the lead's session could not be continued (${(last.error ?? "no reason given").slice(0, 160)}), so it begins a new one`,
+      );
+      await clear();
+      lead.forget();
+      last = await lead.turn(await t.afresh(prompt, after));
+    }
+    after = undefined;
     await clear();
     await keep();
     await used(last);
@@ -945,83 +1247,11 @@ async function runTurns(
             where,
           ),
         };
-      // Nothing runs here until a person answers, so the place is another task's meanwhile.
-      s.place.leave();
-      const answer = await waitFor(["answer"], s.answerMs);
-      if (stopped()) break;
-      if (!answer)
-        return {
-          outcome: await finish(
-            "failed",
-            `Nobody answered within ${Math.round(s.answerMs / 60_000)} minutes: ${said.question}\n\n${said.summary}`,
-            where,
-          ),
-        };
-      await back();
-      prompt = `The answer to your question, from ${String(answer.body.by).replace(/^person:/, "a person, ")}: ${String(answer.body.text)}\n\nContinue.`;
+      pending = await forAnswer({ question: said.question, summary: said.summary });
       continue;
     }
     if (said.verdict === "waiting") {
-      // The lead has opened tasks and waits for them. How each ends is sent to this run (a `result`), and
-      // the hub is asked how they all stand: when the lead says it waits, on each result, and now and then.
-      while (next(["result"]));
-      let mine: ThreadTask[] | null;
-      try {
-        mine = await opened();
-      } catch (e) {
-        return {
-          outcome: await finish(
-            "failed",
-            `The lead waits for tasks it opened, and this host could not see how they stand: ${String((e as Error).message)}\n\n${said.summary}`,
-            where,
-          ),
-        };
-      }
-      const open = () => (mine ?? []).filter((x) => !isTerminal(x.state)),
-        news = () => (mine ?? []).filter((x) => isTerminal(x.state) && !told.has(x.id));
-      if (!mine || (!open().length && !news().length)) {
-        // Nothing this host can wait for. Said once; a lead that waits again all the same has lost its way.
-        if (nudged.has("waiting"))
-          return {
-            outcome: await finish(
-              "failed",
-              `${said.summary || last.text}\n\n${mine ? "The lead said it was waiting for tasks it opened, and none of them is open." : "The lead said it was waiting for tasks it opened. This hub does not tell a host how they stand: it has to be Hypha 0.7.0 or later for that."}`,
-              where,
-            ),
-          };
-        nudged.add("waiting");
-        prompt = mine
-          ? `No task opened under ${held.task_id} is still open, so there is nothing to wait for. Go on with the work, and finish as before.`
-          : `This hub does not tell this host when the tasks you opened end. Wait for each yourself: call the wait_task tool of the hypha server with its task id, and again until it answers done. Then go on with the work, and finish as before.`;
-        continue;
-      }
-      const arrived: string[] = [];
-      if (!news().length) {
-        s.place.leave();
-        while (open().length && !news().length && !arrived.length) {
-          const item = await waitFor(["result", "message"], s.lookEveryMs ?? LOOK_EVERY_MS);
-          if (stopped()) break;
-          // A result is only the sign to look: the hub says how every one of them stands now.
-          for (let m = item; m; m = next(["result", "message"])) if (m.kind === "message") arrived.push(note(m));
-          mine = (await opened().catch(() => null)) ?? mine;
-        }
-        if (stopped()) break;
-        await back();
-      }
-      const ended = news(),
-        still = open();
-      for (const x of ended) told.add(x.id);
-      prompt = [
-        arrived.length ? `While you waited, this arrived for you:\n${arrived.join("\n")}` : "",
-        ended.length
-          ? `Of the tasks you opened, these have ended:\n${ended.map((x) => `- ${x.id} ${x.state}: ${(x.result ?? "it gave no result").slice(0, 500)}`).join("\n")}\nThe get_task tool gives a task's whole result.`
-          : "",
-        still.length
-          ? `Still open: ${still.map((x) => `${x.id} (${x.waiting ? `waits for ${x.after.join(", ")}` : x.state})`).join(", ")}. Do what this calls for now. If you still wait for them, end with "VERDICT: waiting" again.`
-          : "None is still open. Go on with the work, and finish as before.",
-      ]
-        .filter(Boolean)
-        .join("\n\n");
+      pending = await forTasks({ summary: said.summary }, said.summary || last.text);
       continue;
     }
     if (!said.verdict || said.verdict === "blocked") {

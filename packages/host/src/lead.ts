@@ -21,6 +21,10 @@ export interface Lead {
   /** End the turn that is running; the session can still be continued. */
   interrupt(): void;
   readonly session: string | undefined;
+  /** Would the next turn continue a session? Not when there is none, or when it is no longer kept (`on.kept`). */
+  continues(): boolean;
+  /** Let the session go: the next turn begins a new one. */
+  forget(): void;
 }
 
 async function lines(stream: ReadableStream<Uint8Array>, each: (line: string) => void): Promise<void> {
@@ -45,14 +49,26 @@ export function lead(
     line?: (l: string) => void;
     /** Asked before a turn that would continue a session: is it still there to continue? When not, the turn begins a new one. */
     kept?: (session: string) => boolean;
+    /** The harness's own id for the session, as soon as a turn says it and again when it is another. */
+    session?: (id: string) => void;
   } = {},
+  /** A session begun before, by a run of this task that waited: the first turn continues it. */
+  from?: string,
 ): Lead {
-  let session: string | undefined,
+  let session = from,
     running: Subprocess | undefined,
     interrupted = false;
+  const continues = () => {
+    if (session && on.kept && !on.kept(session)) session = undefined;
+    return !!session;
+  };
   return {
     get session() {
       return session;
+    },
+    continues,
+    forget() {
+      session = undefined;
     },
     interrupt() {
       interrupted = true;
@@ -61,8 +77,9 @@ export function lead(
     async turn(prompt) {
       if (running) throw new Error("a turn is already running");
       interrupted = false;
-      if (session && on.kept && !on.kept(session)) session = undefined;
+      continues();
       const turn: Turn = { text: "", ...(session && { session }) };
+      let said = session;
       const proc = await start(driver.turn(setup, prompt, session));
       running = proc;
       let err = "";
@@ -71,6 +88,7 @@ export function lead(
           lines(proc.stdout, (l) => {
             on.line?.(l);
             for (const s of driver.read(l, turn)) on.step?.(s);
+            if (turn.session && turn.session !== said) on.session?.((said = turn.session));
           }),
           lines(proc.stderr, (l) => {
             err = `${err}\n${l}`.slice(-2000);

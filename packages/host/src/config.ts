@@ -32,8 +32,6 @@ export interface Config {
     tasks: number;
     /** Stop a lead whose own estimate of its spend passes this, where the harness can. 0: no limit. */
     budgetUsd: number;
-    /** How long a question waits for a person. The task gives up its place among `tasks` while it waits. */
-    answerMinutes: number;
     /** How long work goes on when the hub cannot be reached. */
     unreachableMinutes: number;
     /** How long a failed or cancelled task's branch stays on the remote. */
@@ -110,8 +108,7 @@ export const defaults = (): Config => ({
   lead: "claude",
   models: {},
   accounts: {},
-  // A question waits a day, which is how long the hub keeps an unanswered task open before it closes it.
-  limits: { tasks: 2, budgetUsd: 0, answerMinutes: 1440, unreachableMinutes: 15, keepDays: 7 },
+  limits: { tasks: 2, budgetUsd: 0, unreachableMinutes: 15, keepDays: 7 },
   // The owner's own work runs as the owner does, with the owner's whole set-up: it is their machine. Running
   // it in the sandbox is theirs to choose. Other people's work is confined whatever this says.
   confine: { on: false, reach: [], read: [], write: [], sockets: [] },
@@ -142,6 +139,9 @@ export function load(): Config {
   // Once a setting: whether a task's branch went to the project's remote. It always does now, and what an
   // older file says of it is not kept.
   delete (merged as { share?: unknown }).share;
+  // A question once waited a set number of minutes for a person. It waits as long as it takes now, so what a
+  // file written then says of it means nothing, and is not written again.
+  delete (merged.limits as { answerMinutes?: unknown }).answerMinutes;
   if (merged.channel !== "beta") merged.channel = "stable";
   merged.autoUpdate = merged.autoUpdate !== false; // only a plain false turns it off
   const meant = (l: string[]) => l.map(underHome);

@@ -105,10 +105,9 @@ shown later when you set the token.
 
 Optional settings in `packages/hub/wrangler.jsonc` under `vars`:
 
-- `CLOSE_AFTER_HOURS`: how long a task may wait for someone to take it, answer it or approve it before
-  the hub closes it. 24 unless set; 1 to 720. This is the hub's outer limit. A host has one of its own for
-  questions, 24 hours too unless its owner sets it shorter (see "Minutes a question waits for a person"
-  below).
+- `CLOSE_AFTER_HOURS`: how long a task may wait for someone to take it or approve it before the hub
+  closes it. 24 unless set; 1 to 720. It is for tasks nobody holds. A task that an agent holds and that
+  has asked a person a question is not closed by it: it waits until it is answered, or a person stops it.
 - `RETAIN_DAYS` sets how long the hub keeps a finished task and its events and inbox items after the
   task's last change. The default is 90 days. Both time settings use their default when missing or
   invalid and keep positive values within 1 to 720. The hub keeps usage for this long or 30 days,
@@ -357,10 +356,10 @@ harness keeps its plugins in the same folder as its sign-in.
   and changes nothing. It never goes back to an older release, one update runs at a time, and a program
   that was replaced or deleted while it downloaded is left as it is. A program you built yourself under a
   version that is no release's is never replaced.
-- **A host that is running moves to the new program by itself**, once no task is running or waiting on it:
-  it stops, and what keeps it running starts it again from the new file. A task parked on it counts: one
-  that waits for a person's answer (up to a day, by default) or for tasks its lead opened keeps the host on
-  the old program until it ends. With launchd (macOS) and systemd
+- **A host that is running moves to the new program by itself**, once no task is at work on it or waiting
+  for room there: it stops, and what keeps it running starts it again from the new file. A task parked on
+  it, waiting for a person's answer or for tasks its lead opened, does not hold that up: what it needs is
+  written down in its folder, and the host that starts takes it up again. With launchd (macOS) and systemd
   (Linux) it is back and listed within seconds. Task Scheduler (Windows) starts a stopped host only on every
   fifth minute of the clock, so there the host stops in the seconds before one, and is back about ten
   seconds later. A Windows host that is still stopping when that minute comes is away until the next one, up
@@ -800,8 +799,9 @@ is made again each minute for two hours while something unread waits; one the ad
 repeated, and the Home tab says so. A call the routine takes without the Bot turning up within five
 minutes is made again, three times in all; after that the Home tab says it was called and did not come. So
 the Bot needs no routine on a schedule. A Bot keeps a task for half an hour from the last thing it said, and
-while the task waits for an answer, until `CLOSE_AFTER_HOURS` closes it; a run that died is found that late,
-and the task is offered again.
+for as long as the task waits for a person's answer; a run that died is found half an hour after the answer
+at the latest, and the task is offered again. (A hub of 0.8.0 or before closes a question nobody answered after
+`CLOSE_AFTER_HOURS`.)
 
 What a Bot spends is its vendor's to count; Hypha's host meter does not see it. Its work is not confined
 by Hypha: it runs on its own machines, with what its person has connected there.
@@ -863,7 +863,6 @@ workspace's and the project's, and stay.
 | Accounts my own tasks run on | each harness's default account | See "Accounts". One box for each account found signed in. It is `accounts` in `host.json`: for each harness, `"default"` or an account's folder |
 | Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: the page's status line lists them under "Waiting", and the log says "T-n waits". A task begun here that waits for a person's answer, or for tasks its lead opened, is parked and does not count: the status line lists it under "Parked" |
 | Stop a lead past (US$) | 0, no limit | Claude Code only: Codex ignores it. 0 to 10000 |
-| Minutes a question waits for a person | 1440 | 1 to 1440. While it waits the task keeps its work and its place is free, so another task can run; when the answer comes it goes on as soon as there is room, ahead of tasks waiting to start. After this long with no answer the host fails the task |
 | Minutes to keep working without the hub | 15 | 1 to 1440, counted from the first failed renewal. Once the last confirmed lease runs out, the host pauses new pushes and hand-back. A confined lead can reach its harness provider and the hub through the proxy. An unconfined lead can still write outside the machine using the owner's sign-ins. The host resumes sharing if the hub renews the lease, or stops the run as lost when this limit is reached |
 | This is a pool's host | off | See "Pools" |
 | Let a lead open a pull request for its branch | off | See "Pull requests" |
@@ -872,6 +871,27 @@ workspace's and the project's, and stay.
 | More places a task may reach | none | One per line: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages (what it fetches is kept in the task's own folder until the task ends, not in your `~/.npm` or `~/.cache`) |
 | More folders a task may read, write | none | One per line |
 | Secrets this machine lends | none | Name, For host, Value, Only for projects, Limit to. Values are never shown again |
+
+**A task that has asked a person a question** waits for the answer as long as it takes: no setting ends
+it, and only a person's stop does (`/hypha cancel`, or the button on its card). While it waits it keeps its
+work and takes no place among **Tasks at once**; when the answer comes it goes on as soon as there is room,
+ahead of tasks waiting to start. What it needs to go on is kept in `waiting.json` in its task folder, so
+it also goes on after the host was stopped, updated itself, or the machine was off for days: the host that
+starts takes it up again in the same work folder, on the same account and in the same harness session, and
+an answer given meanwhile is waiting for it at the hub. If the harness no longer has that session, or the
+account it is on has been unticked or signed out since, the lead begins a new one (on an account that may
+be used) and is told the task, what it had decided and said, its question and the answer. A lead waiting for
+tasks it opened is written down the same way. (A `host.json` written by 0.8.0 or before may hold
+`limits.answerMinutes`: it is ignored, and left out the next time the file is saved. Against a hub of 0.8.0
+or before, a question nobody answers is still closed after `CLOSE_AFTER_HOURS`, and a host away for more
+than two minutes loses its waiting tasks to a new offer, as before.)
+
+**Taking a task's session up by hand.** Under its status line the page lists each task begun here, running or
+waiting, with the harness that leads it, the account of yours it runs on, that harness's own id for the
+session, the work folder, and what to type in that folder to open the session yourself:
+`claude --resume <id>` or `codex resume <id>`, with the account's folder named first when it is not the
+default one (`CLAUDE_CONFIG_DIR="..." claude --resume <id>`). The hub keeps the same harness, account name
+and session id with the task, and `get_task` gives them as `session`.
 
 **Only in `~/.config/hypha/host.json`** (restart with `hypha-host install` after editing; `~/` is read as your
 home folder):
@@ -906,7 +926,8 @@ does any variable or setting say where updates come from: they are this reposito
 **Files on a host:** `~/.config/hypha/` holds `host.json`, `token`, `url`, `secrets/` and `projects`, each
 project's choice for the sessions of every harness. `~/.local/state/hypha/` holds `host.log`, `tasks/` with
 one folder per task and `tasks/T-n.lead.jsonl`, the lead's own output, and `sessions/` with a small record of
-each session that is open. The updater keeps three small files there: `update.stamp` (when it last
+each session that is open. A task that is waiting for a person, or for tasks its lead opened, has
+`waiting.json` in its folder; it goes when the task goes on. The updater keeps three small files there: `update.stamp` (when it last
 looked), `update.json` (what it last did) and `update.lock` (while one is at work).
 
 ## When something is not right

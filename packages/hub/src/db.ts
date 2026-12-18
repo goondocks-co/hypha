@@ -212,6 +212,8 @@ const MIGRATIONS: string[] = [
   ALTER TABLE tasks ADD COLUMN waiting INTEGER NOT NULL DEFAULT 0;
   CREATE INDEX tasks_waiting ON tasks (waiting) WHERE waiting = 1;
   `,
+  // The harness session a task's holder says its lead works in: {harness, id, host, home?} as JSON.
+  `ALTER TABLE tasks ADD COLUMN session TEXT;`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

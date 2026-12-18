@@ -72,10 +72,35 @@ export interface Task {
   after?: string[];
   /** True while it is held back for them: nobody has been offered it yet. */
   waiting?: boolean;
+  /**
+   * The harness session a host's lead works on it in, as its holder last said: what to continue it by, on
+   * that machine. Null: none has been said yet. A hub before this was kept does not say, and is not told.
+   */
+  session?: TaskSession | null;
   /** W3C Trace Context: the same trace follows the task through every system it passes. */
   traceparent: string;
   createdAt: number;
   updatedAt: number;
+}
+
+/**
+ * The session of a harness that a task is being worked on in: the text of a `post` of kind `session` is its
+ * `harness` and `id` as JSON, and the hub adds who said it. A session is kept by the harness on the machine
+ * it ran on, so it can be continued there and nowhere else.
+ */
+export interface TaskSession {
+  /** The harness, as its host names it: `claude`, `codex`. */
+  harness: string;
+  /** The harness's own id for the session: what `claude --resume` or `codex resume` takes. */
+  id: string;
+  /** The host whose lead it is. */
+  host: string;
+  /**
+   * Which of its owner's accounts of that harness the session is on, by the short name the host's page shows
+   * ("default", "work"): a session is continued only on the account it was begun on. Left out: the task runs
+   * on a key lent to it, not on an account.
+   */
+  account?: string;
 }
 
 /** A task's branch on its project's remote: `hypha/t-12`. A helper's branch inside a task is `hypha/t-12.<name>`. */
@@ -156,8 +181,9 @@ export const RENEW_EVERY_MS = 30_000;
 /**
  * A cloud agent is not one running process and keeps no clock: it works in runs that start and end. A person's
  * session is the same between its turns. The claim of either lasts this long from its last call about the task
- * (claim, renew, post, ask), and does not lapse while the task waits for a person or for a task opened under
- * it. A run that died is found this late, and the task is then offered to its agent again.
+ * (claim, renew, post, ask), and does not lapse while the task waits for a task opened under it. No claim,
+ * a host's included, lapses while its task waits for a person. A run that died is found this late, and the
+ * task is then offered to its agent again.
  */
 export const CLOUD_LEASE_MS = 30 * 60_000;
 /**
@@ -199,7 +225,10 @@ export interface UsageReport {
 
 /** How long a holder has to stop and report once it has been told to. */
 export const STOP_GRACE_MS = 60_000;
-/** A task nobody has taken or answered is closed after this long. */
+/**
+ * A task nobody has taken is closed after this long, and so is one whose host's owner was asked to let it run
+ * and did not say. A task someone holds that waits for a person's answer is never closed for waiting.
+ */
 export const IDLE_CLOSE_MS = 24 * 60 * 60 * 1000;
 /** A child of a child is the deepest a task goes. */
 export const MAX_DEPTH = 2;
@@ -356,7 +385,7 @@ export const TOOLS = {
       agent,
       task_id,
       epoch: epoch.optional(),
-      kind: z.enum(["progress", "decision", "note", "usage"]).optional(),
+      kind: z.enum(["progress", "decision", "note", "usage", "session"]).optional(),
       text: z.string().min(1),
     }),
   },

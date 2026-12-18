@@ -59,6 +59,17 @@ const facts = {
   running: ["T-1"],
   waiting: [],
   parked: [],
+  tasks: [
+    {
+      task: "T-1",
+      parked: false,
+      harness: "claude",
+      account: "work",
+      session: "0b1c-made-up",
+      dir: "/state/tasks/T-1/work",
+      byHand: 'CLAUDE_CONFIG_DIR="/home/pat/.claude-work" claude --resume 0b1c-made-up',
+    },
+  ],
 };
 afterAll(() => server.stop(true));
 const at = `http://127.0.0.1:${server.port}`;
@@ -94,7 +105,15 @@ describe("the host's own page", () => {
     // Tasks that wait for an answer or for other tasks are listed apart from those running, and the setting says why.
     expect(JSON.parse(state)).toMatchObject({ waiting: [], parked: [] });
     expect(shown).toContain('". Parked, waiting for an answer or for other tasks: " + state.parked.join(", ")');
-    expect(shown).toContain("gives up its place among the tasks at once until the answer comes");
+    expect(shown).toContain("waits for the answer as long as it takes");
+    expect(shown).not.toContain("Minutes a question waits");
+    // And each task says what leads it, on which account, in which session and where: enough to take it up by hand.
+    expect(shown).toContain('(t.account ? " on its " + t.account + " account" : "")');
+    expect(JSON.parse(state).tasks).toEqual(facts.tasks);
+    expect(shown).toContain('". To take it up by hand: " + t.byHand + " in that folder."');
+    // The script finds each element by its id, the first of that name: no two may share one.
+    const ids = [...shown.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
   });
 
   it("is for this machine's own browser on this page only", async () => {
@@ -122,7 +141,7 @@ describe("the host's own page", () => {
       folders: ["/code", " "],
       projects: ["acme/app"],
       lead: "codex",
-      limits: { tasks: 99, budgetUsd: 5, answerMinutes: 10, unreachableMinutes: "x" },
+      limits: { tasks: 99, budgetUsd: 5, answerMinutes: 10, unreachableMinutes: "x" }, // a page from before sends the minutes a question waited
       confine: { on: false, reach: ["registry.example.test"] },
       autoUpdate: false,
       channel: "beta",
@@ -139,7 +158,7 @@ describe("the host's own page", () => {
       folders: ["/code"],
       projects: ["acme/app"],
       lead: "codex",
-      limits: { tasks: 16, budgetUsd: 5, answerMinutes: 10, unreachableMinutes: 15 },
+      limits: { tasks: 16, budgetUsd: 5, unreachableMinutes: 15 },
       confine: { on: false, reach: ["registry.example.test"], read: [] },
     });
     expect([cfg.name, cfg.hub]).toEqual(["mac", "https://hub.example.test"]); // not the page's to change
