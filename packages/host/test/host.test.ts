@@ -40,7 +40,7 @@ function setup(over: Partial<Deps> = {}, cfg: Partial<Config> = {}, tasks: Recor
   const starts = new Map<string, () => void>(),
     declared = new Map<number, () => void>();
   const d: Deps = {
-    // Confinement on, as it starts on a machine that can confine (not Windows).
+    // Confinement of the owner's own work on, as an owner who chose it has it: most of these are about that.
     cfg: {
       ...defaults(),
       name: "mac",
@@ -262,10 +262,11 @@ describe("a host", () => {
     expect(off.started[0]!.settings).toMatchObject({ driver: { name: "claude" }, sandbox: null });
   });
 
-  it("runs its owner's work unconfined when the owner turned confinement off, and nobody else's", async () => {
+  it("runs its owner's work unconfined unless the owner chose the sandbox for it, and nobody else's", async () => {
+    expect(defaults().confine.on).toBe(false);
     const s = setup(
       { secretsDir: keys(["claude"]) },
-      { confine: { ...defaults().confine, on: false }, limits: { ...defaults().limits, tasks: 4 } },
+      { confine: defaults().confine, limits: { ...defaults().limits, tasks: 4 } },
       {
         "T-2": { createdBy: "person:USOMEONE" },
         "T-3": { createdBy: "agent:owner-session" },

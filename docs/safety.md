@@ -23,8 +23,8 @@ limits allow.
 
 | | Where it runs | Whose login it uses |
 |---|---|---|
-| **Your own task**, "Confine my own tasks too" ticked (the default) | In the sandbox below | Your own Claude Code or Codex sign-in, unless a key for that harness is lent to the project (then the key, as for someone else's task) |
-| **Your own task**, that box unticked | Not confined at all. The lead runs as you, with your environment, your files and your network | Your own sign-in |
+| **Your own task** (the default) | Not confined. The lead runs as you, with your environment, your files and your network | Your own sign-in |
+| **Your own task**, with "Confine my own tasks too" ticked | In the sandbox below | Your own Claude Code or Codex sign-in, unless a key for that harness is lent to the project (then the key, as for someone else's task) |
 | **Someone else's task**, and every task on a pool's host, yours included | Always in the sandbox | Only a key lent to the project for that harness. If there is none, the host declines the task |
 
 "Someone else's" means work opened by a person other than the host's owner, or under such work. Work that
@@ -32,10 +32,21 @@ an agent of the owner's opens for the owner counts as the owner's. If a host can
 missing tool, see the host's page), it takes no task that needs one: only your own, and only with the box
 above unticked.
 
+**Your own task, not confined, has your reach.** This is how a host starts, because it is your machine and
+your work: the point of a host is that your set-up does the work, with what you have installed, signed in to
+and learned there. Say plainly what that means. The lead is started as you, with the harness's permission
+questions off, in a copy of the project. Nothing of Hypha's stands between it and the rest of the machine:
+it can read and write any file you can, use every sign-in of yours (GitHub, cloud accounts, the harness's
+own), load your harness's settings, plugins and hooks, and reach any place on the network. It is the same
+reach a session of yours has when you let it run without asking, with nobody watching. What steers it is the
+ask, and whatever it reads on the way. Tick **Confine my own tasks too** when you want your own tasks held
+to the limits below: for work on code you do not trust, or on a machine that holds more than the task
+should see. Nothing changes for other people's tasks either way: they are always confined.
+
 **Windows hosts run only your own tasks, without a sandbox.** Windows has no sandbox Hypha can use, so nothing on this page about a
 confined task holds there: a lead on Windows runs as you, reads and writes what you can, reaches any place on
-the network, and uses your sign-ins. Such a host takes only your own work, and its page starts with the box
-unticked. Run one only on a machine where you would let the agent work unattended anyway.
+the network, and uses your sign-ins. Such a host takes only your own work, and ticking the box there leaves
+it taking nothing. Run one only on a machine where you would let the agent work unattended anyway.
 
 ## What a confined task can reach
 
@@ -268,8 +279,8 @@ By running a host you trust:
   who is in a channel;
 - the model providers, whose services see the work;
 - the sandbox: macOS Seatbelt or Linux bubblewrap and the kernel under it. A flaw in either is a way out;
-- yourself, when you lend a key, tick "Confine my own tasks too" off, or run a host on Windows, where no
-  task is confined.
+- yourself, when you lend a key, and for your own tasks, which run with your reach unless you tick "Confine
+  my own tasks too" (on Windows no task can be confined).
 
 Not protected against:
 

@@ -106,9 +106,9 @@ export const defaults = (): Config => ({
   models: {},
   // A question waits a day, which is how long the hub keeps an unanswered task open before it closes it.
   limits: { tasks: 2, budgetUsd: 0, answerMinutes: 1440, unreachableMinutes: 15, keepDays: 7 },
-  // A machine that cannot confine (Windows) starts with the owner's own tasks unconfined: with it on, such a
-  // host would take nothing at all. Other people's work is confined whatever this says.
-  confine: { on: process.platform !== "win32", reach: [], read: [], write: [], sockets: [] },
+  // The owner's own work runs as the owner does, with the owner's whole set-up: it is their machine. Running
+  // it in the sandbox is theirs to choose. Other people's work is confined whatever this says.
+  confine: { on: false, reach: [], read: [], write: [], sockets: [] },
   pool: false,
   pullRequests: false,
   port: 7878,

@@ -80,7 +80,7 @@ function changes(cfg: Config, b: Record<string, any>): Config {
     };
   }
   if (b.confine) {
-    next.confine = { ...cfg.confine, ...("on" in b.confine && { on: b.confine.on !== false }) };
+    next.confine = { ...cfg.confine, ...("on" in b.confine && { on: b.confine.on === true }) };
     if ("reach" in b.confine) next.confine.reach = list(b.confine.reach);
     for (const k of ["read", "write", "sockets"] as const)
       if (k in b.confine) next.confine[k] = list(b.confine[k]).map(underHome);
@@ -197,7 +197,7 @@ code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;c
 <label class="check"><input type="checkbox" id="auto"> Keep hypha-host current by itself. It looks for a newer release at most once a day, and this host moves to it when no task is running or waiting. Unticked, it changes only when you run <code>hypha-host update</code>.</label>
 
 <h2>What a task can touch</h2>
-<label class="check"><input type="checkbox" id="confine"> Confine my own tasks too. Other people's tasks are always confined.</label>
+<label class="check"><input type="checkbox" id="confine"> Confine my own tasks too. Unticked, a task of mine runs as I do: with my files, my sign-ins, my settings and my network. Other people's tasks are always confined, and what follows is for confined tasks.</label>
 <label for="reach">More places a task may reach</label><textarea id="reach" placeholder="registry.npmjs.org&#10;*.example.com"></textarea><small>One host per line. A task can always reach its harness's own service, this Hypha, and the host of each secret it is lent.</small>
 <label for="read">More folders a task may read</label><textarea id="read"></textarea>
 <label for="write">More folders a task may write</label><textarea id="write"></textarea>
@@ -230,7 +230,7 @@ async function fill() {
   $("name").textContent = c.name;
   $("status").textContent = "Signed in as " + state.signedInAs + " at " + c.hub + (state.hub ? " (Hypha " + state.hub + ")" : "") + ". Running: " + (state.running.join(", ") || "nothing") + (state.parked.length ? ". Parked, waiting for an answer or for other tasks: " + state.parked.join(", ") : "") + (state.waiting.length ? ". Waiting: " + state.waiting.join(", ") : "") + ".";
   $("updates").textContent = "This host is hypha-host " + state.version + ". " + state.updates + (state.newer ? " " + state.newer : "");
-  $("warn").textContent = [state.unlisted, state.hubOld, state.updateFailed ? "The last update of hypha-host could not be made: " + state.updateFailed : "", state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work with confinement off: " + state.cannotConfine : ""].filter(Boolean).join(" ");
+  $("warn").textContent = [state.unlisted, state.hubOld, state.updateFailed ? "The last update of hypha-host could not be made: " + state.updateFailed : "", state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work, unconfined: " + state.cannotConfine : ""].filter(Boolean).join(" ");
   $("available").checked = c.available; $("folders").value = c.folders.join("\\n");
   $("unread").replaceChildren(...state.unread.map((x) => el("div", "Not looked in: " + x.folder + " (" + x.why + ")")));
   $("unreached").replaceChildren(...state.unreached.map((x) => el("div", x.project + ": this machine could not read its remote with nobody at the keyboard, so a task for it would fail. git said: " + x.why)));

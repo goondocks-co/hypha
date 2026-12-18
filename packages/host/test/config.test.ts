@@ -17,7 +17,7 @@ describe("a host's settings", () => {
     expect(load()).toMatchObject({
       format: 1,
       available: false,
-      confine: { on: process.platform !== "win32" },
+      confine: { on: false }, // the owner's own work runs as the owner does unless they choose the sandbox
       limits: { tasks: 2 },
     });
     save({ ...defaults(), hub: "https://hub.example.test", limits: { ...defaults().limits, tasks: 5 } });
