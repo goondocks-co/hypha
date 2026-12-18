@@ -33,10 +33,14 @@ export interface PageDeps {
     unfit: { harness: string; why: string }[];
     /** Harnesses whose tasks could be held to their own sessions and are given all of the harness's folders here, and why. */
     wide: { harness: string; why: string }[];
-    /** Projects whose remote this machine could not read with nobody present, and git's last line. */
+    /** Why this machine cannot run git, and so takes no work (remotes.ts). Null when it can. */
+    noGit: string | null;
+    /** Projects whose remote this machine could not read with nobody present, and what git said. */
     unreached: { project: string; why: string }[];
-    /** Projects whose remote refused the last push of a task's branch, and what git said. */
+    /** Projects whose remote would not take a push when tried, or refused the last one a task made, and what git said. */
     unpushed: { project: string; why: string }[];
+    /** Why a task of the owner's that runs unconfined opens no pull request on GitHub from here. Null when it can. */
+    noPullRequest: string | null;
     cannotConfine: string | null;
     unlisted: string | null;
     /** The version this host is. */
@@ -209,6 +213,7 @@ code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;c
 <label for="folders">Folders to look in for projects</label><textarea id="folders" placeholder="/Users/you/code"></textarea><small>One per line. A project is a checkout with a remote, in the folder or one level down.</small><div class="warn" id="unread"></div>
 <div class="warn" id="unreached"></div>
 <div class="warn" id="unpushed"></div>
+<div class="warn" id="nopr"></div>
 <label>Projects found</label><div id="projects"></div><small>Untick a project to take no work on it.</small>
 <div class="row"><div><label for="lead">Lead with</label><select id="lead"></select></div><div><label for="tasks">Tasks at once</label><input type="number" id="tasks" min="1" max="16"></div></div>
 <label>Accounts my own tasks run on</label><div id="accounts"></div><small>A harness keeps each sign-in in a folder of its own, so you can have more than one account of it here. Each is listed once its harness says that folder is signed in. Your tasks go across the ticked ones in turn. Other people's tasks never run on any of them.</small>
@@ -253,12 +258,13 @@ async function fill() {
   $("status").textContent = "Signed in as " + state.signedInAs + " at " + c.hub + (state.hub ? " (Hypha " + state.hub + ")" : "") + ". Running: " + (state.running.join(", ") || "nothing") + (state.parked.length ? ". Parked, waiting for an answer or for other tasks: " + state.parked.join(", ") : "") + (state.waiting.length ? ". Waiting: " + state.waiting.join(", ") : "") + ".";
   $("begun").replaceChildren(...state.tasks.map((t) => el("div", t.task + (t.parked ? ", waiting" : "") + ": led by " + t.harness + (t.account ? " on its " + t.account + " account" : "") + (t.session ? ", session " + t.session : ", no session yet") + (t.dir ? ", in " + t.dir : "") + (t.byHand && t.dir ? ". To take it up by hand: " + t.byHand + " in that folder." : "."))));
   $("updates").textContent = "This host is hypha-host " + state.version + ". " + state.updates + (state.newer ? " " + state.newer : "");
-  $("warn").textContent = [state.unlisted, state.hubOld, state.updateFailed ? "The last update of hypha-host could not be made: " + state.updateFailed : "", state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work, unconfined: " + state.cannotConfine : ""].filter(Boolean).join(" ");
+  $("warn").textContent = [state.noGit ? "This machine cannot run git, so it takes no work: " + state.noGit + ". Install git, or put it on the PATH this host is started with; the host looks again every minute." : "", state.unlisted, state.hubOld, state.updateFailed ? "The last update of hypha-host could not be made: " + state.updateFailed : "", state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work, unconfined: " + state.cannotConfine : ""].filter(Boolean).join(" ");
   $("available").checked = c.available; $("folders").value = c.folders.join("\\n");
   $("unread").replaceChildren(...state.unread.map((x) => el("div", "Not looked in: " + x.folder + " (" + x.why + ")")));
   $("unreached").replaceChildren(...state.unreached.map((x) => el("div", x.project + ": this machine could not read its remote with nobody at the keyboard, so a task for it would fail. git said: " + x.why)));
   $("projects").replaceChildren(...(state.projects.length ? state.projects.map((p) => { const l = el("label", null, { class: "check" }), i = el("input", null, { type: "checkbox", value: p }); i.checked = !c.projects || c.projects.some((name) => name.toLowerCase() === p.toLowerCase()); l.append(i, el("code", p)); return l; }) : [el("small", "None found yet. Add a folder above and save.")]));
-  $("unpushed").replaceChildren(...state.unpushed.map((x) => el("div", x.project + ": this machine could not push a task's branch to its remote, so that work is on this machine only and no other machine can start from it. git said: " + x.why)));
+  $("unpushed").replaceChildren(...state.unpushed.map((x) => el("div", x.project + ": this machine cannot push to its remote with nobody at the keyboard. A task for it still runs, but what it commits stays on this machine only, and no other machine can start from it. Give git a sign-in here that asks nothing (for GitHub: gh auth login, then gh auth setup-git; or an ssh key with no passphrase to type), then Save to look again. git said: " + x.why)));
+  $("nopr").replaceChildren(...(state.noPullRequest ? [el("div", "Pull requests: " + state.noPullRequest + ". A task of yours that runs unconfined opens none on GitHub from here; its branch still goes to the remote. Install gh and run gh auth login, then Save to look again.")] : []));
   $("accounts").replaceChildren(...(state.accounts.length ? state.accounts.map((a) => { const l = el("label", null, { class: "check" }), i = el("input", null, { type: "checkbox", value: a.key, "data-harness": a.harness }); i.checked = a.ticked; l.append(i, el("span", a.harness + ": " + a.name + " "), el("code", a.folder || "its own folder"), el("span", a.signedIn === false ? " (not signed in: no task runs on it)" : "")); return l; }) : [el("small", "No harness that Hypha can lead with is installed here.")]));
   $("unfit").replaceChildren(...state.unfit.map((x) => el("div", x.harness + " could not start inside this machine's sandbox, so it leads no confined task: " + x.why)));
   $("wide").replaceChildren(...state.wide.map((x) => el("div", "A task with " + x.harness + " can read and write all of " + x.harness + "'s own folders on this machine, as before: " + x.why)));

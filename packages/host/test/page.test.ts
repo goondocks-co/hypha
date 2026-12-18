@@ -46,8 +46,10 @@ const facts = {
   ],
   unfit: [{ harness: "codex", why: "made-up reason" }],
   wide: [{ harness: "claude", why: "made-up reason it is not narrowed" }],
+  noGit: null,
   unreached: [{ project: "acme/app", why: "made-up last line" }],
   unpushed: [{ project: "acme/site", why: "made-up refusal" }],
+  noPullRequest: "made-up reason gh cannot be used",
   cannotConfine: null,
   unlisted: null,
   version: "0.1.0",
@@ -187,11 +189,15 @@ describe("the host's own page", () => {
     );
     expect(page).not.toContain('id="share"');
     expect(page).toContain('<div class="warn" id="unpushed"></div>');
+    // And what else the machine cannot do now: run git at all, and open a pull request as its owner.
+    expect(page).toContain('<div class="warn" id="nopr"></div>');
+    expect(page).toContain("state.noGit ?");
+    expect(page).toContain("state.noPullRequest ?");
     expect(page).toContain('<input type="checkbox" id="auto"> Keep hypha-host current by itself.');
     expect(page).toContain('autoUpdate: $("auto").checked');
     // The hub's release beside its address, and what an older hub means in the line for what needs a person.
     expect(page).toContain('(state.hub ? " (Hypha " + state.hub + ")" : "")');
-    expect(page).toContain('$("warn").textContent = [state.unlisted, state.hubOld, ');
+    expect(page).toContain(", state.unlisted, state.hubOld, ");
   });
 
   it("lists each harness's accounts and keeps which of them the owner ticked, a harness at a time", async () => {

@@ -7,6 +7,19 @@ release they lead to.
 
 ## Unreleased
 
+- A host says what it cannot do before a task finds out. When it starts, about every hour and when you save
+  its page, it tries that git runs, that each project's remote can be read and would take a push (a dry run:
+  it signs in and sends nothing), and that `gh` is signed in where a project is on GitHub. What fails is in
+  red on its page with what git said, and once in its log.
+- A task taken by a machine that cannot push to the project's remote says so in the first line of its
+  thread: which machine, what git said, and that its commits stay there until that is put right. The host's
+  card names the projects it cannot push. Before, a task could end well with its work on one machine only.
+- A host without git takes no work and says why, on its page and to whoever asked. Before, it looked like a
+  host with no projects.
+- A lead working as you is told to open a pull request with `gh` only where `gh` is installed and signed in.
+  Where it is not, it is told to open none and why, and the page says so.
+- An update of `hypha-host` that could not be made is tried again an hour later, not a day later.
+
 ## v0.10.0 — 2026-12-18
 
 [Full notes](docs/releases/v0.10.0.md)

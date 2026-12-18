@@ -11,9 +11,12 @@ import {
   handBack,
   hostOf,
   nameOf,
+  plain,
   prepare,
   projects,
+  pushable,
   reachable,
+  runs,
   remember,
   share,
   sweep,
@@ -154,6 +157,103 @@ describe("git with nobody present", () => {
         /repository|does not exist|not found/i,
       );
     }, 20_000);
+  });
+});
+
+describe("trying, before a task needs it, what a task needs of git", () => {
+  /** Run with these in the environment git is started with, and put it back as it was. */
+  const withEnv = async <T>(vars: Record<string, string>, body: () => Promise<T>): Promise<T> => {
+    const before = Object.keys(vars).map((k) => [k, process.env[k]] as const);
+    Object.assign(process.env, vars);
+    try {
+      return await body();
+    } finally {
+      for (const [k, v] of before) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  };
+  /** Git with no settings of the person's or the machine's: so no sign-in kept anywhere, as on a machine never set up. */
+  const neverSetUp = (top: string) => {
+    writeFileSync(join(top, "no-settings"), "");
+    return { GIT_CONFIG_GLOBAL: join(top, "no-settings"), GIT_CONFIG_NOSYSTEM: "1" };
+  };
+
+  it("says whether git runs at all, and that there is none when there is none", async () => {
+    expect(await runs()).toBeNull();
+    const nowhere = mkdtempSync(join(tmpdir(), "hypha-no-git-"));
+    expect(await withEnv({ PATH: nowhere }, runs)).toBe("no `git` program was found on this host's PATH");
+  });
+
+  it("asks a remote whether it would take a push, and sends and leaves nothing", async () => {
+    const w = world(),
+      scratch = join(w.top, "state", "push-check.git"),
+      refs = (dir: string) => sh(dir, "for-each-ref", "--format=%(refname) %(objectname)"),
+      before = { remote: refs(w.remote), checkout: refs(w.checkout), config: sh(w.checkout, "config", "--list") };
+    expect(await pushable(w.project, scratch)).toBeNull();
+    // Asked by several at once, and again later, with the one commit made for it.
+    const made = refs(scratch);
+    expect(await Promise.all([pushable(w.project, scratch), pushable(w.project, scratch)])).toEqual([null, null]);
+    expect(refs(scratch)).toBe(made);
+    expect(made).toMatch(/^refs\/heads\/check [0-9a-f]{40}$/);
+    // Nothing reached the remote, and the person's checkout was not gone into.
+    expect(refs(w.remote)).toBe(before.remote);
+    expect(refs(w.checkout)).toBe(before.checkout);
+    expect(sh(w.checkout, "config", "--list")).toBe(before.config);
+    expect(sh(w.checkout, "status", "--porcelain")).toBe("");
+    // One that is not there says so in git's words.
+    expect(await pushable({ ...w.project, remote: join(w.top, "no-such.git") }, scratch)).toMatch(
+      /repository|does not exist|not found/i,
+    );
+  });
+
+  it("says what git said when the remote wants a sign-in nobody is there to give, and repeats no password", async () => {
+    const w = world(),
+      scratch = join(w.top, "state", "push-check.git"),
+      seen: string[] = [];
+    // A remote over HTTP that lets nobody write without signing in, and refuses whoever does.
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        seen.push(new URL(req.url).search);
+        return req.headers.get("authorization")
+          ? new Response("no", { status: 403 })
+          : new Response("sign in", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="made-up"' } });
+      },
+    });
+    try {
+      const at = `127.0.0.1:${server.port}/acme/app.git`,
+        ask = (remote: string) => withEnv(neverSetUp(w.top), () => pushable({ ...w.project, remote }, scratch, 20_000));
+      // Nothing may ask a question, so git says it could not, as on a machine whose sign-in needs a person.
+      expect(await ask(`http://${at}`)).toMatch(/terminal prompts disabled|could not read Username/i);
+      expect(seen).toContain("?service=git-receive-pack"); // asked as a push is, not as a read
+      const refused = await ask(`http://example-user:made-up-password@${at}`);
+      expect(refused).toMatch(/403/);
+      expect(refused).not.toContain("made-up-password");
+      expect(refused).not.toContain("example-user");
+    } finally {
+      await server.stop(true);
+    }
+  }, 60_000);
+
+  it("leaves out git's advice after a refusal, and any name or password in an address", async () => {
+    const w = world();
+    // An ssh that is refused, as one is with no key the remote knows.
+    const refusedSsh = {
+      GIT_SSH_COMMAND: `sh -c "echo 'git@example.test: Permission denied (publickey).' >&2; exit 255"`,
+    };
+    const far = { ...w.project, remote: "git@example.test:acme/app.git" };
+    expect(await withEnv(refusedSsh, () => reachable(far))).toBe(
+      "git@example.test: Permission denied (publickey). fatal: Could not read from remote repository.",
+    );
+    expect(plain("fatal: unable to access 'https://someone:made-up-password@example.test/acme/app.git/': 403")).toBe(
+      "fatal: unable to access 'https://example.test/acme/app.git/': 403",
+    );
+    expect(plain("ssh://git@example.test/acme/app.git and git@example.test:acme/app.git")).toBe(
+      "ssh://example.test/acme/app.git and git@example.test:acme/app.git",
+    );
   });
 });
 

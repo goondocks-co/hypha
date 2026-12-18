@@ -164,6 +164,43 @@ async function asked(cwd: string | null, args: string[]): Promise<string | null>
   return r && r.code === 0 ? hostOf(r.out.trim()) : null;
 }
 
+/**
+ * A remote's address can hold a name and a password, and git repeats the address in what it says. What git
+ * said is logged, shown on the host's page and posted to a task's thread, so that part is taken out first.
+ */
+export const plain = (text: string) => text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/@\s'"]+@/gi, "$1");
+
+/**
+ * What git said when it refused, in a line for a person: its last lines, without the advice it adds after
+ * them (which says nothing of this refusal) and without anything secret in an address.
+ */
+function refusal(err: string, otherwise: string): string {
+  const lines = err
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean),
+    advice = lines.findIndex((l) => l.startsWith("Please make sure you have the correct access rights"));
+  return plain((advice < 0 ? lines : lines.slice(0, advice)).slice(-3).join(" ") || otherwise).slice(0, 240);
+}
+
+/**
+ * Can this machine run git at all? Every task begins with it, and a machine without it finds no project
+ * either, which reads as a host with nothing to do. Null when it can; otherwise why, for its owner.
+ */
+export async function runs(): Promise<string | null> {
+  let none = false;
+  const r = await spawned(null, ["--version"], 10_000, process.env).catch((e): Ran => {
+    none = (e as NodeJS.ErrnoException)?.code === "ENOENT";
+    return { out: "", err: String((e as Error)?.message ?? e), code: -2, late: false };
+  });
+  if (r.code === 0) return null;
+  if (r.late) return "`git --version` did not answer within 10 seconds";
+  if (none) return "no `git` program was found on this host's PATH";
+  return r.code === -2
+    ? `\`git\` could not be started (${plain(r.err).slice(0, 120)})`
+    : `\`git --version\` ended with code ${r.code}: ${refusal(r.err, "it said nothing")}`;
+}
+
 /** Run git for the host, in a folder or in none. Its tests call it too, to see what a call that runs out of time says. */
 export async function git(cwd: string | null, args: string[], ms = 120_000): Promise<string> {
   const r = await run(cwd, args, ms);
@@ -241,7 +278,7 @@ export async function found(roots: string[]): Promise<{ projects: Project[]; unr
 
 /**
  * Can this machine read a project's remote with nobody at the keyboard, as a task's first step must? Null
- * when it can; otherwise git's own last line, or that it did not answer in time and which machine that was.
+ * when it can; otherwise what git said, or that it did not answer in time and which machine that was.
  */
 export async function reachable(p: Project, ms = 20_000): Promise<string | null> {
   const args = ["ls-remote", "--symref", p.remote, "HEAD"];
@@ -250,8 +287,51 @@ export async function reachable(p: Project, ms = 20_000): Promise<string | null>
     const host = hostOf(p.remote);
     return `it did not answer within ${Math.round(ms / 1000)} seconds${host ? ` (${host})` : ""}`;
   }
+  return r.code === 0 ? null : refusal(r.err, `git ls-remote ended with code ${r.code}`);
+}
+
+/** The empty commit a push is tried with, made once in a repository of the host's own. Asked for by several at once. */
+const tries = new Map<string, Promise<string>>();
+function trial(dir: string): Promise<string> {
+  const made = (async () => {
+    const ref = "refs/heads/check",
+      have = existsSync(dir) ? await tryGit(dir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]) : "";
+    if (have) return have;
+    remove(dir);
+    await git(null, ["init", "--bare", "--quiet", dir]);
+    // Nothing is given to read, so the tree is the empty one.
+    const tree = await git(dir, ["mktree"]),
+      who = ["-c", "user.name=Hypha", "-c", "user.email=hypha@localhost"],
+      sha = await git(dir, [...who, "commit-tree", tree, "-m", "Asks whether a push would be taken. Never sent."]);
+    await git(dir, ["update-ref", ref, sha]);
+    return sha;
+  })();
+  tries.set(dir, made);
+  made.catch(() => tries.delete(dir));
+  return made;
+}
+
+/**
+ * Could a task's branch go to a project's remote now, with nobody at the keyboard? Asked the way a task's
+ * push is made: by the host's git, from a repository of the host's own (`scratch`, never the person's
+ * checkout, whose own settings a task's push does not have either), with nothing able to ask a question.
+ * It is a dry run: git signs in, the remote says whether this machine may write, and nothing is sent or
+ * changed there. What it would send is an empty commit kept in `scratch` for this, to a branch name of the
+ * kind tasks use. Null when it could; otherwise what git said, or that it did not answer in time.
+ */
+export async function pushable(p: Project, scratch: string, ms = 30_000): Promise<string | null> {
+  const sha = await (tries.get(scratch) ?? trial(scratch));
+  // No hook of the owner's is run for a push that is not one.
+  const args = ["push", "--dry-run", "--quiet", "--no-verify", p.remote, `${sha}:refs/heads/hypha/push-check`];
+  const r = await run(scratch, args, ms).catch((e): Ran => ({ out: "", err: String(e), code: -1, late: false }));
+  if (r.late) {
+    const host = hostOf(p.remote);
+    return `it did not answer within ${Math.round(ms / 1000)} seconds${host ? ` (${host})` : ""}`;
+  }
   if (r.code === 0) return null;
-  return r.err.trim().split("\n").pop()?.trim().slice(0, 240) || `git ls-remote ended with code ${r.code}`;
+  // Its repository was taken away while the host ran: made again at the next try.
+  if (!existsSync(scratch)) tries.delete(scratch);
+  return refusal(r.err, `git push ended with code ${r.code}`);
 }
 
 /** The checkouts under these folders. A folder that cannot be looked in is left out: `found` says which. */
