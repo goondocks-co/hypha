@@ -10,8 +10,12 @@ export const codex: Driver = {
   bin: "codex",
   reports: { cost: false, running: false },
 
+  // Its docs: it keeps its state under `CODEX_HOME`, `~/.codex` when that is unset. `codex login status` ends
+  // with 1 when the folder is not signed in.
+  home: { variable: "CODEX_HOME", folder: ".codex", status: ["codex", "login", "status"] },
+
   // Its sign-in is a file in its own folder, which it refreshes in place.
-  folders: (home) => ({ read: [], write: [join(home, ".codex")] }),
+  folders: (home, dir) => ({ read: [], write: [dir ?? join(home, ".codex")] }),
 
   reach: ["api.openai.com", "chatgpt.com", "auth.openai.com"],
   key: { secret: "OPENAI_API_KEY", host: "api.openai.com", env: "CODEX_API_KEY" },

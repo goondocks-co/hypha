@@ -55,6 +55,19 @@ export interface Narrow {
   sessions: string;
 }
 
+/**
+ * Where a harness keeps a sign-in, for one that can be told to keep it in another folder and so can have more
+ * than one account on a machine: an account is a harness and the folder it is signed in from (accounts.ts).
+ */
+export interface Home {
+  /** The harness's own variable that names the folder: its documented way to use another. */
+  variable: string;
+  /** The folder under the home folder that it uses with the variable unset. It is never named in the variable. */
+  folder: string;
+  /** Asks the harness whether the folder it is started with is signed in: it ends with 0 only when it is. */
+  status: string[];
+}
+
 /** Something worth showing while a turn runs. */
 export type Step = { kind: "tools"; missing: string[] };
 
@@ -68,13 +81,18 @@ export interface Driver {
     /** True when each turn's figures are totals for the session so far; false when they are that turn's alone. */
     running: boolean;
   };
-  /** The harness's own folders under a home folder: its sign-in, settings and sessions. A confined lead needs them. */
-  folders(home: string): { read: string[]; write: string[] };
+  /** Where it keeps a sign-in, and how another folder is named to it. Left out: it has one account, in its default folder. */
+  home?: Home;
+  /**
+   * The harness's own folders under a home folder: its sign-in, settings and sessions. A confined lead needs
+   * them. `dir`: the folder of the account the task runs on, when that is not the harness's default folder.
+   */
+  folders(home: string, dir?: string): { read: string[]; write: string[] };
   /**
    * The same for one task whose work folder is `work`, narrowed to that task. Left out, or null: this harness
    * on this system, or with this work folder, is given all of `folders` as before.
    */
-  narrow?(home: string, work: string): Narrow | null;
+  narrow?(home: string, work: string, dir?: string): Narrow | null;
   /**
    * A command that makes the harness begin a session and needs no answer from anyone, with what it must be
    * started with. The host starts it with no network to see where the session is kept.

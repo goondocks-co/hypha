@@ -7,6 +7,12 @@ release they lead to.
 
 ## Unreleased
 
+- A host can run your own tasks on more than one subscription to Claude Code or to Codex. It finds the
+  folders each is signed in from (`~/.claude-work` beside `~/.claude`, the folder `CLAUDE_CONFIG_DIR` or
+  `CODEX_HOME` names, the accounts listed in routr's settings where you use routr), asks the harness which are
+  signed in, and lists them on its page. Tick the ones your tasks may use, and they go across them in turn.
+  Only the default account is used until you tick another.
+
 ## v0.8.0 — 2026-12-18
 
 [Full notes](docs/releases/v0.8.0.md)

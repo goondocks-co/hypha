@@ -116,6 +116,12 @@ Claude Code task on macOS can also read `~/Library/Keychains`, where Claude Code
 holds your login and can spend on your account; the sandbox is not able to keep a task apart from the login it
 runs on. That is fair for work you asked for. It is why other people's tasks never run this way.
 
+**With more than one account of a harness** (see "Accounts" in [setup.md](setup.md)), a task runs on one of
+the accounts you ticked, and the harness's own folder is then that account's: `~/.claude-work`, say, in place
+of `~/.claude` and `~/.claude.json`, or `~/.codex-work` in place of `~/.codex`. What follows is the same for
+it, read with that folder for `~/.claude`; Claude Code keeps an account's `.claude.json` inside its folder. A
+confined task is given the folder of the account it runs on and not the folders of your other accounts.
+
 **With Claude Code on macOS** the task reads all of `~/.claude` and `~/.claude.json`, and changes almost none
 of it. What it reads is what your own sessions read: your settings, plugins, skills and hooks, the sign-in
 file, and what Claude Code has kept of your other work on this machine (other projects' sessions, your
@@ -142,7 +148,8 @@ and its page say so in one line: "A task with claude can read and write all of c
 machine, as before", and why. A task in a work folder whose path is very long or holds letters outside
 ASCII is given all of them too, and so is a task whose session turns out not to have been kept: its next turn
 begins a new session instead of failing. Codex tasks, and Claude Code tasks on Linux, write all of the
-harness's folders.
+harness's folders. Each account you ticked is tried so in its own folder, and the page's line names the
+folder of one where the session was not found.
 
 **On a lent key** the task runs with a home folder of its own, empty, inside the task's folder. It has no
 access to your harness's folders or your keychain folder, and of the harness's services only the key's host

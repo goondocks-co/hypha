@@ -216,6 +216,85 @@ describe("a host", () => {
     expect(s.h.unpushed()).toEqual([]);
   });
 
+  describe("the accounts of a harness the owner ticked", () => {
+    const account = (name: string, dir: string | null) => ({ harness: "claude", name, dir, signedIn: true });
+    const work = account("work", "/Users/pat/.claude-work"),
+      first = account("default", null);
+    const on = (s: ReturnType<typeof setup>) => s.started.map((x) => x.settings.account?.name);
+
+    it("runs the owner's tasks across them in turn, so two at once are on two accounts, and a task keeps its own", async () => {
+      const s = setup(
+        { accounts: (h) => (h === "claude" ? [first, work] : []) },
+        { limits: { ...defaults().limits, tasks: 4 } },
+      );
+      await s.h.take([offer("T-1", 1)]);
+      await s.h.take([offer("T-2", 2)]);
+      expect(on(s)).toEqual(["default", "work"]);
+      expect(s.started[1]!.settings.account).toEqual({ name: "work", dir: "/Users/pat/.claude-work" });
+      // The first ends: the next begins on the account with nothing on it, and the one after on the other.
+      s.started[0]!.finish();
+      await Promise.resolve();
+      await s.h.take([offer("T-3", 3)]);
+      await s.h.take([offer("T-4", 4)]);
+      expect(on(s)).toEqual(["default", "work", "default", "work"]);
+      // With as many on each, the account that began a task longest ago takes the next.
+      s.started[2]!.finish();
+      s.started[3]!.finish();
+      await Promise.resolve();
+      await s.h.take([offer("T-5", 5)]);
+      expect(on(s).at(-1)).toBe("default");
+      // What a run asks of the trial names its account's folder.
+      const asked: (string | null | undefined)[] = [];
+      const t = setup({ accounts: () => [work], narrow: (_h, dir) => (asked.push(dir), true) });
+      await t.h.take([offer("T-1")]);
+      t.started[0]!.settings.narrow!("/Users/pat/.claude-work");
+      expect(asked).toEqual(["/Users/pat/.claude-work"]);
+    });
+
+    it("gives a task that waited for room the account that is free when it begins", async () => {
+      const s = setup({ accounts: () => [first, work] }, { limits: { ...defaults().limits, tasks: 1 } });
+      await s.h.take([offer("T-1", 1)]);
+      await s.h.take([offer("T-2", 2)]);
+      expect(on(s)).toEqual(["default"]);
+      s.started[0]!.finish();
+      await Promise.resolve();
+      expect(on(s)).toEqual(["default", "work"]);
+    });
+
+    it("runs nobody else's work on any of them", async () => {
+      const s = setup(
+        { accounts: () => [first, work], secretsDir: keys(["claude"]) },
+        {},
+        { "T-1": { createdBy: "person:USOMEONE" } },
+      );
+      await s.h.take([offer("T-1")]);
+      expect(s.started[0]!.settings.guest).toBe(true);
+      expect(s.started[0]!.settings.account).toBeUndefined();
+    });
+
+    it("leads the owner's work with a harness that has one, and says so when none has", async () => {
+      const s = setup({ accounts: (h) => (h === "codex" ? [{ ...first, harness: "codex" }] : []) });
+      await s.h.take([offer("T-1")]);
+      expect(s.started[0]!.settings.driver.name).toBe("codex");
+      const none = setup({ accounts: () => [] });
+      await none.h.take([offer("T-1")]);
+      expect(none.started).toHaveLength(0);
+      expect(none.declined()[0]).toBe(
+        "`mac` has no account of claude or codex to run your work on: none is ticked on its page.",
+      );
+      // Confined, a key lent to the project will do in place of an account.
+      const lent = setup({ accounts: () => [], secretsDir: keys(["codex"]) });
+      await lent.h.take([offer("T-1")]);
+      expect(lent.started[0]!.settings.driver.name).toBe("codex");
+    });
+
+    it("gives each task the default account, unnamed, on a host that was told of no accounts", async () => {
+      const s = setup();
+      await s.h.take([offer("T-1")]);
+      expect(s.started[0]!.settings.account).toBeUndefined();
+    });
+  });
+
   it("tells a run whether its harness's tasks are held to their own sessions here, as that stands when the run asks, and passes on what a run found", async () => {
     let proven = false;
     const told: string[][] = [];

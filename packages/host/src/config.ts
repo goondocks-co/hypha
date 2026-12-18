@@ -22,6 +22,11 @@ export interface Config {
   lead: string;
   /** A model for a harness, when its own default is not wanted. */
   models: Record<string, string>;
+  /**
+   * The accounts of each harness that the owner's own tasks may run on (accounts.ts): "default" for the
+   * harness's own folder, or another account's folder. A harness left out runs on its default account alone.
+   */
+  accounts: Record<string, string[]>;
   limits: {
     /** Tasks at once. More wait their turn. */
     tasks: number;
@@ -104,6 +109,7 @@ export const defaults = (): Config => ({
   harnesses: null,
   lead: "claude",
   models: {},
+  accounts: {},
   // A question waits a day, which is how long the hub keeps an unanswered task open before it closes it.
   limits: { tasks: 2, budgetUsd: 0, answerMinutes: 1440, unreachableMinutes: 15, keepDays: 7 },
   // The owner's own work runs as the owner does, with the owner's whole set-up: it is their machine. Running
@@ -139,8 +145,15 @@ export function load(): Config {
   if (merged.channel !== "beta") merged.channel = "stable";
   merged.autoUpdate = merged.autoUpdate !== false; // only a plain false turns it off
   const meant = (l: string[]) => l.map(underHome);
+  // Only what is a list of folders by a harness's name is kept: anything else is as if nothing were said.
+  const accounts = Object.fromEntries(
+    Object.entries(merged.accounts && typeof merged.accounts === "object" ? merged.accounts : {}).flatMap(([h, l]) =>
+      Array.isArray(l) ? [[h, meant(l.filter((x): x is string => typeof x === "string" && !!x))]] : [],
+    ),
+  );
   return {
     ...merged,
+    accounts,
     folders: meant(merged.folders),
     confine: {
       ...merged.confine,
