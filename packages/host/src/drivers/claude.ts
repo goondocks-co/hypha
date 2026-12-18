@@ -6,6 +6,32 @@ import type { Driver, Setup, Turn, Step } from "./index";
 
 const files = (s: Setup) => ({ instructions: join(s.dir, "instructions.md"), mcp: join(s.dir, "mcp.json") });
 
+/**
+ * What Claude Code keeps in its own folder of the sessions run on a machine, beside their transcripts: the
+ * names known in Claude Code 2.1. A task held to its own part of the folder reads none of them. One that is
+ * not on a machine is no matter, and a folder a later release adds is read until it is named here. Settings,
+ * plugins, skills, hooks, commands, agents, rules, policy files and the sign-in file are not in the list.
+ */
+const KEPT = [
+  "history.jsonl", // what was typed at every prompt
+  "file-history", // copies of the files sessions edited
+  "paste-cache", // what was pasted into prompts
+  "image-cache",
+  "debug", // sessions' logs
+  "plans",
+  "tasks", // sessions' task lists
+  "todos",
+  "teams",
+  "jobs", // work sessions left running
+  "sessions", // the sessions running now, and a key to each
+  "session-env",
+  "shell-snapshots", // the owner's shell as each session found it
+  "transcripts",
+  "backups", // earlier copies of `.claude.json`
+  "telemetry", // events that were not sent
+  "daemon", // the key to sessions kept running in the background
+];
+
 export const claude: Driver = {
   name: "claude",
   bin: "claude",
@@ -41,8 +67,8 @@ export const claude: Driver = {
       read: [join(home, "Library/Keychains"), own, join(home, ".claude.json")],
       // Its own sessions: without this folder a run answers and cannot be taken up again.
       write: [sessions],
-      // Every other project's sessions, and what was typed at every prompt on this machine.
-      hide: [join(own, "projects"), join(own, "history.jsonl")],
+      // Every other project's sessions, and what else Claude Code keeps of sessions rather than of settings.
+      hide: [join(own, "projects"), ...KEPT.map((name) => join(own, name))],
       // The sign-in. A confined run cannot write the keychain, and keeps a renewed sign-in in this file
       // instead, written beside itself and renamed, under a lock; without it a sign-in renewed during a task
       // would be kept nowhere. The second lock was read in the program and not seen written.

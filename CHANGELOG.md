@@ -8,7 +8,8 @@ release they lead to.
 ## Unreleased
 
 - On macOS, a confined task that runs with Claude Code on your sign-in can no longer read other projects'
-  sessions or your prompt history in `~/.claude`, and writes only its own sessions' folder and the sign-in
+  sessions in `~/.claude`, nor your prompt history, copies of edited files, pasted text, logs, plans or task
+  lists there, and writes only its own sessions' folder and the sign-in
   file there, not all of `~/.claude` and `~/.claude.json`. The host tries this once when it starts; on a
   machine where Claude Code does not keep a session where expected, tasks run as before and the host's page
   says so. Codex, Linux and Windows are unchanged.

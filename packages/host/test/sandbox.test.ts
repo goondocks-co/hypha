@@ -185,7 +185,11 @@ describe.skipIf(none)("files", () => {
       writeFileSync(join(fixture, "readable", "typed.txt"), SECRET);
       const r = await inside(
         `cd "${fixture}/readable"; cat note.txt; echo; cat sessions/theirs/said.txt typed.txt 2>&1; ls sessions 2>/dev/null | wc -l; ls sessions/theirs 2>/dev/null | wc -l; echo own > sessions/mine/s && cat sessions/mine/s; echo no > sessions/theirs/new 2>/dev/null || echo closed; echo no > sessions/new 2>/dev/null || echo closed`,
-        { write: [join(kept, "mine")], hide: [kept, join(fixture, "readable", "typed.txt")] },
+        // A name that is not on this machine is no matter.
+        {
+          write: [join(kept, "mine")],
+          hide: [kept, join(fixture, "readable", "typed.txt"), join(fixture, "readable", "not-there")],
+        },
       );
       expect(r.out).not.toContain(SECRET);
       expect(

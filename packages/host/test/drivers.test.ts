@@ -105,7 +105,41 @@ describe("Claude Code's own folders for one task", () => {
       const own = "/Users/pat/.claude";
       expect(n.sessions).toBe(`${own}/projects/-Users-pat-code-my-app-1-two`);
       expect(n.write).toEqual([n.sessions]);
-      expect(n.hide).toEqual([`${own}/projects`, `${own}/history.jsonl`]);
+      // Every other project's sessions, and what else is kept of sessions: the names known in Claude Code 2.1.
+      expect(n.hide).toEqual(
+        [
+          "projects",
+          "history.jsonl",
+          "file-history",
+          "paste-cache",
+          "image-cache",
+          "debug",
+          "plans",
+          "tasks",
+          "todos",
+          "teams",
+          "jobs",
+          "sessions",
+          "session-env",
+          "shell-snapshots",
+          "transcripts",
+          "backups",
+          "telemetry",
+          "daemon",
+        ].map((name) => `${own}/${name}`),
+      );
+      // Not what Claude Code needs to run as its owner set it up.
+      for (const name of [
+        "settings.json",
+        "plugins",
+        "skills",
+        "hooks",
+        "commands",
+        "agents",
+        "rules",
+        ".credentials.json",
+      ])
+        expect(n.hide).not.toContain(`${own}/${name}`);
       expect(n.read).toEqual(["/Users/pat/Library/Keychains", own, "/Users/pat/.claude.json"]);
       expect(n.files).toEqual(
         [".credentials.json", ".storage-write.lock", ".oauth_refresh.lock"].map((f) => `${own}/${f}`),

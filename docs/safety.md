@@ -49,9 +49,9 @@ The limits are built differently on macOS and Linux, and differ where this says 
   copy, its own temp folder, the lead's settings folder, every folder on the host's `PATH` under your home
   folder (whole), the harness's own folders when it runs on your sign-in, and the folders you named under "More
   folders a task may read" or "may write". With Claude Code, of its own folders the task cannot read other
-  projects' sessions (`~/.claude/projects`, but for the task's own folder there) or what was typed at its
-  prompts (`~/.claude/history.jsonl`), unless you named those under "More folders a task may write"; see
-  "Your own sign-in" below. Everything else is not blocked. That includes the system folders
+  projects' sessions (`~/.claude/projects`, but for the task's own folder there) or the other records
+  Claude Code keeps of sessions, unless you named those under "More folders a task may write"; the list is
+  under "Your own sign-in" below. Everything else is not blocked. That includes the system folders
   (`/System`, `/usr`, `/bin`, `/Library`, `/Applications`, `/opt`, `/private/etc`) and any path not on the list
   above, as far as ordinary file permissions allow.
 - Linux (bubblewrap): the task starts in an empty root. It is given `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`
@@ -118,9 +118,22 @@ writes only:
   `.storage-write.lock` and `.oauth_refresh.lock`. A confined task cannot write the keychain, so Claude Code
   keeps a sign-in it renews during a task in that file, as it did before this.
 
-It cannot read the rest of `~/.claude/projects` (every other project's sessions) or
-`~/.claude/history.jsonl` (what was typed at Claude Code's prompts on this machine). Other records Claude
-Code keeps in `~/.claude` (file history, pasted text, debug logs, plans) can still be read.
+It cannot read the rest of `~/.claude/projects` (every other project's sessions), or what else Claude Code
+keeps there of sessions rather than of settings:
+
+- `history.jsonl`: what was typed at Claude Code's prompts on this machine
+- `file-history`: copies of the files sessions edited, in any project
+- `paste-cache` and `image-cache`: what was pasted into prompts
+- `debug`, `telemetry`: sessions' logs, and events not yet sent
+- `plans`, `tasks`, `todos`, `teams`, `jobs`, `transcripts`: what sessions planned, listed and left running
+- `sessions`, `session-env`, `shell-snapshots`: the sessions running now, and your shell as each found it
+- `backups`: earlier copies of `~/.claude.json`
+- `daemon`: the key to sessions kept running in the background
+
+These are the names known in Claude Code 2.1; one that is not on your machine is no matter. A folder a later
+release of Claude Code adds would be readable to a task until it is added to this list in Hypha. What a
+plugin keeps in a folder of its own in `~/.claude` is not on the list either, and can be read. Your settings,
+plugins, skills, hooks, commands, agents, rules and policy files stay readable, since Claude Code needs them.
 
 The name of the sessions folder is Claude Code's own rule, and a release of it could change the rule. So when
 the host starts, and whenever Claude Code's program changes, it starts Claude Code once with these limits and
