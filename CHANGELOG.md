@@ -15,8 +15,14 @@ release they lead to.
     API is kept on the host, which is the permission.
   - "Minutes to keep working without the hub". A host that cannot reach the hub keeps its tasks working for
     as long as that lasts, pushing nothing once its lease can no longer be confirmed. When the hub answers,
-    a task that is still the host's goes on and what was held back is sent; one the hub gave to someone
-    else is dropped, with its folder kept.
+    a task that is still the host's goes on and what was held back is sent; one the hub has offered again
+    is ended here with its folder kept, and goes on in it when the offer comes (below).
+- A task that was at work when its host stopped goes on where it was. A host that is stopped, updated,
+  killed or restarted in the middle of a turn, a laptop closed past its two-minute lease, or a hub that could
+  not be reached no longer means the task begins again: the host that is offered the task again, and still
+  has its folder, continues the same harness session in the same folder, with what was changed and not
+  committed still there. The folder of a run that was cut off is kept until its task has ended. A task that
+  goes to another host begins there from the branch on the remote, as before.
 - A lead that is not confined ends when its host does, however the host goes (stopped, killed, the machine
   shutting down), with what the lead started. It used to keep running after a host that was killed. macOS,
   Linux and Windows.

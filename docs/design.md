@@ -680,16 +680,37 @@ The work goes on for as long as the hub is away: no number of minutes ends it (t
 by default; a host is its owner's machine doing its owner's work, and a hub that cannot be reached is no
 reason to throw that work away). When the hub answers again it says whose the task is. Still this host's: the
 lease is confirmed and what was held back is sent. Another's, because the lease ran out and the task was
-offered again: the run is dropped, the log says so, and the task's folder is kept as it is, with whatever was
-committed and not pushed. (A hub gives a lapsed holder its claim back only while nobody else could have taken
-the task; a hub that let a host that was away take its own task up again, when nobody had, would save the
-second run. Not built.)
+offered again: the run is ended first, so that two leads never work in one folder, the log says so, and the
+task's folder is kept exactly as it is.
 
-The next host to take the task, this one or another, starts from the task's branches as they were last put on
-the remote. The same host also keeps what it committed in its own copy and never pushed, and carries it into the
-new run where it carries on from what the remote has. The new lead is told the task was interrupted, and is
-given the branch's commits and, when the hub can give them, the decisions posted so far. A helper that was
-running is not moved: what it had not committed is done again. What any lead had not committed is lost.
+**A task's session is continued across a stop of its host, whether it was waiting or at work.** A run that is
+cut off in the middle of a turn has lost nothing that matters: the work folder is on this machine, committed
+or not, and so is the harness's session. From the moment a run's lead is set up the host keeps a few facts
+in `going.json` in the task's folder: the harness, the session id as soon as a turn says it, the owner's
+account it runs on, the work folder and what of the branch is on the remote. The file goes when the run ends
+with a result. A run that ends without one (the host was stopped or updated itself, it was killed, the
+machine restarted, a laptop was closed past the lease, the hub could not be reached and gave the claim up)
+leaves the file and the folder as they are. The hub, for its part, keeps which host the task's session is on
+(`session.host`) and gives it with the claim. So when a host claims a task whose session the hub has on that
+host, and the folder is still there, it makes no new copy and gives no first prompt: the lead's next turn
+continues the kept session (`claude -p --resume`, `codex exec resume`) in the kept folder, on the account it
+was begun on, told only that it was cut off and to carry on. The host leads it with the harness the session
+is in, whatever it leads with first, while that harness can still lead it here. If the harness no longer has
+the session, or its account is unticked or signed out, a new session begins in the same folder and is told the
+ask, the commits, the decisions posted, and that its own changes are there. The task is one claim further
+on at the hub (a new epoch); it is the same piece of work to its lead. This needs nothing new of the hub.
+
+A task that goes to another host begins anew there, from the task's branches as they were last put on the
+remote: the first host's folder and session are that machine's. The same holds on the first host when
+another has worked on the task since (the hub then has the session on that other host), or when the hub has
+no session of this host's for it: the same host keeps what it committed in its own copy and never pushed, and
+carries it into the new copy where it carries on from what the remote has. The new lead is told the task was
+interrupted, and is given the branch's commits and, when the hub can give them, the decisions posted so far.
+A helper that was running is not moved: what it had not committed is done again.
+
+A folder kept this way is cleared up once its task has ended, here or elsewhere, and never while the task is
+open: the host asks the hub now and then, and then deals with the folder as the end of a run does (one that
+holds commits that reached neither the remote nor the checkout stays).
 
 ## Cloud agents
 

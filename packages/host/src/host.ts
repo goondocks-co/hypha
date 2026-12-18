@@ -11,6 +11,7 @@ import { programs } from "./reads";
 import { forProject } from "./secrets";
 import type { Outcome, Place, Run, Settings } from "./runner";
 import type { Sandbox } from "./sandbox";
+import * as going from "./going";
 import * as waiting from "./waiting";
 import type { Waiting } from "./waiting";
 
@@ -123,7 +124,12 @@ export function host(d: Deps): Host {
     if (!all.length) return;
     const id = accountId,
       load = (a: Account) => [...on.values()].filter((x) => x === id(a)).length;
-    const a = [...all].sort((x, y) => load(x) - load(y) || (began.get(id(x)) ?? 0) - (began.get(id(y)) ?? 0))[0]!;
+    // A task that was cut off at work here goes on with the account its session is on, while that one may
+    // still be used: a session is continued only from the folder it was begun in.
+    const left = going.one(d.tasksDir, taskId),
+      was = left?.harness === s.driver.name && left.account ? all.find((x) => keyOf(x) === keyOf(left.account!)) : null;
+    const a =
+      was ?? [...all].sort((x, y) => load(x) - load(y) || (began.get(id(x)) ?? 0) - (began.get(id(y)) ?? 0))[0]!;
     on.set(taskId, id(a));
     began.set(id(a), ++order);
     s.account = { name: a.name, dir: a.dir };
@@ -260,7 +266,10 @@ export function host(d: Deps): Host {
     // The hub may not have heard yet that the owner unticked the box.
     if (!cfg.available)
       return no(`\`${cfg.name}\` is not taking work: its owner has "Take work" unticked on its page.`);
-    const settings = await fit(task);
+    // A task that was cut off at work here, and whose session the hub still has on this host, goes on in that
+    // session (runner.ts): so it is led by the harness the session is in, while that one can still lead it.
+    const left = task.session?.host === cfg.name ? going.one(d.tasksDir, taskId) : null;
+    const settings = await fit(task, left?.harness, true);
     if ("no" in settings) return no(settings.no);
     if (busy() < cfg.limits.tasks) {
       begin(id, taskId, settings);
@@ -275,9 +284,20 @@ export function host(d: Deps): Host {
 
   /**
    * How a task would run on this machine: on which project, led by what, confined or not. `harness`: the one
-   * that must lead it, for a task taken up again in a session that harness keeps. `no`: why it cannot run here.
+   * that must lead it, for a task taken up again in a session that harness keeps; with `prefer`, the one that
+   * leads it if it can, and another does if not. `no`: why it cannot run here.
    */
-  async function fit(task: Task, harness?: string): Promise<Settings | { no: string }> {
+  async function fit(task: Task, harness?: string, prefer = false): Promise<Settings | { no: string }> {
+    if (prefer && harness) {
+      const wanted = harness;
+      harness = undefined;
+      const any = await fit(task);
+      if ("no" in any || any.driver.name === wanted) return any;
+      const same = await fit(task, wanted);
+      // Only where it would have been chosen at all: on an account that may be used now, or a key lent for it.
+      const able = any.guest || !d.accounts || d.accounts(wanted).length > 0;
+      return "no" in same || !able ? any : same;
+    }
     const taskId = task.id,
       no = (reason: string) => ({ no: reason });
     const mine = await taken();

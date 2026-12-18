@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxItem, Result } from "@hypha/protocol";
@@ -8,6 +8,7 @@ import type { Driver } from "../src/drivers";
 import { host, leadName, serve, type Deps, type Host } from "../src/host";
 import type { Outcome, Run, Settings } from "../src/runner";
 import type { Sandbox } from "../src/sandbox";
+import * as going from "../src/going";
 import { put } from "../src/secrets";
 import { fileOf, keep, type Waiting } from "../src/waiting";
 import { asked, heldRefused } from "./held";
@@ -296,6 +297,63 @@ describe("a host", () => {
       const lent = setup({ accounts: () => [], secretsDir: keys(["codex"]) });
       await lent.h.take([offer("T-1")]);
       expect(lent.started[0]!.settings.driver.name).toBe("codex");
+    });
+
+    it("leads a task that was cut off at work here with the harness and on the account its session is on", async () => {
+      const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
+      // What a run that was cut off left here: its folder, and where its session is.
+      const left = (task: string, harness: string, at: { name: string; dir: string | null }) => {
+        const root = join(tasksDir, task),
+          dir = join(root, "work");
+        mkdirSync(dir, { recursive: true });
+        going.keep(tasksDir, {
+          v: 1,
+          task,
+          harness,
+          session: "s-7",
+          account: at,
+          work: { task, root, dir } as never,
+        });
+      };
+      const codex = (name: string, dir: string | null) => ({ ...account(name, dir), harness: "codex" });
+      const accounts = (h: string) =>
+        h === "claude" ? [first, work] : [codex("default", null), codex("spare", "/Users/pat/.codex-spare")];
+      const session = (host: string) => ({ session: { harness: "codex", id: "s-7", host } });
+      for (const t of ["T-1", "T-2", "T-3"]) left(t, "codex", { name: "spare", dir: "/Users/pat/.codex-spare" });
+      left("T-4", "gone", { name: "default", dir: null });
+      const s = setup(
+        { accounts, tasksDir },
+        { limits: { ...defaults().limits, tasks: 8 }, confine: { ...defaults().confine, on: false } },
+        // The hub has the first's session on this host, the second's on another, and none for the third.
+        { "T-1": session("mac"), "T-2": session("another-host"), "T-3": { session: null }, "T-4": session("mac") },
+      );
+      await s.h.take([offer("T-1", 1)]);
+      const by = (i: number) => [s.started[i]!.settings.driver.name, s.started[i]!.settings.account?.name];
+      // Not the harness this host leads with first, and not the account whose turn it is: the session's own.
+      expect(by(0)).toEqual(["codex", "spare"]);
+      // One another host has worked on since, or whose session the hub does not have here, begins as any task does.
+      await s.h.take([offer("T-2", 2)]);
+      await s.h.take([offer("T-3", 3)]);
+      expect([by(1), by(2)]).toEqual([
+        ["claude", "default"],
+        ["claude", "work"],
+      ]);
+      // And one whose harness is no longer here is led by another, in a new session.
+      await s.h.take([offer("T-4", 4)]);
+      expect(by(3)[0]).toBe("claude");
+      expect(s.declined()).toEqual([]);
+      // An account that is no longer ticked is not gone back to: the task goes on with one that is.
+      const fewer = setup(
+        { accounts: (h) => accounts(h).slice(0, 1), tasksDir },
+        { confine: { ...defaults().confine, on: false } },
+        { "T-1": session("mac") },
+      );
+      await fewer.h.take([offer("T-1", 1)]);
+      expect([fewer.started[0]!.settings.driver.name, fewer.started[0]!.settings.account?.name]).toEqual([
+        "codex",
+        "default",
+      ]);
+      heldRefused(); // nothing these hubs were asked is new: a task's session is read, not said
     });
 
     it("gives each task the default account, unnamed, on a host that was told of no accounts", async () => {

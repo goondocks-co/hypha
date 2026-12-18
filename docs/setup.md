@@ -892,9 +892,22 @@ them. Once the two minutes it was last given for a task have run out it pushes n
 back, and a confined lead reaches only its harness's provider and the hub; an unconfined lead can still
 write outside the machine with your own sign-ins. When the hub answers again, a task that is still this
 host's goes on as if nothing had happened and what was held back is sent. One the hub has offered again
-meanwhile is dropped here, the log says so, and its folder is kept. (A `host.json` written by 0.9.0 or
+meanwhile is ended here, the log says so, and its folder is kept as it is. (A `host.json` written by 0.9.0 or
 before may hold `limits.unreachableMinutes`, `limits.budgetUsd` and `pullRequests`: they are ignored, and
 left out the next time the file is saved.)
+
+**A task that was at work when its host stopped** goes on where it was, as one that waited does. The host
+may have been stopped, updated or killed, the machine restarted, a laptop closed for longer than the two
+minutes a host holds a task, or the hub out of reach: the task's folder stays as it was, with what the lead
+had changed and not committed, and `going.json` in it says which harness, account and session the work was
+in. The hub offers the task again, and the host it was on, once it is back, goes on in the same folder and
+the same harness session: the lead is told only that it was cut off. If the harness no longer has that
+session, or its account has been unticked or signed out, a new session begins in the same folder, told the
+task, its commits and decisions, and that its changes are there. A command that was running when the host
+stopped is not run again by the host: the lead sees where it was and decides. If the task goes to another
+host instead, it begins there from the branch on the remote, and what was not committed stays on the first
+machine. The folder is cleared up once the task has ended, and not before. Not built: going on when the
+host's own folder for the task is gone.
 
 **Taking a task's session up by hand.** Under its status line the page lists each task begun here, running or
 waiting, with the harness that leads it, the account of yours it runs on, that harness's own id for the

@@ -9,7 +9,8 @@ import type { Driver, Narrow } from "../src/drivers";
 import { host } from "../src/host";
 import type { Hub } from "../src/hub";
 import { instructions, read } from "../src/instructions";
-import { masked, meter, run, type Place, type Settings } from "../src/runner";
+import * as going from "../src/going";
+import { clearLeft, masked, meter, run, type Place, type Settings } from "../src/runner";
 import { fileOf, one } from "../src/waiting";
 import { pick, type Sandbox, type Spec } from "../src/sandbox";
 import * as proxy from "../src/proxy";
@@ -1474,8 +1475,10 @@ describe("a wait that is written down", () => {
     expect(await again.acknowledged).toBe(true); // what arrives for it now is nobody's here
     expect(await again.done).toMatchObject({ ended: "lost", detail: "T-1 has a newer holder." });
     expect(gone.of("complete")).toEqual([]);
-    // Nothing was committed, so nothing of it is kept.
-    expect([existsSync(fileOf(w.settings.tasksDir, "T-1")), existsSync(kept.work.dir)]).toEqual([false, false]);
+    // The wait is over. The folder stays as it is, with the session it was worked in written down: the task
+    // is still open, and goes on here if it comes back to this host.
+    expect([existsSync(fileOf(w.settings.tasksDir, "T-1")), existsSync(kept.work.dir)]).toEqual([false, true]);
+    expect(going.one(w.settings.tasksDir, "T-1")).toMatchObject({ harness: kept.harness, session: kept.session });
     expect(d.prompts).toHaveLength(1);
 
     const d2 = harness([ask]);
@@ -1621,6 +1624,161 @@ describe("a wait that is written down", () => {
     expect(of("complete")).toMatchObject([{ task_id: "T-1", state: "completed", epoch: 1 }]);
     expect([d.sessions, second.parked()]).toEqual([[undefined, "s-1"], []]);
     expect(d.prompts[1]).toContain("Spaces.");
+  }, 30_000);
+});
+
+describe("a task that was cut off at work", () => {
+  // A hub that keeps a task's session: the oldest hub this program works with would refuse the post that
+  // says it, which is why it is said only to a hub whose task has a place for it (below). Those refusals
+  // are counted here and let go.
+  afterEach(() => void heldRefused());
+  const claimed = (epoch: number, session: unknown, resume = epoch > 1) => ({
+    claim: (a: any) => ({
+      ok: true,
+      epoch,
+      resume,
+      task: { id: a.task_id, ask: "Add a file called made.txt", traceparent: "", session },
+    }),
+  });
+  const atWork = "echo half > half.txt; echo 'SESSION s-7'; echo ready; exec sleep 30";
+  const here = { harness: "stand-in", id: "s-7", host: "test-host" };
+
+  /** A run stopped in the middle of its first turn, as a host that is stopped leaves it. */
+  async function cutOff(d: Driver, more: Partial<Settings> = {}) {
+    const first = hub(claimed(1, null)),
+      w = world(d, first.h, more),
+      r = run(w.settings, "T-1"),
+      dir = join(w.settings.tasksDir, "T-1", "work");
+    await until(() => going.one(w.settings.tasksDir, "T-1")?.session === "s-7" && existsSync(join(dir, "half.txt")));
+    // Written down while the turn runs: a host that is killed outright leaves exactly this, and runs nothing more.
+    expect(going.one(w.settings.tasksDir, "T-1")).toMatchObject({
+      v: 1,
+      task: "T-1",
+      harness: "stand-in",
+      session: "s-7",
+      work: { dir, branch: "hypha/t-1" },
+    });
+    expect(first.of("post").filter((p) => p.kind === "session")[0].text).toStartWith(
+      '{"harness":"stand-in","id":"s-7"',
+    );
+    r.abandon("this host was stopped");
+    expect(await r.done).toMatchObject({ ended: "lost", detail: "this host was stopped" });
+    // Nothing was said of the task, and its folder is as the lead left it, with what it had not committed.
+    expect(first.of("complete")).toEqual([]);
+    expect(existsSync(join(dir, "half.txt"))).toBe(true);
+    expect(going.one(w.settings.tasksDir, "T-1")).toMatchObject({ session: "s-7" });
+    expect(w.logs.some((l) => l.includes("to go on in if the task comes back to this host"))).toBe(true);
+    return { w, dir };
+  }
+
+  it("goes on in the same session and the same folder when the host that was stopped is offered it again", async () => {
+    const d = harness([atWork, commitAndSay("Finished it.\\nVERDICT: done")]);
+    const { w, dir } = await cutOff(d);
+    const second = hub(claimed(2, here)),
+      again = run({ ...w.settings, hub: second.h }, "T-1");
+    expect(again.info()).toMatchObject({ harness: "stand-in" });
+    expect((await again.done).ended).toBe("completed");
+    // One session throughout: the turn after the stop continues it, told only that it was cut off.
+    expect(d.sessions).toEqual([undefined, "s-7"]);
+    expect(d.prompts[1]).toStartWith("The host this task runs on stopped");
+    expect(d.prompts[1]).not.toContain("Add a file called made.txt");
+    expect(
+      w.logs.some((l) => l.includes(`goes on in the folder it was at work in when it was cut off (${dirname(dir)})`)),
+    ).toBe(true);
+    // What was not committed when it was cut off was there for that turn.
+    expect(sh(w.remote, "show", "--name-only", "--format=", "hypha/t-1").split("\n").sort()).toEqual([
+      "half.txt",
+      "made.txt",
+    ]);
+    expect(second.of("complete")[0]).toMatchObject({ state: "completed", epoch: 2 });
+    // The session is the one the hub has: it is not said again. And the task has ended, so nothing is kept.
+    expect(second.of("post").filter((p) => p.kind === "session")).toEqual([]);
+    expect([existsSync(going.fileOf(w.settings.tasksDir, "T-1")), existsSync(dir)]).toEqual([false, false]);
+  }, 30_000);
+
+  it("begins a new session in the same folder, told what is known, when the session was not kept", async () => {
+    // The harness will not continue it: the turn ends at once with nothing said.
+    const d = harness([atWork, "exit 3", commitAndSay("Finished it.\\nVERDICT: done")]);
+    const { w } = await cutOff(d);
+    const second = hub(claimed(2, here)),
+      again = run({ ...w.settings, hub: second.h }, "T-1");
+    expect((await again.done).ended).toBe("completed");
+    expect(d.sessions).toEqual([undefined, "s-7", undefined]);
+    expect(d.prompts[2]).toStartWith("Add a file called made.txt");
+    expect(d.prompts[2]).toContain("Decisions recorded:\n- Use a text file.");
+    expect(d.prompts[2]).toContain("the session you worked in could not be continued, so this is a new one");
+    expect(d.prompts[2]).toContain("What you had changed is here as you left it");
+    expect(sh(w.remote, "show", "--name-only", "--format=", "hypha/t-1").split("\n").sort()).toEqual([
+      "half.txt",
+      "made.txt",
+    ]);
+    // The new session is said to the hub, which had the old one.
+    expect(
+      second
+        .of("post")
+        .filter((p) => p.kind === "session")
+        .map((p) => p.text),
+    ).toEqual(['{"harness":"stand-in","id":"s-1"}']);
+
+    // And one on an account the task no longer runs on is not continued at all: a harness keeps a session
+    // in the folder of the account it was begun on.
+    const d2 = harness([atWork, commitAndSay("Finished it.\\nVERDICT: done")]);
+    const other = await cutOff(d2, { account: { name: "work", dir: "/accounts/work" } });
+    expect(going.one(other.w.settings.tasksDir, "T-1")!.account).toEqual({ name: "work", dir: "/accounts/work" });
+    const moved = run(
+      { ...other.w.settings, hub: hub(claimed(2, here)).h, account: { name: "default", dir: null } },
+      "T-1",
+    );
+    expect((await moved.done).ended).toBe("completed");
+    expect(d2.sessions).toEqual([undefined, undefined]);
+    expect(d2.prompts[1]).toContain("the session you worked in could not be continued");
+  }, 30_000);
+
+  it("begins anew from the remote when another host has worked on the task since, or the hub has no session of this host's", async () => {
+    for (const session of [{ ...here, host: "another-host" }, null]) {
+      const d = harness([atWork, commitAndSay("Finished it.\\nVERDICT: done")]);
+      const { w, dir } = await cutOff(d);
+      const second = hub(claimed(2, session)),
+        again = run({ ...w.settings, hub: second.h }, "T-1");
+      expect((await again.done).ended).toBe("completed");
+      expect(d.sessions).toEqual([undefined, undefined]);
+      expect(d.prompts[1]).toStartWith("Add a file called made.txt");
+      expect(d.prompts[1]).toContain("This task was begun before and interrupted");
+      expect(w.logs.some((l) => l.includes("goes on in the folder"))).toBe(false);
+      // A copy made anew: what the run before had not committed is not in it.
+      expect(sh(w.remote, "show", "--name-only", "--format=", "hypha/t-1")).toBe("made.txt");
+      expect(existsSync(dir)).toBe(false);
+    }
+  }, 30_000);
+
+  it("keeps the folder of a task that is still open, and clears it up once the task has ended", async () => {
+    const d = harness([atWork]);
+    const { w, dir } = await cutOff(d);
+    let ended: boolean | null = false;
+    const o = { ended: async () => ended, here: () => false, log: w.settings.log };
+    expect(await clearLeft(w.settings.tasksDir, o)).toEqual([]);
+    ended = null; // the hub could not say
+    expect(await clearLeft(w.settings.tasksDir, o)).toEqual([]);
+    ended = true;
+    expect(await clearLeft(w.settings.tasksDir, { ...o, here: () => true })).toEqual([]); // it is running here again
+    expect(existsSync(join(dir, "half.txt"))).toBe(true);
+    expect(await clearLeft(w.settings.tasksDir, o)).toEqual(["T-1"]);
+    expect(existsSync(dirname(dir))).toBe(false);
+
+    // One that holds commits that reached nowhere else is kept, as at the end of any run, and is not looked at again.
+    const d2 = harness([
+      "echo 'SESSION s-7'; echo made > made.txt && git add -A && git commit -q -m 'add made.txt'; echo half > half.txt; exec sleep 30",
+    ]);
+    const kept = await cutOff(d2),
+      o2 = { ...o, log: kept.w.settings.log };
+    expect(await clearLeft(kept.w.settings.tasksDir, o2)).toEqual([]);
+    expect(sh(kept.dir, "log", "-1", "--format=%s")).toBe("add made.txt");
+    expect(existsSync(going.fileOf(kept.w.settings.tasksDir, "T-1"))).toBe(false);
+    expect(
+      kept.w.logs.filter((l) => l.includes("commits that reached neither the remote nor the checkout are kept in")),
+    ).toHaveLength(1);
+    expect(await clearLeft(kept.w.settings.tasksDir, o2)).toEqual([]);
+    expect(kept.w.logs.filter((l) => l.includes("are kept in"))).toHaveLength(1);
   }, 30_000);
 });
 

@@ -44,6 +44,8 @@ import { caches } from "./sandbox/shared";
 import { PRESETS, forProject, lend } from "./secrets";
 import { endTethered, TETHER } from "./tether";
 import { program } from "./tree";
+import * as going from "./going";
+import type { Going } from "./going";
 import * as waiting from "./waiting";
 import type { Waiting } from "./waiting";
 
@@ -412,6 +414,33 @@ async function go(
 
   const root = join(s.tasksDir, taskId);
   let work: Work | undefined, progress: Progress | undefined, usage: ReturnType<typeof meter> | undefined;
+  // What an earlier run of this task left here when it was cut off at work (going.ts), when the hub still has
+  // the task's session on this host: nobody else has worked on it since, so this run goes on in that folder,
+  // and in that session where it can. Otherwise the task begins from what is on the remote, as on any host.
+  const left = waited ? null : going.one(s.tasksDir, taskId),
+    inPlace = left && task.session?.host === s.host ? left : null;
+  // The session the lead works in, as soon as a turn says it, and what the harness had counted for it.
+  let sessionId: string | undefined =
+      waited?.session ?? (inPlace?.harness === s.driver.name ? inPlace.session : undefined),
+    counted: Going["counted"] = inPlace?.counted;
+  let marked: Pick<TaskLead, "account"> | undefined;
+  /** Write down where the work is and what it goes on in, so that a run cut off here can be gone on with. */
+  const mark = () => {
+    if (!work || !marked) return;
+    try {
+      going.keep(s.tasksDir, {
+        v: 1,
+        task: taskId,
+        harness: s.driver.name,
+        ...(sessionId && { session: sessionId }),
+        ...(marked.account && { account: marked.account }),
+        work,
+        ...(counted && { counted }),
+      });
+    } catch (e) {
+      log(`could not write down where the work is: ${String(e).slice(0, 160)}`);
+    }
+  };
   let branchChecked = true,
     stopSharing: (() => void) | undefined;
   const tally = new Map<string, Tally>(),
@@ -480,6 +509,8 @@ async function go(
   // a new session is begun: the task then says where it is being worked on, not only this machine's folder.
   // A hub that gives a task's `session` keeps one; a hub before that is not told, and would refuse the post.
   const sayWhere = (id: string) => {
+    sessionId = id;
+    mark();
     if (!("session" in task) || over || finished) return;
     const on = running?.account?.name;
     const text = JSON.stringify({ harness: s.driver.name, id, ...(on && { account: on }) });
@@ -489,7 +520,7 @@ async function go(
     );
   };
   hooks.info = () => {
-    const session = running?.lead.session ?? waited?.session,
+    const session = running?.lead.session ?? sessionId ?? waited?.session,
       account = running ? running.account : waited?.account;
     return {
       harness: s.driver.name,
@@ -542,8 +573,11 @@ async function go(
         }
       }
       try {
+        // Going on where it was cut off: the folder is as it was left, committed or not, and nothing is
+        // fetched or made.
+        if (inPlace) log(`goes on in the folder it was at work in when it was cut off (${inPlace.work.root})`);
         // A hub before 0.7.0 says nothing of what a task starts from: it starts from the project's default branch.
-        work = await prepare(s.project, taskId, root, (task.from ?? []).map(branchOf));
+        work = inPlace ? inPlace.work : await prepare(s.project, taskId, root, (task.from ?? []).map(branchOf));
       } catch (e) {
         return await finish(
           "failed",
@@ -556,7 +590,8 @@ async function go(
       work,
       task,
       held,
-      { from: waited?.session, say: sayWhere },
+      // The session it was cut off in is continued by the harness that began it, and by no other.
+      { from: waited?.session ?? (inPlace?.harness === s.driver.name ? inPlace.session : undefined), say: sayWhere },
       (e) => {
         const k = `${e.secret} ${e.host} ${e.model}`,
           t = tally.get(k) ?? {
@@ -582,6 +617,14 @@ async function go(
     );
     if ("why" in ready) return await finish("failed", ready.why);
     running = ready;
+    // And only on the account it was begun on: a harness keeps a session in the folder of the account.
+    const sameAccount =
+      !!inPlace?.account === !!ready.account && (inPlace?.account?.dir ?? null) === (ready.account?.dir ?? null);
+    if (inPlace && !sameAccount) ready.lead.forget();
+    sessionId = ready.lead.session;
+    if (!sessionId) counted = undefined;
+    marked = ready;
+    mark();
 
     // The branch goes to the remote as it grows, so the work outlives this machine.
     let sharing: Promise<void> | undefined,
@@ -600,6 +643,7 @@ async function go(
           });
           branchChecked = true;
           remember(join(s.tasksDir, "shared"), s.project, work!);
+          mark(); // with what of it is on the remote now
           if (!shareSkipped) s.pushed?.(null);
           return;
         } catch (e) {
@@ -654,12 +698,22 @@ async function go(
       saveTally();
     }
     usage = meter(report, totals, usageEvery, log);
+    // A harness whose figures are totals for the session says, in a session this run goes on in, what the run
+    // before had used too: that was reported by that run, and is taken off.
+    const base = s.driver.reports.running && inPlace?.counted ? inPlace.counted : undefined;
     const used = async (t: Finished) => {
+      const b = base && t.session === base.session ? base : undefined;
       if (t.usage)
         for (const k of ["input", "cached", "written", "output"] as const)
-          reported[k] = s.driver.reports.running ? t.usage[k] : reported[k] + t.usage[k];
+          reported[k] = s.driver.reports.running ? Math.max(0, t.usage[k] - (b?.[k] ?? 0)) : reported[k] + t.usage[k];
       if (t.costUsd !== undefined)
-        reported.costUsd = s.driver.reports.running ? t.costUsd : reported.costUsd + t.costUsd;
+        reported.costUsd = s.driver.reports.running
+          ? Math.max(0, t.costUsd - (b?.costUsd ?? 0))
+          : reported.costUsd + t.costUsd;
+      if (s.driver.reports.running && t.usage && t.session && t.status !== "interrupted") {
+        counted = { session: t.session, ...t.usage, ...(t.costUsd !== undefined && { costUsd: t.costUsd }) };
+        mark();
+      }
       if (t.usage) {
         reportedUsage = { harness: s.driver.name, ...reported, ...(!s.driver.reports.cost && { costUsd: null }) };
         saveTally();
@@ -677,7 +731,13 @@ async function go(
       return firstPrompt(task.ask, { decisions, log: (await collect(kept)).log });
     };
     // A run taken up again has no first prompt: its next turn is what it waited for.
-    const prompt = waited ? "" : claimed.resume || work.resumed ? await picked() : firstPrompt(task.ask);
+    const prompt = waited
+      ? ""
+      : inPlace
+        ? "The host this task runs on stopped, or lost its hold on the task, while you were at work on it, and has it again now. You are in the same session and the same folder, and what you changed is here as you left it, committed or not. A command that was running then did not finish. Carry on from where you were, and finish as before."
+        : claimed.resume || work.resumed
+          ? await picked()
+          : firstPrompt(task.ask);
 
     const turns = await runTurns(s, work, prompt, {
       lead: ready.lead,
@@ -692,6 +752,7 @@ async function go(
       where,
       finish,
       ...(waited && { waited }),
+      ...(inPlace && { cut: true }),
       park(w) {
         standing = {
           v: 1,
@@ -713,7 +774,9 @@ async function go(
         waiting.drop(s.tasksDir, taskId);
       },
       afresh: async (next, before) =>
-        `${await picked()}\n\nThe session you were working in could not be continued, so this is a new one. Before it ended you had said:\n${before.summary.slice(0, 4000) || "(nothing)"}${before.question ? `\n\nAnd you had asked a person: ${before.question}` : ""}\n\n${next}`,
+        before.cut
+          ? `${await picked()}\n\nYou were at work on this task in this folder when the host it runs on stopped or lost its hold on the task, and the session you worked in could not be continued, so this is a new one. What you had changed is here as you left it, committed or not: look at it first (git status, git log), then carry on, and finish as before.`
+          : `${await picked()}\n\nThe session you were working in could not be continued, so this is a new one. Before it ended you had said:\n${before.summary.slice(0, 4000) || "(nothing)"}${before.question ? `\n\nAnd you had asked a person: ${before.question}` : ""}\n\n${next}`,
     });
     stopSharing();
     if (turns.outcome) return turns.outcome;
@@ -774,16 +837,73 @@ async function go(
     if (standing && over?.how === "lost" && !refused) log("its wait is kept here, to be taken up again");
     else {
       waiting.drop(s.tasksDir, taskId);
-      if (work && passedOn)
-        log(`the hub gave this task to someone else while it could not be reached: its work is kept in ${work.root}`);
-      else if (work)
-        await cleanWork(s, work, progress, branchChecked, () => over?.how !== "lost" && confirmed(), usageFile, log);
+      // A run that was cut off (this host is going away, or the hub says the task is no longer held by this
+      // run) ends with no result, and the task is still open: it may be offered to this host again, and goes
+      // on then in this folder and this session. So the folder is left exactly as it is, with what is
+      // written down of it. It is cleared up when the task has ended (`clearLeft`).
+      if (work && over?.how === "lost" && existsSync(work.dir)) {
+        // Cut off before its lead was set up: what was known of its session before stands.
+        const was = (waited ?? inPlace)?.account;
+        marked ??= { ...(was && { account: was }) };
+        mark();
+        log(
+          passedOn
+            ? `the hub gave this task to someone else while it could not be reached: its work is kept in ${work.root}`
+            : `its work is kept in ${work.root}, to go on in if the task comes back to this host`,
+        );
+      } else if (work) {
+        going.drop(s.tasksDir, taskId);
+        await cleanWork(
+          s.project,
+          work,
+          progress,
+          branchChecked,
+          () => over?.how !== "lost" && confirmed(),
+          usageFile,
+          log,
+        );
+      }
     }
   }
 }
 
+/**
+ * Clear up the folders of tasks that were cut off at work here (going.ts) and have ended since, here or on
+ * another host: each is dealt with as the end of a run deals with its own, so one that holds commits that
+ * reached nowhere else is kept. One whose task is still open is never touched: the task may come back.
+ */
+export async function clearLeft(
+  tasksDir: string,
+  o: {
+    /** Null: the hub could not say, and nothing is done. */
+    ended(task: string): Promise<boolean | null>;
+    /** Is it running here, held for room, or waiting to be taken up again? */
+    here(task: string): boolean;
+    log: Settings["log"];
+  },
+): Promise<string[]> {
+  const cleared: string[] = [];
+  for (const g of going.all(tasksDir)) {
+    if (o.here(g.task) || !(await o.ended(g.task).catch(() => null)) || o.here(g.task)) continue;
+    const log = (text: string) => o.log(`${g.task} ${text}`);
+    let progress: Progress | undefined;
+    try {
+      progress = await collect(g.work);
+    } catch (e) {
+      log(`could not check the branch: ${String((e as Error).message)}`);
+    }
+    going.drop(tasksDir, g.task);
+    await cleanWork(null, g.work, progress, !!progress, () => false, join(g.work.root, "usage.json"), log);
+    if (!existsSync(g.work.root)) {
+      log("has ended, so the folder it was at work in here is gone");
+      cleared.push(g.task);
+    }
+  }
+  return cleared;
+}
+
 async function cleanWork(
-  s: Settings,
+  project: Project | null,
   work: Work,
   progress: Progress | undefined,
   checked: boolean,
@@ -792,7 +912,8 @@ async function cleanWork(
   log: Settings["log"],
 ): Promise<void> {
   // Give the person's own checkout the branch when there is work on it.
-  const handed = checked && !!progress?.ahead && mayHandBack() && (await handBack(s.project, work).catch(() => false));
+  const handed =
+    checked && !!progress?.ahead && !!project && mayHandBack() && (await handBack(project, work).catch(() => false));
   // What the task's package managers downloaded goes with the task, whatever becomes of its commits.
   try {
     remove(join(work.root, CACHE));
@@ -1018,6 +1139,8 @@ async function setUpLead(
 interface Before {
   question?: string;
   summary: string;
+  /** It had said nothing: it was cut off at work, and its changes are in the folder. */
+  cut?: true;
 }
 /** How a wait ended: with the lead's next prompt, with the task's end, or (null) with the run stopped. */
 type Waited = { prompt: string; after?: Before } | { outcome: Outcome } | null;
@@ -1043,6 +1166,8 @@ interface Turns {
   afresh(prompt: string, before: Before): Promise<string>;
   /** The wait this run is taken up in, by a host that stopped while it waited. */
   waited?: Pick<Waiting, "for" | "question" | "summary" | "told">;
+  /** This run goes on where one before it was cut off at work: its first turn continues that session, if it is still there. */
+  cut?: boolean;
 }
 
 async function runTurns(
@@ -1185,7 +1310,7 @@ async function runTurns(
       ? await (t.waited!.for === "answer" ? forAnswer(before) : forTasks(before, before.summary))
       : undefined;
   /** What the lead had said before the wait that has just ended, until its next turn has begun. */
-  let after: Before | undefined;
+  let after: Before | undefined = t.cut ? { summary: "", cut: true } : undefined;
   for (;;) {
     if (pending !== undefined) {
       if (pending === null) break;
