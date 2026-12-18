@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { InboxItem, Result, ThreadTask } from "@hypha/protocol";
 import { defaults } from "../src/config";
 import type { Driver, Narrow } from "../src/drivers";
@@ -282,10 +282,7 @@ describe("a partitioned task", () => {
           // in the log, and its folder is kept as it is.
           if (mode === "lost") {
             expect(
-              w.logs.some(
-                (line) =>
-                  line.includes("gave this task to someone else") && line.includes(local.replace(/\/work$/, "")),
-              ),
+              w.logs.some((line) => line.includes("gave this task to someone else") && line.includes(dirname(local))),
             ).toBe(true);
             expect(sh(local, "log", "-1", "--format=%s")).toBe("add made.txt");
           }
