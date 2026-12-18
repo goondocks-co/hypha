@@ -43,15 +43,6 @@ function profile(p: Paths, port: number, mark: string, home?: string): string {
     // resolves a path, stops without this.
     `(allow file-read-metadata ${[...new Set([...given.flatMap(above), ...named])].map((d) => `(literal ${q(d)})`).join(" ")})`,
     `(allow file-read* ${sub(given)})`,
-    // What is kept from it inside what was given, and then, inside that, what is its own again: the folders
-    // above its own are found by name (not listed), and its own are read.
-    ...(p.hide.length
-      ? [
-          `(deny file-read* ${sub(p.hide)})`,
-          `(allow file-read-metadata ${[...new Set([p.work, p.tmp, ...p.write].flatMap(above))].map((d) => `(literal ${q(d)})`).join(" ")})`,
-          `(allow file-read* ${sub([p.work, p.tmp, ...p.write])})`,
-        ]
-      : []),
 
     // ---- writes: nothing, then what was given
     '(deny file-write* (subpath "/"))',

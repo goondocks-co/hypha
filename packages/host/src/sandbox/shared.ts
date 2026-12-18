@@ -26,7 +26,6 @@ export interface Paths {
   work: string;
   read: string[];
   write: string[];
-  hide: string[];
   files: string[];
   sockets: string[];
   tmp: string;
@@ -42,7 +41,6 @@ export function paths(spec: Spec, under: string): Paths {
     work: real(spec.work),
     read: both(spec.read),
     write: both([...spec.write, spec.work]),
-    hide: both(spec.hide ?? []),
     files: both(spec.files ?? []),
     sockets: both(spec.sockets),
   };

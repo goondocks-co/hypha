@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+- A task on your own sign-in reads all of Claude Code's folder again, as your own sessions do: other
+  projects' sessions, your prompt history and the rest are what a machine you have worked on brings to a
+  task. 0.7.2 kept them from it on macOS; only your own work ever ran that way. What a task may write there
+  is unchanged: its own sessions and the sign-in file, not your settings, hooks or plugins.
+- A host always pushes a task's branch to the project's remote as it grows; the setting "Put each task's
+  branch on the project's remote" is gone, and a `host.json` that still says `share` is read without it. A
+  push the remote refuses is now said on the host's page as well as in its log.
+
 ## v0.7.2 — 2026-12-17
 
 [Full notes](docs/releases/v0.7.2.md)

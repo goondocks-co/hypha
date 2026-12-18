@@ -23,7 +23,7 @@ const sessions = (name: string) => join(fixture, "sessions", name);
 const narrowable = (name: string) =>
   ({
     ...driver(name),
-    narrow: () => ({ read: [], write: [sessions(name)], hide: [], files: [], sessions: sessions(name) }),
+    narrow: () => ({ read: [], write: [sessions(name)], files: [], sessions: sessions(name) }),
     probe: { command: [name, "begin"], env: { KEEP_IN: sessions(name) } },
   }) as unknown as Driver;
 const script = (path: string, text: string) => {

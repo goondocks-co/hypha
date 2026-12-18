@@ -182,7 +182,6 @@ export function fitness(w: Want): Fit {
         work,
         read: [...n.read, ...programs(w.env.PATH ?? "", w.env.HOME ?? "", [d.bin]), ...w.cfg.confine.read],
         write: [...n.write, ...w.cfg.confine.write],
-        hide: n.hide,
         files: n.files,
         proxyPort: port.port,
         sockets: w.cfg.confine.sockets,

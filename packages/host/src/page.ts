@@ -22,6 +22,8 @@ export interface PageDeps {
     wide: { harness: string; why: string }[];
     /** Projects whose remote this machine could not read with nobody present, and git's last line. */
     unreached: { project: string; why: string }[];
+    /** Projects whose remote refused the last push of a task's branch, and what git said. */
+    unpushed: { project: string; why: string }[];
     cannotConfine: string | null;
     unlisted: string | null;
     /** The version this host is. */
@@ -66,7 +68,6 @@ function changes(cfg: Config, b: Record<string, any>): Config {
   if ("harnesses" in b) next.harnesses = b.harnesses === null ? null : list(b.harnesses);
   if (typeof b.lead === "string" && b.lead) next.lead = b.lead;
   if ("pool" in b) next.pool = b.pool === true;
-  if ("share" in b) next.share = b.share === true;
   if ("pullRequests" in b) next.pullRequests = b.pullRequests === true;
   if ("autoUpdate" in b) next.autoUpdate = b.autoUpdate === true;
   if (b.limits) {
@@ -184,6 +185,7 @@ code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;c
 <label class="check"><input type="checkbox" id="available"> Take work. Unticked, the machine is listed and given nothing.</label>
 <label for="folders">Folders to look in for projects</label><textarea id="folders" placeholder="/Users/you/code"></textarea><small>One per line. A project is a checkout with a remote, in the folder or one level down.</small><div class="warn" id="unread"></div>
 <div class="warn" id="unreached"></div>
+<div class="warn" id="unpushed"></div>
 <label>Projects found</label><div id="projects"></div><small>Untick a project to take no work on it.</small>
 <div class="row"><div><label for="lead">Lead with</label><select id="lead"></select></div><div><label for="tasks">Tasks at once</label><input type="number" id="tasks" min="1" max="16"></div><div><label for="budget">Stop a lead past (US$, Claude Code only; 0 for no limit)</label><input type="number" id="budget" min="0" step="1"></div></div>
 <div class="warn" id="unfit"></div>
@@ -191,7 +193,6 @@ code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;c
 <div class="row"><div><label for="answer">Minutes a question waits for a person</label><input type="number" id="answer" min="1"></div><div><label for="unreachable">Minutes to keep working without the hub</label><input type="number" id="unreachable" min="1"></div></div>
 <small>A task whose lead has asked a question keeps its work and gives up its place among the tasks at once until the answer comes, so another can run. With no answer after this long, the task fails.</small>
 <label class="check"><input type="checkbox" id="pool"> This is a pool's host. Every task, mine included, runs confined and only on a key kept here; never on my sign-in. A pool takes only a host that says this.</label>
-<label class="check"><input type="checkbox" id="share"> Put each task's branch on the project's remote as it grows, so the work outlives this machine.</label>
 <label class="check"><input type="checkbox" id="prs"> Let a lead open a pull request for its branch. Needs a secret for the project's API host, below.</label>
 <label class="check"><input type="checkbox" id="auto"> Keep hypha-host current by itself. It looks for a newer release at most once a day, and this host moves to it when no task is running or waiting. Unticked, it changes only when you run <code>hypha-host update</code>.</label>
 
@@ -234,12 +235,13 @@ async function fill() {
   $("unread").replaceChildren(...state.unread.map((x) => el("div", "Not looked in: " + x.folder + " (" + x.why + ")")));
   $("unreached").replaceChildren(...state.unreached.map((x) => el("div", x.project + ": this machine could not read its remote with nobody at the keyboard, so a task for it would fail. git said: " + x.why)));
   $("projects").replaceChildren(...(state.projects.length ? state.projects.map((p) => { const l = el("label", null, { class: "check" }), i = el("input", null, { type: "checkbox", value: p }); i.checked = !c.projects || c.projects.some((name) => name.toLowerCase() === p.toLowerCase()); l.append(i, el("code", p)); return l; }) : [el("small", "None found yet. Add a folder above and save.")]));
+  $("unpushed").replaceChildren(...state.unpushed.map((x) => el("div", x.project + ": this machine could not push a task's branch to its remote, so that work is on this machine only and no other machine can start from it. git said: " + x.why)));
   $("unfit").replaceChildren(...state.unfit.map((x) => el("div", x.harness + " could not start inside this machine's sandbox, so it leads no confined task: " + x.why)));
   $("wide").replaceChildren(...state.wide.map((x) => el("div", "A task with " + x.harness + " can read and write all of " + x.harness + "'s own folders on this machine, as before: " + x.why)));
   // The harness chosen stays the choice while it cannot lead here (not installed, or shut out by the sandbox): shown as such, so a save does not quietly choose another.
   $("lead").replaceChildren(...(state.harnesses.includes(c.lead) ? state.harnesses : [c.lead, ...state.harnesses]).map((h) => { const o = el("option", state.harnesses.includes(h) ? h : h + " (cannot lead here now)", { value: h }); o.selected = h === c.lead; return o; }));
   $("tasks").value = c.limits.tasks; $("budget").value = c.limits.budgetUsd; $("answer").value = c.limits.answerMinutes; $("unreachable").value = c.limits.unreachableMinutes;
-  $("pool").checked = c.pool; $("share").checked = c.share; $("prs").checked = c.pullRequests; $("auto").checked = c.autoUpdate; $("confine").checked = c.confine.on;
+  $("pool").checked = c.pool; $("prs").checked = c.pullRequests; $("auto").checked = c.autoUpdate; $("confine").checked = c.confine.on;
   $("reach").value = c.confine.reach.join("\\n"); $("read").value = c.confine.read.join("\\n"); $("write").value = c.confine.write.join("\\n");
   $("sonly").replaceChildren(el("option", "any request to that host", { value: "" }), ...state.presets.map((p) => el("option", p === "pr" ? "reading the project and opening pull requests" : p, { value: p })));
   $("secrets").replaceChildren(...(state.secrets.length ? state.secrets.map((s) => {
@@ -254,7 +256,7 @@ $("save").onclick = async () => {
   const boxes = [...$("projects").querySelectorAll("input")], ticked = boxes.filter((b) => b.checked).map((b) => b.value);
   const r = await send("POST", "/api/config", {
     available: $("available").checked, folders: lines("folders"), projects: boxes.length && ticked.length < boxes.length ? ticked : null, lead: $("lead").value,
-    pool: $("pool").checked, share: $("share").checked, pullRequests: $("prs").checked, autoUpdate: $("auto").checked,
+    pool: $("pool").checked, pullRequests: $("prs").checked, autoUpdate: $("auto").checked,
     limits: { tasks: +$("tasks").value, budgetUsd: +$("budget").value, answerMinutes: +$("answer").value, unreachableMinutes: +$("unreachable").value },
     confine: { on: $("confine").checked, reach: lines("reach"), read: lines("read"), write: lines("write") },
   });

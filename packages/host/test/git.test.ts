@@ -343,7 +343,7 @@ describe("a task's copy", () => {
     await ended(w, "T-46", "one.txt");
     const root = join(w.top, "tasks", "T-47");
     await expect(prepare(w.project, "T-47", root, ["hypha/t-46", "hypha/t-99"])).rejects.toThrow(
-      "this task starts from the branch hypha/t-99, which is neither on the project's remote nor in this machine's checkout. The host that ran that task must put branches on the remote (\"share\" in its settings), or be this machine",
+      "this task starts from the branch hypha/t-99, which is neither on the project's remote nor in this machine's checkout. The host that ran that task could not push it to the remote (its page says why), so only that machine can go on from it",
     );
   });
 

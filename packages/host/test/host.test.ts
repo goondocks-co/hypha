@@ -177,7 +177,6 @@ describe("a host", () => {
       lead: leadName("mac"),
       project: { name: "acme/app" },
       sandbox: box,
-      share: true,
     });
     expect(s.started[0]!.settings.driver.name).toBe("claude");
     expect(s.h.running()).toEqual(["T-1"]);
@@ -204,6 +203,17 @@ describe("a host", () => {
     const s = setup({}, { harnesses: ["something-else"] });
     await s.h.take([offer("T-1")]);
     expect(s.declined()[0]).toContain("no harness");
+  });
+
+  it("says which projects' remotes refused a task's branch, until a push for that project goes through", async () => {
+    const s = setup();
+    await s.h.take([offer("T-1")]);
+    const { settings } = s.started[0]!;
+    expect(s.h.unpushed()).toEqual([]);
+    settings.pushed!("made-up refusal by the remote");
+    expect(s.h.unpushed()).toEqual([{ project: "acme/app", why: "made-up refusal by the remote" }]);
+    settings.pushed!(null);
+    expect(s.h.unpushed()).toEqual([]);
   });
 
   it("tells a run whether its harness's tasks are held to their own sessions here, as that stands when the run asks, and passes on what a run found", async () => {

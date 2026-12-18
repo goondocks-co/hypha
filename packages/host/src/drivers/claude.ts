@@ -6,32 +6,6 @@ import type { Driver, Setup, Turn, Step } from "./index";
 
 const files = (s: Setup) => ({ instructions: join(s.dir, "instructions.md"), mcp: join(s.dir, "mcp.json") });
 
-/**
- * What Claude Code keeps in its own folder of the sessions run on a machine, beside their transcripts: the
- * names known in Claude Code 2.1. A task held to its own part of the folder reads none of them. One that is
- * not on a machine is no matter, and a folder a later release adds is read until it is named here. Settings,
- * plugins, skills, hooks, commands, agents, rules, policy files and the sign-in file are not in the list.
- */
-const KEPT = [
-  "history.jsonl", // what was typed at every prompt
-  "file-history", // copies of the files sessions edited
-  "paste-cache", // what was pasted into prompts
-  "image-cache",
-  "debug", // sessions' logs
-  "plans",
-  "tasks", // sessions' task lists
-  "todos",
-  "teams",
-  "jobs", // work sessions left running
-  "sessions", // the sessions running now, and a key to each
-  "session-env",
-  "shell-snapshots", // the owner's shell as each session found it
-  "transcripts",
-  "backups", // earlier copies of `.claude.json`
-  "telemetry", // events that were not sent
-  "daemon", // the key to sessions kept running in the background
-];
-
 export const claude: Driver = {
   name: "claude",
   bin: "claude",
@@ -43,8 +17,10 @@ export const claude: Driver = {
     write: [join(home, ".claude"), join(home, ".claude.json")],
   }),
 
-  // One task's part of those folders, on macOS only. Tried there with Claude Code 2.1: a run answers, uses its
-  // tools, starts a helper of its own and takes up its session again with no more than this. On Linux the
+  // What one task may write of those folders, on macOS only: it reads all of `~/.claude` as the owner's own
+  // sessions do, their records of other work included, and changes none of it but its own sessions and the
+  // sign-in. Tried there with Claude Code 2.1: a run answers, uses its tools, starts a helper of its own and
+  // takes up its session again with no more than this. On Linux the
   // sign-in is a file in this folder and the sandbox cannot yet open part of a folder, and Windows has no
   // sandbox, so both are given all of `folders` as before. So is every task with Codex.
   narrow(home, work) {
@@ -63,12 +39,11 @@ export const claude: Driver = {
     const own = join(home, ".claude"),
       sessions = join(own, "projects", name);
     return {
-      // Its settings, and the owner's plugins, skills and hooks, as before; the sign-in in the keychain.
+      // All of it, as before: its settings, the owner's plugins, skills and hooks, and what Claude Code has
+      // kept of the owner's other work on this machine. The sign-in in the keychain.
       read: [join(home, "Library/Keychains"), own, join(home, ".claude.json")],
       // Its own sessions: without this folder a run answers and cannot be taken up again.
       write: [sessions],
-      // Every other project's sessions, and what else Claude Code keeps of sessions rather than of settings.
-      hide: [join(own, "projects"), ...KEPT.map((name) => join(own, name))],
       // The sign-in. A confined run cannot write the keychain, and keeps a renewed sign-in in this file
       // instead, written beside itself and renamed, under a lock; without it a sign-in renewed during a task
       // would be kept nowhere. The second lock was read in the program and not seen written.

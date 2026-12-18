@@ -36,6 +36,7 @@ const facts = {
   unfit: [{ harness: "codex", why: "made-up reason" }],
   wide: [{ harness: "claude", why: "made-up reason it is not narrowed" }],
   unreached: [{ project: "acme/app", why: "made-up last line" }],
+  unpushed: [{ project: "acme/site", why: "made-up refusal" }],
   cannotConfine: null,
   unlisted: null,
   version: "0.1.0",
@@ -116,8 +117,10 @@ describe("the host's own page", () => {
       channel: "beta",
       name: "renamed",
       hub: "https://elsewhere.example.test",
+      share: false, // once a setting; nothing is made of it
     });
     expect(await r.json()).toEqual({ ok: true });
+    expect(cfg).not.toHaveProperty("share");
     expect(cfg).toMatchObject({
       available: true,
       autoUpdate: false, // on until its box is unticked

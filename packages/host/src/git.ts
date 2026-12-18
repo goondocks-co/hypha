@@ -340,7 +340,7 @@ export async function prepare(
       .map((l) => l.split("\t")[1]!);
     if (there.length)
       await git(hostGit, ["fetch", "--quiet", "--no-tags", "origin", ...there.map((r) => `+${r}:${r}`)], 600_000);
-    // One that is not on the remote may be in the person's checkout, where a host that does not share leaves a
+    // One that is not on the remote may be in the person's checkout, where a host whose push was refused leaves a
     // task's branch at its end. The clone above brought every branch of the checkout, so that one is here already.
     const found: string[] = [];
     for (const b of from) if (await has(b)) found.push(b);
@@ -348,7 +348,7 @@ export async function prepare(
     const missing = from.find((b) => !found.includes(b));
     if (missing && !begun)
       throw new GitError(
-        `this task starts from the branch ${missing}, which is neither on the project's remote nor in this machine's checkout. The host that ran that task must put branches on the remote ("share" in its settings), or be this machine`,
+        `this task starts from the branch ${missing}, which is neither on the project's remote nor in this machine's checkout. The host that ran that task could not push it to the remote (its page says why), so only that machine can go on from it`,
       );
     from = found;
   }

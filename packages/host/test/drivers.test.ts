@@ -98,56 +98,20 @@ describe("Claude Code", () => {
 // What a task with Claude Code may reach of Claude Code's own folder. The names are Claude Code's own.
 describe("Claude Code's own folders for one task", () => {
   const mac = process.platform === "darwin";
-  it.skipIf(!mac)(
-    "on macOS: its own sessions to write, the sign-in file, and other projects' sessions kept from it",
-    () => {
-      const n = claude.narrow!("/Users/pat", "/Users/pat/code/my.app_1 two")!;
-      const own = "/Users/pat/.claude";
-      expect(n.sessions).toBe(`${own}/projects/-Users-pat-code-my-app-1-two`);
-      expect(n.write).toEqual([n.sessions]);
-      // Every other project's sessions, and what else is kept of sessions: the names known in Claude Code 2.1.
-      expect(n.hide).toEqual(
-        [
-          "projects",
-          "history.jsonl",
-          "file-history",
-          "paste-cache",
-          "image-cache",
-          "debug",
-          "plans",
-          "tasks",
-          "todos",
-          "teams",
-          "jobs",
-          "sessions",
-          "session-env",
-          "shell-snapshots",
-          "transcripts",
-          "backups",
-          "telemetry",
-          "daemon",
-        ].map((name) => `${own}/${name}`),
-      );
-      // Not what Claude Code needs to run as its owner set it up.
-      for (const name of [
-        "settings.json",
-        "plugins",
-        "skills",
-        "hooks",
-        "commands",
-        "agents",
-        "rules",
-        ".credentials.json",
-      ])
-        expect(n.hide).not.toContain(`${own}/${name}`);
-      expect(n.read).toEqual(["/Users/pat/Library/Keychains", own, "/Users/pat/.claude.json"]);
-      expect(n.files).toEqual(
-        [".credentials.json", ".storage-write.lock", ".oauth_refresh.lock"].map((f) => `${own}/${f}`),
-      );
-      // All of its folders are still what it is given when the rule cannot be relied on.
-      expect(claude.folders("/Users/pat").write).toEqual([own, "/Users/pat/.claude.json"]);
-    },
-  );
+  it.skipIf(!mac)("on macOS: all of it to read, and only its own sessions and the sign-in file to write", () => {
+    const n = claude.narrow!("/Users/pat", "/Users/pat/code/my.app_1 two")!;
+    const own = "/Users/pat/.claude";
+    expect(n.sessions).toBe(`${own}/projects/-Users-pat-code-my-app-1-two`);
+    expect(n.write).toEqual([n.sessions]);
+    // All of the folder is read, what Claude Code kept of the owner's other work with the rest.
+    expect(n).not.toHaveProperty("hide");
+    expect(n.read).toEqual(["/Users/pat/Library/Keychains", own, "/Users/pat/.claude.json"]);
+    expect(n.files).toEqual(
+      [".credentials.json", ".storage-write.lock", ".oauth_refresh.lock"].map((f) => `${own}/${f}`),
+    );
+    // All of its folders are still what it is given when the rule cannot be relied on.
+    expect(claude.folders("/Users/pat").write).toEqual([own, "/Users/pat/.claude.json"]);
+  });
   it.skipIf(!mac)("on macOS: not for a work folder whose session folder Claude Code names by another rule", () => {
     expect(claude.narrow!("/Users/pat", `/Users/pat/code/${"long-".repeat(40)}`)).toBeNull();
     expect(claude.narrow!("/Users/pat", "/Users/pat/code/caf\u00e9")).toBeNull();

@@ -540,6 +540,7 @@ if (cmd === "run") {
             unfit: fit.unfit(),
             wide: fit.wide(),
             unreached: reach.failing(),
+            unpushed: h.unpushed(),
             cannotConfine,
             unlisted: h.unlisted(),
             running: h.running().filter((task) => !h.parked().includes(task)),

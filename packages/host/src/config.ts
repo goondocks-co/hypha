@@ -48,8 +48,6 @@ export interface Config {
    * Every task, the owner's own included, then runs confined and only on a key lent to its project.
    */
   pool: boolean;
-  /** Put a task's branch on the project's remote as it grows. */
-  share: boolean;
   /** Let a lead open a pull request, when a secret for the project's API is kept here. */
   pullRequests: boolean;
   /** The port, on this machine only, of the host's own page. */
@@ -112,7 +110,6 @@ export const defaults = (): Config => ({
   // host would take nothing at all. Other people's work is confined whatever this says.
   confine: { on: process.platform !== "win32", reach: [], read: [], write: [], sockets: [] },
   pool: false,
-  share: true,
   pullRequests: false,
   port: 7878,
   channel: "stable",
@@ -136,6 +133,9 @@ export function load(): Config {
       `${file()} was written by an earlier Hypha, which may still be using it.\nTo run this one beside it, keep its files elsewhere: set HYPHA_HOME and HYPHA_STATE to other folders.\nTo replace the earlier one, move ${home()} aside first.`,
     );
   const merged = { ...d, ...c, limits: { ...d.limits, ...c.limits }, confine: { ...d.confine, ...c.confine } };
+  // Once a setting: whether a task's branch went to the project's remote. It always does now, and what an
+  // older file says of it is not kept.
+  delete (merged as { share?: unknown }).share;
   if (merged.channel !== "beta") merged.channel = "stable";
   merged.autoUpdate = merged.autoUpdate !== false; // only a plain false turns it off
   const meant = (l: string[]) => l.map(underHome);
