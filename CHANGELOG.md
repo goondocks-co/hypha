@@ -7,6 +7,16 @@ release they lead to.
 
 ## Unreleased
 
+## v0.9.0 — 2026-12-18
+
+[Full notes](docs/releases/v0.9.0.md)
+
+- A task that has asked a person a question now waits until it is answered or a person stops it, for days if
+  need be: the setting for how many minutes a question waits is gone, the hub no longer closes such a task or
+  offers it to another host, and a host that was stopped, updated or switched off takes its waiting tasks up
+  again in the same work folder, on the same account and in the same harness session, with the answer given
+  meanwhile. The hub now keeps which harness, account and session a host's task is worked on in (`session` in
+  `get_task`), and the host's page shows them with the work folder and what to type to open it yourself.
 - A host can run your own tasks on more than one subscription to Claude Code or to Codex. It finds the
   folders each is signed in from (`~/.claude-work` beside `~/.claude`, the folder `CLAUDE_CONFIG_DIR` or
   `CODEX_HOME` names, the accounts listed in routr's settings where you use routr), asks the harness which are
@@ -29,12 +39,6 @@ release they lead to.
 - A host always pushes a task's branch to the project's remote as it grows; the setting "Put each task's
   branch on the project's remote" is gone, and a `host.json` that still says `share` is read without it. A
   push the remote refuses is now said on the host's page as well as in its log.
-- A task that has asked a person a question now waits until it is answered or a person stops it, for days if
-  need be: the setting for how many minutes a question waits is gone, the hub no longer closes such a task or
-  offers it to another host, and a host that was stopped, updated or switched off takes its waiting tasks up
-  again in the same work folder, on the same account and in the same harness session, with the answer given
-  meanwhile. The hub now keeps which harness, account and session a host's task is worked on in (`session` in
-  `get_task`), and the host's page shows them with the work folder and what to type to open it yourself.
 
 ## v0.7.2 — 2026-12-17
 
