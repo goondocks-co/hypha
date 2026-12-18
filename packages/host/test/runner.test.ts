@@ -813,8 +813,71 @@ describe("a task on a host", () => {
       expect(s.w.logs.join("\n")).toContain("the lead's session was not kept where stand-in was expected to keep it");
     }, 30_000);
 
+    // An account is a harness and the folder it is signed in from: the task's lead is started with that folder
+    // named in the harness's own variable, and its folders are that account's.
+    const accounted = (s: ReturnType<typeof setup>, dir: string) => {
+      const d = s.w.settings.driver;
+      s.w.settings.driver = {
+        ...d,
+        home: { variable: "STANDIN_HOME", folder: "harness", status: ["stand-in", "status"] },
+        folders: (home, at) => ({ read: [join(home, "keys")], write: [at ?? join(home, "harness")] }),
+        ...(d.narrow && {
+          narrow: (home, work, at) => {
+            const n = d.narrow!(home, work, at)!;
+            return at ? { ...n, read: [at], files: [join(at, "sign-in.json")] } : n;
+          },
+        }),
+      };
+      s.w.settings.account = { name: "work", dir };
+      return s;
+    };
+
+    it("is another account's, with its folder named to the harness, for a task that runs on one", async () => {
+      const asked: (string | null | undefined)[] = [];
+      const s = setup(say("still working"), { narrow: (dir) => (asked.push(dir), false) });
+      const dir = join(s.home, "harness-work");
+      accounted(s, dir);
+      expect((await run(s.w.settings, "T-1").done).ended).toBe("completed");
+      for (const spec of s.specs) {
+        expect(spec.env.STANDIN_HOME).toBe(dir);
+        expect(spec.write).toContain(dir);
+        expect(spec.write).not.toContain(join(s.home, "harness"));
+      }
+      // Whether it may be held to its own sessions is asked of that account's folder, and it keeps its account.
+      expect(asked).toEqual([dir]);
+      expect(s.continued).toEqual([undefined, "s-1"]);
+      expect(s.w.logs.join("\n")).toContain("T-1 runs on stand-in's work account");
+
+      // Held to its own part there: what it may write of that folder is the harness's to say, by the account.
+      const held = accounted(setup(keeping + say("still working"), { narrow: () => true }), dir);
+      expect((await run(held.w.settings, "T-1").done).ended).toBe("completed");
+      for (const spec of held.specs) {
+        expect(spec.env.STANDIN_HOME).toBe(dir);
+        expect(spec.files).toEqual([join(dir, "sign-in.json")]);
+        expect(spec.read).toContain(dir);
+        expect(spec.write).not.toContain(dir);
+      }
+    }, 60_000);
+
+    it("is the default account's, with nothing named to the harness, for a task that was given none or the default one", async () => {
+      for (const account of [undefined, { name: "default", dir: null }]) {
+        const s = setup(say("still working"));
+        accounted(s, "unused");
+        if (account) s.w.settings.account = account;
+        else delete s.w.settings.account;
+        expect((await run(s.w.settings, "T-1").done).ended).toBe("completed");
+        for (const spec of s.specs) {
+          expect(spec.env).not.toHaveProperty("STANDIN_HOME");
+          expect(spec.write).toContain(join(s.home, "harness"));
+        }
+        expect(s.w.logs.join("\n")).not.toContain("account");
+      }
+    }, 60_000);
+
     it("is a home folder of the task's own on a lent key, whatever the host found", async () => {
       const s = setup(say("still working"), { narrow: () => true });
+      // Whatever account the host chose: a task on a key runs on none of the owner's.
+      accounted(s, join(s.home, "harness-work"));
       put(s.w.settings.secretsDir, {
         name: "EXAMPLE_API_KEY",
         host: "api.example.test",
@@ -826,8 +889,11 @@ describe("a task on a host", () => {
         expect(spec.files).toBeUndefined();
         expect(spec.write).toContain(join(s.w.settings.tasksDir, "T-1", "lead", "home"));
         expect(spec.read).not.toContain(join(s.home, "harness"));
+        expect(spec.env).not.toHaveProperty("STANDIN_HOME");
+        expect(spec.write).not.toContain(join(s.home, "harness-work"));
       }
       expect(s.widened).toEqual([]);
+      expect(s.w.logs.join("\n")).not.toContain("account");
     }, 30_000);
   });
 

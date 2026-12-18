@@ -34,7 +34,14 @@ const script = (path: string, text: string) => {
 const env = () => ({ PATH: `${join(fixture, "bin")}:/usr/bin:/bin`, HOME: home });
 /** The owner chose to confine their own work: off unless chosen, and nothing is tried on a host that confines nothing. */
 const confining = (): Config => ({ ...defaults(), confine: { ...defaults().confine, on: true } });
-function setup(names: string[], cfg: Config = confining(), ms?: number, make = driver, others?: () => boolean) {
+function setup(
+  names: string[],
+  cfg: Config = confining(),
+  ms?: number,
+  make = driver,
+  others?: () => boolean,
+  accounts?: (harness: string) => (string | null)[],
+) {
   let changed = 0;
   const logs: string[] = [];
   const fit = fitness({
@@ -47,6 +54,7 @@ function setup(names: string[], cfg: Config = confining(), ms?: number, make = d
     log: (t) => logs.push(t),
     ...(ms && { ms }),
     ...(others && { others }),
+    ...(accounts && { accounts }),
   });
   return { fit, cfg, logs, changed: () => changed };
 }
@@ -72,6 +80,8 @@ beforeAll(async () => {
     'if [ "$1" = --version ]; then echo 1.2.3; exit 0; fi\necho "made-up: not signed in" >&2; exit 1',
   );
   script(join(fixture, "bin/renames"), begins("$KEEP_IN-as-a-newer-release-names-it"));
+  // One with accounts: it keeps a session under the folder named in its variable, or where it does by default.
+  script(join(fixture, "bin/accounted"), begins("${ACCOUNTED_HOME:-$KEEP_IN/..}/sessions"));
   box = pick(state);
   expect(await box.missing()).toBeNull();
 }, 60_000);
@@ -185,6 +195,53 @@ describe.skipIf(none)("whether a harness can start inside the sandbox", () => {
       /^it ended before it kept a session in .*sessions\/signedout: made-up: not signed in$/,
     );
   }, 30_000);
+
+  it("tries the rule in the folder of each account the owner's tasks may run on, and holds a task to its own sessions only on those where it held", async () => {
+    const one = join(fixture, "account-one"),
+      two = join(fixture, "account-two");
+    // The stand-in keeps its sessions in `sessions` under its folder. For the second account the rule says otherwise.
+    const accounted = {
+      ...driver("accounted"),
+      home: { variable: "ACCOUNTED_HOME", folder: ".accounted", status: ["accounted", "status"] },
+      narrow: (_home: string, _work: string, dir?: string) => {
+        const at = dir === two ? join(two, "elsewhere") : join(dir ?? join(fixture, "accounted-default"), "sessions");
+        return { read: [], write: [join(at, "..")], files: [], sessions: at };
+      },
+      probe: { command: ["accounted", "begin"], env: { KEEP_IN: join(fixture, "accounted-default", "sessions") } },
+    } as unknown as Driver;
+    for (const d of [one, two, join(fixture, "accounted-default")]) mkdirSync(d, { recursive: true });
+    let on: (string | null)[] = [null, one, two];
+    const s = setup(
+      ["accounted"],
+      confining(),
+      3_000,
+      () => accounted,
+      undefined,
+      () => on,
+    );
+    await s.fit.check();
+    expect([s.fit.narrow("accounted"), s.fit.narrow("accounted", null), s.fit.narrow("accounted", one)]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(s.fit.narrow("accounted", two)).toBe(false);
+    expect(s.fit.wide()).toHaveLength(1);
+    expect(s.fit.wide()[0]!.why).toMatch(/^with the account in ~\/.*account-two, it kept no session in /);
+    // What each trial left is gone, in each account's folder.
+    expect([existsSync(join(one, "sessions")), existsSync(join(fixture, "accounted-default", "sessions"))]).toEqual([
+      false,
+      false,
+    ]);
+    // A task found its session not kept on one account: the others are held as before.
+    s.fit.widen("accounted", "made-up reason", one);
+    expect([s.fit.narrow("accounted"), s.fit.narrow("accounted", one)]).toEqual([true, false]);
+    // An account no longer run on is no longer tried, and what was said of it goes.
+    on = [null];
+    await s.fit.check();
+    expect([s.fit.narrow("accounted"), s.fit.narrow("accounted", one), s.fit.wide()]).toEqual([true, false, []]);
+    for (const d of [one, two, join(fixture, "accounted-default")]) rmSync(d, { recursive: true, force: true });
+  }, 60_000);
 
   it("narrows nothing on a pool's host, where a task has a home folder of its own", async () => {
     const s = setup(["keeps"], { ...defaults(), pool: true }, 5_000, narrowable);

@@ -81,8 +81,14 @@ export interface Settings {
    * May a confined task on the owner's sign-in be held to its own part of the harness's folders (see Narrow in
    * drivers/index.ts)? Left out: no. `widen` is told when a task held so found its session not kept.
    */
-  narrow?: () => boolean;
-  widen?: (why: string) => void;
+  narrow?: (dir?: string | null) => boolean;
+  widen?: (why: string, dir?: string | null) => void;
+  /**
+   * The account of the harness this task runs on while it runs on the owner's sign-in (accounts.ts): its name,
+   * and its folder when that is not the harness's default one. A task keeps it for all its turns: a session
+   * can only be taken up again from the folder it began in. Left out: the default account.
+   */
+  account?: { name: string; dir: string | null };
   /** Told each time the task's branch was put on the remote (null), or could not be (what git said). */
   pushed?: (why: string | null) => void;
   /** May the lead open a pull request? Needs a secret for the project's API host. */
@@ -700,6 +706,11 @@ async function setUpLead(
     };
   const home = key ? join(leadDir, "home") : (s.env.HOME ?? s.env.USERPROFILE ?? "");
   if (key) mkdirSync(home, { recursive: true, mode: 0o700 });
+  // On the owner's sign-in the task runs on one of the owner's accounts of this harness. Another than the
+  // default is a folder named to the harness in its own variable; the default is found with that unset.
+  const account = key ? undefined : s.account,
+    dir = (s.driver.home && account?.dir) || null;
+  if (dir) log(`runs on ${s.driver.name}'s ${account!.name} account`);
   const token = await s.hub.call<"task_token", { token: string }>("task_token", { ...held, lead: s.lead });
   if (!token.ok) return { why: `This host could not get the lead its own access to the task: ${token.message}` };
   const setup: Setup = {
@@ -722,6 +733,7 @@ async function setUpLead(
     ...lent.env,
     ...s.driver.prepare(setup),
     ...(key && { [s.driver.key.env]: key.placeholder, HOME: home }),
+    ...(dir && { [s.driver.home!.variable]: dir }),
     HYPHA_TASK_ID: taskId,
     HYPHA_TASK_TOKEN: `${s.workspace}.${token.token}`,
     TRACEPARENT: traceparent(task.traceparent),
@@ -769,8 +781,9 @@ async function setUpLead(
     // where the harness can be held so (Claude Code on macOS only; Linux, Windows and Codex write all of them, as before) and a trial on
     // this machine found a session kept where the harness's rule says (fit.ts). On a key the home folder is
     // the task's own already.
-    let narrow = !key && s.sandbox && s.narrow?.() ? (s.driver.narrow?.(home, work.dir) ?? null) : null;
-    const own = () => (key ? { read: [], write: [home] } : (narrow ?? s.driver.folders(home)));
+    let narrow =
+      !key && s.sandbox && s.narrow?.(dir) ? (s.driver.narrow?.(home, work.dir, dir ?? undefined) ?? null) : null;
+    const own = () => (key ? { read: [], write: [home] } : (narrow ?? s.driver.folders(home, dir ?? undefined)));
     const start = async (command: string[]): Promise<Subprocess<"ignore" | "pipe", "pipe", "pipe">> => {
       if (!s.sandbox) {
         // By its full path: on Windows a bare name could be a script of that name, which a shell would run (see tree.ts).
@@ -817,7 +830,7 @@ async function setUpLead(
         log(
           `the lead's session was not kept where ${s.driver.name} was expected to keep it, so its next turn begins again`,
         );
-        s.widen?.(`a task's session was not kept in ${narrow.sessions.replace(`${home}/`, "~/")}`);
+        s.widen?.(`a task's session was not kept in ${narrow.sessions.replace(`${home}/`, "~/")}`, dir);
         narrow = null;
         return false;
       },

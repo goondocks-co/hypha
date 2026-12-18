@@ -2,6 +2,7 @@
 // harnesses, within these limits", and starts a lead when work arrives.
 import { join } from "node:path";
 import { MAX_WAIT_MS, type InboxItem, type Task } from "@hypha/protocol";
+import { keyOf, type Account } from "./accounts";
 import { home, type Config } from "./config";
 import type { Driver } from "./drivers";
 import type { Project } from "./git";
@@ -28,8 +29,13 @@ export interface Deps {
   /** Why a harness cannot start inside this machine's sandbox, when it was tried and could not (see fit.ts); null otherwise. */
   unfit?(harness: string): string | null;
   /** May a task with this harness be held to its own part of the harness's folders, and what to say when one held so lost its session (see fit.ts). */
-  narrow?(harness: string): boolean;
-  widen?(harness: string, why: string): void;
+  narrow?(harness: string, dir?: string | null): boolean;
+  widen?(harness: string, why: string, dir?: string | null): void;
+  /**
+   * The accounts of a harness the owner's own tasks may run on now (accounts.ts): those ticked on the page
+   * and signed in. Left out: each harness has its default account alone.
+   */
+  accounts?(harness: string): Account[];
   start(s: Settings, taskId: string): Run;
   /** Folders the host keeps: tasks' copies, and secrets. */
   tasksDir: string;
@@ -80,6 +86,25 @@ export function host(d: Deps): Host {
   /** How many places are taken: the runs here that are not parked. */
   const busy = () => runs.size - parked.size;
   const offers = new Map<number, Promise<boolean>>();
+  // Which account each of the owner's own tasks runs on, while it is here, and when each account last began one.
+  const on = new Map<string, string>(),
+    began = new Map<string, number>();
+  let order = 0;
+  /**
+   * The account a task of the owner's begins on: of those its harness may run on, the one with the fewest of
+   * this host's tasks on it now, and of those the one that began a task longest ago. So tasks go across the
+   * accounts in turn, and two at once use two subscriptions. A task keeps the one it began on.
+   */
+  function account(taskId: string, s: Settings): void {
+    const all = s.guest ? [] : (d.accounts?.(s.driver.name) ?? []);
+    if (!all.length) return;
+    const id = (a: Account) => `${a.harness}\n${keyOf(a)}`,
+      load = (a: Account) => [...on.values()].filter((x) => x === id(a)).length;
+    const a = [...all].sort((x, y) => load(x) - load(y) || (began.get(id(x)) ?? 0) - (began.get(id(y)) ?? 0))[0]!;
+    on.set(taskId, id(a));
+    began.set(id(a), ++order);
+    s.account = { name: a.name, dir: a.dir };
+  }
   let quiet: (() => void)[] = [],
     unlisted: string | null = null,
     taking = 0;
@@ -160,12 +185,14 @@ export function host(d: Deps): Host {
   });
 
   function begin(id: number, taskId: string, settings: Settings) {
+    account(taskId, settings);
     const r = d.start(settings, taskId);
     runs.set(taskId, r);
     offers.set(id, r.acknowledged);
     void r.done.then((o: Outcome) => {
       d.log(`${taskId} ${o.ended}: ${o.detail.split("\n")[0]!.slice(0, 160)}`);
       runs.delete(taskId);
+      on.delete(taskId);
       // A run can end while parked (nobody answered, or it was stopped): it is not coming back for a place.
       parked.delete(taskId);
       const i = returning.findIndex((x) => x.taskId === taskId);
@@ -237,15 +264,23 @@ export function host(d: Deps): Host {
       own = listed.ok && listed.agents.some((a) => `agent:${a.name}` === by && a.owner === d.owner);
     }
     const confined = cfg.confine.on || !own;
-    const kept = own ? [] : forProject(d.secretsDir, project.name);
+    const kept = own && !confined ? [] : forProject(d.secretsDir, project.name);
+    const lent = (l: Driver) => kept.some((x) => x.name === l.key.secret && x.host === l.key.host);
+    // The owner's own work runs on an account of theirs that is ticked on the page, or confined on a key lent
+    // to the project. A harness with neither leads none of it.
+    const signedIn = (l: Driver) => !d.accounts || d.accounts(l.name).length > 0 || lent(l);
     const all = usable(),
       able = confined ? all.filter(confinable) : all,
-      leads = own ? able : able.filter((l) => kept.some((x) => x.name === l.key.secret && x.host === l.key.host));
+      leads = own ? able.filter(signedIn) : able.filter(lent);
     const driver = leads.find((l) => l.name === cfg.lead) ?? leads[0];
     if (!all.length) return no(`\`${cfg.name}\` has no harness installed that Hypha can lead with.`);
     if (!able.length)
       return no(
         `\`${cfg.name}\` cannot start ${all.map((l) => l.name).join(" or ")} inside its sandbox, so it can lead no confined task: ${d.unfit?.(all[0]!.name) ?? "no reason given"}`,
+      );
+    if (!driver && own)
+      return no(
+        `\`${cfg.name}\` has no account of ${able.map((l) => l.name).join(" or ")} to run your work on: none is ticked on its page.`,
       );
     if (!driver)
       return no(
@@ -272,8 +307,8 @@ export function host(d: Deps): Host {
       sockets: cfg.confine.sockets,
       write: cfg.confine.write,
       read: [...programs(d.env.PATH ?? "", d.env.HOME ?? "", [driver.bin]), ...cfg.confine.read],
-      narrow: () => d.narrow?.(driver.name) ?? false,
-      widen: (why) => d.widen?.(driver.name, why),
+      narrow: (dir) => d.narrow?.(driver.name, dir) ?? false,
+      widen: (why, dir) => d.widen?.(driver.name, why, dir),
       pushed: (why) => void (why ? unpushed.set(project.name, why.slice(0, 240)) : unpushed.delete(project.name)),
       pullRequests: cfg.pullRequests,
       place: place(taskId),

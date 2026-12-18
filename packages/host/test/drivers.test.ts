@@ -120,6 +120,26 @@ describe("Claude Code's own folders for one task", () => {
   it.skipIf(mac)("on Linux and Windows: all of its folders, as before", () => {
     expect(claude.narrow!("/home/pat", "/home/pat/code/app")).toBeNull();
   });
+  it.skipIf(!mac)(
+    "on macOS, on another account: the same of that account's folder, where its `.claude.json` is too",
+    () => {
+      const dir = "/Users/pat/.claude-work";
+      const n = claude.narrow!("/Users/pat", "/Users/pat/code/app", dir)!;
+      expect(n.sessions).toBe(`${dir}/projects/-Users-pat-code-app`);
+      expect(n.write).toEqual([n.sessions]);
+      expect(n.read).toEqual(["/Users/pat/Library/Keychains", dir]);
+      expect(n.files).toEqual(
+        [".credentials.json", ".storage-write.lock", ".oauth_refresh.lock"].map((f) => `${dir}/${f}`),
+      );
+    },
+  );
+  it("another account's folder is all a task is given of the harness's folders: the default one stays shut", () => {
+    const work = claude.folders("/home/pat", "/home/pat/.claude-work");
+    expect(work.write).toEqual(["/home/pat/.claude-work"]);
+    expect([...work.read, ...work.write]).not.toContain(join("/home/pat", ".claude"));
+    expect(codex.folders("/home/pat", "/srv/codex-two")).toEqual({ read: [], write: ["/srv/codex-two"] });
+    expect(codex.folders("/home/pat").write).toEqual([join("/home/pat", ".codex")]);
+  });
   it("Codex is given all of its folders everywhere", () => {
     expect(codex.narrow).toBeUndefined();
     expect(codex.probe).toBeUndefined();

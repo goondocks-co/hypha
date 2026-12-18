@@ -11,10 +11,16 @@ export const claude: Driver = {
   bin: "claude",
   reports: { cost: true, running: true },
 
-  // Its sign-in is in the keychain on macOS and in its own folder elsewhere; it rewrites `.claude.json` as it runs.
-  folders: (home) => ({
+  // Its docs: with `CLAUDE_CONFIG_DIR` set, every `~/.claude` path lives under that folder instead. The default
+  // folder is found with the variable unset: named in it, Claude Code on macOS reads as signed out (measured
+  // with 2.1.322). `claude auth status` ends with 1 when the folder is not signed in.
+  home: { variable: "CLAUDE_CONFIG_DIR", folder: ".claude", status: ["claude", "auth", "status"] },
+
+  // Its sign-in is in the keychain on macOS and in its own folder elsewhere; it rewrites `.claude.json` as it
+  // runs, which with another account's folder is a file in that folder.
+  folders: (home, dir) => ({
     read: process.platform === "darwin" ? [join(home, "Library/Keychains")] : [],
-    write: [join(home, ".claude"), join(home, ".claude.json")],
+    write: dir ? [dir] : [join(home, ".claude"), join(home, ".claude.json")],
   }),
 
   // What one task may write of those folders, on macOS only: it reads all of `~/.claude` as the owner's own
@@ -23,7 +29,7 @@ export const claude: Driver = {
   // takes up its session again with no more than this. On Linux the
   // sign-in is a file in this folder and the sandbox cannot yet open part of a folder, and Windows has no
   // sandbox, so both are given all of `folders` as before. So is every task with Codex.
-  narrow(home, work) {
+  narrow(home, work, dir) {
     if (process.platform !== "darwin") return null;
     let at: string;
     try {
@@ -36,12 +42,12 @@ export const claude: Driver = {
     // a task in such a folder is not narrowed.
     const name = at.replace(/[^A-Za-z0-9]/g, "-");
     if (name.length >= 200 || /[^\x20-\x7e]/.test(at)) return null;
-    const own = join(home, ".claude"),
+    const own = dir ?? join(home, ".claude"),
       sessions = join(own, "projects", name);
     return {
       // All of it, as before: its settings, the owner's plugins, skills and hooks, and what Claude Code has
       // kept of the owner's other work on this machine. The sign-in in the keychain.
-      read: [join(home, "Library/Keychains"), own, join(home, ".claude.json")],
+      read: [join(home, "Library/Keychains"), own, ...(dir ? [] : [join(home, ".claude.json")])],
       // Its own sessions: without this folder a run answers and cannot be taken up again.
       write: [sessions],
       // The sign-in. A confined run cannot write the keychain, and keeps a renewed sign-in in this file

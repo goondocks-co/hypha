@@ -33,6 +33,17 @@ const facts = {
   projects: ["acme/app", "acme/site"],
   unread: [{ folder: "/code/notes.txt", why: "it is a file, not a folder" }],
   harnesses: ["claude"],
+  accounts: [
+    { harness: "claude", name: "default", key: "default", folder: null, ticked: true, signedIn: true },
+    {
+      harness: "claude",
+      name: "work",
+      key: "/Users/pat/.claude-work",
+      folder: "~/.claude-work",
+      ticked: false,
+      signedIn: true,
+    },
+  ],
   unfit: [{ harness: "codex", why: "made-up reason" }],
   wide: [{ harness: "claude", why: "made-up reason it is not narrowed" }],
   unreached: [{ project: "acme/app", why: "made-up last line" }],
@@ -157,6 +168,27 @@ describe("the host's own page", () => {
     // The hub's release beside its address, and what an older hub means in the line for what needs a person.
     expect(page).toContain('(state.hub ? " (Hypha " + state.hub + ")" : "")');
     expect(page).toContain('$("warn").textContent = [state.unlisted, state.hubOld, ');
+  });
+
+  it("lists each harness's accounts and keeps which of them the owner ticked, a harness at a time", async () => {
+    const state = (await (await fetch(at + "/api/state")).json()) as typeof facts;
+    expect(state.accounts.map((a) => [a.harness, a.name, a.folder, a.ticked])).toEqual([
+      ["claude", "default", null, true],
+      ["claude", "work", "~/.claude-work", false],
+    ]);
+    expect(cfg.accounts).toEqual({});
+    await post("/api/config", { accounts: { claude: ["default", "~/.claude-work", "~/.claude-work"] } });
+    expect(cfg.accounts).toEqual({ claude: ["default", join(homedir(), ".claude-work")] });
+    // A save that says nothing of a harness leaves what was kept for it; one with none ticked keeps none.
+    await post("/api/config", { accounts: { codex: [] } });
+    expect(cfg.accounts).toEqual({ claude: ["default", join(homedir(), ".claude-work")], codex: [] });
+    await post("/api/config", { accounts: ["claude"] });
+    await post("/api/config", { available: true });
+    expect(cfg.accounts.claude).toHaveLength(2);
+    const page = await (await fetch(at + "/")).text();
+    expect(page).toContain('<label>Accounts my own tasks run on</label><div id="accounts"></div>');
+    expect(page).toContain('for (const b of $("accounts").querySelectorAll("input"))');
+    cfg.accounts = {};
   });
 
   it("keeps a folder written with ~ as the one under the person's home, for the running host too", async () => {

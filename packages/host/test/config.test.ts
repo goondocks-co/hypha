@@ -44,6 +44,24 @@ describe("a host's settings", () => {
     expect(load()).toMatchObject({ autoUpdate: false, channel: "beta" });
   });
 
+  it("run a harness on its default account alone until its owner ticks another, and keep an account by its folder", () => {
+    const dir = fresh();
+    // A file written before there were accounts says nothing of them.
+    writeFileSync(join(dir, "host.json"), JSON.stringify({ format: 1 }));
+    expect(load().accounts).toEqual({});
+    writeFileSync(
+      join(dir, "host.json"),
+      JSON.stringify({
+        format: 1,
+        accounts: { claude: ["default", "~/.claude-work", 7, ""], codex: "all", grok: null },
+      }),
+    );
+    // A folder is read as the person meant it, and what is not a list of folders is as if nothing were said.
+    expect(load().accounts).toEqual({ claude: ["default", join(homedir(), ".claude-work")] });
+    writeFileSync(join(dir, "host.json"), JSON.stringify({ format: 1, accounts: ["claude"] }));
+    expect(load().accounts).toEqual({});
+  });
+
   // Whether a task's branch went to the remote was a setting once. It always does now.
   it("read a file that still says whether to put branches on the remote, and keep nothing of it", () => {
     const dir = fresh();

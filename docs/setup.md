@@ -164,7 +164,8 @@ It needs:
 
 - git, and `curl` to install it.
 - Claude Code or Codex, installed and signed in as you. The host runs your own work on your own sign-in,
-  unless the task is confined and you lend a key for that harness to the project.
+  unless the task is confined and you lend a key for that harness to the project. With more than one
+  subscription to a harness, see "Accounts" below.
 - macOS: Apple's command line tools (`xcode-select --install`), for one small helper built on first use.
   The install script checks that they are installed, not only that a compiler's name answers.
 - Linux: bubblewrap (`sudo apt install bubblewrap`, or `sudo dnf install bubblewrap`), for the sandbox. The
@@ -301,6 +302,46 @@ Updating and removing are as below. An update moves the old file aside as `hypha
 (`hypha-host.exe.2.old` when that one is still running, and so on), since Windows will not replace a program
 that is running. Each is removed once nothing runs from it: by the next update, the next start of the host or
 the next session that starts. If the new file cannot be put in place, the old one is put back.
+
+### Accounts
+
+If you pay for more than one subscription to Claude Code or to Codex, a host can run your tasks across them.
+Each harness keeps a sign-in in a folder of its own: an account is a harness and the folder it is signed in
+from. You sign in to another one yourself, with the harness's own variable naming its folder:
+
+```sh
+CLAUDE_CONFIG_DIR=~/.claude-work claude auth login
+mkdir -p ~/.codex-work && CODEX_HOME=~/.codex-work codex login
+```
+
+The host finds an account in:
+
+- the harness's own folder, `~/.claude` or `~/.codex`: its default account;
+- a folder beside that one named as it is with `-something` after it, such as `~/.claude-work`;
+- the folder the host's own environment names in `CLAUDE_CONFIG_DIR` or `CODEX_HOME`;
+- routr's settings (`~/.config/routr/config.json`), where you have listed accounts for routr. The host only
+  reads that file, and does not need routr.
+
+It asks the harness whether each folder is signed in (`claude auth status`, `codex login status`), when it
+starts, every hour, and whenever you save its page, and keeps only yes or no. An account found signed in is
+listed on the host's page under **Accounts my own tasks run on**, by a short name (`work` for
+`~/.claude-work`) and its folder.
+
+Only the default account is ticked to begin with. Tick another and save, and your own tasks go across the
+ticked accounts in turn: each begins on the one with the fewest of this host's tasks on it, so two tasks at
+once use two subscriptions. A task stays on the account it began on. The log says which, when it is not the
+default one: `T-12 runs on claude's work account`. The host does not look at how much of a subscription is
+left.
+
+An account that stops being signed in is passed over, and the page says so beside it. Untick the default
+account to keep your tasks off it. A harness with no account ticked leads none of your work, and the other
+harness leads it in its place. With no account of any harness ticked, the host declines your work and says
+so. Other people's tasks, and every task on a pool's host, run on a lent key and on none of your
+accounts.
+
+The host writes nothing into an account's folder, and never signs in for you. The sessions you run yourself
+from another account's folder are not in Hypha unless Hypha's plugin is installed for that account too: a
+harness keeps its plugins in the same folder as its sign-in.
 
 ### Updating a host
 
@@ -819,6 +860,7 @@ workspace's and the project's, and stay.
 | Folders to look in for projects | none | One per line, by its full path; `~/` is read as your home folder. A folder and the folders directly inside it. One the host cannot look in is named under the box, with the reason, and the others are still looked in |
 | Projects found | all ticked | Untick one to take no work on it |
 | Lead with | `claude` | `claude` or `codex`. Another is used if it is not installed, cannot start inside the sandbox (the page says so, and why) or, for other people's tasks, has no lent key |
+| Accounts my own tasks run on | each harness's default account | See "Accounts". One box for each account found signed in. It is `accounts` in `host.json`: for each harness, `"default"` or an account's folder |
 | Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: the page's status line lists them under "Waiting", and the log says "T-n waits". A task begun here that waits for a person's answer, or for tasks its lead opened, is parked and does not count: the status line lists it under "Parked" |
 | Stop a lead past (US$) | 0, no limit | Claude Code only: Codex ignores it. 0 to 10000 |
 | Minutes a question waits for a person | 1440 | 1 to 1440. While it waits the task keeps its work and its place is free, so another task can run; when the answer comes it goes on as soon as there is room, ahead of tasks waiting to start. After this long with no answer the host fails the task |

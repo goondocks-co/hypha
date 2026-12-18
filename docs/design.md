@@ -397,6 +397,26 @@ the sandbox is the boundary. Claude Code as a lead is given only Hypha's MCP ser
 has set up for themselves. Hypha's own instructions tell the lead how to lead; Hypha calls on no other tool to
 do it.
 
+**Accounts.** A person can hold more than one subscription to a harness, and a harness keeps each sign-in in
+a folder of its own, which its own documented variable names: `CLAUDE_CONFIG_DIR` for Claude Code,
+`CODEX_HOME` for Codex. So an account is a harness and the folder it is signed in from. The default folder
+(`~/.claude`, `~/.codex`) is used with the variable unset; Claude Code reads as signed out when its default
+folder is named in the variable. A host finds the folders that may hold an account: the default one, the one
+its own environment names, the folders beside the default one named as it is with `-something` after
+(`~/.claude-work`), and the accounts in routr's settings where its owner has routr set up. It asks the
+harness's own status command about each (`claude auth status`, `codex login status`) and reads only whether
+it ended well, never what it printed. Another account is listed on the host's page once its harness says its
+folder is signed in, and runs a task only once its owner ticks it: a subscription paid for one kind of work
+is not spent on another unasked. The default account is ticked until its owner unticks it.
+
+Each task of the owner's own, on the owner's sign-in, begins on one ticked account of its lead's harness: the
+one with the fewest of the host's tasks on it, and of those the one that began a task longest ago. So tasks
+go across the accounts in turn and two at once use two subscriptions. A task keeps its account for all its
+turns, because a harness can take a session up again only from the folder it began in. Which account has
+usage left is not asked: choosing by usage is not in version 1. The host writes nothing into an
+account's folder and signs nobody in. A task on a lent key, which is every task of someone else's and every
+task on a pool's host, runs on none of them.
+
 **Where it runs.** A host runs as a service of its owner's, with no administrator needed: a launchd agent on
 macOS, a systemd user unit on Linux, or a per-user task in Windows Task Scheduler. On macOS that means the owner's desktop session, not an SSH shell: Claude
 Code keeps its sign-in in the login keychain, which an SSH session cannot open.

@@ -7,6 +7,7 @@ import { PROTOCOL_VERSION, type Task } from "@hypha/protocol";
 import { home, isToken, load, save, saveToken, signedInAt, state, token } from "./config";
 import { installed } from "./drivers";
 import { fitness } from "./fit";
+import { accounts as findAccounts, keyOf, shown as folderShown, ticked } from "./accounts";
 import { found, projects, sweep } from "./git";
 import { folders, host, serve } from "./host";
 import { connect, hubSaid, releaseOf } from "./hub";
@@ -453,11 +454,23 @@ if (cmd === "run") {
   // one that cannot start there is not said to lead confined work. Tried again when its program or what a
   // task is given changes. A host that confines nothing (the owner's own work, unconfined, and no key kept
   // for anyone else's) tries nothing.
+  // The accounts each harness has here, and which are signed in: asked of each harness now, in the background,
+  // and again when the owner saves the page. Until one has answered, a task runs on the default account.
+  const acct = findAccounts({
+    cfg,
+    installed,
+    home: env.HOME ?? env.USERPROFILE ?? "",
+    env: process.env,
+    leadEnv: { ...env, TERM: "dumb" },
+    changed: () => void fit.check(),
+    log,
+  });
   const fit = fitness({
     sandbox: cannotConfine ? null : sandbox,
     cfg,
     env: { ...env, TERM: "dumb" },
     installed,
+    accounts: (harness) => acct.usable(harness).map((a) => a.dir),
     others: () => {
       const kept = keptSecrets(at.secretsDir);
       return installed().some((l) => kept.some((s) => s.name === l.key.secret && s.host === l.key.host));
@@ -487,6 +500,7 @@ if (cmd === "run") {
     unfit: fit.why,
     narrow: fit.narrow,
     widen: fit.widen,
+    accounts: acct.usable,
     start: run,
     ...at,
     env: { ...env, TERM: "dumb" },
@@ -526,7 +540,7 @@ if (cmd === "run") {
         changed: () => {
           h.changed();
           // A save is also how the owner says "look again".
-          void fit.check(true);
+          void acct.look(true).then(() => fit.check(true));
           void reach.check(true);
         },
         facts: async () => {
@@ -544,6 +558,14 @@ if (cmd === "run") {
             projects: here.projects.map((p) => p.name),
             unread: here.unread,
             harnesses: h.harnesses(),
+            accounts: acct.listed().map((a) => ({
+              harness: a.harness,
+              name: a.name,
+              key: keyOf(a),
+              folder: a.dir ? folderShown(a.dir, env.HOME ?? "") : null,
+              ticked: ticked(cfg, a),
+              signedIn: a.signedIn,
+            })),
             unfit: fit.unfit(),
             wide: fit.wide(),
             unreached: reach.failing(),
@@ -601,9 +623,11 @@ if (cmd === "run") {
     process.exit(0);
   });
   // Bounded: a harness that does not answer is ended after a few seconds, so this cannot keep the host from starting.
+  void acct.look();
   await fit.check();
   void reach.check();
   setInterval(() => {
+    void acct.look(); // a folder added since is found; one asked about within the hour is not asked again
     void fit.check();
     void reach.check(); // only a project found since is asked
     // Once a day this starts an updater; every other time it is one look at a file's age.
