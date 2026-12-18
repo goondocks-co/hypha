@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.7.2 — 2026-12-17
+
+[Full notes](docs/releases/v0.7.2.md)
+
 - On macOS, a confined task that runs with Claude Code on your sign-in can no longer read other projects'
   sessions in `~/.claude`, nor your prompt history, copies of edited files, pasted text, logs, plans or task
   lists there, and writes only its own sessions' folder and the sign-in
