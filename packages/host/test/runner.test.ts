@@ -359,29 +359,31 @@ describe("a task on a host", () => {
   });
 
   it("waits for the answer as long as it takes: nothing ends a question but its answer, or a stop", async () => {
-    jest.useFakeTimers();
-    try {
-      const d = harness([
-          "printf '%s\\n' 'SAY VERDICT: blocked\\nQUESTION: Which one?'",
-          "printf '%s\\n' 'SAY The first, then.\\nVERDICT: done'",
-        ]),
-        { h, of } = hub(),
-        w = world(d, h);
-      const r = run(w.settings, "T-1");
-      jest.useRealTimers();
-      await until(() => of("ask_human").length === 1);
-      await Bun.sleep(50);
-      jest.useFakeTimers();
-      // Thirty days on, with the lease renewed all the while, the question still stands.
-      for (let day = 0; day < 30; day++) await tick(86_400_000);
-      expect(of("complete")).toEqual([]);
-      jest.useRealTimers();
-      r.deliver(item("answer", { by: "person:U1", text: "The first." }));
-      expect((await r.done).ended).toBe("completed");
-      expect(d.prompts[1]).toContain("The first.");
-    } finally {
-      jest.useRealTimers();
-    }
+    const d = harness([
+        "printf '%s\\n' 'SAY VERDICT: blocked\\nQUESTION: Which one?'",
+        "printf '%s\\n' 'SAY The first, then.\\nVERDICT: done'",
+      ]),
+      { h, of } = hub(),
+      quiet = place(),
+      // Renewed every few milliseconds, so that many of a host's half minutes go by while the test looks on.
+      w = world(d, h, { place: quiet.p, renewEveryMs: 5 }),
+      file = fileOf(w.settings.tasksDir, "T-1");
+    // The real clock from end to end. A timer made under a fake clock never fires once the real one is
+    // back, and one made under the real clock is not moved by a fake one, so a test that changes clocks
+    // while a run lives depends on which the run made its timers under: on how fast the machine is.
+    const r = run(w.settings, "T-1");
+    // The run is in its wait: the question is asked, the wait is written down, and its place is given up.
+    await until(() => quiet.did.length === 1 && existsSync(file));
+    expect(of("ask_human")).toHaveLength(1);
+    // A hundred renewals on, the question stands as it did: nothing was reported, nothing was asked again,
+    // the place was not taken back and the wait is still written down. The run keeps no time for an answer.
+    const before = of("renew").length;
+    await until(() => of("renew").length >= before + 100);
+    expect([of("complete"), of("ask_human").length, quiet.did, existsSync(file)]).toEqual([[], 1, ["leave"], true]);
+    r.deliver(item("answer", { by: "person:U1", text: "The first." }));
+    expect((await r.done).ended).toBe("completed");
+    expect(d.prompts[1]).toContain("The first.");
+    expect([quiet.did, existsSync(file)]).toEqual([["leave", "take"], false]);
   }, 30_000);
 
   it("asks once for a verdict when the lead gave none", async () => {
