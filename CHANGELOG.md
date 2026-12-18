@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.8.0 — 2026-12-18
+
+[Full notes](docs/releases/v0.8.0.md)
+
 - A task on your own sign-in reads all of Claude Code's folder again, as your own sessions do: other
   projects' sessions, your prompt history and the rest are what a machine you have worked on brings to a
   task. 0.7.2 kept them from it on macOS; only your own work ever ran that way. What a task may write there
