@@ -630,10 +630,12 @@ describe("a host", () => {
     const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
     keep(tasksDir, waits("T-9"));
     const s = setup({ tasksDir }, { limits: { ...defaults().limits, tasks: 1 } });
-    // An answer read before the task is here again is not said to be read: it stays at the hub.
+    // An answer read before the task is here again is not said to be read: it stays at the hub. Reading it
+    // sets the host to taking the task up, so what is waited for is the task begun, not a turn of the loop.
+    const begun = s.whenStarted("T-9");
     expect(await s.h.take([answerFor("T-9", 5)])).toEqual([]);
+    await begun;
     await s.h.restore();
-    await Bun.sleep(0);
     expect(s.started).toMatchObject([{ taskId: "T-9", waited: { epoch: 3, session: "s-9" } }]);
     // This machine would lead a new task with Claude Code. The session is Codex's, so Codex goes on with it.
     expect([s.d.cfg.lead, s.started[0]!.settings.driver.name]).toEqual(["claude", "codex"]);
