@@ -1,4 +1,8 @@
-// Can a harness start where a task would start it? The host finds a harness on its own PATH, outside any
+// Can a harness start where a confined task would start it? Asked only on a host where some task would be
+// confined: the owner chose that for their own, the host is a pool's, or it keeps a key other people's work
+// could run on. Elsewhere every task is the owner's own in the owner's own environment, and nothing is tried.
+//
+// The host finds a harness on its own PATH, outside any
 // sandbox. A confined lead starts inside one, where only part of the home folder is open, and how a harness
 // is installed decides whether all of it is in that part: a name on PATH may only start a program kept in a
 // folder beside it. So each harness is started once, through the machine's real sandbox, with what a task of
@@ -52,6 +56,8 @@ export interface Want {
   dir: string;
   /** How long a harness has to answer. A few seconds: it only says its version, or begins a session. */
   ms?: number;
+  /** Does this host keep a key that other people's work could run on? Such work is always confined. Left out: no. */
+  others?(): boolean;
   /** Called when what can lead here has changed. */
   changed?(): void;
   log?(text: string): void;
@@ -97,7 +103,7 @@ export function fitness(w: Want): Fit {
       // Gone since it was found: tried as not there.
     }
     const { read, write, sockets } = w.cfg.confine;
-    return JSON.stringify([program, w.env.PATH, w.env.HOME, read, write, sockets, w.cfg.pool]);
+    return JSON.stringify([program, w.env.PATH, w.env.HOME, read, write, sockets, w.cfg.pool, w.cfg.confine.on]);
   };
 
   /** The folder a trial starts a harness in, and the home folder it is given. */
@@ -107,7 +113,7 @@ export function fitness(w: Want): Fit {
   });
   /** A task's own part of the harness's folders, for the trial's own work folder. Null where a task is given all of them: on a pool's host it has a home folder of its own, and most harnesses and systems are not narrowed yet. */
   const narrowed = (d: Driver): Narrow | null =>
-    w.cfg.pool || !d.probe ? null : (d.narrow?.(place(d).home, place(d).work) ?? null);
+    w.cfg.pool || !w.cfg.confine.on || !d.probe ? null : (d.narrow?.(place(d).home, place(d).work) ?? null);
 
   async function attempt(sandbox: Sandbox, d: Driver): Promise<string | null> {
     const { work, home } = place(d);
@@ -182,7 +188,6 @@ export function fitness(w: Want): Fit {
         work,
         read: [...n.read, ...programs(w.env.PATH ?? "", w.env.HOME ?? "", [d.bin]), ...w.cfg.confine.read],
         write: [...n.write, ...w.cfg.confine.write],
-        hide: n.hide,
         files: n.files,
         proxyPort: port.port,
         sockets: w.cfg.confine.sockets,
@@ -221,6 +226,14 @@ export function fitness(w: Want): Fit {
   async function all(again: boolean): Promise<void> {
     const { sandbox } = w;
     if (!sandbox) return;
+    // Nothing here would be confined: nothing is tried, and what an earlier trial found is held against no harness.
+    if (!(w.cfg.confine.on || w.cfg.pool || w.others?.())) {
+      if (tried.size) {
+        tried.clear();
+        w.changed?.();
+      }
+      return;
+    }
     let moved = false;
     const here = w.installed();
     for (const name of tried.keys())

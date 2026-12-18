@@ -174,30 +174,26 @@ describe.skipIf(none)("files", () => {
     await expect(box.start(spec("true", { read: ["relative/path"] }))).rejects.toThrow("Not a path");
   });
 
-  // A harness's own folder holds its settings, which a task needs, beside every other project's sessions.
+  // A harness's own folder holds its settings beside every project's sessions: a task reads it all, and writes its own part.
   test.skipIf(!mac)(
-    "macOS: inside a folder it may read, what is kept from it is not read, and its own folder there is",
+    "macOS: a folder it may read is read whole, and only its own folder inside it is written",
     async () => {
       const kept = join(fixture, "readable", "sessions");
       mkdirSync(join(kept, "theirs"), { recursive: true });
       mkdirSync(join(kept, "mine"));
-      writeFileSync(join(kept, "theirs", "said.txt"), SECRET);
-      writeFileSync(join(fixture, "readable", "typed.txt"), SECRET);
+      writeFileSync(join(kept, "theirs", "said.txt"), "made-up-other-session");
       const r = await inside(
-        `cd "${fixture}/readable"; cat note.txt; echo; cat sessions/theirs/said.txt typed.txt 2>&1; ls sessions 2>/dev/null | wc -l; ls sessions/theirs 2>/dev/null | wc -l; echo own > sessions/mine/s && cat sessions/mine/s; echo no > sessions/theirs/new 2>/dev/null || echo closed; echo no > sessions/new 2>/dev/null || echo closed`,
-        // A name that is not on this machine is no matter.
-        {
-          write: [join(kept, "mine")],
-          hide: [kept, join(fixture, "readable", "typed.txt"), join(fixture, "readable", "not-there")],
-        },
+        `cd "${fixture}/readable"; cat note.txt; echo; cat sessions/theirs/said.txt; echo; ls sessions | wc -l; echo own > sessions/mine/s && cat sessions/mine/s; echo no > sessions/theirs/new 2>/dev/null || echo closed; echo no > sessions/new 2>/dev/null || echo closed`,
+        { write: [join(kept, "mine")] },
       );
-      expect(r.out).not.toContain(SECRET);
-      expect(
-        r.out
-          .split("\n")
-          .map((l) => l.trim())
-          .filter((l) => !l.includes("typed.txt") && !l.includes("said.txt")),
-      ).toEqual(["made-up-readable-text", "0", "0", "own", "closed", "closed"]);
+      expect(r.out.split("\n").map((l) => l.trim())).toEqual([
+        "made-up-readable-text",
+        "made-up-other-session",
+        "2",
+        "own",
+        "closed",
+        "closed",
+      ]);
       expect(existsSync(join(kept, "theirs", "new")) || existsSync(join(kept, "new"))).toBe(false);
     },
   );
@@ -217,12 +213,11 @@ describe.skipIf(none)("files", () => {
     },
   );
 
-  // Linux does neither yet. A spec that asks is refused: it would otherwise run wider, or narrower, than it says.
-  test.skipIf(mac)("Linux: a spec that keeps part of a given folder from a task is refused", async () => {
+  // Linux does not yet. A spec that asks is refused: it would otherwise run narrower than it says.
+  test.skipIf(mac)("Linux: a spec that opens single files of a closed folder is refused", async () => {
     const part = join(fixture, "readable", "note.txt");
-    await expect(box.start(spec("true", { hide: [part] }))).rejects.toThrow("cannot keep part of a given folder");
-    await expect(box.start(spec("true", { files: [part] }))).rejects.toThrow("cannot keep part of a given folder");
-    const r = await inside("echo ran", { hide: [], files: [] });
+    await expect(box.start(spec("true", { files: [part] }))).rejects.toThrow("cannot open single files");
+    const r = await inside("echo ran", { files: [] });
     expect(r.out).toBe("ran");
   });
 

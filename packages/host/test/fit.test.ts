@@ -23,7 +23,7 @@ const sessions = (name: string) => join(fixture, "sessions", name);
 const narrowable = (name: string) =>
   ({
     ...driver(name),
-    narrow: () => ({ read: [], write: [sessions(name)], hide: [], files: [], sessions: sessions(name) }),
+    narrow: () => ({ read: [], write: [sessions(name)], files: [], sessions: sessions(name) }),
     probe: { command: [name, "begin"], env: { KEEP_IN: sessions(name) } },
   }) as unknown as Driver;
 const script = (path: string, text: string) => {
@@ -32,7 +32,9 @@ const script = (path: string, text: string) => {
   chmodSync(path, 0o755);
 };
 const env = () => ({ PATH: `${join(fixture, "bin")}:/usr/bin:/bin`, HOME: home });
-function setup(names: string[], cfg: Config = defaults(), ms?: number, make = driver) {
+/** The owner chose to confine their own work: off unless chosen, and nothing is tried on a host that confines nothing. */
+const confining = (): Config => ({ ...defaults(), confine: { ...defaults().confine, on: true } });
+function setup(names: string[], cfg: Config = confining(), ms?: number, make = driver, others?: () => boolean) {
   let changed = 0;
   const logs: string[] = [];
   const fit = fitness({
@@ -44,6 +46,7 @@ function setup(names: string[], cfg: Config = defaults(), ms?: number, make = dr
     changed: () => changed++,
     log: (t) => logs.push(t),
     ...(ms && { ms }),
+    ...(others && { others }),
   });
   return { fit, cfg, logs, changed: () => changed };
 }
@@ -120,7 +123,7 @@ describe.skipIf(none)("whether a harness can start inside the sandbox", () => {
   });
 
   it("does not wait for one that never answers, and leaves nothing of it running", async () => {
-    const s = setup(["silent", "whole"], defaults(), 1_000),
+    const s = setup(["silent", "whole"], confining(), 1_000),
       began = Date.now();
     await s.fit.check();
     expect(Date.now() - began).toBeLessThan(15_000);
@@ -132,7 +135,7 @@ describe.skipIf(none)("whether a harness can start inside the sandbox", () => {
     // Sessions of earlier work in that folder are not the trial's, and stay.
     mkdirSync(sessions("keeps"), { recursive: true });
     writeFileSync(join(sessions("keeps"), "earlier.jsonl"), "made-up earlier session");
-    const s = setup(["keeps", "whole"], defaults(), 5_000, (n) => (n === "keeps" ? narrowable(n) : driver(n)));
+    const s = setup(["keeps", "whole"], confining(), 5_000, (n) => (n === "keeps" ? narrowable(n) : driver(n)));
     await s.fit.check();
     expect([s.fit.why("keeps"), s.fit.narrow("keeps"), s.fit.wide()]).toEqual([null, true, []]);
     expect(readdirSync(sessions("keeps"))).toEqual(["earlier.jsonl"]);
@@ -158,7 +161,7 @@ describe.skipIf(none)("whether a harness can start inside the sandbox", () => {
   }, 30_000);
 
   it("gives a task all of the harness's folders, and says so, when no session appears where the rule says; the harness still leads", async () => {
-    const s = setup(["renames"], defaults(), 1_500, narrowable),
+    const s = setup(["renames"], confining(), 1_500, narrowable),
       began = Date.now();
     await s.fit.check();
     expect(Date.now() - began).toBeLessThan(15_000);
@@ -175,7 +178,7 @@ describe.skipIf(none)("whether a harness can start inside the sandbox", () => {
   }, 30_000);
 
   it("says in the harness's own words why, when it ends without keeping a session", async () => {
-    const s = setup(["signedout"], defaults(), 5_000, narrowable);
+    const s = setup(["signedout"], confining(), 5_000, narrowable);
     await s.fit.check();
     expect([s.fit.why("signedout"), s.fit.narrow("signedout")]).toEqual([null, false]);
     expect(s.fit.wide()[0]!.why).toMatch(
@@ -190,10 +193,41 @@ describe.skipIf(none)("whether a harness can start inside the sandbox", () => {
     expect(existsSync(sessions("keeps"))).toBe(false);
   }, 30_000);
 
+  // Confining the owner's own work is the owner's to choose, and off until chosen.
+  it("tries nothing where nothing would be confined, and holds nothing an earlier trial found against a harness", async () => {
+    const s = setup(["whole", "shimmed"], defaults());
+    await s.fit.check();
+    expect([s.fit.why("shimmed"), s.fit.unfit(), s.changed(), s.logs]).toEqual([null, [], 0, []]);
+
+    // The owner ticks the box: it is tried, and found out.
+    s.cfg.confine.on = true;
+    await s.fit.check();
+    expect(s.fit.unfit().map((u) => u.harness)).toEqual(["shimmed"]);
+    expect(s.changed()).toBe(1);
+
+    // And unticks it: the harness leads their own work again, and nothing is said against it.
+    s.cfg.confine.on = false;
+    await s.fit.check();
+    expect([s.fit.why("shimmed"), s.fit.unfit(), s.changed()]).toEqual([null, [], 2]);
+  }, 30_000);
+
+  it("tries a harness where only other people's work would be confined, and narrows nothing there", async () => {
+    let lent = false;
+    const s = setup(["keeps", "shimmed"], defaults(), 5_000, narrowable, () => lent);
+    await s.fit.check();
+    expect(s.fit.unfit()).toEqual([]);
+    lent = true; // a key for a harness is kept: someone else's task could run on it, confined
+    await s.fit.check();
+    expect(s.fit.unfit().map((u) => u.harness)).toEqual(["shimmed"]);
+    // Other people's work has a home folder of its own, and the owner's own is not confined: no session is tried.
+    expect([s.fit.why("keeps"), s.fit.narrow("keeps"), s.fit.wide()]).toEqual([null, false, []]);
+    expect(existsSync(sessions("keeps"))).toBe(false);
+  }, 30_000);
+
   it("tries nothing on a machine that cannot confine", async () => {
     const fit = fitness({
       sandbox: null,
-      cfg: defaults(),
+      cfg: confining(),
       env: env(),
       installed: () => [driver("shimmed")],
       dir: state,

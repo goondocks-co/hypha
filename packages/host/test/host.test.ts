@@ -40,7 +40,7 @@ function setup(over: Partial<Deps> = {}, cfg: Partial<Config> = {}, tasks: Recor
   const starts = new Map<string, () => void>(),
     declared = new Map<number, () => void>();
   const d: Deps = {
-    // Confinement on, as it starts on a machine that can confine (not Windows).
+    // Confinement of the owner's own work on, as an owner who chose it has it: most of these are about that.
     cfg: {
       ...defaults(),
       name: "mac",
@@ -177,7 +177,6 @@ describe("a host", () => {
       lead: leadName("mac"),
       project: { name: "acme/app" },
       sandbox: box,
-      share: true,
     });
     expect(s.started[0]!.settings.driver.name).toBe("claude");
     expect(s.h.running()).toEqual(["T-1"]);
@@ -204,6 +203,17 @@ describe("a host", () => {
     const s = setup({}, { harnesses: ["something-else"] });
     await s.h.take([offer("T-1")]);
     expect(s.declined()[0]).toContain("no harness");
+  });
+
+  it("says which projects' remotes refused a task's branch, until a push for that project goes through", async () => {
+    const s = setup();
+    await s.h.take([offer("T-1")]);
+    const { settings } = s.started[0]!;
+    expect(s.h.unpushed()).toEqual([]);
+    settings.pushed!("made-up refusal by the remote");
+    expect(s.h.unpushed()).toEqual([{ project: "acme/app", why: "made-up refusal by the remote" }]);
+    settings.pushed!(null);
+    expect(s.h.unpushed()).toEqual([]);
   });
 
   it("tells a run whether its harness's tasks are held to their own sessions here, as that stands when the run asks, and passes on what a run found", async () => {
@@ -252,10 +262,11 @@ describe("a host", () => {
     expect(off.started[0]!.settings).toMatchObject({ driver: { name: "claude" }, sandbox: null });
   });
 
-  it("runs its owner's work unconfined when the owner turned confinement off, and nobody else's", async () => {
+  it("runs its owner's work unconfined unless the owner chose the sandbox for it, and nobody else's", async () => {
+    expect(defaults().confine.on).toBe(false);
     const s = setup(
       { secretsDir: keys(["claude"]) },
-      { confine: { ...defaults().confine, on: false }, limits: { ...defaults().limits, tasks: 4 } },
+      { confine: defaults().confine, limits: { ...defaults().limits, tasks: 4 } },
       {
         "T-2": { createdBy: "person:USOMEONE" },
         "T-3": { createdBy: "agent:owner-session" },

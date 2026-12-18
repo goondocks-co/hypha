@@ -669,36 +669,46 @@ describe("a task on a host", () => {
     }
   });
 
-  it("keeps commits when neither the remote nor the owner's checkout takes them", async () => {
-    const { h } = hub(),
+  const refusing = (remote: string) =>
+    writeFileSync(join(remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+
+  it("keeps commits, reports them as on this host only and says so to the host, when neither the remote nor the owner's checkout takes them", async () => {
+    const { h, of } = hub(),
       d = harness([commitAndSay("VERDICT: done")]),
-      w = world(d, h);
+      told: (string | null)[] = [],
+      w = world(d, h, { pushed: (why) => void told.push(why) });
     sh(w.checkout, "switch", "-qc", "hypha/t-1");
-    const result = await run({ ...w.settings, share: false }, "T-1").done;
-    expect(result.ended).toBe("completed");
-    const local = join(w.settings.tasksDir, "T-1", "work");
-    expect(sh(local, "log", "-1", "--format=%s")).toBe("add made.txt");
+    refusing(w.remote);
+    expect((await run(w.settings, "T-1").done).ended).toBe("completed");
+    expect(of("complete")[0].result).toContain("on this host only");
+    expect(sh(join(w.settings.tasksDir, "T-1", "work"), "log", "-1", "--format=%s")).toBe("add made.txt");
     expect(sh(w.checkout, "log", "-1", "--format=%s")).toBe("start");
+    expect(told.length).toBeGreaterThan(0);
+    expect(told.every((why) => typeof why === "string" && why.length > 0)).toBe(true);
+    expect(w.logs.join("\n")).toContain("could not push the branch");
   });
 
-  it("keeps a worker branch that was never shared, even when the task branch did not move", async () => {
+  it("keeps a worker branch that never reached the remote, even when the task branch did not move", async () => {
     const { h } = hub(),
       d = harness([`git switch -qc hypha/t-1.helper && ${commitAndSay("VERDICT: done")}`]);
-    const w = world(d, h, { share: false });
+    const w = world(d, h);
+    refusing(w.remote);
     expect((await run(w.settings, "T-1").done).ended).toBe("completed");
     const local = join(w.settings.tasksDir, "T-1", "work");
     expect(sh(local, "log", "-1", "--format=%s", "hypha/t-1.helper")).toBe("add made.txt");
   });
 
-  it("keeps commits and reports them as local when the remote refuses the push", async () => {
+  it("puts a task's branch on the remote with nothing set, and tells the host it went", async () => {
     const { h, of } = hub(),
       d = harness([commitAndSay("VERDICT: done")]),
-      w = world(d, h);
-    sh(w.checkout, "switch", "-qc", "hypha/t-1");
-    writeFileSync(join(w.remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+      told: (string | null)[] = [],
+      w = world(d, h, { pushed: (why) => void told.push(why) });
+    expect(w.settings).not.toHaveProperty("share");
     expect((await run(w.settings, "T-1").done).ended).toBe("completed");
-    expect(of("complete")[0].result).toContain("on this host only");
-    expect(sh(join(w.settings.tasksDir, "T-1", "work"), "log", "-1", "--format=%s")).toBe("add made.txt");
+    expect(sh(w.remote, "log", "--format=%s", "-1", "hypha/t-1")).toBe("add made.txt");
+    expect(of("complete")[0].result).toContain("on the remote");
+    expect(told.at(-1)).toBeNull();
+    expect(told.every((why) => why === null)).toBe(true);
   });
 
   it("keeps the part of a key a service says back out of what is reported", () => {
@@ -721,7 +731,6 @@ describe("a task on a host", () => {
       const part = (home: string): Narrow => ({
         read: [join(home, "harness")],
         write: [join(home, "harness", "sessions", "this-task")],
-        hide: [join(home, "harness", "sessions")],
         files: [join(home, "harness", "sign-in.json")],
         sessions: join(home, "harness", "sessions", "this-task"),
       });
@@ -765,7 +774,6 @@ describe("a task on a host", () => {
       expect((await run(s.w.settings, "T-1").done).ended).toBe("completed");
       expect(s.specs).toHaveLength(2);
       for (const spec of s.specs) {
-        expect(spec.hide).toEqual([join(s.home, "harness", "sessions")]);
         expect(spec.files).toEqual([join(s.home, "harness", "sign-in.json")]);
         expect(spec.read).toContain(join(s.home, "harness"));
         expect(spec.write).toContain(s.sessions);
@@ -784,7 +792,7 @@ describe("a task on a host", () => {
         expect((await run(s.w.settings, "T-1").done).ended).toBe("completed");
         expect(s.specs).toHaveLength(2);
         for (const spec of s.specs) {
-          expect([spec.hide, spec.files]).toEqual([undefined, undefined]);
+          expect(spec.files).toBeUndefined();
           expect(spec.write).toContain(join(s.home, "harness"));
           expect(spec.read).toContain(join(s.home, "keys"));
         }
@@ -797,8 +805,8 @@ describe("a task on a host", () => {
     it("does not fail a task whose session was not kept there: its next turn begins again with all of them, and the host is told", async () => {
       const s = setup(say("still working"), { narrow: () => true });
       expect((await run(s.w.settings, "T-1").done).ended).toBe("completed");
-      expect(s.specs[0]!.hide).toEqual([join(s.home, "harness", "sessions")]);
-      expect([s.specs[1]!.hide, s.specs[1]!.files]).toEqual([undefined, undefined]);
+      expect(s.specs[0]!.files).toEqual([join(s.home, "harness", "sign-in.json")]);
+      expect(s.specs[1]!.files).toBeUndefined();
       expect(s.specs[1]!.write).toContain(join(s.home, "harness"));
       expect(s.continued).toEqual([undefined, undefined]);
       expect(s.widened).toEqual(["a task's session was not kept in ~/harness/sessions/this-task"]);
@@ -815,7 +823,7 @@ describe("a task on a host", () => {
       });
       expect((await run(s.w.settings, "T-1").done).ended).toBe("completed");
       for (const spec of s.specs) {
-        expect([spec.hide, spec.files]).toEqual([undefined, undefined]);
+        expect(spec.files).toBeUndefined();
         expect(spec.write).toContain(join(s.w.settings.tasksDir, "T-1", "lead", "home"));
         expect(spec.read).not.toContain(join(s.home, "harness"));
       }
@@ -1033,7 +1041,9 @@ describe("a task that starts from other tasks' branches", () => {
     expect(of("complete")[0].result).toContain(
       "This host could not make a copy of acme/app to work in: this task starts from the branch hypha/t-9, which is neither on the project's remote nor in this machine's checkout.",
     );
-    expect(of("complete")[0].result).toContain('("share" in its settings), or be this machine');
+    expect(of("complete")[0].result).toContain(
+      "could not push it to the remote (its page says why), so only that machine can go on from it",
+    );
   });
 });
 

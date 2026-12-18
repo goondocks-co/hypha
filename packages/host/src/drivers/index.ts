@@ -41,15 +41,14 @@ export interface Turn {
 }
 
 /**
- * A harness's own folders for one task, where the task can be held to less than all of them: what the harness
- * keeps of other work is kept from it. Where the task's session goes is the harness's own rule, which a new
- * release of it may change, so the host tries the rule on each machine before it relies on it (see fit.ts).
+ * A harness's own folders for one task, where the task can be kept from changing them: it reads them all, the
+ * owner's settings and what the harness has kept of the owner's other work, and writes only what is its own.
+ * Where the task's session goes is the harness's own rule, which a new release of it may change, so the host
+ * tries the rule on each machine before it relies on it (see fit.ts).
  */
 export interface Narrow {
   read: string[];
   write: string[];
-  /** Inside what it may read, what it may not: other projects' sessions, and what was typed in them. */
-  hide: string[];
   /** Single files it may write in a folder it may not otherwise write, each with the names that begin as it does. */
   files: string[];
   /** Where the harness keeps this task's sessions: one file each, `<session>.jsonl`. */

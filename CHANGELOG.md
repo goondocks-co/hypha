@@ -7,6 +7,19 @@ release they lead to.
 
 ## Unreleased
 
+- A task on your own sign-in reads all of Claude Code's folder again, as your own sessions do: other
+  projects' sessions, your prompt history and the rest are what a machine you have worked on brings to a
+  task. 0.7.2 kept them from it on macOS; only your own work ever ran that way. What a task may write there
+  is unchanged: its own sessions and the sign-in file, not your settings, hooks or plugins.
+- Your own tasks are no longer confined unless you choose it: "Confine my own tasks too" starts unticked on
+  every platform (it was on for macOS and Linux). A task of yours then runs as you do, with your files,
+  sign-ins, harness settings and network. Other people's tasks and a pool's are confined as before. A host
+  already set up keeps what its `host.json` says. A host that confines nothing no longer starts each harness
+  in the sandbox to try it.
+- A host always pushes a task's branch to the project's remote as it grows; the setting "Put each task's
+  branch on the project's remote" is gone, and a `host.json` that still says `share` is read without it. A
+  push the remote refuses is now said on the host's page as well as in its log.
+
 ## v0.7.2 — 2026-12-17
 
 [Full notes](docs/releases/v0.7.2.md)

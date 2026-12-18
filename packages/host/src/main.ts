@@ -14,6 +14,7 @@ import { remotes } from "./remotes";
 import { run } from "./runner";
 import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
+import { shown as keptSecrets } from "./secrets";
 import { relay } from "./sandbox/relay";
 import { STOP, kept, startsSoon, stepFailure, unit } from "./service";
 import { leave, session } from "./session";
@@ -448,13 +449,19 @@ if (cmd === "run") {
       process.env[k] ? [[k, process.env[k]!]] : [],
     ),
   );
-  // Each harness is started once inside the sandbox before any work is read: one that cannot start there is
-  // not said to lead. Tried again when its program or what a task is given changes.
+  // Where a task would be confined, each harness is started once inside the sandbox before any work is read:
+  // one that cannot start there is not said to lead confined work. Tried again when its program or what a
+  // task is given changes. A host that confines nothing (the owner's own work, unconfined, and no key kept
+  // for anyone else's) tries nothing.
   const fit = fitness({
     sandbox: cannotConfine ? null : sandbox,
     cfg,
     env: { ...env, TERM: "dumb" },
     installed,
+    others: () => {
+      const kept = keptSecrets(at.secretsDir);
+      return installed().some((l) => kept.some((s) => s.name === l.key.secret && s.host === l.key.host));
+    },
     dir: join(state(), "trial"),
     changed: () => h.changed(),
     log,
@@ -540,6 +547,7 @@ if (cmd === "run") {
             unfit: fit.unfit(),
             wide: fit.wide(),
             unreached: reach.failing(),
+            unpushed: h.unpushed(),
             cannotConfine,
             unlisted: h.unlisted(),
             running: h.running().filter((task) => !h.parked().includes(task)),

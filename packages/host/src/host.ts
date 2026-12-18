@@ -54,6 +54,8 @@ export interface Host {
   waiting(): string[];
   /** Those of the running that are parked: waiting for a person's answer or for other tasks, their place free for another meanwhile. */
   parked(): string[];
+  /** Projects whose remote refused the last push of a task's branch from here, and what git said. */
+  unpushed(): { project: string; why: string }[];
   /** True when nothing is running, parked, waiting, or being decided at this moment: a host may stop without ending anything. */
   quiet(): boolean;
   /** Resolves when nothing is running or waiting. */
@@ -70,6 +72,9 @@ export function host(d: Deps): Host {
     queue: { id: number; taskId: string; settings: Settings }[] = [];
   // A run that waits for a person or for other tasks is parked: it is still here, and its place among the
   // running tasks is free. `returning` are parked runs that have something to go on with and wait for room.
+  // A push that fails is said on the page until one for that project goes through: the work is then on this
+  // machine only, and nothing elsewhere can start from it.
+  const unpushed = new Map<string, string>();
   const parked = new Set<string>(),
     returning: { taskId: string; go(): void }[] = [];
   /** How many places are taken: the runs here that are not parked. */
@@ -269,7 +274,7 @@ export function host(d: Deps): Host {
       read: [...programs(d.env.PATH ?? "", d.env.HOME ?? "", [driver.bin]), ...cfg.confine.read],
       narrow: () => d.narrow?.(driver.name) ?? false,
       widen: (why) => d.widen?.(driver.name, why),
-      share: cfg.share,
+      pushed: (why) => void (why ? unpushed.set(project.name, why.slice(0, 240)) : unpushed.delete(project.name)),
       pullRequests: cfg.pullRequests,
       place: place(taskId),
       answerMs: cfg.limits.answerMinutes * 60_000,
@@ -295,6 +300,7 @@ export function host(d: Deps): Host {
     running: () => [...runs.keys()],
     waiting: () => queue.map((q) => q.taskId),
     parked: () => [...parked],
+    unpushed: () => [...unpushed].map(([project, why]) => ({ project, why })),
     quiet: () => !runs.size && !queue.length && !taking,
     idle: () => (runs.size || queue.length ? new Promise((r) => quiet.push(r)) : Promise.resolve()),
 

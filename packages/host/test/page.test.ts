@@ -36,6 +36,7 @@ const facts = {
   unfit: [{ harness: "codex", why: "made-up reason" }],
   wide: [{ harness: "claude", why: "made-up reason it is not narrowed" }],
   unreached: [{ project: "acme/app", why: "made-up last line" }],
+  unpushed: [{ project: "acme/site", why: "made-up refusal" }],
   cannotConfine: null,
   unlisted: null,
   version: "0.1.0",
@@ -116,8 +117,10 @@ describe("the host's own page", () => {
       channel: "beta",
       name: "renamed",
       hub: "https://elsewhere.example.test",
+      share: false, // once a setting; nothing is made of it
     });
     expect(await r.json()).toEqual({ ok: true });
+    expect(cfg).not.toHaveProperty("share");
     expect(cfg).toMatchObject({
       available: true,
       autoUpdate: false, // on until its box is unticked
@@ -135,7 +138,20 @@ describe("the host's own page", () => {
     expect(cfg.autoUpdate).toBe(true);
     await post("/api/config", { available: true });
     expect(cfg.autoUpdate).toBe(true);
+    // Confining the owner's own tasks is theirs to choose: only a ticked box turns it on.
+    await post("/api/config", { confine: { on: "yes" } });
+    expect(cfg.confine.on).toBe(false);
+    await post("/api/config", { confine: { on: true } });
+    expect(cfg.confine.on).toBe(true);
+    await post("/api/config", { confine: { reach: ["registry.example.test"] } });
+    expect(cfg.confine.on).toBe(true);
+    await post("/api/config", { confine: { on: false } });
     const page = await (await fetch(at + "/")).text();
+    expect(page).toContain(
+      '<input type="checkbox" id="confine"> Confine my own tasks too. Unticked, a task of mine runs as I do',
+    );
+    expect(page).not.toContain('id="share"');
+    expect(page).toContain('<div class="warn" id="unpushed"></div>');
     expect(page).toContain('<input type="checkbox" id="auto"> Keep hypha-host current by itself.');
     expect(page).toContain('autoUpdate: $("auto").checked');
     // The hub's release beside its address, and what an older hub means in the line for what needs a person.

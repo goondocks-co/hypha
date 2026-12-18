@@ -29,8 +29,9 @@ may use what is shared there, is asked of Slack.
 - **The hub** is a Cloudflare Worker. It holds the ledger, speaks MCP to agents and the Slack API to people,
   signs people and machines in, and serves a read-only pipeline page.
 - **A host** is a machine that takes work. One process on it, `hypha-host`, says to the hub which projects it
-  takes work on, takes tasks, runs an agent on each in a copy of the project of its own, in a sandbox unless
-  the owner let their own work run unconfined, and puts the work on a branch.
+  takes work on, takes tasks, runs an agent on each in a copy of the project of its own, and puts the work on
+  a branch. The owner's own work runs as the owner does, unless they choose a sandbox for it; anyone else's
+  always runs in one.
 - **A lead** is the agent a host runs for one task: Claude Code or Codex, driven unattended by the host.
 - **A session** is a person's own interactive agent (Claude Code with Hypha's plugin, Codex, any MCP client).
   It can be listed, be messaged, hand work to a host and wait for the result.
@@ -377,9 +378,11 @@ Every minute, and whenever how much it is running changes, the host declares its
 (the checkouts it found, named `owner/name` from the last two parts of their `origin`), the harnesses it can
 lead with, how many tasks it is running and how many wait, and whether it can confine a task. The hub routes by
 its projects and how busy it is. A harness is found on the host's own `PATH`, outside any sandbox, and a
-confined lead starts inside one: so the host first starts each harness once through the sandbox, with what a
-task of its owner's would be given, and asks its version. While the owner's own tasks are confined, one that
-cannot answer is not declared, and the host's page says why in the harness's or the sandbox's own words.
+confined lead starts inside one: so a host where some task would be confined (the owner chose that for their
+own, it is a pool's host, or it keeps a key other people's work could run on) first starts each harness once
+through the sandbox, with what a task of its owner's would be given, and asks its version. While the owner's
+own tasks are confined, one that cannot answer is not declared, and the host's page says why in the harness's
+or the sandbox's own words. A host that confines nothing tries nothing.
 
 When an offer arrives the host looks at it once more. Work opened by anyone but its owner is always confined,
 and runs only on a key its owner keeps on the host and lends to the project (below): never on the owner's own
@@ -421,8 +424,10 @@ none), and are not signed: no signing key is inside a task.
 A task's work is on the branch `hypha/<task>` (`hypha/t-12`). A helper the lead starts works on
 `hypha/t-12.<name>`, and the lead merges it. Tasks are numbered per workspace, so two hubs whose hosts work on one
 repository would both make `hypha/t-12`: the second push is refused, and that task's work stays on its host. One
-repository is worked from one workspace. The host puts these branches on the project's remote about every
-20 seconds while the task runs (unless its owner turned that off), so the work outlives the machine. It replaces
+repository is worked from one workspace. The host pushes these branches to the project's remote about every
+20 seconds while the task runs, as a person would push theirs: the remote is where machines and people work
+together, so there is no setting for it. A push the remote refuses is logged and said on the host's page, and
+the task goes on; its work is then on that machine only. It replaces
 a branch on the remote only if the remote still has what this host last put there, so a host that lost the
 task never overwrites the one that took it over; and a host that cannot ask the remote whether the branch
 exists fails the task rather than starting it afresh. Without these two rules, a second machine once redid a
@@ -477,8 +482,15 @@ check there is.
 Windows runs tasks with the owner’s permissions. The host therefore declines work from other people and
 pools, and uses the owner’s sign-ins. It cannot lend keys to tasks.
 
-On macOS and Linux the operating system enforces the sandbox: Seatbelt on macOS (`sandbox-exec`),
-bubblewrap on Linux, unless it is the owner's own and the owner turned that off. It writes only its copy, a
+**Whose work is confined.** The owner's own work is not, by default. A host is its owner's machine and
+set-up doing the work: what is installed there, signed in there and learned there is what the owner offers a
+task, and a sandbox between the two takes that away to guard the owner from their own work. So confining
+one's own tasks is a choice ("Confine my own tasks too"), made for code the owner does not trust or a machine
+that holds more than a task should see. Other people's work, and every task on a pool's host, is always
+confined: there the owner's machine is doing someone else's asking.
+
+On macOS and Linux the operating system enforces the sandbox for a confined task: Seatbelt on macOS
+(`sandbox-exec`), bubblewrap on Linux. Such a task writes only its copy, a
 temp folder of its own, a folder of its own for what package managers download, its harness's own folders on the owner's sign-in or a home of its own on a lent key,
 folders the owner adds (on Linux, socket folders too), and
 reaches the network only through its own proxy and the local sockets the owner names. Everything it starts
@@ -505,12 +517,14 @@ that starts again after being killed ends what its tasks left running.
 own sign-in or its secrets file, or another task's files, unless the owner gives it a folder that holds them,
 and cannot reach a place that is not on its list.
 
-**What it does not.** The owner's own tasks may run unconfined if the owner turns confinement off for them;
+**What it does not.** The owner's own tasks run unconfined unless the owner chooses confinement for them;
 other people's never do. A confined task that runs on the owner's own harness sign-in must be able to use that
 sign-in: it can write the harness's own folders, and on macOS read the login keychain where Claude Code keeps
-its sign-in. With Claude Code on macOS it is held to less of them: it reads Claude Code's settings, writes
-only the folder its own sessions are kept in and the sign-in file, and cannot read other projects' sessions or
-the other records Claude Code keeps of sessions (prompt history, copies of edited files, pasted text, logs, plans and task lists; [safety.md](safety.md) names them). Where a session is kept is Claude Code's own rule, so the host tries
+its sign-in. With Claude Code on macOS it is kept from changing them: it reads all of Claude Code's folder, as
+the owner's own sessions do (settings, plugins, skills, hooks, and what Claude Code has kept of the owner's
+other work), and writes only the folder its own sessions are kept in and the sign-in file. A host is its
+owner's set-up doing the work, so what that set-up has learned is a task's to read; what a task may not do is
+leave something in it that runs later outside the sandbox. Where a session is kept is Claude Code's own rule, so the host tries
 it on each machine when it starts, and gives a task all of the folders, as before, on a machine where the
 trial's session was not found; it says so in its log and on its page. With Codex, and on Linux, a task has all
 of the harness's folders. A task on a lent key runs in a home folder of its own inside the task, reaches of its harness's
@@ -596,11 +610,11 @@ no new push or hand-back, and the confined lead's proxy closes connections to ev
 provider and the hub. A push already underway can finish. An unconfined lead can still write outside this
 machine using the owner's sign-ins.
 If the hub renews the lease again, the proxy restores its usual access and the host retries any skipped push.
-By default the host stops the run as lost 15 minutes after the first failed renewal and leaves unshared commits
+By default the host stops the run as lost 15 minutes after the first failed renewal and leaves commits that were not pushed
 on disk. Its owner can change that limit.
 
 The next host to take the task, this one or another, starts from the task's branches as they were last put on
-the remote. The same host also keeps what it committed in its own copy and never shared, and carries it into the
+the remote. The same host also keeps what it committed in its own copy and never pushed, and carries it into the
 new run where it carries on from what the remote has. The new lead is told the task was interrupted, and is
 given the branch's commits and, when the hub can give them, the decisions posted so far. A helper that was
 running is not moved: what it had not committed is done again. What any lead had not committed is lost.

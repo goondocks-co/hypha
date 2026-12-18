@@ -21,8 +21,6 @@ yet. "Not run" means checked against the code and the platform's documentation o
 - **Lease**: how a host holds a task. It lasts two minutes and the host renews it every 30 seconds. A host that
   goes away stops renewing, and when the lease runs out the task is offered again, up to three times. Work
   Hypha placed may go to another host; work that named a host stays with it.
-- **Sharing**: a host putting each task's branch on the project's remote while the task runs. It is the host
-  page option "Put each task's branch on the project's remote as it grows".
 - **Pool**: shared hosts on shared keys, with a budget and a list of who may use them.
 
 ## What you need
@@ -37,9 +35,11 @@ yet. "Not run" means checked against the code and the platform's documentation o
 - **Claude Code or Codex**, installed on each host and signed in for the host's owner's own work.
 - **A model API key** from the provider, required for work that is not the owner's own: other people's tasks
   and pools run on a key the host lends, never on the owner's sign-in. The owner's own confined tasks use a
-  key lent for that harness too. The provider bills the key's owner. On the owner's sign-in a task can use
-  the harness's own folders: all of `~/.codex` with Codex; with Claude Code on macOS only its own sessions
-  and the sign-in file in `~/.claude`, and all of `~/.claude` on Linux ([safety.md](safety.md) has the list).
+  key lent for that harness too. The provider bills the key's owner. The owner's own tasks are not confined
+  unless the owner chooses that. One that is confined and runs on the owner's sign-in reads all of the
+  harness's own folders, and writes all of `~/.codex` with Codex; with Claude Code on macOS only its own
+  sessions and the sign-in file in `~/.claude`, and all of `~/.claude` on Linux ([safety.md](safety.md) says
+  more).
 
 Before you let anyone else's work run on a host, read [safety.md](safety.md).
 
@@ -155,8 +155,10 @@ Windows hosts run only your own tasks, without a sandbox.
 
 ### On macOS and Linux
 
-Hypha confines tasks by default. You can turn off **Confine my own tasks too** for your own work.
-Other people’s tasks and every task on a pool’s host always run in a sandbox. See [safety.md](safety.md).
+Your own tasks run as you do: with your files, your sign-ins, your harness's settings and your network. It
+is your machine and your work. To run them in a sandbox, tick **Confine my own tasks too** on the host's
+page. Other people’s tasks and every task on a pool’s host always run in a sandbox, whatever that box says.
+See [safety.md](safety.md).
 
 It needs:
 
@@ -165,7 +167,8 @@ It needs:
   unless the task is confined and you lend a key for that harness to the project.
 - macOS: Apple's command line tools (`xcode-select --install`), for one small helper built on first use.
   The install script checks that they are installed, not only that a compiler's name answers.
-- Linux: bubblewrap (`sudo apt install bubblewrap`, or `sudo dnf install bubblewrap`). Installed is not
+- Linux: bubblewrap (`sudo apt install bubblewrap`, or `sudo dnf install bubblewrap`), for the sandbox. The
+  install script asks for it on every machine, though a host uses it only for tasks it confines. Installed is not
   always allowed: Ubuntu 24.04 and later let a program make the namespaces a sandbox needs only when AppArmor
   has a profile that says it may, and bubblewrap there may have none. The install script and the host's page
   say when that is so. Ubuntu's [24.04 release notes](https://documentation.ubuntu.com/release-notes/24.04/)
@@ -288,8 +291,8 @@ What differs from the rest of this guide:
 - **Stop it with `hypha-host uninstall`**, not from Task Scheduler: ending the task there leaves the host
   running. `hypha-host install` over a running host asks it to stop, waits for its tasks to end, and starts
   the new one.
-- **The page** opens with **Confine my own tasks too** unticked, since ticking it would leave the host taking
-  nothing, and says the machine cannot confine tasks.
+- **The page** says the machine cannot confine tasks. **Confine my own tasks too** is unticked, as on every
+  new host; ticking it here would leave the host taking nothing.
 - **A version by name**, a beta included: `$env:HYPHA_VERSION = "0.2.0-beta.1"` on a line before the install line.
 - **Lent keys are not used**: a key the page keeps goes only to a confined task. Your own work runs on your
   own sign-ins, the one to GitHub included.
@@ -354,7 +357,7 @@ it at that moment: `/hypha pipeline` shows what is in flight. An interrupted tas
 lease has run out, up to two minutes later; after the third time it is not offered again and fails. Another
 host takes it only if Hypha chose the host: a task that named this host waits for it. The host that takes it
 starts from the task's branch as it was last put on the project's remote (a host does that every 20 seconds
-while it works, when sharing is on). The same host also brings back what it had committed, unless the
+while it works). The same host also brings back what it had committed, unless the
 remote's branch has moved on. What the agent had not committed is lost.
 
 A host follows releases. To try betas and release candidates before they are releases:
@@ -428,8 +431,10 @@ On macOS or Linux, use:
 
     env -i HOME="$HOME" PATH="$PATH" GIT_TERMINAL_PROMPT=0 git -C <your checkout> ls-remote origin HEAD
 
-It must print a line and ask nothing. This approximates the service's view and shows read access only. For
-the task's branch to be put on the remote, the same must hold with permission to write.
+It must print a line and ask nothing. This approximates the service's view and shows read access only. The
+host pushes each task's branch to the project's remote as it grows, as you would push yours, and there is no
+setting for that: the same must hold with permission to write. Where a push is refused the task goes on, its
+work stays on that machine, and the host's page says so under the folders.
 
 On a machine that is not signed in to GitHub as you (a server, a virtual machine), a deploy key with write
 access gives the host this for that one repository and nothing else. An organization can turn deploy keys
@@ -454,8 +459,10 @@ picks only among your own hosts.
 
 ### Pull requests
 
-A confined task cannot reach the project's remote (unless the host's reach list names it): the host pushes
-its branch. For the task to open a pull request as well, on GitHub, keep confinement and sharing on and:
+The host pushes a task's branch. A task of your own that is not confined can open a pull request with your
+own `gh` and your own sign-in, once **Let a lead open a pull request for its branch** is ticked on the host's
+page: nothing more is needed. A confined task cannot reach the project's remote (unless the host's reach
+list names it) and holds no sign-in of yours. For a confined task to open a pull request, on GitHub:
 
 1. Install the GitHub CLI, `gh`, on the host, where the host's `PATH` finds it. The lead runs `gh api`.
 2. Create a fine-grained token for that repository with Pull requests read and write.
@@ -486,8 +493,8 @@ for (or blank for all). Click **Add secret** after each. Not run.
 | Codex | `OPENAI_API_KEY` | `api.openai.com` |
 
 Leave **Limit to** at "any request to that host". Without a key for the project and the host's harness, the
-host declines other people's tasks and says why in the thread. If a key is lent, your own confined tasks on
-that project use it too for that harness, not your sign-in. Other
+host declines other people's tasks and says why in the thread. If a key is lent and you have ticked
+**Confine my own tasks too**, your own tasks on that project use it too for that harness, not your sign-in. Other
 people's tasks run only on a harness with a lent key. Read [safety.md](safety.md) first.
 
 ### Pools
@@ -817,10 +824,9 @@ workspace's and the project's, and stay.
 | Minutes a question waits for a person | 1440 | 1 to 1440. While it waits the task keeps its work and its place is free, so another task can run; when the answer comes it goes on as soon as there is room, ahead of tasks waiting to start. After this long with no answer the host fails the task |
 | Minutes to keep working without the hub | 15 | 1 to 1440, counted from the first failed renewal. Once the last confirmed lease runs out, the host pauses new pushes and hand-back. A confined lead can reach its harness provider and the hub through the proxy. An unconfined lead can still write outside the machine using the owner's sign-ins. The host resumes sharing if the hub renews the lease, or stops the run as lost when this limit is reached |
 | This is a pool's host | off | See "Pools" |
-| Put each task's branch on the project's remote as it grows | on | Sharing |
 | Let a lead open a pull request for its branch | off | See "Pull requests" |
 | Keep hypha-host current by itself | on | See "Updating a host". Unticked, the program changes only when you run `hypha-host update`. It is `autoUpdate` in `host.json`, which sessions on a machine with no host read too; `hypha-host update --auto on\|off` sets it there |
-| Confine my own tasks too | on for macOS and Linux, off for Windows | Turning this on in Windows leaves the host unable to run tasks |
+| Confine my own tasks too | off | Off, a task of your own runs as you do, with your whole set-up. On, it runs in the sandbox ([safety.md](safety.md)). Other people's tasks and a pool's are confined either way. Turning this on in Windows leaves the host unable to run tasks |
 | More places a task may reach | none | One per line: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages (what it fetches is kept in the task's own folder until the task ends, not in your `~/.npm` or `~/.cache`) |
 | More folders a task may read, write | none | One per line |
 | Secrets this machine lends | none | Name, For host, Value, Only for projects, Limit to. Values are never shown again |
@@ -878,7 +884,7 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   entries.
 - The page says the machine cannot confine tasks. Install what is missing (bubblewrap, Apple's command line
   tools); it can fail with them installed (Linux may refuse the namespaces bubblewrap needs: see "Linux"
-  under what a host needs, above; or the macOS helper may not build). Until then it takes only your own work, with **Confine my own tasks too** unticked,
+  under what a host needs, above; or the macOS helper may not build). Until then it takes only your own work, unconfined,
   and a pool's host takes none. On Windows that is how a host always is.
 - The page did not open: the log says "no settings page: port 7878 could not be used", most often because
   another program has the port. Set `port` in `host.json`.
@@ -908,19 +914,26 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 - "could not make a copy" and git's own error: if it names the remote or says "timed out ... waiting for" one,
   the host's page shows the same under the folders; run the `env -i ... ls-remote` check in "A first task".
   Otherwise it names the local checkout or the disk.
+- "could not push a task's branch to its remote" on the page, or "on this host only" in a task's result: the
+  remote refused the host's push, and git's own words follow. The work is in that machine's copy and, at the
+  task's end, in your checkout there; no other machine can start a task from it. Give the host write access
+  (see "A first task") and the next push clears the line.
 - "runs other people's work only on a key": no key for that harness is lent to the project. See "Other people".
 - "needs the openssl command" or "cannot confine": install what is named (`openssl`, bubblewrap, Apple's command line tools).
 - "cannot start claude inside its sandbox" in the thread, or "could not start inside this machine's sandbox"
   on the page: when it starts, and whenever a harness's program or what a task may read changes, the host
-  starts each harness once inside the sandbox and asks its version. One that cannot answer is not said to
-  lead while your own tasks are confined; the line after the colon is the harness's or the sandbox's own.
+  starts each harness once inside the sandbox and asks its version. It does this only where some task would
+  be confined: you ticked **Confine my own tasks too**, the host is a pool's, or it keeps a key for a
+  harness that other people's work could run on. One that cannot answer leads no confined task, and is not
+  said to lead at all while your own tasks are confined; the line after the colon is the harness's or the
+  sandbox's own.
   Most often the harness, or the `node` its name starts, is kept in a folder under your home that is not on
   `PATH` (a version manager's shims do this): name that folder under **More folders a task may read**, or
   install the harness another way. On Linux, a program outside the system's folders and your home folder
   (`/snap`, `/home/linuxbrew`, `/nix`) is not inside the sandbox at all: name its folder the same way.
 - "A task with claude can read and write all of claude's own folders on this machine, as before" on the
-  page or in the log: on macOS a task with Claude Code on your sign-in is held to its own sessions in
-  `~/.claude` (see "Your own sign-in" in [safety.md](safety.md)). The host first starts Claude Code once that
+  page or in the log: on macOS a task with Claude Code on your sign-in reads `~/.claude` and writes only its
+  own sessions there (see "Your own sign-in" in [safety.md](safety.md)). The host first starts Claude Code once that
   way and looks for the session where Claude Code is expected to keep it; this line means it was not there,
   most likely because a new release of Claude Code keeps sessions elsewhere. Tasks run as they did before
   this, with all of `~/.claude`. Nothing needs doing. The host tries again when Claude Code's program

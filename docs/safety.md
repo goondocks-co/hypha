@@ -23,8 +23,8 @@ limits allow.
 
 | | Where it runs | Whose login it uses |
 |---|---|---|
-| **Your own task**, "Confine my own tasks too" ticked (the default) | In the sandbox below | Your own Claude Code or Codex sign-in, unless a key for that harness is lent to the project (then the key, as for someone else's task) |
-| **Your own task**, that box unticked | Not confined at all. The lead runs as you, with your environment, your files and your network | Your own sign-in |
+| **Your own task** (the default) | Not confined. The lead runs as you, with your environment, your files and your network | Your own sign-in |
+| **Your own task**, with "Confine my own tasks too" ticked | In the sandbox below | Your own Claude Code or Codex sign-in, unless a key for that harness is lent to the project (then the key, as for someone else's task) |
 | **Someone else's task**, and every task on a pool's host, yours included | Always in the sandbox | Only a key lent to the project for that harness. If there is none, the host declines the task |
 
 "Someone else's" means work opened by a person other than the host's owner, or under such work. Work that
@@ -32,10 +32,21 @@ an agent of the owner's opens for the owner counts as the owner's. If a host can
 missing tool, see the host's page), it takes no task that needs one: only your own, and only with the box
 above unticked.
 
+**Your own task, not confined, has your reach.** This is how a host starts, because it is your machine and
+your work: the point of a host is that your set-up does the work, with what you have installed, signed in to
+and learned there. Say plainly what that means. The lead is started as you, with the harness's permission
+questions off, in a copy of the project. Nothing of Hypha's stands between it and the rest of the machine:
+it can read and write any file you can, use every sign-in of yours (GitHub, cloud accounts, the harness's
+own), load your harness's settings, plugins and hooks, and reach any place on the network. It is the same
+reach a session of yours has when you let it run without asking, with nobody watching. What steers it is the
+ask, and whatever it reads on the way. Tick **Confine my own tasks too** when you want your own tasks held
+to the limits below: for work on code you do not trust, or on a machine that holds more than the task
+should see. Nothing changes for other people's tasks either way: they are always confined.
+
 **Windows hosts run only your own tasks, without a sandbox.** Windows has no sandbox Hypha can use, so nothing on this page about a
 confined task holds there: a lead on Windows runs as you, reads and writes what you can, reaches any place on
-the network, and uses your sign-ins. Such a host takes only your own work, and its page starts with the box
-unticked. Run one only on a machine where you would let the agent work unattended anyway.
+the network, and uses your sign-ins. Such a host takes only your own work, and ticking the box there leaves
+it taking nothing. Run one only on a machine where you would let the agent work unattended anyway.
 
 ## What a confined task can reach
 
@@ -48,10 +59,7 @@ The limits are built differently on macOS and Linux, and differ where this says 
   `/opt/homebrew/var` and `/usr/local/var`. Only what is given back can be read in those: the task's own work
   copy, its own temp folder, the lead's settings folder, every folder on the host's `PATH` under your home
   folder (whole), the harness's own folders when it runs on your sign-in, and the folders you named under "More
-  folders a task may read" or "may write". With Claude Code, of its own folders the task cannot read other
-  projects' sessions (`~/.claude/projects`, but for the task's own folder there) or the other records
-  Claude Code keeps of sessions, unless you named those under "More folders a task may write"; the list is
-  under "Your own sign-in" below. Everything else is not blocked. That includes the system folders
+  folders a task may read" or "may write". Everything else is not blocked. That includes the system folders
   (`/System`, `/usr`, `/bin`, `/Library`, `/Applications`, `/opt`, `/private/etc`) and any path not on the list
   above, as far as ordinary file permissions allow.
 - Linux (bubblewrap): the task starts in an empty root. It is given `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`
@@ -108,9 +116,11 @@ Claude Code task on macOS can also read `~/Library/Keychains`, where Claude Code
 holds your login and can spend on your account; the sandbox is not able to keep a task apart from the login it
 runs on. That is fair for work you asked for. It is why other people's tasks never run this way.
 
-**With Claude Code on macOS** the task is held to less of `~/.claude`. It still reads the folder (your
-settings, plugins, skills and hooks, and the sign-in file) and `~/.claude.json`, and writes neither. It
-writes only:
+**With Claude Code on macOS** the task reads all of `~/.claude` and `~/.claude.json`, and changes almost none
+of it. What it reads is what your own sessions read: your settings, plugins, skills and hooks, the sign-in
+file, and what Claude Code has kept of your other work on this machine (other projects' sessions, your
+prompt history, plans). A host is your own set-up doing the work, and a machine you have worked on for a
+year brings that year to a task; a clean machine brings none. It writes only:
 
 - `~/.claude/projects/<the task's work folder, each character that is not a letter or digit as a dash>`,
   where Claude Code keeps the task's own sessions. Without it a task answers once and cannot be taken up again.
@@ -118,31 +128,21 @@ writes only:
   `.storage-write.lock` and `.oauth_refresh.lock`. A confined task cannot write the keychain, so Claude Code
   keeps a sign-in it renews during a task in that file, as it did before this.
 
-It cannot read the rest of `~/.claude/projects` (every other project's sessions), or what else Claude Code
-keeps there of sessions rather than of settings:
-
-- `history.jsonl`: what was typed at Claude Code's prompts on this machine
-- `file-history`: copies of the files sessions edited, in any project
-- `paste-cache` and `image-cache`: what was pasted into prompts
-- `debug`, `telemetry`: sessions' logs, and events not yet sent
-- `plans`, `tasks`, `todos`, `teams`, `jobs`, `transcripts`: what sessions planned, listed and left running
-- `sessions`, `session-env`, `shell-snapshots`: the sessions running now, and your shell as each found it
-- `backups`: earlier copies of `~/.claude.json`
-- `daemon`: the key to sessions kept running in the background
-
-These are the names known in Claude Code 2.1; one that is not on your machine is no matter. A folder a later
-release of Claude Code adds would be readable to a task until it is added to this list in Hypha. What a
-plugin keeps in a folder of its own in `~/.claude` is not on the list either, and can be read. Your settings,
-plugins, skills, hooks, commands, agents, rules and policy files stay readable, since Claude Code needs them.
+So a task cannot change your settings, add a hook or a plugin that would run in your later sessions outside
+the sandbox, or rewrite another session's record. Reading is not limited: release 0.7.2 kept other projects'
+sessions and Claude Code's other records from a task, and that was taken back, because only your own work
+runs on your sign-in and your own work is what that history is for. Other people's tasks never see any of
+it: they run on a lent key in a home folder of their own.
 
 The name of the sessions folder is Claude Code's own rule, and a release of it could change the rule. So when
 the host starts, and whenever Claude Code's program changes, it starts Claude Code once with these limits and
 no network, and looks for the session's file where the rule says; what that trial left is removed. If it is
-not there, tasks on this machine get all of `~/.claude` and `~/.claude.json` as before, and the host's log
+not there, tasks on this machine can write all of `~/.claude` and `~/.claude.json` as before, and the host's log
 and its page say so in one line: "A task with claude can read and write all of claude's own folders on this
 machine, as before", and why. A task in a work folder whose path is very long or holds letters outside
 ASCII is given all of them too, and so is a task whose session turns out not to have been kept: its next turn
-begins a new session instead of failing. Codex tasks, and Claude Code tasks on Linux, are not narrowed.
+begins a new session instead of failing. Codex tasks, and Claude Code tasks on Linux, write all of the
+harness's folders.
 
 **On a lent key** the task runs with a home folder of its own, empty, inside the task's folder. It has no
 access to your harness's folders or your keychain folder, and of the harness's services only the key's host
@@ -279,8 +279,8 @@ By running a host you trust:
   who is in a channel;
 - the model providers, whose services see the work;
 - the sandbox: macOS Seatbelt or Linux bubblewrap and the kernel under it. A flaw in either is a way out;
-- yourself, when you lend a key, tick "Confine my own tasks too" off, or run a host on Windows, where no
-  task is confined.
+- yourself, when you lend a key, and for your own tasks, which run with your reach unless you tick "Confine
+  my own tasks too" (on Windows no task can be confined).
 
 Not protected against:
 

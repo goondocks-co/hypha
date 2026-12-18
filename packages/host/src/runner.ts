@@ -83,8 +83,8 @@ export interface Settings {
    */
   narrow?: () => boolean;
   widen?: (why: string) => void;
-  /** Put the task's branch on the remote as it grows. */
-  share: boolean;
+  /** Told each time the task's branch was put on the remote (null), or could not be (what git said). */
+  pushed?: (why: string | null) => void;
   /** May the lead open a pull request? Needs a secret for the project's API host. */
   pullRequests: boolean;
   place: Place;
@@ -273,7 +273,7 @@ async function go(
     if (!unconfirmed) {
       unconfirmed = true;
       running?.restrictProxy();
-      log("lease unconfirmed: waiting for the hub before sharing work");
+      log("lease unconfirmed: waiting for the hub before pushing work");
     }
     return false;
   };
@@ -478,21 +478,22 @@ async function go(
       (sharing ??= (async () => {
         if (over?.how === "lost") return;
         branchChecked = false;
-        if (s.share) {
-          shareSkipped = false;
-          try {
-            progress = await share(work!, () => {
-              if (over?.how === "lost") return false;
-              if (confirmed()) return true;
-              shareSkipped = true;
-              return false;
-            });
-            branchChecked = true;
-            remember(join(s.tasksDir, "shared"), s.project, work!);
-            return;
-          } catch (e) {
-            log(`could not share the branch: ${String((e as Error).message)}`);
-          }
+        shareSkipped = false;
+        try {
+          progress = await share(work!, () => {
+            if (over?.how === "lost") return false;
+            if (confirmed()) return true;
+            shareSkipped = true;
+            return false;
+          });
+          branchChecked = true;
+          remember(join(s.tasksDir, "shared"), s.project, work!);
+          if (!shareSkipped) s.pushed?.(null);
+          return;
+        } catch (e) {
+          const why = String((e as Error).message);
+          log(`could not push the branch: ${why}`);
+          s.pushed?.(why);
         }
         try {
           progress = await collect(work!);
@@ -519,7 +520,7 @@ async function go(
           ? `${listed(work!.from.map((b) => `\`${b}\``))}, which it started from`
           : `\`${work!.base}\``;
       return n
-        ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${shared(s, work!, progress) ? ", on the remote" : ", on this host only"}.`
+        ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${shared(work!, progress) ? ", on the remote" : ", on this host only"}.`
         : "\n\nNothing was committed.";
     };
     // Usage is reported as totals for this run of the task, so the latest report replaces the one before.
@@ -645,12 +646,12 @@ async function cleanWork(
     progress && Object.entries(progress.heads).some(([b, sha]) => b !== work.branch && work.shared[b] !== sha);
   if (existsSync(usageFile)) log(`usage that the hub has not accepted is kept in ${usageFile}`);
   else if (!checked) log(`work that could not be checked is kept in ${work.root}`);
-  else if (!localWorkers && (!progress?.ahead || handed || shared(s, work, progress))) discard(work);
+  else if (!localWorkers && (!progress?.ahead || handed || shared(work, progress))) discard(work);
   else log(`commits that reached neither the remote nor the checkout are kept in ${work.root}`);
 }
 
-const shared = (s: Settings, w: Work, p: Progress | undefined) =>
-  s.share && !!p && Object.entries(p.heads).every(([b, sha]) => w.shared[b] === sha);
+const shared = (w: Work, p: Progress | undefined) =>
+  !!p && Object.entries(p.heads).every(([b, sha]) => w.shared[b] === sha);
 
 /** In a task's folder: where its package managers keep what they download, from its first turn to its last. */
 const CACHE = "cache";
@@ -764,8 +765,8 @@ async function setUpLead(
       // The lead trusts this machine's authority only when a secret is lent: nothing else is opened on the way.
       if (lent.creds.length) Object.assign(env, trust(s.secretsDir, leadDir));
     }
-    // On the owner's sign-in a task is held to its own part of the harness's folders where the harness can be
-    // (Claude Code on macOS only; Linux, Windows and Codex are given all of them, as before) and a trial on
+    // On the owner's sign-in a task reads all of the harness's folders and writes only its own part of them
+    // where the harness can be held so (Claude Code on macOS only; Linux, Windows and Codex write all of them, as before) and a trial on
     // this machine found a session kept where the harness's rule says (fit.ts). On a key the home folder is
     // the task's own already.
     let narrow = !key && s.sandbox && s.narrow?.() ? (s.driver.narrow?.(home, work.dir) ?? null) : null;
@@ -787,7 +788,7 @@ async function setUpLead(
         work: work.dir,
         read: [leadDir, ...own().read, ...s.read],
         write: [...own().write, cacheDir, ...s.write],
-        ...(narrow && { hide: narrow.hide, files: narrow.files }),
+        ...(narrow && { files: narrow.files }),
         proxyPort: proxy!.port,
         sockets: s.sockets,
         env,

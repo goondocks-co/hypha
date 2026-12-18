@@ -17,7 +17,7 @@ describe("a host's settings", () => {
     expect(load()).toMatchObject({
       format: 1,
       available: false,
-      confine: { on: process.platform !== "win32" },
+      confine: { on: false }, // the owner's own work runs as the owner does unless they choose the sandbox
       limits: { tasks: 2 },
     });
     save({ ...defaults(), hub: "https://hub.example.test", limits: { ...defaults().limits, tasks: 5 } });
@@ -42,6 +42,20 @@ describe("a host's settings", () => {
     }
     save({ ...load(), autoUpdate: false, channel: "beta" });
     expect(load()).toMatchObject({ autoUpdate: false, channel: "beta" });
+  });
+
+  // Whether a task's branch went to the remote was a setting once. It always does now.
+  it("read a file that still says whether to put branches on the remote, and keep nothing of it", () => {
+    const dir = fresh();
+    for (const share of [false, true]) {
+      writeFileSync(join(dir, "host.json"), JSON.stringify({ ...defaults(), share }));
+      const c = load();
+      expect(c).not.toHaveProperty("share");
+      expect(c).toEqual(defaults());
+      save(c);
+      expect(JSON.parse(readFileSync(join(dir, "host.json"), "utf8"))).not.toHaveProperty("share");
+    }
+    expect(defaults()).not.toHaveProperty("share");
   });
 
   it("read a folder written with ~ as one under the person's home", () => {

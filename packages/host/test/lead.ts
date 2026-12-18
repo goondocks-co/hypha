@@ -73,7 +73,6 @@ export function world(driver: Driver, h: Hub, more: Partial<Settings> = {}) {
     read: [],
     write: [],
     sockets: [],
-    share: true,
     pullRequests: false,
     // A place of its own, as a host with room gives: left and taken again without waiting.
     place: { leave() {}, take: async () => {} },
