@@ -183,9 +183,15 @@ It needs:
 - `openssl`, to lend any secret to a task (a model key, a pull-request key). macOS has it. A small Linux image
   may not: install the `openssl` package. The install script only notes when it is missing (as for Claude Code
   and Codex). Without it a confined task that needs a lent secret fails with "This host needs the openssl command".
-- Read access to each project's remote from this machine without anyone at the keyboard (see "A first
-  task" below).
-- For pull requests, the GitHub CLI, `gh` (see "Pull requests").
+- Read and write access to each project's remote from this machine without anyone at the keyboard (see "A
+  first task" below).
+- For pull requests, the GitHub CLI, `gh`, signed in (see "Pull requests").
+
+The host installs none of this and puts none of it right: these are your programs and your sign-ins. It
+tries each harmlessly when it starts and about every hour after, and says on its page, in red, what it
+cannot do now and what git said: run git at all (then it takes no work, and tells whoever asks why), read a
+project's remote, push to it, or open a pull request with `gh`. A task it takes for a project it cannot push
+says so at the start of its thread. See "A first task" and "When something is wrong".
 
 Then, in any folder (a host needs no checkout):
 
@@ -349,8 +355,9 @@ harness keeps its plugins in the same folder as its sign-in.
 
 `hypha-host` keeps itself current. You do nothing, and no task is interrupted.
 
-- **It looks at most once a day**, when something of Hypha's runs anyway: a host that is running, or the
-  first hook of a session that starts. That starts an updater of its own in the background and carries on
+- **It looks at most once a day**, and an hour after a look or a download that failed (a machine that
+  starts before its network is there does not wait a day for the next), when something of Hypha's runs
+  anyway: a host that is running, or the first hook of a session that starts. That starts an updater of its own in the background and carries on
   without waiting for it; a session's hook is no slower for it. Nothing is installed to run on a timer.
 - **The updater** asks GitHub for this repository's releases and nothing else, downloads the newest one on
   your channel beside the program, checks it against that release's checksums, runs it once to see that it
@@ -461,10 +468,13 @@ gives a service its own agent's address). Run `hypha-host install` again after c
 that exists only in one terminal, or one forwarded from another machine, is gone when that terminal is. Use a
 key that needs no passphrase, an agent that lasts as long as you are signed in, or a credential helper.
 
-When it starts, the host asks each project's remote once whether it can be read this way. One that cannot is
-shown in red on the host's page under the folders, with git's own last line, and saving the page asks again.
-A call to a remote that gets no answer is ended and reported as "timed out after 120 s waiting for
-github.com", with the remote's own name.
+When it starts, about every hour after, and for a project when it is found, the host asks each project's
+remote whether it can be read this way, and whether it would take a push: a dry run from a repository of the
+host's own, which signs in, hears from the remote whether this machine may write, and sends nothing. Your
+checkout is not gone into for it and nothing is left on the remote. One that cannot be read or pushed is
+shown in red on the host's page under the folders, with what git said (never a name or password that an
+address holds), and saving the page asks again. A call to a remote that gets no answer is ended and reported
+as "timed out after 120 s waiting for github.com", with the remote's own name.
 
 To check by hand, from your checkout in PowerShell on Windows:
 
@@ -476,8 +486,12 @@ On macOS or Linux, use:
 
 It must print a line and ask nothing. This approximates the service's view and shows read access only. The
 host pushes each task's branch to the project's remote as it grows, as you would push yours, and there is no
-setting for that: the same must hold with permission to write. Where a push is refused the task goes on, its
-work stays on that machine, and the host's page says so under the folders.
+setting for that: the same must hold with permission to write. The host finds out before a task does (see
+above): a project it cannot push is still taken, the host says so in the first line of the task's thread
+with what git said, and its card, which agents read when they choose where work goes, names the projects it
+cannot push. The task goes on, its work stays on that machine, and the thread says when a push went through
+after all. Over HTTPS on GitHub, `gh auth login` and then `gh auth setup-git` give git a sign-in that asks
+nothing; on Windows a credential manager that opens a window cannot answer a host nobody is sitting at.
 
 On a machine that is not signed in to GitHub as you (a server, a virtual machine), a deploy key with write
 access gives the host this for that one repository and nothing else. An organization can turn deploy keys
@@ -1000,10 +1014,19 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 - "could not make a copy" and git's own error: if it names the remote or says "timed out ... waiting for" one,
   the host's page shows the same under the folders; run the `env -i ... ls-remote` check in "A first task".
   Otherwise it names the local checkout or the disk.
-- "could not push a task's branch to its remote" on the page, or "on this host only" in a task's result: the
-  remote refused the host's push, and git's own words follow. The work is in that machine's copy and, at the
-  task's end, in your checkout there; no other machine can start a task from it. Give the host write access
-  (see "A first task") and the next push clears the line.
+- "cannot push to its remote with nobody at the keyboard" on the page, "This machine cannot push to ...'s
+  remote" at the start of a task's thread, or "on this host only" in a task's result: the remote refused the
+  host's push, or the dry run it makes beforehand, and git's own words follow. "terminal prompts disabled" or
+  "could not read Username" means git has no sign-in here that works without asking. The work is in that
+  machine's copy and, at the task's end, in your checkout there; no other machine can start a task from it.
+  Give the host write access (see "A first task") and click **Save**: the host asks again, and the next push
+  clears the line.
+- "This machine cannot run git, so it takes no work" on the page, or a task declined with "cannot run git":
+  install git, or put it on the `PATH` the host is started with (run `hypha-host install` again after
+  changing `PATH`). The host looks again every minute.
+- "Pull requests: ..." in red on the page, or a task's summary says its machine could not open one: `gh` is
+  not installed there, or `gh auth status --hostname github.com` does not end well. Install it, run
+  `gh auth login`, and click **Save**. The task's branch is on the remote either way.
 - "runs other people's work only on a key": no key for that harness is lent to the project. See "Other people".
 - "needs the openssl command" or "cannot confine": install what is named (`openssl`, bubblewrap, Apple's command line tools).
 - "cannot start claude inside its sandbox" in the thread, or "could not start inside this machine's sandbox"

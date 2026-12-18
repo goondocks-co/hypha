@@ -465,7 +465,15 @@ repository would both make `hypha/t-12`: the second push is refused, and that ta
 repository is worked from one workspace. The host pushes these branches to the project's remote about every
 20 seconds while the task runs, as a person would push theirs: the remote is where machines and people work
 together, so there is no setting for it. A push the remote refuses is logged and said on the host's page, and
-the task goes on; its work is then on that machine only. It replaces
+the task goes on; its work is then on that machine only. A host does not wait for a task to find that out.
+What a task needs of the machine with nobody present is small, and the host tries each part harmlessly when
+it starts, about every hour, and when its owner saves the page: that git runs, that each project's remote
+can be read, that it would take a push (a dry run of an empty commit from a repository of the host's own,
+which signs in and sends nothing), and that `gh` is signed in where a project is on GitHub. One place holds
+the answers (`remotes.ts`): the page shows them, the log has each once per change, the host's card names the
+projects it cannot push, a task taken for one says so at the start of its thread, and its lead is told to
+open no pull request and why. A host without git takes no work and gives that as its reason. The host
+installs and repairs nothing: the programs and sign-ins are its owner's. It replaces
 a branch on the remote only if the remote still has what this host last put there, so a host that lost the
 task never overwrites the one that took it over; and a host that cannot ask the remote whether the branch
 exists fails the task rather than starting it afresh. Without these two rules, a second machine once redid a
@@ -799,7 +807,8 @@ and a background hook that finds the program at its path replaced ends, so the n
 The program keeps itself current, and nothing is installed to do it. Something of Hypha's that runs anyway (a
 host, or a session's first hook, which is all that runs on a machine with no host) looks at the age of one
 file, and at most once a day starts an updater apart from itself and carries on: a hook waits for nothing and
-asks the network nothing. The updater is the program again. It holds a lock, takes the newest release on the
+asks the network nothing. An update that could not be made sets that file's age so that the next is started
+an hour on, not a day: a machine that starts before its network is there is not a day behind for it. The updater is the program again. It holds a lock, takes the newest release on the
 person's channel from this repository's releases on GitHub (no setting or variable names another source),
 checks the file against the release's checksums, runs it once, and puts it in place with one rename, so the file at the program's path is always a whole program (on Windows two renames, the running file aside and the new one in, with the old one put back if the second fails). What it did is written down in the state folder, and
 that is what the host's page, the update command and a session's status say. A host that is running is not

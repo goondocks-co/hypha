@@ -28,6 +28,7 @@ import {
   handBack,
   prepare,
   pullRequest,
+  plain,
   share,
   type Progress,
   type Project,
@@ -95,6 +96,16 @@ export interface Settings {
   account?: { name: string; dir: string | null };
   /** Told each time the task's branch was put on the remote (null), or could not be (what git said). */
   pushed?: (why: string | null) => void;
+  /**
+   * Why this machine could not push to the project's remote when it last tried, with no task at stake
+   * (remotes.ts). Null, or left out: it could, or nothing is known. The task runs either way.
+   */
+  cannotPush?: () => string | null;
+  /**
+   * Why a lead working as this machine's owner could not open a pull request for the project (remotes.ts).
+   * Null, or left out: it can, or nothing is known.
+   */
+  noPullRequest?: () => string | null;
   place: Place;
   /** Lease length and renewal interval. Tests can shorten them. */
   leaseMs?: number;
@@ -346,6 +357,24 @@ async function go(
     }
     return false;
   };
+  // A machine that cannot push says so where the people waiting on the task read it: at the start when it
+  // was found beforehand, or when the first push of the task's branch is refused. Once, and once more when
+  // a push goes through after all. The task runs all the same: what it commits is here until then.
+  let unpushedSaid = false;
+  const sayPush = (why: string | null) => {
+    if (!!why === unpushedSaid || over || finished) return;
+    unpushedSaid = !!why;
+    const text = why
+      ? `This machine cannot push to ${s.project.name}'s remote with nobody present (git said: ${plain(why).slice(0, 240)}). The task runs all the same; what it commits stays on \`${s.host}\` until its owner puts that right, and until then no other machine can start from it.`
+      : `This machine could push after all: the task's branch is on ${s.project.name}'s remote now.`;
+    s.hub.call("post", { ...held, kind: "note", text }).then(
+      (r) => r.ok || log(`could not say in the thread how the push stands: ${r.message}`),
+      (e) => log(`could not say in the thread how the push stands: ${String(e).slice(0, 160)}`),
+    );
+  };
+  // Found before this task came. One taken up again said it when it began.
+  const unpushable = waited ? null : (s.cannotPush?.() ?? null);
+  if (unpushable) sayPush(unpushable);
   const watchDeadline = () => {
     clearTimeout(leaseTimer);
     if (confirmed()) leaseTimer = setTimeout(watchDeadline, Math.max(1, Math.ceil(deadline - now())));
@@ -634,22 +663,30 @@ async function go(
         if (over?.how === "lost") return;
         branchChecked = false;
         shareSkipped = false;
+        // Asked only when there is something to send: a look that found nothing new says nothing of the remote.
+        let sent = false;
         try {
           progress = await share(work!, () => {
             if (over?.how === "lost") return false;
-            if (confirmed()) return true;
+            if (confirmed()) return (sent = true);
             shareSkipped = true;
             return false;
           });
           branchChecked = true;
           remember(join(s.tasksDir, "shared"), s.project, work!);
           mark(); // with what of it is on the remote now
-          if (!shareSkipped) s.pushed?.(null);
+          if (sent) {
+            s.pushed?.(null);
+            sayPush(null);
+          }
           return;
         } catch (e) {
-          const why = String((e as Error).message);
+          // What git said, without the name of the call: the same words the host's own try of a push gives,
+          // so one refusal is one line in the log and on the page whichever of the two met it.
+          const why = String((e as Error).message).replace(/^git push: /, "");
           log(`could not push the branch: ${why}`);
           s.pushed?.(why);
+          sayPush(why);
         }
         try {
           progress = await collect(work!);
@@ -971,7 +1008,16 @@ async function setUpLead(
   const lent = s.sandbox
     ? lend(mine.map((x) => (x.host === apiHost ? { ...x, only: x.only ?? PRESETS.pr! } : x)))
     : { env: {}, creds: [] };
-  const canPr = !s.sandbox || lent.creds.some((c) => c.host === apiHost);
+  // Where the host found beforehand that a pull request cannot be opened from here, the lead is told to open
+  // none and why, instead of finding out by trying: its branch would not reach the remote (and a lead waits
+  // for it there before opening one), or the owner has no sign-in here for the project's forge.
+  const unpushable = s.cannotPush?.() ?? null,
+    noPr = unpushable
+      ? `this machine cannot put your branch on the project's remote now (git said: ${plain(unpushable).slice(0, 200)})`
+      : s.sandbox
+        ? null
+        : (s.noPullRequest?.() ?? null),
+    canPr = !noPr && (!s.sandbox || lent.creds.some((c) => c.host === apiHost));
   // A key lent for the harness's own service means the lead runs on that key, in a home folder of its own:
   // the owner's sign-in and the owner's other sessions are not within its reach. A guest's task runs no other way.
   const key = lent.creds.find((c) => c.name === s.driver.key.secret && c.host === s.driver.key.host);
@@ -999,6 +1045,7 @@ async function setUpLead(
       from: work.from,
       confined: !!s.sandbox,
       pullRequests: canPr,
+      ...(noPr && { noPullRequest: noPr }),
     }),
     hub: { url: s.hubUrl, tokenEnv: "HYPHA_TASK_TOKEN" },
     ...(s.model && { model: s.model }),

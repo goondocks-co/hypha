@@ -8,11 +8,11 @@ import { home, isToken, load, save, saveToken, signedInAt, state, token } from "
 import { installed } from "./drivers";
 import { fitness } from "./fit";
 import { accounts as findAccounts, keyOf, shown as folderShown, ticked } from "./accounts";
-import { found, projects, sweep } from "./git";
+import { found, projects, pushable, runs, sweep } from "./git";
 import { waits } from "./waiting";
 import { folders, host, serve } from "./host";
 import { connect, hubSaid, releaseOf } from "./hub";
-import { remotes } from "./remotes";
+import { ghSignedIn, remotes } from "./remotes";
 import { clearLeft, run } from "./runner";
 import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
@@ -487,12 +487,18 @@ if (cmd === "run") {
     changed: () => h.changed(),
     log,
   });
-  // And each project's remote is asked once, in the background, whether this machine can read it unattended.
+  // And what a task needs of this machine with nobody present is tried in the background (remotes.ts): that
+  // git runs, that each project's remote can be read and would take a push, and that `gh` is signed in.
   const reach = remotes({
     projects: async () =>
       (await found(cfg.folders)).projects.filter(
         (p) => !cfg.projects || cfg.projects.some((name) => name.toLowerCase() === p.name.toLowerCase()),
       ),
+    push: (p) => pushable(p, join(state(), "push-check.git")),
+    git: runs,
+    // As a lead working as the owner would find it: with what a lead is started with.
+    gh: () => ghSignedIn({ ...env, TERM: "dumb" }),
+    changed: () => h.changed(),
     log,
   });
   const h = host({
@@ -510,6 +516,7 @@ if (cmd === "run") {
     widen: fit.widen,
     accounts: acct.usable,
     accountsAsked: () => acct.look(),
+    cannot: reach,
     start: run,
     ...at,
     env: { ...env, TERM: "dumb" },
@@ -577,8 +584,10 @@ if (cmd === "run") {
             })),
             unfit: fit.unfit(),
             wide: fit.wide(),
+            noGit: reach.git(),
             unreached: reach.failing(),
-            unpushed: h.unpushed(),
+            unpushed: reach.unpushed(),
+            noPullRequest: reach.gh(),
             cannotConfine,
             unlisted: h.unlisted(),
             running: h.running().filter((task) => !h.parked().includes(task)),
@@ -657,11 +666,12 @@ if (cmd === "run") {
   setInterval(() => {
     void acct.look(); // a folder added since is found; one asked about within the hour is not asked again
     void fit.check();
-    void reach.check(); // only a project found since is asked
+    void reach.check(); // a project found since, and what was last tried an hour ago or more
     // Once a day this starts an updater; every other time it is one look at a file's age.
-    if (begin({ built: BUILT })) log("looking for a newer hypha-host (at most once a day)");
+    if (begin({ built: BUILT }))
+      log("looking for a newer hypha-host (once a day, and an hour after a look that failed)");
   }, 60_000).unref();
-  if (begin({ built: BUILT })) log("looking for a newer hypha-host (at most once a day)");
+  if (begin({ built: BUILT })) log("looking for a newer hypha-host (once a day, and an hour after a look that failed)");
   // Often enough to fall inside the few seconds Windows leaves it (see startsSoon).
   setInterval(() => move.look(), 2_000).unref();
   await serve(h, { hub, cfg, log }, stop.signal);

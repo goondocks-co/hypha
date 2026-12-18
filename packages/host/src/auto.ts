@@ -7,13 +7,15 @@
 //
 // Never from a checkout, never back to an older release, never inside a task, and not at all once the person
 // has turned it off. Everything it writes is in the state folder, beside the host's log.
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { home, state } from "./config";
 import { exists as alive } from "./session/alive";
 import { clearStaged, isChannel, update, type Channel, type Outcome, type Want } from "./update";
 
 const DAY = 24 * 60 * 60 * 1000;
+/** How long after an update that could not be made the next one is started. */
+const AGAIN_MS = 60 * 60 * 1000;
 /** Longer than any update takes (a download is given ten minutes): a lock older than this is nobody's. */
 const LOCK_MS = 60 * 60 * 1000;
 
@@ -181,7 +183,7 @@ export async function locked(o: Run): Promise<Outcome | null> {
   const held = take(at.lock);
   if (!held) return null;
   try {
-    // First, so that a look that fails is not made again by every command until it works.
+    // First, so that a look that fails is not made again by every command until it works (see below for when).
     writeFileSync(at.stamp, `${new Date().toISOString()}\n`, { mode: 0o600 });
     if (o.built) clearStaged(o.self);
     const r = await (o.run ?? update)({
@@ -196,6 +198,17 @@ export async function locked(o: Run): Promise<Outcome | null> {
       updated: false,
       note: `${String((e as Error)?.message ?? e).slice(0, 300)}. Nothing was changed.`,
     }));
+    // One that could not be made (the network was not there yet, a download was cut off) is not the day's
+    // look: the stamp is set back so that the next command an hour from now starts another. Still one
+    // file's age to look at, and still not every command.
+    if (!r.ok && held.owned()) {
+      const at0 = (Date.now() - DAY + AGAIN_MS) / 1000;
+      try {
+        utimesSync(at.stamp, at0, at0);
+      } catch {
+        // Then it is tried again in a day.
+      }
+    }
     if (held.owned()) {
       const kept: Last = {
         at: new Date().toISOString(),
@@ -302,7 +315,12 @@ export function standing(o: { built: boolean; dir?: string; homeDir?: string; no
     when = l ? ago(now - Date.parse(l.at)) : "";
   if (holder(files(dir).lock, now)) return { ...base, failed: null, line: `${what} One is being looked for now.` };
   if (!l) return { ...base, failed: null, line: `${what} Not looked for yet.` };
-  if (!l.ok) return { ...base, failed: first, line: `${what} The last, ${when}, could not be made: ${first}` };
+  if (!l.ok)
+    return {
+      ...base,
+      failed: first,
+      line: `${what} The last, ${when}, could not be made, and is tried again an hour after: ${first}`,
+    };
   return { ...base, failed: null, line: `${what} Last looked ${when}: ${first}` };
 }
 

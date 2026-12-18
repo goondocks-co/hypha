@@ -225,6 +225,11 @@ it("moves to a newer release under the lock, and writes down what it did", async
   // The lock is given back, and nothing is left beside the program or the record.
   expect(readdirSync(m.dir).sort()).toEqual(["host.json", "hypha-host", "update.json", "update.stamp"]);
   if (process.platform !== "win32") expect(statSync(m.at.last).mode & 0o777).toBe(0o600);
+  // One that was made is the day's look: the next is not started an hour on.
+  const again = (after: number) =>
+    begin({ built: true, self: m.self, dir: m.dir, homeDir: m.dir, env: {}, now: Date.now() + after, start: () => {} });
+  expect(again(61 * 60_000)).toBe(false);
+  expect(again(23 * 3_600_000)).toBe(false);
 });
 
 it("does nothing while another update holds the lock", async () => {
@@ -345,8 +350,21 @@ it("as the updater a command started: follows the settings, never goes back, and
     expect(failed.kept!.note).toContain("Nothing was changed.");
     expect(failed.file).toBe("old host");
     expect(readdirSync(failed.m.dir).sort()).toEqual(["host.json", "hypha-host", "update.json", "update.stamp"]);
-    // And it is not tried again by every command: the day's look was made.
-    expect(begin({ built: true, self: failed.m.self, dir: failed.m.dir, homeDir: failed.m.dir, env: {} })).toBe(false);
+    // It is not tried again by every command, and it is not the day's look either: the next is started an
+    // hour on, when the network that was not there yet may be.
+    const again = (after: number) =>
+      begin({
+        built: true,
+        self: failed.m.self,
+        dir: failed.m.dir,
+        homeDir: failed.m.dir,
+        env: {},
+        now: Date.now() + after,
+        start: () => {},
+      });
+    expect(again(0)).toBe(false);
+    expect(again(50 * 60_000)).toBe(false);
+    expect(again(61 * 60_000)).toBe(true);
   }
 });
 
@@ -416,7 +434,7 @@ it("says how updating stands from its own files alone, and a failure in the word
   expect(failed.on).toBe(true);
   expect(failed.failed).toContain("HTTP 404. Nothing was changed.");
   expect(failed.line).toContain(
-    "The last, a moment ago, could not be made: https://files.test/v0.2.0/SHA256SUMS: HTTP 404",
+    "The last, a moment ago, could not be made, and is tried again an hour after: https://files.test/v0.2.0/SHA256SUMS: HTTP 404",
   );
   // A record that cannot be read is no record.
   writeFileSync(bad.at.last, "{ half");

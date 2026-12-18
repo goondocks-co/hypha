@@ -19,12 +19,16 @@ export interface Brief {
    * lent to it; one that is not confined uses its owner's own sign-in for the project's forge.
    */
   pullRequests: boolean;
+  /** Why one that is not confined cannot: what its owner's machine lacks for it, found by the host beforehand. */
+  noPullRequest?: string;
 }
 
 /** What a lead is told of opening a pull request: by the calls a lent key allows, or as its owner would. */
 const pullRequest = (b: Brief) => {
   const ready = `- When the work is committed and you judge it ready for a person to review, open one pull request from ${b.branch} into ${b.base}, unless one is already open.`,
     said = `Give the pull request's address (its html_url) on a line starting "PR: ".`;
+  if (!b.pullRequests && b.noPullRequest)
+    return `- Do not open a pull request: ${b.noPullRequest}. When the work is ready for one, say so in your summary, and that this machine could not open it. Do not comment on issues or publish anything.`;
   if (!b.pullRequests) return "- Do not open pull requests, comment on issues or publish anything.";
   if (b.confined === false)
     return `${ready} Wait until \`git ls-remote origin ${b.branch}\` gives your last commit: the host has then put it on the remote. Use the sign-in this machine's owner has for the project (on GitHub, \`gh pr list --head ${b.branch} --state open\` to see whether one is open, and \`gh pr create --head ${b.branch} --base ${b.base} --title ... --body ...\`). If this machine is not signed in for that, open none and say so in your summary. ${said} Do not comment on issues or publish anything else.`;

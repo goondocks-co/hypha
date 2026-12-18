@@ -6,6 +6,7 @@ import type { InboxItem, Result } from "@hypha/protocol";
 import { defaults, type Config } from "../src/config";
 import type { Driver } from "../src/drivers";
 import { host, leadName, serve, type Deps, type Host } from "../src/host";
+import { remotes } from "../src/remotes";
 import type { Outcome, Run, Settings } from "../src/runner";
 import type { Sandbox } from "../src/sandbox";
 import * as going from "../src/going";
@@ -216,15 +217,76 @@ describe("a host", () => {
     expect(s.declined()[0]).toContain("no harness");
   });
 
-  it("says which projects' remotes refused a task's branch, until a push for that project goes through", async () => {
-    const s = setup();
-    await s.h.take([offer("T-1")]);
-    const { settings } = s.started[0]!;
-    expect(s.h.unpushed()).toEqual([]);
-    settings.pushed!("made-up refusal by the remote");
-    expect(s.h.unpushed()).toEqual([{ project: "acme/app", why: "made-up refusal by the remote" }]);
-    settings.pushed!(null);
-    expect(s.h.unpushed()).toEqual([]);
+  describe("what the machine cannot do now", () => {
+    const project = (name: string) => ({ name, path: `/code/${name}`, remote: `https://github.com/${name}.git` });
+    /** The checks of remotes.ts with made-up answers: only acme/site would not take a push. */
+    const tried = async (answers: { git?: string | null; gh?: string | null } = {}) => {
+      const cannot = remotes({
+        projects: async () => [project("acme/app"), project("acme/site")],
+        ask: async () => null,
+        push: async (p) => (p.name === "acme/site" ? "made-up refusal by the remote" : null),
+        git: async () => answers.git ?? null,
+        gh: async () => answers.gh ?? null,
+      });
+      await cannot.check();
+      return cannot;
+    };
+
+    it("hands a task's push to the one place that holds it, and tells the task what was found beforehand", async () => {
+      const cannot = await tried({ gh: "made-up reason gh cannot be used" }),
+        s = setup({ cannot });
+      await s.h.take([offer("T-1")]);
+      const { settings } = s.started[0]!;
+      expect(settings.cannotPush!()).toBeNull();
+      expect(settings.noPullRequest!()).toBeNull(); // the fixture's remote is not on GitHub
+      settings.pushed!("made-up refusal of a task's push");
+      expect(cannot.unpushed().find((x) => x.project === "acme/app")?.why).toBe("made-up refusal of a task's push");
+      expect(settings.cannotPush!()).toBe("made-up refusal of a task's push");
+      settings.pushed!(null);
+      expect(settings.cannotPush!()).toBeNull();
+      // A host that was given no checks says nothing and takes the task as before.
+      const bare = setup();
+      await bare.h.take([offer("T-1")]);
+      expect(bare.started[0]!.settings.cannotPush!()).toBeNull();
+      expect(() => bare.started[0]!.settings.pushed!("made-up")).not.toThrow();
+    });
+
+    it("still takes a task for a project it cannot push, and says in its card which those are", async () => {
+      const s = setup({ cannot: await tried() }, {}, { "T-1": { project: "acme/site" } });
+      await s.h.declare();
+      expect(s.calls[0]!.args.card.cannotPush).toEqual(["acme/site"]);
+      expect(s.calls[0]!.args.card.description).toContain("Cannot push: acme/site.");
+      await s.h.take([offer("T-1")]);
+      expect(s.started).toHaveLength(1);
+      expect(s.started[0]!.settings.cannotPush!()).toBe("made-up refusal by the remote");
+      // One it does not take work for is not in the card.
+      const other = setup({ cannot: await tried() }, { projects: ["acme/app"] });
+      await other.h.declare();
+      expect(other.calls[0]!.args.card.cannotPush).toEqual([]);
+      expect(other.calls[0]!.args.card.description).not.toContain("Cannot push");
+    });
+
+    it("takes no work without git, and says that to whoever asked and in its card", async () => {
+      const s = setup({ cannot: await tried({ git: "no `git` program was found on this host's PATH" }) });
+      await s.h.declare();
+      expect(s.calls[0]!.args.card.description).toBe(
+        "Takes no work now: it cannot run git (no `git` program was found on this host's PATH).",
+      );
+      await s.h.take([offer("T-1")]);
+      expect(s.started).toHaveLength(0);
+      expect(s.declined()[0]).toBe(
+        "`mac` cannot run git, which every task begins with: no `git` program was found on this host's PATH",
+      );
+    });
+
+    it("tells a task on GitHub why its lead cannot open a pull request as the owner", async () => {
+      const s = setup({
+        cannot: await tried({ gh: "made-up reason gh cannot be used" }),
+        projects: async () => [project("acme/app")],
+      });
+      await s.h.take([offer("T-1")]);
+      expect(s.started[0]!.settings.noPullRequest!()).toBe("made-up reason gh cannot be used");
+    });
   });
 
   describe("the accounts of a harness the owner ticked", () => {

@@ -6,6 +6,7 @@ import { keyOf, type Account } from "./accounts";
 import { home, type Config } from "./config";
 import type { Driver } from "./drivers";
 import type { Project } from "./git";
+import type { Remotes } from "./remotes";
 import { offerDecided, type Hub } from "./hub";
 import { programs } from "./reads";
 import { forProject } from "./secrets";
@@ -44,6 +45,11 @@ export interface Deps {
    * up again is given its account only after that: before it, only the default account is known.
    */
   accountsAsked?(): Promise<void>;
+  /**
+   * What this machine cannot do now, found by trying it (remotes.ts): run git, push to a project's remote,
+   * open a pull request as its owner. Left out: nothing is known of any of it, and nothing is said.
+   */
+  cannot?: Pick<Remotes, "git" | "unpushed" | "cannotPush" | "pushed" | "noPullRequest">;
   /** Run a task from an offer, or (`waited`) take one up again that waited here when the host stopped. */
   start(s: Settings, taskId: string, waited?: Waiting): Run;
   /** Folders the host keeps: tasks' copies, and secrets. */
@@ -69,8 +75,6 @@ export interface Host {
   waiting(): string[];
   /** Those of the running that are parked: waiting for a person's answer or for other tasks, their place free for another meanwhile. */
   parked(): string[];
-  /** Projects whose remote refused the last push of a task's branch from here, and what git said. */
-  unpushed(): { project: string; why: string }[];
   /** Each task begun here: what leads it, on which account, the harness's own id for its session, and the folder it works in. */
   tasks(): ({ task: string; parked: boolean } & ReturnType<Run["info"]>)[];
   /**
@@ -101,9 +105,6 @@ export function host(d: Deps): Host {
     queue: { id: number; taskId: string; settings: Settings }[] = [];
   // A run that waits for a person or for other tasks is parked: it is still here, and its place among the
   // running tasks is free. `returning` are parked runs that have something to go on with and wait for room.
-  // A push that fails is said on the page until one for that project goes through: the work is then on this
-  // machine only, and nothing elsewhere can start from it.
-  const unpushed = new Map<string, string>();
   const parked = new Set<string>(),
     returning: { taskId: string; go(): void }[] = [];
   /** How many places are taken: the runs here that are not parked. */
@@ -155,12 +156,20 @@ export function host(d: Deps): Host {
   async function declare(): Promise<void> {
     const mine = await taken(),
       leads = offered();
+    // What it cannot do now is in its card, for whoever chooses where work goes: a project it cannot push
+    // is still taken, and what is made for it stays on this machine until that is put right.
+    const noGit = d.cannot?.git(),
+      cannotPush = (d.cannot?.unpushed() ?? [])
+        .map((x) => x.project)
+        .filter((name) => mine.some((p) => p.name === name));
     const r = await d.hub.call("declare", {
       agent: cfg.name,
       kind: "host",
       available: cfg.available,
       card: {
-        description: `Takes work on ${mine.length} project${mine.length === 1 ? "" : "s"}, led by ${leads.map((l) => l.name).join(" or ") || "nothing yet"}.`,
+        description: noGit
+          ? `Takes no work now: it cannot run git (${noGit}).`
+          : `Takes work on ${mine.length} project${mine.length === 1 ? "" : "s"}, led by ${leads.map((l) => l.name).join(" or ") || "nothing yet"}.${cannotPush.length ? ` Cannot push: ${cannotPush.join(", ")}.` : ""}`,
         projects: mine.map((p) => p.name),
         harnesses: leads.map((l) => l.name),
         lead: cfg.lead,
@@ -171,6 +180,7 @@ export function host(d: Deps): Host {
         // It can start a task from other tasks' branches (`from`): a hub gives such a task only to a host that says so.
         startsFrom: true,
         platform: process.platform,
+        cannotPush,
       },
     });
     // A name is the first person's to use it. A machine called what someone else's is has to be called something else.
@@ -266,6 +276,10 @@ export function host(d: Deps): Host {
     // The hub may not have heard yet that the owner unticked the box.
     if (!cfg.available)
       return no(`\`${cfg.name}\` is not taking work: its owner has "Take work" unticked on its page.`);
+    // Without git there is no copy to work in, and no project is found either: said as what it is, not as a
+    // machine that happens to have no checkout.
+    const noGit = d.cannot?.git();
+    if (noGit) return no(`\`${cfg.name}\` cannot run git, which every task begins with: ${noGit}`);
     // A task that was cut off at work here, and whose session the hub still has on this host, goes on in that
     // session (runner.ts): so it is led by the harness the session is in, while that one can still lead it.
     const left = task.session?.host === cfg.name ? going.one(d.tasksDir, taskId) : null;
@@ -381,7 +395,9 @@ export function host(d: Deps): Host {
       read: [...programs(d.env.PATH ?? "", d.env.HOME ?? "", [driver.bin]), ...cfg.confine.read],
       narrow: (dir) => d.narrow?.(driver.name, dir) ?? false,
       widen: (why, dir) => d.widen?.(driver.name, why, dir),
-      pushed: (why) => void (why ? unpushed.set(project.name, why.slice(0, 240)) : unpushed.delete(project.name)),
+      pushed: (why) => d.cannot?.pushed(project.name, why),
+      cannotPush: () => d.cannot?.cannotPush(project.name) ?? null,
+      noPullRequest: () => d.cannot?.noPullRequest(project.remote) ?? null,
       place: place(taskId),
       env: d.env,
       log: d.log,
@@ -455,7 +471,6 @@ export function host(d: Deps): Host {
     running: () => [...runs.keys()],
     waiting: () => queue.map((q) => q.taskId),
     parked: () => [...parked],
-    unpushed: () => [...unpushed].map(([project, why]) => ({ project, why })),
     tasks: () => [...runs].map(([task, r]) => ({ task, parked: parked.has(task), ...r.info() })),
     restore,
     // A parked run is not in the way of a stop: it is written down, and this host takes it up again.

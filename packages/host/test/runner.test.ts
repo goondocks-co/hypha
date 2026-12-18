@@ -730,6 +730,94 @@ describe("a task on a host", () => {
     expect(w.logs.join("\n")).toContain("could not push the branch");
   });
 
+  const notes = (of: (tool: string) => any[]) =>
+    of("post")
+      .filter((p) => p.kind === "note")
+      .map((p) => String(p.text));
+
+  it("says once in the task's thread that the machine could not push, when the first push is refused", async () => {
+    const { h, of } = hub(),
+      d = harness([commitAndSay("VERDICT: done")]),
+      w = world(d, h);
+    refusing(w.remote);
+    expect((await run(w.settings, "T-1").done).ended).toBe("completed");
+    const said = notes(of);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toStartWith("This machine cannot push to acme/app's remote with nobody present (git said: ");
+    expect(said[0]).toEndWith(
+      "The task runs all the same; what it commits stays on `test-host` until its owner puts that right, and until then no other machine can start from it.",
+    );
+    // As the host, with the lease it holds: a hub lets nobody else say it.
+    expect(of("post").find((p) => p.kind === "note")).toMatchObject({ agent: "test-host", task_id: "T-1", epoch: 1 });
+  });
+
+  it("says it at the start when the host found beforehand that it cannot push, tells the lead to open no pull request, and says when a push went through after all", async () => {
+    const found = "fatal: could not read Username for 'https://made-up-token@example.test': terminal prompts disabled",
+      { h, calls, of } = hub(),
+      d = harness([commitAndSay("VERDICT: done")]),
+      w = world(d, h, { cannotPush: () => found, noPullRequest: () => "made-up reason of another kind" }),
+      told = spyOn(d, "prepare");
+    try {
+      expect((await run(w.settings, "T-1").done).ended).toBe("completed");
+      const said = notes(of);
+      expect(said[0]).toBe(
+        "This machine cannot push to acme/app's remote with nobody present (git said: fatal: could not read Username for 'https://example.test': terminal prompts disabled). The task runs all the same; what it commits stays on `test-host` until its owner puts that right, and until then no other machine can start from it.",
+      );
+      // Before the lead was given anything: whoever reads the thread knows from the start.
+      const order = calls.map((c) => (c.tool === "post" ? `post ${c.args.kind}` : c.tool));
+      expect(order.indexOf("post note")).toBeLessThan(order.indexOf("task_token"));
+      const instructions = told.mock.calls[0]![0].instructions;
+      expect(instructions).toContain(
+        "- Do not open a pull request: this machine cannot put your branch on the project's remote now (git said: fatal: could not read Username for 'https://example.test': terminal prompts disabled). When the work is ready for one, say so in your summary",
+      );
+      expect(instructions).not.toContain("gh pr create");
+      // This remote takes the push, whatever was found before: said too, so the thread is not left saying otherwise.
+      expect(said.slice(1)).toEqual([
+        "This machine could push after all: the task's branch is on acme/app's remote now.",
+      ]);
+      expect(of("complete")[0].result).toContain("on the remote");
+    } finally {
+      told.mockRestore();
+    }
+  });
+
+  it("tells a lead working as its owner why it cannot open a pull request, and a confined one nothing of that", async () => {
+    for (const confined of [false, true]) {
+      const { h, of } = hub(),
+        d = harness(["printf '%s\\n' 'SAY VERDICT: done'"]),
+        w = world(d, h, { noPullRequest: () => "`gh` is not signed in to github.com here" }),
+        told = spyOn(d, "prepare"),
+        started = spyOn(proxy, "start").mockResolvedValue({ port: 0, restrict: () => {}, stop: async () => {} });
+      try {
+        // A sandbox that confines nothing: the lead is started as it is, and told what a confined one is told.
+        const box = {
+          start: async (spec) => ({
+            process: Bun.spawn(spec.command, {
+              cwd: spec.work,
+              env: spec.env,
+              stdin: "ignore",
+              stdout: "pipe",
+              stderr: "pipe",
+            }),
+            end: async () => 0,
+          }),
+        } as Sandbox;
+        const settings = confined ? { ...w.settings, sandbox: box } : w.settings;
+        expect((await run(settings, "T-1").done).ended).toBe("completed");
+        const instructions = told.mock.calls[0]![0].instructions;
+        if (confined) expect(instructions).toContain("- Do not open pull requests, comment on issues");
+        else
+          expect(instructions).toContain(
+            "- Do not open a pull request: `gh` is not signed in to github.com here. When the work is ready for one, say so in your summary, and that this machine could not open it.",
+          );
+        expect(notes(of)).toEqual([]);
+      } finally {
+        told.mockRestore();
+        started.mockRestore();
+      }
+    }
+  });
+
   it("keeps a worker branch that never reached the remote, even when the task branch did not move", async () => {
     const { h } = hub(),
       d = harness([`git switch -qc hypha/t-1.helper && ${commitAndSay("VERDICT: done")}`]);
@@ -751,6 +839,9 @@ describe("a task on a host", () => {
     expect(of("complete")[0].result).toContain("on the remote");
     expect(told.at(-1)).toBeNull();
     expect(told.every((why) => why === null)).toBe(true);
+    // Once for the one push that was made: a look that finds nothing new to send says nothing of the remote.
+    expect(told).toHaveLength(1);
+    expect(notes(of)).toEqual([]);
   });
 
   it("keeps the part of a key a service says back out of what is reported", () => {
