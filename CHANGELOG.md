@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.10.1 — 2026-12-18
+
+[Full notes](docs/releases/v0.10.1.md)
+
 - A host says what it cannot do before a task finds out. When it starts, about every hour and when you save
   its page, it tries that git runs, that each project's remote can be read and would take a push (a dry run:
   it signs in and sends nothing), and that `gh` is signed in where a project is on GitHub. What fails is in
