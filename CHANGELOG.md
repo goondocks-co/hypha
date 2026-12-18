@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.10.0 — 2026-12-18
+
+[Full notes](docs/releases/v0.10.0.md)
+
 - Three settings are gone from a host, and a `host.json` that still holds them is read without them:
   - "Stop a lead past (US$)". It worked for Claude Code only and counted an estimate, not money spent on a
     subscription. A budget is a pool's, kept by the hub, and is unchanged.
