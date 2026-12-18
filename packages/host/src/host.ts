@@ -362,13 +362,10 @@ export function host(d: Deps): Host {
       narrow: (dir) => d.narrow?.(driver.name, dir) ?? false,
       widen: (why, dir) => d.widen?.(driver.name, why, dir),
       pushed: (why) => void (why ? unpushed.set(project.name, why.slice(0, 240)) : unpushed.delete(project.name)),
-      pullRequests: cfg.pullRequests,
       place: place(taskId),
-      unreachableMs: cfg.limits.unreachableMinutes * 60_000,
       env: d.env,
       log: d.log,
       ...(cfg.models[driver.name] && { model: cfg.models[driver.name]! }),
-      ...(cfg.limits.budgetUsd > 0 && { budgetUsd: cfg.limits.budgetUsd }),
     };
     return settings;
   }

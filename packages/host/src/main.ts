@@ -18,6 +18,7 @@ import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
 import { shown as keptSecrets } from "./secrets";
 import { relay } from "./sandbox/relay";
+import { tether } from "./tether";
 import { STOP, kept, startsSoon, stepFailure, unit } from "./service";
 import { leave, session } from "./session";
 import { program } from "./session/alive";
@@ -54,6 +55,12 @@ const [cmd, ...rest] = process.argv.slice(2);
 // for a person, so it is not in the list below. It runs until the task's command ends, and ends with its code.
 if (cmd === "relay") {
   relay(rest);
+  await new Promise(() => {});
+}
+// What stands between this host and a lead of its owner's that is not confined, so that the lead ends when
+// the host does (tether.ts). Not a command for a person either. It ends with the lead's code.
+if (cmd === "tether") {
+  tether(rest);
   await new Promise(() => {});
 }
 // What a harness's hooks call, for a session that takes part (session/index.ts). Before anything else: a

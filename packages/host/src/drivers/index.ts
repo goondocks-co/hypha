@@ -15,8 +15,6 @@ export interface Setup {
   instructions: string;
   /** Left out: the harness's own default. */
   model?: string;
-  /** Stop the lead when its own estimate of what it has spent passes this, where the harness can. */
-  budgetUsd?: number;
   /** Hypha's tools: the hub's MCP address, and the environment variable that holds the task's own token. */
   hub: { url: string; tokenEnv: string };
 }

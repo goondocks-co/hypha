@@ -525,9 +525,11 @@ that and do not remove it.
 ### Pull requests
 
 The agent doing the work opens the pull request, and the host, not the agent, sends the branch to the forge.
-When the host's owner allows it and lends the project a key for the forge's API, the lead may open one pull
-request per run when it judges the work ready for a person; its instructions say from its own branch, and the
-key's limit holds it to the project's repository, not to a branch. On GitHub the key reaches the
+A lead opens one pull request per run when it judges the work ready for a person and it can. A lead that is
+not confined is its owner's own work and uses the owner's own sign-in for the forge. A confined lead can when
+the host keeps a key for the forge's API for the project: keeping it there is the owner's permission, and
+there is no setting beside it (there was one; it said the same thing twice). Its instructions say from its own
+branch, and the key's limit holds it to the project's repository, not to a branch. On GitHub the key reaches the
 task, unless its owner limits it otherwise, only for reading the project, its branches, pull requests and
 issues, and opening one pull request. The lead looks for an open pull request first; that is all the duplicate
 check there is.
@@ -567,6 +569,15 @@ and every process that may write it is in the task, however it detached. A small
 on the host from its source on first use, asks that question. It is not a documented interface, and
 `sandbox-exec` is marked deprecated; both work today. On Linux a task dies with its host; on macOS a host
 that starts again after being killed ends what its tasks left running.
+
+**A lead that is not confined is held to its host by a pipe.** The owner's own work runs outside any sandbox
+unless they choose one, so nothing above ends it. A plain child of a killed program goes on running, and a
+killed program can run nothing to stop it. So the host starts such a lead through itself (`hypha-host
+tether`): one small process between the two that holds the reading end of a pipe whose writing end only the
+host has. When the host goes, by any means, the system closes its end; the process reads the end of the pipe
+and ends the lead, with what the lead started (its process group on macOS and Linux, its process tree on
+Windows), then goes too. The same means on all three systems, and nothing that needs building or installing.
+What the lead started in a group or session of its own is beyond it.
 
 **What it protects.** A confined task cannot read the owner's home folder, the projects in it, the host's
 own sign-in or its secrets file, or another task's files, unless the owner gives it a folder that holds them,
@@ -665,8 +676,14 @@ no new push or hand-back, and the confined lead's proxy closes connections to ev
 provider and the hub. A push already underway can finish. An unconfined lead can still write outside this
 machine using the owner's sign-ins.
 If the hub renews the lease again, the proxy restores its usual access and the host retries any skipped push.
-By default the host stops the run as lost 15 minutes after the first failed renewal and leaves commits that were not pushed
-on disk. Its owner can change that limit.
+The work goes on for as long as the hub is away: no number of minutes ends it (there was a limit, 15 minutes
+by default; a host is its owner's machine doing its owner's work, and a hub that cannot be reached is no
+reason to throw that work away). When the hub answers again it says whose the task is. Still this host's: the
+lease is confirmed and what was held back is sent. Another's, because the lease ran out and the task was
+offered again: the run is dropped, the log says so, and the task's folder is kept as it is, with whatever was
+committed and not pushed. (A hub gives a lapsed holder its claim back only while nobody else could have taken
+the task; a hub that let a host that was away take its own task up again, when nobody had, would save the
+second run. Not built.)
 
 The next host to take the task, this one or another, starts from the task's branches as they were last put on
 the remote. The same host also keeps what it committed in its own copy and never pushed, and carries it into the

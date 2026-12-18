@@ -42,7 +42,8 @@ import { start as startProxy, type Proxy, type ProxyEvent } from "./proxy";
 import type { Running, Sandbox } from "./sandbox";
 import { caches } from "./sandbox/shared";
 import { PRESETS, forProject, lend } from "./secrets";
-import { endTree, program } from "./tree";
+import { endTethered, TETHER } from "./tether";
+import { program } from "./tree";
 import * as waiting from "./waiting";
 import type { Waiting } from "./waiting";
 
@@ -64,7 +65,6 @@ export interface Settings {
   lead: string;
   driver: Driver;
   model?: string;
-  budgetUsd?: number;
   /** Null: the lead runs unconfined. Only for work the host's owner opened themselves. */
   sandbox: Sandbox | null;
   /** Opened by someone other than this host's owner: it runs on a key lent for its harness, never on the owner's sign-in. */
@@ -93,11 +93,7 @@ export interface Settings {
   account?: { name: string; dir: string | null };
   /** Told each time the task's branch was put on the remote (null), or could not be (what git said). */
   pushed?: (why: string | null) => void;
-  /** May the lead open a pull request? Needs a secret for the project's API host. */
-  pullRequests: boolean;
   place: Place;
-  /** How long this host keeps working when it cannot reach the hub. */
-  unreachableMs: number;
   /** Lease length and renewal interval. Tests can shorten them. */
   leaseMs?: number;
   renewEveryMs?: number;
@@ -325,9 +321,14 @@ async function go(
   let over: { how: "stopped" | "lost"; why: string } | undefined;
   let running: TaskLead | undefined, wakeNow: (() => void) | undefined;
   let interruptTimer: ReturnType<typeof setTimeout> | undefined,
-    outageTimer: ReturnType<typeof setTimeout> | undefined,
     finished = false;
-  let outage: { until: number; why: string } | undefined;
+  // The hub does not answer. The work goes on here for as long as that lasts: no number of minutes ends it.
+  // What holds is the lease: once it can no longer be confirmed nothing leaves this machine (below), and when
+  // the hub answers again it says whether the task is still this host's.
+  let away = false;
+  // The hub gave the task to someone else while this host could not confirm its lease: the folder is kept as
+  // it is, whatever was committed, since none of it was looked at by anyone.
+  let passedOn = false;
   // The hub said the task is not this host's any more: what waited here for it is not kept for later.
   let refused = !!gone;
   let deadline = claimedAt + leaseMs,
@@ -335,7 +336,6 @@ async function go(
     leaseTimer: ReturnType<typeof setTimeout> | undefined;
   let retryShare: (() => Promise<void> | undefined) | undefined, sharingAgain: Promise<void> | undefined;
   const confirmed = () => {
-    checkOutage();
     if (now() < deadline) return over?.how !== "lost";
     if (!unconfirmed) {
       unconfirmed = true;
@@ -359,16 +359,7 @@ async function go(
     }, INTERRUPT_GRACE_MS);
     wakeNow?.();
   };
-  const checkOutage = () => {
-    if (outage && now() >= outage.until) end("lost", outage.why);
-  };
   watchDeadline();
-  const watchOutage = () => {
-    if (!outage || over || finished) return;
-    const remaining = outage.until - now();
-    if (remaining <= 0) end("lost", outage.why);
-    else outageTimer = setTimeout(watchOutage, Math.ceil(remaining));
-  };
   // Something arrived for this task. A stop also comes this way, sooner than the next renewal would say it.
   hooks.wake = () => {
     const i = inbox.findIndex((x) => x.kind === "stop");
@@ -382,18 +373,20 @@ async function go(
   else hooks.wake();
   let renewing = false;
   const renew = setInterval(async () => {
-    checkOutage();
     if (renewing || over || finished) return;
     renewing = true;
     try {
       const sentAt = now();
       const r = await s.hub.call("renew", held);
-      checkOutage();
       if (over || finished) return;
-      clearTimeout(outageTimer);
-      outage = undefined;
+      if (away) {
+        away = false;
+        log("the hub answers again");
+      }
       if (!r.ok) {
         refused ||= r.error !== "stopped";
+        // Said by the hub once this host's lease had run out unconfirmed: the task went on without it.
+        passedOn = r.error !== "stopped" && (unconfirmed || now() >= deadline);
         end(r.error === "stopped" ? "stopped" : "lost", r.message);
         return;
       }
@@ -407,10 +400,11 @@ async function go(
       }
       watchDeadline();
     } catch (e) {
-      if (over || finished || outage) return;
-      const why = `the hub could not be reached for ${Math.round(s.unreachableMs / 60_000)} minutes (${String(e).slice(0, 120)})`;
-      outage = { until: now() + s.unreachableMs, why };
-      watchOutage();
+      if (over || finished || away) return;
+      away = true;
+      log(
+        `the hub cannot be reached (${String(e).slice(0, 120)}): the work goes on here, and nothing leaves this machine once the lease can no longer be confirmed`,
+      );
     } finally {
       renewing = false;
     }
@@ -626,7 +620,10 @@ async function go(
       if (sharing) await sharing;
       await sendBranch();
     };
-    retryShare = () => (shareSkipped ? keep() : undefined);
+    // When the lease is confirmed again: what was held back is sent now. One that is on its way at that
+    // moment may not have come to its push yet, and so not yet be known as held back: it is waited for and
+    // the branch is sent again, or a run that had finished would report without it.
+    retryShare = () => (shareSkipped || sharing ? keep() : undefined);
     // A lead opening a pull request waits for its last commit to reach the remote.
     stopSharing = repeat(sendBranch, 20_000);
 
@@ -765,7 +762,6 @@ async function go(
     finished = true;
     clearInterval(renew);
     clearTimeout(leaseTimer);
-    clearTimeout(outageTimer);
     clearTimeout(interruptTimer);
     usage?.stop();
     delete hooks.wake;
@@ -773,12 +769,14 @@ async function go(
     stopSharing?.();
     await running?.end();
     await running?.closeProxy();
-    // A run that waits and is ended because this host is going away, or cannot reach the hub, has lost
-    // nothing: what it wrote down stays, with its folder as it is, for the host to take up again.
+    // A run that waits and is ended because this host is going away has lost nothing: what it wrote down
+    // stays, with its folder as it is, for the host to take up again.
     if (standing && over?.how === "lost" && !refused) log("its wait is kept here, to be taken up again");
     else {
       waiting.drop(s.tasksDir, taskId);
-      if (work)
+      if (work && passedOn)
+        log(`the hub gave this task to someone else while it could not be reached: its work is kept in ${work.root}`);
+      else if (work)
         await cleanWork(s, work, progress, branchChecked, () => over?.how !== "lost" && confirmed(), usageFile, log);
     }
   }
@@ -845,16 +843,14 @@ async function setUpLead(
   mkdirSync(leadDir, { recursive: true });
   const mine = forProject(s.secretsDir, s.project.name);
   const apiHost = `api.${s.project.remote.match(/^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^:/]+)/)?.[1] ?? ""}`;
-  // A secret for the project's own API reaches a task only for pull requests, whatever else it was kept for.
-  // An unconfined lead is the owner's own work with the owner's own environment: nothing is lent, nothing swapped.
+  // A secret for the project's own API reaches a task only for pull requests, whatever else it was kept for:
+  // keeping one here for the project is what lets a confined lead open one.
+  // An unconfined lead is the owner's own work with the owner's own environment: nothing is lent, nothing
+  // swapped, and it opens a pull request with whatever sign-in the owner has for the project's forge.
   const lent = s.sandbox
-    ? lend(
-        mine
-          .filter((x) => x.host !== apiHost || s.pullRequests)
-          .map((x) => (x.host === apiHost ? { ...x, only: x.only ?? PRESETS.pr! } : x)),
-      )
+    ? lend(mine.map((x) => (x.host === apiHost ? { ...x, only: x.only ?? PRESETS.pr! } : x)))
     : { env: {}, creds: [] };
-  const canPr = s.pullRequests && (!s.sandbox || lent.creds.some((c) => c.host === apiHost));
+  const canPr = !s.sandbox || lent.creds.some((c) => c.host === apiHost);
   // A key lent for the harness's own service means the lead runs on that key, in a home folder of its own:
   // the owner's sign-in and the owner's other sessions are not within its reach. A guest's task runs no other way.
   const key = lent.creds.find((c) => c.name === s.driver.key.secret && c.host === s.driver.key.host);
@@ -880,11 +876,11 @@ async function setUpLead(
       branch: work.branch,
       base: work.base,
       from: work.from,
+      confined: !!s.sandbox,
       pullRequests: canPr,
     }),
     hub: { url: s.hubUrl, tokenEnv: "HYPHA_TASK_TOKEN" },
     ...(s.model && { model: s.model }),
-    ...(s.budgetUsd && { budgetUsd: s.budgetUsd }),
   };
   const env: Record<string, string> = {
     ...s.env,
@@ -947,10 +943,13 @@ async function setUpLead(
         // By its full path: on Windows a bare name could be a script of that name, which a shell would run (see tree.ts).
         const first = program(command[0]!, env.PATH);
         if (!first) throw new Error(`${command[0]} is not a program this host can start.`);
-        return (bare = Bun.spawn([...first, ...command.slice(1)], {
-          cwd: work.dir,
+        // Through the tether, which holds the lead to this host: a host that is killed takes its leads with
+        // it (tether.ts). The pipe is the hold, and nothing is written to it. Started in the task's own
+        // folder, not the project's copy, so that nothing of the project is read by what stands between.
+        return (bare = Bun.spawn([...TETHER, work.dir, "--", ...first, ...command.slice(1)], {
+          cwd: leadDir,
           env,
-          stdin: "ignore",
+          stdin: "pipe",
           stdout: "pipe",
           stderr: "pipe",
         }));
@@ -1005,7 +1004,7 @@ async function setUpLead(
       closeProxy,
       restrictProxy: () => proxy?.restrict(),
       async end() {
-        if (bare) endTree(bare, "SIGKILL");
+        if (bare) endTethered(bare);
         await clear().catch(() => {});
       },
     };

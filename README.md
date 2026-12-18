@@ -77,7 +77,7 @@ sign-in access. A Windows host takes only your own work and cannot serve a pool.
 irm https://raw.githubusercontent.com/goondocks-co/hypha/main/install.ps1 | iex
 ```
 
-**macOS or Linux** — use a terminal with Apple’s command line tools on macOS or bubblewrap on Linux.
+**macOS or Linux** — your own tasks need nothing more. To confine a task (someone else’s, a pool’s, or your own when you choose it), a host needs Apple’s command line tools on macOS or bubblewrap on Linux; the script says when one is missing and goes on.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh

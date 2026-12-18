@@ -23,7 +23,7 @@ case $(uname -s) in
   Darwin) os=darwin ;;
   Linux) os=linux ;;
   *)
-    echo "Hypha's host runs on macOS and Linux. It confines every task with the system's own sandbox, and has none for $(uname -s)." >&2
+    echo "This script installs Hypha's host on macOS and Linux, and this is $(uname -s). On Windows use install.ps1." >&2
     exit 1
     ;;
 esac
@@ -45,17 +45,27 @@ else
   need "sha256sum or shasum, to check the download" "Install coreutils, then run this again."
 fi
 have git || need "git, which every task works in" "Install git, then run this again."
+[ "$missing" = 0 ] || exit 1
+# Your own tasks run as you do. A task is confined only when it is someone else's, when this is a pool's host,
+# or when you choose it, and only then is the system's sandbox needed: on macOS one small helper is built on
+# this machine the first time, with Apple's developer tools; on Linux it is bubblewrap. A machine without it
+# takes the rest of its work all the same, so this is said and stops nothing.
+confines=
 case $os in
   darwin)
-    # Tasks are confined with the system's own sandbox. One small helper is built on this machine the first
-    # time, and `cc` is there only once Apple's developer tools are: without them it offers to install them.
-    /usr/bin/xcode-select -p >/dev/null 2>&1 || need "Apple's command line tools, to build the helper that ends a task's leftover processes" "Run: xcode-select --install"
+    if ! /usr/bin/xcode-select -p >/dev/null 2>&1; then
+      confines="Apple's command line tools (xcode-select --install)"
+      # Without them the git that macOS itself has only offers to install them: it is not a git to work in.
+      if [ "$(command -v git)" = /usr/bin/git ]; then
+        need "a git that runs: the one macOS has is part of Apple's command line tools" "Run: xcode-select --install, or install git another way, then run this again."
+        exit 1
+      fi
+    fi
     ;;
   linux)
-    have bwrap || need "bubblewrap, which confines a task" "Debian or Ubuntu: sudo apt install bubblewrap. Fedora: sudo dnf install bubblewrap."
+    have bwrap || confines="bubblewrap (Debian or Ubuntu: sudo apt install bubblewrap. Fedora: sudo dnf install bubblewrap)"
     ;;
 esac
-[ "$missing" = 0 ] || exit 1
 
 asset=hypha-host-$os-$arch
 if [ -n "${HYPHA_VERSION:-}" ]; then
@@ -84,9 +94,10 @@ chmod 755 "$tmp/$asset"
 version=$("$tmp/$asset" --version) || { echo "The downloaded host does not run on this machine. Nothing was installed." >&2; exit 1; }
 mv -f "$tmp/$asset" "$bin/hypha-host" || { echo "Could not install $bin/hypha-host. Any earlier one is unchanged." >&2; exit 1; }
 
+[ -z "$confines" ] || echo "Note: this machine cannot confine a task yet, so it runs your own tasks and no one else's. Confining needs $confines."
 # bubblewrap can be installed and still not allowed to make a sandbox: the host then takes no task that needs
 # one. The same check the host makes when it starts; it is said here, and stops nothing.
-if [ "$os" = linux ] && ! bwrap --unshare-pid --unshare-net --ro-bind / / /bin/true >/dev/null 2>&1; then
+if [ "$os" = linux ] && have bwrap && ! bwrap --unshare-pid --unshare-net --ro-bind / / /bin/true >/dev/null 2>&1; then
   echo "Note: bubblewrap is installed but could not make a sandbox on this machine, so the host cannot confine a task yet."
   if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || true)" = 1 ]; then
     cat <<'NOTE'

@@ -165,10 +165,13 @@ It needs:
 - Claude Code or Codex, installed and signed in as you. The host runs your own work on your own sign-in,
   unless the task is confined and you lend a key for that harness to the project. With more than one
   subscription to a harness, see "Accounts" below.
-- macOS: Apple's command line tools (`xcode-select --install`), for one small helper built on first use.
-  The install script checks that they are installed, not only that a compiler's name answers.
-- Linux: bubblewrap (`sudo apt install bubblewrap`, or `sudo dnf install bubblewrap`), for the sandbox. The
-  install script asks for it on every machine, though a host uses it only for tasks it confines. Installed is not
+- To confine a task (someone else's, a pool's, or your own when you choose it), the system's sandbox. A
+  machine without it runs your own tasks, not confined, and takes no task that has to be: the install script
+  says in one line what is missing and goes on, and the host's page says it too.
+  - macOS: Apple's command line tools (`xcode-select --install`), for one small helper built on first use.
+    The install script checks that they are installed, not only that a compiler's name answers. They also
+    bring the git that macOS has: without them the script asks for a git that runs.
+  - Linux: bubblewrap (`sudo apt install bubblewrap`, or `sudo dnf install bubblewrap`). Installed is not
   always allowed: Ubuntu 24.04 and later let a program make the namespaces a sandbox needs only when AppArmor
   has a profile that says it may, and bubblewrap there may have none. The install script and the host's page
   say when that is so. Ubuntu's [24.04 release notes](https://documentation.ubuntu.com/release-notes/24.04/)
@@ -499,15 +502,16 @@ picks only among your own hosts.
 
 ### Pull requests
 
-The host pushes a task's branch. A task of your own that is not confined can open a pull request with your
-own `gh` and your own sign-in, once **Let a lead open a pull request for its branch** is ticked on the host's
-page: nothing more is needed. A confined task cannot reach the project's remote (unless the host's reach
-list names it) and holds no sign-in of yours. For a confined task to open a pull request, on GitHub:
+The host pushes a task's branch, and the lead opens a pull request for it when it judges the work ready for a
+person and it can. There is no setting for it. A task of your own that is not confined opens one with your
+own `gh` and your own sign-in: nothing more is needed, and on a machine where you are not signed in it opens
+none and says so. A confined task cannot reach the project's remote (unless the host's reach list names it)
+and holds no sign-in of yours: keeping a key for the project's API on the host is what lets it, and is the
+permission. For a confined task to open a pull request, on GitHub:
 
 1. Install the GitHub CLI, `gh`, on the host, where the host's `PATH` finds it. The lead runs `gh api`.
 2. Create a fine-grained token for that repository with Pull requests read and write.
-3. On the host's page, tick **Let a lead open a pull request for its branch** and click **Save**.
-4. Under **Secrets this machine lends**, add a secret: **Name** `GH_TOKEN` (or `GITHUB_TOKEN`: `gh` reads either, and
+3. Under **Secrets this machine lends**, add a secret: **Name** `GH_TOKEN` (or `GITHUB_TOKEN`: `gh` reads either, and
    no other name works), **For host** `api.github.com`, **Value** the token, **Only for projects** this
    project (blank is every project), **Limit to** "reading the project and opening pull requests". Click
    **Add secret**: it is separate from **Save**.
@@ -570,8 +574,8 @@ checked against the code.
 `/hypha pool list` lists pools, `/hypha pool <name>` shows one, `host remove`, `member remove` and `admin
 remove` take people and hosts out. A pool at its budget refuses new work. Hosts report usage when
 figures change (every minute at most) and after each turn; a report that puts the pool or a person over
-asks running work to stop, and its host has a minute. A late report means a later stop. The setting **Stop a lead past (US$)** on the host's page is a
-different limit and works for Claude Code only.
+asks running work to stop, and its host has a minute. A late report means a later stop. A host has no limit
+of its own on what a lead spends: a budget is a pool's.
 
 ## 4. Sessions and other clients
 
@@ -862,10 +866,7 @@ workspace's and the project's, and stay.
 | Lead with | `claude` | `claude` or `codex`. Another is used if it is not installed, cannot start inside the sandbox (the page says so, and why) or, for other people's tasks, has no lent key |
 | Accounts my own tasks run on | each harness's default account | See "Accounts". One box for each account found signed in. It is `accounts` in `host.json`: for each harness, `"default"` or an account's folder |
 | Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: the page's status line lists them under "Waiting", and the log says "T-n waits". A task begun here that waits for a person's answer, or for tasks its lead opened, is parked and does not count: the status line lists it under "Parked" |
-| Stop a lead past (US$) | 0, no limit | Claude Code only: Codex ignores it. 0 to 10000 |
-| Minutes to keep working without the hub | 15 | 1 to 1440, counted from the first failed renewal. Once the last confirmed lease runs out, the host pauses new pushes and hand-back. A confined lead can reach its harness provider and the hub through the proxy. An unconfined lead can still write outside the machine using the owner's sign-ins. The host resumes sharing if the hub renews the lease, or stops the run as lost when this limit is reached |
 | This is a pool's host | off | See "Pools" |
-| Let a lead open a pull request for its branch | off | See "Pull requests" |
 | Keep hypha-host current by itself | on | See "Updating a host". Unticked, the program changes only when you run `hypha-host update`. It is `autoUpdate` in `host.json`, which sessions on a machine with no host read too; `hypha-host update --auto on\|off` sets it there |
 | Confine my own tasks too | off | Off, a task of your own runs as you do, with your whole set-up. On, it runs in the sandbox ([safety.md](safety.md)). Other people's tasks and a pool's are confined either way. Turning this on in Windows leaves the host unable to run tasks |
 | More places a task may reach | none | One per line: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages (what it fetches is kept in the task's own folder until the task ends, not in your `~/.npm` or `~/.cache`) |
@@ -885,6 +886,15 @@ tasks it opened is written down the same way. (A `host.json` written by 0.8.0 or
 `limits.answerMinutes`: it is ignored, and left out the next time the file is saved. Against a hub of 0.8.0
 or before, a question nobody answers is still closed after `CLOSE_AFTER_HOURS`, and a host away for more
 than two minutes loses its waiting tasks to a new offer, as before.)
+
+**A host that cannot reach the hub** keeps its tasks working, for as long as that lasts: no setting ends
+them. Once the two minutes it was last given for a task have run out it pushes nothing and hands nothing
+back, and a confined lead reaches only its harness's provider and the hub; an unconfined lead can still
+write outside the machine with your own sign-ins. When the hub answers again, a task that is still this
+host's goes on as if nothing had happened and what was held back is sent. One the hub has offered again
+meanwhile is dropped here, the log says so, and its folder is kept. (A `host.json` written by 0.9.0 or
+before may hold `limits.unreachableMinutes`, `limits.budgetUsd` and `pullRequests`: they are ignored, and
+left out the next time the file is saved.)
 
 **Taking a task's session up by hand.** Under its status line the page lists each task begun here, running or
 waiting, with the harness that leads it, the account of yours it runs on, that harness's own id for the

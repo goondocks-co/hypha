@@ -104,7 +104,6 @@ export const claude: Driver = {
       f.mcp,
       "--strict-mcp-config",
       ...(s.model ? ["--model", s.model] : []),
-      ...(s.budgetUsd ? ["--max-budget-usd", String(s.budgetUsd)] : []),
       ...(session ? ["--resume", session] : []),
     ];
   },

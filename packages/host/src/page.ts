@@ -97,15 +97,10 @@ function changes(cfg: Config, b: Record<string, any>): Config {
   if (b.accounts && typeof b.accounts === "object" && !Array.isArray(b.accounts))
     for (const [h, l] of Object.entries(b.accounts)) next.accounts[h] = [...new Set(list(l).map(underHome))];
   if ("pool" in b) next.pool = b.pool === true;
-  if ("pullRequests" in b) next.pullRequests = b.pullRequests === true;
   if ("autoUpdate" in b) next.autoUpdate = b.autoUpdate === true;
   if (b.limits) {
-    next.limits = {
-      ...cfg.limits,
-      tasks: Math.round(count(b.limits.tasks, 1, 16, cfg.limits.tasks)),
-      budgetUsd: count(b.limits.budgetUsd, 0, 10_000, cfg.limits.budgetUsd),
-      unreachableMinutes: count(b.limits.unreachableMinutes, 1, 24 * 60, cfg.limits.unreachableMinutes),
-    };
+    // A page from before may still send a sum of dollars and a number of minutes without the hub: neither is kept.
+    next.limits = { ...cfg.limits, tasks: Math.round(count(b.limits.tasks, 1, 16, cfg.limits.tasks)) };
   }
   if (b.confine) {
     next.confine = { ...cfg.confine, ...("on" in b.confine && { on: b.confine.on === true }) };
@@ -215,14 +210,12 @@ code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;c
 <div class="warn" id="unreached"></div>
 <div class="warn" id="unpushed"></div>
 <label>Projects found</label><div id="projects"></div><small>Untick a project to take no work on it.</small>
-<div class="row"><div><label for="lead">Lead with</label><select id="lead"></select></div><div><label for="tasks">Tasks at once</label><input type="number" id="tasks" min="1" max="16"></div><div><label for="budget">Stop a lead past (US$, Claude Code only; 0 for no limit)</label><input type="number" id="budget" min="0" step="1"></div></div>
+<div class="row"><div><label for="lead">Lead with</label><select id="lead"></select></div><div><label for="tasks">Tasks at once</label><input type="number" id="tasks" min="1" max="16"></div></div>
 <label>Accounts my own tasks run on</label><div id="accounts"></div><small>A harness keeps each sign-in in a folder of its own, so you can have more than one account of it here. Each is listed once its harness says that folder is signed in. Your tasks go across the ticked ones in turn. Other people's tasks never run on any of them.</small>
 <div class="warn" id="unfit"></div>
 <div class="warn" id="wide"></div>
-<div class="row"><div><label for="unreachable">Minutes to keep working without the hub</label><input type="number" id="unreachable" min="1"></div></div>
-<small>A task whose lead has asked a person a question waits for the answer as long as it takes. It keeps its work, gives up its place among the tasks at once so another can run, and goes on when the answer comes, also after this host has been stopped and started or the machine has been off.</small>
+<small>A task whose lead has asked a person a question waits for the answer as long as it takes. It keeps its work, gives up its place among the tasks at once so another can run, and goes on when the answer comes, also after this host has been stopped and started or the machine has been off. A host that cannot reach the hub keeps its tasks working here for as long as that lasts, and nothing they made leaves this machine until the hub answers again.</small>
 <label class="check"><input type="checkbox" id="pool"> This is a pool's host. Every task, mine included, runs confined and only on a key kept here; never on my sign-in. A pool takes only a host that says this.</label>
-<label class="check"><input type="checkbox" id="prs"> Let a lead open a pull request for its branch. Needs a secret for the project's API host, below.</label>
 <label class="check"><input type="checkbox" id="auto"> Keep hypha-host current by itself. It looks for a newer release at most once a day, and this host moves to it when no task is running or waiting. Unticked, it changes only when you run <code>hypha-host update</code>.</label>
 
 <h2>What a task can touch</h2>
@@ -233,7 +226,7 @@ code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;c
 <p><button class="main" id="save" disabled><span>Save</span></button> <span id="said"></span></p>
 
 <h2>Secrets this machine lends</h2>
-<p class="note">A task never holds a value. It is given a stand-in, and this machine puts the value on requests to the one host it is for. Values are kept in a file only you can read, and are never shown again.</p>
+<p class="note">A task never holds a value. It is given a stand-in, and this machine puts the value on requests to the one host it is for. Values are kept in a file only you can read, and are never shown again. A secret for a project's API host (<code>api.github.com</code>) is what lets a confined task open a pull request for its branch: limit it to "reading the project and opening pull requests". A task of yours that is not confined opens one with your own sign-in.</p>
 <table><thead><tr><th>Name</th><th>For host</th><th>Projects</th><th>Limited to</th><th></th></tr></thead><tbody id="secrets"></tbody></table>
 <div class="row"><div><label for="sname">Name</label><input type="text" id="sname" placeholder="ANTHROPIC_API_KEY" autocomplete="off"></div><div><label for="shost">For host</label><input type="text" id="shost" placeholder="api.anthropic.com" autocomplete="off"></div></div>
 <label for="svalue">Value</label><input type="password" id="svalue" autocomplete="off">
@@ -271,8 +264,8 @@ async function fill() {
   $("wide").replaceChildren(...state.wide.map((x) => el("div", "A task with " + x.harness + " can read and write all of " + x.harness + "'s own folders on this machine, as before: " + x.why)));
   // The harness chosen stays the choice while it cannot lead here (not installed, or shut out by the sandbox): shown as such, so a save does not quietly choose another.
   $("lead").replaceChildren(...(state.harnesses.includes(c.lead) ? state.harnesses : [c.lead, ...state.harnesses]).map((h) => { const o = el("option", state.harnesses.includes(h) ? h : h + " (cannot lead here now)", { value: h }); o.selected = h === c.lead; return o; }));
-  $("tasks").value = c.limits.tasks; $("budget").value = c.limits.budgetUsd; $("unreachable").value = c.limits.unreachableMinutes;
-  $("pool").checked = c.pool; $("prs").checked = c.pullRequests; $("auto").checked = c.autoUpdate; $("confine").checked = c.confine.on;
+  $("tasks").value = c.limits.tasks;
+  $("pool").checked = c.pool; $("auto").checked = c.autoUpdate; $("confine").checked = c.confine.on;
   $("reach").value = c.confine.reach.join("\\n"); $("read").value = c.confine.read.join("\\n"); $("write").value = c.confine.write.join("\\n");
   $("sonly").replaceChildren(el("option", "any request to that host", { value: "" }), ...state.presets.map((p) => el("option", p === "pr" ? "reading the project and opening pull requests" : p, { value: p })));
   $("secrets").replaceChildren(...(state.secrets.length ? state.secrets.map((s) => {
@@ -290,8 +283,8 @@ $("save").onclick = async () => {
   const r = await send("POST", "/api/config", {
     accounts,
     available: $("available").checked, folders: lines("folders"), projects: boxes.length && ticked.length < boxes.length ? ticked : null, lead: $("lead").value,
-    pool: $("pool").checked, pullRequests: $("prs").checked, autoUpdate: $("auto").checked,
-    limits: { tasks: +$("tasks").value, budgetUsd: +$("budget").value, unreachableMinutes: +$("unreachable").value },
+    pool: $("pool").checked, autoUpdate: $("auto").checked,
+    limits: { tasks: +$("tasks").value },
     confine: { on: $("confine").checked, reach: lines("reach"), read: lines("read"), write: lines("write") },
   });
   $("said").textContent = r.ok ? "Saved." : r.message; load();

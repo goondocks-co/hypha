@@ -39,7 +39,10 @@ questions off, in a copy of the project. Nothing of Hypha's stands between it an
 it can read and write any file you can, use every sign-in of yours (GitHub, cloud accounts, the harness's
 own), load your harness's settings, plugins and hooks, and reach any place on the network. It is the same
 reach a session of yours has when you let it run without asking, with nobody watching. What steers it is the
-ask, and whatever it reads on the way. Tick **Confine my own tasks too** when you want your own tasks held
+ask, and whatever it reads on the way. One thing does hold it: the lead ends when
+the host does. It is started through a small part of the host program that holds a pipe from the host, and
+when the host goes, however it goes (stopped, killed, the machine shutting down), that part ends the lead
+and what the lead started. Tick **Confine my own tasks too** when you want your own tasks held
 to the limits below: for work on code you do not trust, or on a machine that holds more than the task
 should see. Nothing changes for other people's tasks either way: they are always confined.
 
@@ -192,8 +195,9 @@ What that does and does not protect:
 - A secret with no "Limit to" can be used for any request to its host: a task may make any call there, as
   you, with that key. A limit (the pull-request one, or lines of your own) narrows that to named calls. The
   one exception is a secret for the project's own API host, such as `api.github.com`: it reaches a task only
-  when pull requests are ticked, and then under the pull-request limit unless it was kept with limits of
-  its own.
+  for pull requests, under the pull-request limit unless it was kept with limits of its own. Keeping one
+  here for a project is what lets that project's confined tasks open a pull request: there is no setting
+  beside it.
 - The reply is not cleaned. If a service echoes the key back in a reply or an error, the task can read it.
   The host removes a partly starred-out key from the task's result, and nothing more: what the lead posts
   or asks on the way is sent as written.
@@ -306,5 +310,7 @@ Not protected against:
 - A host that has lost the hub, where the task is not confined. When a host cannot renew its hold on a task
   before the two minutes it was last given run out, the hub may give the task to another host. From then the
   first host pushes nothing and a confined task reaches only its model provider and the hub, until the hub
-  answers again. A task that is not confined has no proxy: its agent can still write outside the machine with
-  your own sign-ins while the other host works on the same task.
+  answers again, however long that is: the work goes on meanwhile, and no number of minutes ends it. When the
+  hub answers it says whose the task is: still this host's, and what was held back is sent; or another's, and
+  the run is dropped with its folder kept. A task that is not confined has no proxy: its agent can still
+  write outside the machine with your own sign-ins while the other host works on the same task.

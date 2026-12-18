@@ -9,9 +9,35 @@ export interface Brief {
   base: string;
   /** Other tasks' branches this one started from: its own began at the first. Empty when it started from the base. */
   from: string[];
-  /** May the lead open a pull request for its branch? */
+  /**
+   * Does the lead run in the sandbox? Left out: it does. One that does not is its owner's own work, run as the
+   * owner would run it, with the owner's files, tools and sign-ins.
+   */
+  confined?: boolean;
+  /**
+   * Can the lead open a pull request for its branch? A confined one can when a key for the project's API is
+   * lent to it; one that is not confined uses its owner's own sign-in for the project's forge.
+   */
   pullRequests: boolean;
 }
+
+/** What a lead is told of opening a pull request: by the calls a lent key allows, or as its owner would. */
+const pullRequest = (b: Brief) => {
+  const ready = `- When the work is committed and you judge it ready for a person to review, open one pull request from ${b.branch} into ${b.base}, unless one is already open.`,
+    said = `Give the pull request's address (its html_url) on a line starting "PR: ".`;
+  if (!b.pullRequests) return "- Do not open pull requests, comment on issues or publish anything.";
+  if (b.confined === false)
+    return `${ready} Wait until \`git ls-remote origin ${b.branch}\` gives your last commit: the host has then put it on the remote. Use the sign-in this machine's owner has for the project (on GitHub, \`gh pr list --head ${b.branch} --state open\` to see whether one is open, and \`gh pr create --head ${b.branch} --base ${b.base} --title ... --body ...\`). If this machine is not signed in for that, open none and say so in your summary. ${said} Do not comment on issues or publish anything else.`;
+  return `${ready} On GitHub the key lent for this is good for these calls only, on this project: \`gh api repos/${b.project}/branches/${b.branch} --jq .commit.sha\` (wait until it gives your last commit: the host has then put it on the remote), \`gh api "repos/${b.project}/pulls?head=${b.project.split("/")[0]}:${b.branch}&state=open"\` (is one open already?), and \`gh api -X POST repos/${b.project}/pulls -f title=... -f body=... -f head=${b.branch} -f base=${b.base}\`. The \`gh pr\` commands go another way and are refused. ${said}`;
+};
+
+/** What a lead is told of where it may reach: held to its folder, or working as its owner does. */
+const reach = (b: Brief) =>
+  b.confined === false
+    ? `- You work as the person whose machine this is, with their files, tools and sign-ins: nothing here holds you to this folder. Keep what you change inside it unless the ask says otherwise.
+- Do not push: the host puts the branch on the remote for you.`
+    : `- You are confined to this folder and what the host gives you. A file or folder you are refused ("Operation not permitted") is outside your limits, not broken; do not look for a way around it. On macOS, git may print "couldn't create cache file" lines before its output: they are harmless.
+- You cannot reach the remote and must not try to push. You can reach only the places this host allows; a refused connection means that place is not on its list, and trying another way will not help.`;
 
 /** Names as a sentence lists them: "a", "a and b", "a, b and c". */
 export const listed = (names: string[]) =>
@@ -33,8 +59,7 @@ export const instructions = (
 
 Where you work
 - This folder is the task's own copy of the project, on branch ${b.branch}, started from ${b.from[0] ?? b.base}. Commit your work on that branch as you finish each part, so it is not lost if this machine goes away. The host shares the branch with the project's remote for you within about half a minute of each commit. In this copy that starting point is origin/${b.from[0] ?? b.base}: there is no local branch of that name.${startedFrom(b)}
-- You are confined to this folder and what the host gives you. A file or folder you are refused ("Operation not permitted") is outside your limits, not broken; do not look for a way around it. On macOS, git may print "couldn't create cache file" lines before its output: they are harmless.
-- You cannot reach the remote and must not try to push. You can reach only the places this host allows; a refused connection means that place is not on its list, and trying another way will not help.
+${reach(b)}
 - If you give part of the work to a helper with its own work tree, name its branch ${b.branch}.<name> and merge it into ${b.branch} when it is done. Only branches with those names are kept.
 
 How to lead
@@ -43,7 +68,7 @@ How to lead
 - When you decide something that shapes the rest of the work (an approach, a trade-off, an answer the task asked for), record it before acting on it: call the post tool of the hypha server with task_id "${b.task}", kind "decision", and one or two sentences saying what and why. If you are interrupted, whoever picks the task up reads these first.
 - Post progress at milestones, a few times in a task, not as a stream.
 - Run the project's own checks for what you changed, and say which you ran and what they showed.
-${b.pullRequests ? `- When the work is committed and you judge it ready for a person to review, open one pull request from ${b.branch} into ${b.base}, unless one is already open. On GitHub the key lent for this is good for these calls only, on this project: \`gh api repos/${b.project}/branches/${b.branch} --jq .commit.sha\` (wait until it gives your last commit: the host has then put it on the remote), \`gh api "repos/${b.project}/pulls?head=${b.project.split("/")[0]}:${b.branch}&state=open"\` (is one open already?), and \`gh api -X POST repos/${b.project}/pulls -f title=... -f body=... -f head=${b.branch} -f base=${b.base}\`. The \`gh pr\` commands go another way and are refused. Give the pull request's address (its html_url) on a line starting "PR: ".` : "- Do not open pull requests, comment on issues or publish anything."}
+${pullRequest(b)}
 
 Working with other tasks
 - This task may be one of several in a thread. The get_task tool of the hypha server, with task_id "${b.task}", lists them under "thread": what each is for, who holds it and how it stands. A task's branch is hypha/<its id in lower case>.

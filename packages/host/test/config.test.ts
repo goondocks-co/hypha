@@ -26,14 +26,33 @@ describe("a host's settings", () => {
 
   it("set no limit to how long a question waits for a person, and take a file written when there was one", () => {
     const dir = fresh();
-    expect(load().limits).toEqual({ tasks: 2, budgetUsd: 0, unreachableMinutes: 15, keepDays: 7 });
+    expect(load().limits).toEqual({ tasks: 2, keepDays: 7 });
     // A host set up when a question waited a set number of minutes has that in its file. It loads as it is,
     // the number means nothing any more, and the next save leaves it out.
     writeFileSync(join(dir, "host.json"), JSON.stringify({ format: 1, limits: { answerMinutes: 30, tasks: 3 } }));
     const c = load();
-    expect(c.limits).toEqual({ tasks: 3, budgetUsd: 0, unreachableMinutes: 15, keepDays: 7 });
+    expect(c.limits).toEqual({ tasks: 3, keepDays: 7 });
     save(c);
     expect(readFileSync(join(dir, "host.json"), "utf8")).not.toContain("answerMinutes");
+  });
+
+  it("take a file from when a lead was stopped at a sum of dollars, pull requests were a setting and work without the hub had a limit, and keep none of the three", () => {
+    const dir = fresh();
+    expect(defaults()).not.toHaveProperty("pullRequests");
+    writeFileSync(
+      join(dir, "host.json"),
+      JSON.stringify({
+        format: 1,
+        pullRequests: true,
+        limits: { tasks: 4, budgetUsd: 5, unreachableMinutes: 15, keepDays: 3 },
+      }),
+    );
+    const c = load();
+    expect(c.limits).toEqual({ tasks: 4, keepDays: 3 });
+    expect(c).not.toHaveProperty("pullRequests");
+    save(c);
+    const text = readFileSync(join(dir, "host.json"), "utf8");
+    for (const gone of ["budgetUsd", "unreachableMinutes", "pullRequests"]) expect(text).not.toContain(gone);
   });
 
   it("keep the program current by itself unless the file plainly says not to, on the stable channel unless it says beta", () => {

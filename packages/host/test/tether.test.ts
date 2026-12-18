@@ -1,0 +1,124 @@
+// What holds an unconfined lead to its host (src/tether.ts): tried with real processes, on each system the
+// checks run on, since what it relies on is the system's own doing (a pipe's end when its holder dies).
+import { describe, expect, it } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { endTethered, TETHER } from "../src/tether";
+
+const windows = process.platform === "win32";
+const bun = process.execPath;
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const until = async (what: () => boolean, ms = 15_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (what()) return true;
+  return what();
+};
+const fresh = () => realpathSync(mkdtempSync(join(tmpdir(), "hypha-tether-")));
+const pidIn = (file: string) => Number(readFileSync(file, "utf8"));
+
+/** A stand-in for a lead: it says which process it is, starts one of its own that says the same, and stays. */
+function lead(dir: string) {
+  const file = join(dir, "lead.js");
+  writeFileSync(
+    file,
+    `const { writeFileSync } = require("node:fs"), { join } = require("node:path");
+writeFileSync(join(${JSON.stringify(dir)}, "cwd"), process.cwd());
+if (process.argv[2] === "helper") writeFileSync(join(${JSON.stringify(dir)}, "helper.pid"), String(process.pid));
+else {
+  Bun.spawn([process.execPath, __filename, "helper"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  process.on("SIGINT", () => { writeFileSync(join(${JSON.stringify(dir)}, "interrupted"), "yes"); process.exit(0); });
+  writeFileSync(join(${JSON.stringify(dir)}, "lead.pid"), String(process.pid));
+  console.log("lead is here");
+}
+setInterval(() => {}, 1000);`,
+  );
+  return file;
+}
+
+describe("an unconfined lead is held to its host", () => {
+  it("ends, with what it started, when the host that started it is killed outright", async () => {
+    const dir = fresh(),
+      work = fresh(),
+      script = lead(dir);
+    // A stand-in for the host: it starts the lead through the tether as the runner does, and is then killed.
+    const host = join(dir, "host.js");
+    writeFileSync(
+      host,
+      `Bun.spawn(${JSON.stringify([...TETHER, work, "--", bun, script])}, { cwd: ${JSON.stringify(dir)}, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+setInterval(() => {}, 1000);`,
+    );
+    const h = Bun.spawn([bun, host], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    try {
+      expect(await until(() => existsSync(join(dir, "lead.pid")) && existsSync(join(dir, "helper.pid")))).toBe(true);
+      const [l, helper] = [pidIn(join(dir, "lead.pid")), pidIn(join(dir, "helper.pid"))];
+      expect([alive(l), alive(helper)]).toEqual([true, true]);
+      // It runs in the folder it was given, not the one the tether was started in.
+      expect(realpathSync(readFileSync(join(dir, "cwd"), "utf8"))).toBe(work);
+      h.kill("SIGKILL"); // nothing of the host's own runs after this
+      await h.exited;
+      expect(await until(() => !alive(l) && !alive(helper))).toBe(true);
+    } finally {
+      h.kill("SIGKILL");
+      for (const f of ["lead.pid", "helper.pid"])
+        if (existsSync(join(dir, f)) && alive(pidIn(join(dir, f)))) process.kill(pidIn(join(dir, f)), "SIGKILL");
+    }
+  }, 60_000);
+
+  it("ends, with what it started, when its host ends it, and passes the lead's output and exit code on", async () => {
+    const dir = fresh(),
+      script = lead(dir);
+    const t = Bun.spawn([...TETHER, dir, "--", bun, script], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    try {
+      expect(await until(() => existsSync(join(dir, "lead.pid")) && existsSync(join(dir, "helper.pid")))).toBe(true);
+      const [l, helper] = [pidIn(join(dir, "lead.pid")), pidIn(join(dir, "helper.pid"))];
+      endTethered(t);
+      await t.exited;
+      expect(await until(() => !alive(l) && !alive(helper))).toBe(true);
+      expect(await new Response(t.stdout).text()).toContain("lead is here");
+    } finally {
+      t.kill("SIGKILL");
+    }
+    const code = Bun.spawn([...TETHER, dir, "--", bun, "-e", "console.log('said'); process.exit(7)"], {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(await code.exited).toBe(7);
+    expect(await new Response(code.stdout).text()).toBe("said\n");
+    // A command that is not there is said, and is not a lead that ended well.
+    const none = Bun.spawn([...TETHER, dir, "--", join(dir, "no-such-program")], {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(await none.exited).not.toBe(0);
+  }, 60_000);
+
+  it.skipIf(windows)(
+    "passes an interruption on to the lead alone, which ends its own turn",
+    async () => {
+      const dir = fresh(),
+        script = lead(dir);
+      const t = Bun.spawn([...TETHER, dir, "--", bun, script], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+      try {
+        expect(await until(() => existsSync(join(dir, "lead.pid")) && existsSync(join(dir, "helper.pid")))).toBe(true);
+        const helper = pidIn(join(dir, "helper.pid"));
+        t.kill("SIGINT");
+        expect(await t.exited).toBe(0); // the lead's own answer to it
+        expect(existsSync(join(dir, "interrupted"))).toBe(true);
+        // As before there was a tether: what the lead started is the lead's to end on an interruption.
+        if (alive(helper)) process.kill(helper, "SIGKILL");
+      } finally {
+        t.kill("SIGKILL");
+      }
+    },
+    60_000,
+  );
+});

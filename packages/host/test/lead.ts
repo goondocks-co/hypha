@@ -80,10 +80,8 @@ export function world(driver: Driver, h: Hub, more: Partial<Settings> = {}) {
     read: [],
     write: [],
     sockets: [],
-    pullRequests: false,
     // A place of its own, as a host with room gives: left and taken again without waiting.
     place: { leave() {}, take: async () => {} },
-    unreachableMs: 60_000,
     env: { PATH: process.env.PATH!, HOME: top },
     log: (t) => logs.push(t),
     ...more,
