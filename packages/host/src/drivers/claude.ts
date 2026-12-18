@@ -1,6 +1,7 @@
 // Claude Code as a lead: `claude -p` with streamed JSON, continued with --resume.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { real } from "../sandbox/shared";
 import type { Driver, Setup, Turn, Step } from "./index";
 
 const files = (s: Setup) => ({ instructions: join(s.dir, "instructions.md"), mcp: join(s.dir, "mcp.json") });
@@ -15,6 +16,45 @@ export const claude: Driver = {
     read: process.platform === "darwin" ? [join(home, "Library/Keychains")] : [],
     write: [join(home, ".claude"), join(home, ".claude.json")],
   }),
+
+  // One task's part of those folders, on macOS only. Tried there with Claude Code 2.1: a run answers, uses its
+  // tools, starts a helper of its own and takes up its session again with no more than this. On Linux the
+  // sign-in is a file in this folder and the sandbox cannot yet open part of a folder, and Windows has no
+  // sandbox, so both are given all of `folders` as before. So is every task with Codex.
+  narrow(home, work) {
+    if (process.platform !== "darwin") return null;
+    let at: string;
+    try {
+      at = real(work);
+    } catch {
+      return null;
+    }
+    // Claude Code's own rule: the work folder's path, each character that is not a letter or a digit made a
+    // dash. A long name it cuts short and ends with letters of its own, and other alphabets were not tried:
+    // a task in such a folder is not narrowed.
+    const name = at.replace(/[^A-Za-z0-9]/g, "-");
+    if (name.length >= 200 || /[^\x20-\x7e]/.test(at)) return null;
+    const own = join(home, ".claude"),
+      sessions = join(own, "projects", name);
+    return {
+      // Its settings, and the owner's plugins, skills and hooks, as before; the sign-in in the keychain.
+      read: [join(home, "Library/Keychains"), own, join(home, ".claude.json")],
+      // Its own sessions: without this folder a run answers and cannot be taken up again.
+      write: [sessions],
+      // Every other project's sessions, and what was typed at every prompt on this machine.
+      hide: [join(own, "projects"), join(own, "history.jsonl")],
+      // The sign-in. A confined run cannot write the keychain, and keeps a renewed sign-in in this file
+      // instead, written beside itself and renamed, under a lock; without it a sign-in renewed during a task
+      // would be kept nowhere. The second lock was read in the program and not seen written.
+      files: [".credentials.json", ".storage-write.lock", ".oauth_refresh.lock"].map((f) => join(own, f)),
+      sessions,
+    };
+  },
+  // Its first act in a new session is to begin the session's file, before anything is sent to a model.
+  probe: {
+    command: ["claude", "-p", "Say OK.", "--strict-mcp-config"],
+    env: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+  },
 
   reach: ["api.anthropic.com", "platform.claude.com"],
   key: { secret: "ANTHROPIC_API_KEY", host: "api.anthropic.com", env: "ANTHROPIC_API_KEY" },

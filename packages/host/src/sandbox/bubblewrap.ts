@@ -162,6 +162,11 @@ export function bubblewrap(_state: string): Sandbox {
     async start(spec: Spec): Promise<Running> {
       const bwrap = Bun.which("bwrap");
       if (!bwrap) throw new Error("bubblewrap is not installed.");
+      // Keeping part of a given folder from a task, and opening single files of a closed one, are built for
+      // macOS only. Nothing gives a Linux task such a spec; one that did would be left wider or narrower
+      // than it says, so it is refused.
+      if (spec.hide?.length || spec.files?.length)
+        throw new Error("This sandbox cannot keep part of a given folder from a task yet.");
       const p = paths(spec, "/tmp"),
         bun = real(process.execPath);
 

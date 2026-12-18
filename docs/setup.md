@@ -37,7 +37,9 @@ yet. "Not run" means checked against the code and the platform's documentation o
 - **Claude Code or Codex**, installed on each host and signed in for the host's owner's own work.
 - **A model API key** from the provider, required for work that is not the owner's own: other people's tasks
   and pools run on a key the host lends, never on the owner's sign-in. The owner's own confined tasks use a
-  key lent for that harness too. The provider bills the key's owner.
+  key lent for that harness too. The provider bills the key's owner. On the owner's sign-in a task can use
+  the harness's own folders: all of `~/.codex` with Codex; with Claude Code on macOS only its own sessions
+  and the sign-in file in `~/.claude`, and all of `~/.claude` on Linux ([safety.md](safety.md) has the list).
 
 Before you let anyone else's work run on a host, read [safety.md](safety.md).
 
@@ -916,6 +918,13 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   `PATH` (a version manager's shims do this): name that folder under **More folders a task may read**, or
   install the harness another way. On Linux, a program outside the system's folders and your home folder
   (`/snap`, `/home/linuxbrew`, `/nix`) is not inside the sandbox at all: name its folder the same way.
+- "A task with claude can read and write all of claude's own folders on this machine, as before" on the
+  page or in the log: on macOS a task with Claude Code on your sign-in is held to its own sessions in
+  `~/.claude` (see "Your own sign-in" in [safety.md](safety.md)). The host first starts Claude Code once that
+  way and looks for the session where Claude Code is expected to keep it; this line means it was not there,
+  most likely because a new release of Claude Code keeps sessions elsewhere. Tasks run as they did before
+  this, with all of `~/.claude`. Nothing needs doing. The host tries again when Claude Code's program
+  changes, and when you save the host's page.
 - "has no harness installed that Hypha can lead with": the host's own `PATH` holds neither `claude` nor
   `codex`. The service keeps the `PATH` of the terminal `hypha-host install` was run in. Run it again from a
   terminal where `claude --version` or `codex --version` answers.

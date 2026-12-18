@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxItem, Result, ThreadTask } from "@hypha/protocol";
 import { defaults } from "../src/config";
-import type { Driver } from "../src/drivers";
+import type { Driver, Narrow } from "../src/drivers";
 import { host } from "../src/host";
 import type { Hub } from "../src/hub";
 import { instructions, read } from "../src/instructions";
 import { masked, meter, run, type Place, type Settings } from "../src/runner";
-import { pick, type Sandbox } from "../src/sandbox";
+import { pick, type Sandbox, type Spec } from "../src/sandbox";
 import * as proxy from "../src/proxy";
 import { PRESETS, put } from "../src/secrets";
 import { HELD, answer, asked, heldRefused } from "./held";
@@ -706,6 +706,121 @@ describe("a task on a host", () => {
       "Incorrect API key provided: [part of a key]. You can find",
     );
     expect(masked("a **bold** word and a rule ****** stay")).toBe("a **bold** word and a rule ****** stay");
+  });
+
+  // A harness's own folders: all of them, or the task's own part where the host found that can be relied on.
+  // The sandbox here only keeps what it was asked for; the folders and names are made up.
+  describe.skipIf(windows)("the harness's own folders for a confined task on the owner's sign-in", () => {
+    const VERDICT = "printf 'SAY all done\\\\nVERDICT: done\\n'";
+    function setup(firstTurn: string, more: Partial<Settings> = {}, narrowable = true) {
+      const { h, of } = hub(),
+        specs: Spec[] = [],
+        continued: (string | undefined)[] = [],
+        widened: string[] = [];
+      const base = harness([firstTurn, VERDICT]);
+      const part = (home: string): Narrow => ({
+        read: [join(home, "harness")],
+        write: [join(home, "harness", "sessions", "this-task")],
+        hide: [join(home, "harness", "sessions")],
+        files: [join(home, "harness", "sign-in.json")],
+        sessions: join(home, "harness", "sessions", "this-task"),
+      });
+      const driver: Driver = {
+        ...base,
+        folders: (home) => ({ read: [join(home, "keys")], write: [join(home, "harness")] }),
+        ...(narrowable && { narrow: part }),
+        turn(s, prompt, session) {
+          continued.push(session);
+          return base.turn(s, prompt, session);
+        },
+      };
+      const box = {
+        async start(spec) {
+          specs.push(spec);
+          const process = Bun.spawn(spec.command, {
+            cwd: spec.work,
+            env: spec.env,
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "pipe",
+          });
+          return {
+            process,
+            async end() {
+              process.kill();
+              await process.exited;
+              return 0;
+            },
+          };
+        },
+      } as Sandbox;
+      const w = world(driver, h, { sandbox: box, widen: (why) => void widened.push(why), ...more });
+      return { w, of, specs, continued, widened, home: w.top, sessions: part(w.top).sessions };
+    }
+    const keeping =
+      'mkdir -p "$HOME/harness/sessions/this-task" && : > "$HOME/harness/sessions/this-task/s-1.jsonl" && ';
+
+    it("is the task's own part where the host found the harness keeps a session there, and the session is continued", async () => {
+      const s = setup(keeping + say("still working"), { narrow: () => true });
+      expect((await run(s.w.settings, "T-1").done).ended).toBe("completed");
+      expect(s.specs).toHaveLength(2);
+      for (const spec of s.specs) {
+        expect(spec.hide).toEqual([join(s.home, "harness", "sessions")]);
+        expect(spec.files).toEqual([join(s.home, "harness", "sign-in.json")]);
+        expect(spec.read).toContain(join(s.home, "harness"));
+        expect(spec.write).toContain(s.sessions);
+        expect(spec.write).not.toContain(join(s.home, "harness"));
+      }
+      expect(s.continued).toEqual([undefined, "s-1"]);
+      expect(s.widened).toEqual([]);
+    }, 30_000);
+
+    it("is all of them, as before, where the host did not find that, or the harness cannot be held to less", async () => {
+      for (const s of [
+        setup(say("still working")),
+        setup(say("still working"), { narrow: () => false }),
+        setup(say("still working"), { narrow: () => true }, false),
+      ]) {
+        expect((await run(s.w.settings, "T-1").done).ended).toBe("completed");
+        expect(s.specs).toHaveLength(2);
+        for (const spec of s.specs) {
+          expect([spec.hide, spec.files]).toEqual([undefined, undefined]);
+          expect(spec.write).toContain(join(s.home, "harness"));
+          expect(spec.read).toContain(join(s.home, "keys"));
+        }
+        // A session nobody looked for is continued as ever.
+        expect(s.continued).toEqual([undefined, "s-1"]);
+        expect(s.widened).toEqual([]);
+      }
+    }, 60_000);
+
+    it("does not fail a task whose session was not kept there: its next turn begins again with all of them, and the host is told", async () => {
+      const s = setup(say("still working"), { narrow: () => true });
+      expect((await run(s.w.settings, "T-1").done).ended).toBe("completed");
+      expect(s.specs[0]!.hide).toEqual([join(s.home, "harness", "sessions")]);
+      expect([s.specs[1]!.hide, s.specs[1]!.files]).toEqual([undefined, undefined]);
+      expect(s.specs[1]!.write).toContain(join(s.home, "harness"));
+      expect(s.continued).toEqual([undefined, undefined]);
+      expect(s.widened).toEqual(["a task's session was not kept in ~/harness/sessions/this-task"]);
+      expect(s.w.logs.join("\n")).toContain("the lead's session was not kept where stand-in was expected to keep it");
+    }, 30_000);
+
+    it("is a home folder of the task's own on a lent key, whatever the host found", async () => {
+      const s = setup(say("still working"), { narrow: () => true });
+      put(s.w.settings.secretsDir, {
+        name: "EXAMPLE_API_KEY",
+        host: "api.example.test",
+        value: "made-up-key",
+        projects: ["acme/app"],
+      });
+      expect((await run(s.w.settings, "T-1").done).ended).toBe("completed");
+      for (const spec of s.specs) {
+        expect([spec.hide, spec.files]).toEqual([undefined, undefined]);
+        expect(spec.write).toContain(join(s.w.settings.tasksDir, "T-1", "lead", "home"));
+        expect(spec.read).not.toContain(join(s.home, "harness"));
+      }
+      expect(s.widened).toEqual([]);
+    }, 30_000);
   });
 
   // From here the tests need a real sandbox, which Windows does not have.

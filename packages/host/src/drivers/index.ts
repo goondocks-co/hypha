@@ -40,6 +40,22 @@ export interface Turn {
   costUsd?: number;
 }
 
+/**
+ * A harness's own folders for one task, where the task can be held to less than all of them: what the harness
+ * keeps of other work is kept from it. Where the task's session goes is the harness's own rule, which a new
+ * release of it may change, so the host tries the rule on each machine before it relies on it (see fit.ts).
+ */
+export interface Narrow {
+  read: string[];
+  write: string[];
+  /** Inside what it may read, what it may not: other projects' sessions, and what was typed in them. */
+  hide: string[];
+  /** Single files it may write in a folder it may not otherwise write, each with the names that begin as it does. */
+  files: string[];
+  /** Where the harness keeps this task's sessions: one file each, `<session>.jsonl`. */
+  sessions: string;
+}
+
 /** Something worth showing while a turn runs. */
 export type Step = { kind: "tools"; missing: string[] };
 
@@ -55,6 +71,16 @@ export interface Driver {
   };
   /** The harness's own folders under a home folder: its sign-in, settings and sessions. A confined lead needs them. */
   folders(home: string): { read: string[]; write: string[] };
+  /**
+   * The same for one task whose work folder is `work`, narrowed to that task. Left out, or null: this harness
+   * on this system, or with this work folder, is given all of `folders` as before.
+   */
+  narrow?(home: string, work: string): Narrow | null;
+  /**
+   * A command that makes the harness begin a session and needs no answer from anyone, with what it must be
+   * started with. The host starts it with no network to see where the session is kept.
+   */
+  probe?: { command: string[]; env: Record<string, string> };
   /** The places this harness must reach to work at all: its model, its sign-in. */
   reach: string[];
   /** Running on a key instead of a person's sign-in: the secret a host keeps for it, where it is used, and the variable the harness reads it from. */

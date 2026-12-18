@@ -40,7 +40,12 @@ export function lead(
   driver: Driver,
   setup: Setup,
   start: Start,
-  on: { step?: (s: Step) => void; line?: (l: string) => void } = {},
+  on: {
+    step?: (s: Step) => void;
+    line?: (l: string) => void;
+    /** Asked before a turn that would continue a session: is it still there to continue? When not, the turn begins a new one. */
+    kept?: (session: string) => boolean;
+  } = {},
 ): Lead {
   let session: string | undefined,
     running: Subprocess | undefined,
@@ -56,6 +61,7 @@ export function lead(
     async turn(prompt) {
       if (running) throw new Error("a turn is already running");
       interrupted = false;
+      if (session && on.kept && !on.kept(session)) session = undefined;
       const turn: Turn = { text: "", ...(session && { session }) };
       const proc = await start(driver.turn(setup, prompt, session));
       running = proc;

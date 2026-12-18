@@ -18,6 +18,8 @@ export interface PageDeps {
     harnesses: string[];
     /** Harnesses installed here that could not start inside this machine's sandbox, and what was said. */
     unfit: { harness: string; why: string }[];
+    /** Harnesses whose tasks could be held to their own sessions and are given all of the harness's folders here, and why. */
+    wide: { harness: string; why: string }[];
     /** Projects whose remote this machine could not read with nobody present, and git's last line. */
     unreached: { project: string; why: string }[];
     cannotConfine: string | null;
@@ -185,6 +187,7 @@ code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;c
 <label>Projects found</label><div id="projects"></div><small>Untick a project to take no work on it.</small>
 <div class="row"><div><label for="lead">Lead with</label><select id="lead"></select></div><div><label for="tasks">Tasks at once</label><input type="number" id="tasks" min="1" max="16"></div><div><label for="budget">Stop a lead past (US$, Claude Code only; 0 for no limit)</label><input type="number" id="budget" min="0" step="1"></div></div>
 <div class="warn" id="unfit"></div>
+<div class="warn" id="wide"></div>
 <div class="row"><div><label for="answer">Minutes a question waits for a person</label><input type="number" id="answer" min="1"></div><div><label for="unreachable">Minutes to keep working without the hub</label><input type="number" id="unreachable" min="1"></div></div>
 <small>A task whose lead has asked a question keeps its work and gives up its place among the tasks at once until the answer comes, so another can run. With no answer after this long, the task fails.</small>
 <label class="check"><input type="checkbox" id="pool"> This is a pool's host. Every task, mine included, runs confined and only on a key kept here; never on my sign-in. A pool takes only a host that says this.</label>
@@ -232,6 +235,7 @@ async function fill() {
   $("unreached").replaceChildren(...state.unreached.map((x) => el("div", x.project + ": this machine could not read its remote with nobody at the keyboard, so a task for it would fail. git said: " + x.why)));
   $("projects").replaceChildren(...(state.projects.length ? state.projects.map((p) => { const l = el("label", null, { class: "check" }), i = el("input", null, { type: "checkbox", value: p }); i.checked = !c.projects || c.projects.some((name) => name.toLowerCase() === p.toLowerCase()); l.append(i, el("code", p)); return l; }) : [el("small", "None found yet. Add a folder above and save.")]));
   $("unfit").replaceChildren(...state.unfit.map((x) => el("div", x.harness + " could not start inside this machine's sandbox, so it leads no confined task: " + x.why)));
+  $("wide").replaceChildren(...state.wide.map((x) => el("div", "A task with " + x.harness + " can read and write all of " + x.harness + "'s own folders on this machine, as before: " + x.why)));
   // The harness chosen stays the choice while it cannot lead here (not installed, or shut out by the sandbox): shown as such, so a save does not quietly choose another.
   $("lead").replaceChildren(...(state.harnesses.includes(c.lead) ? state.harnesses : [c.lead, ...state.harnesses]).map((h) => { const o = el("option", state.harnesses.includes(h) ? h : h + " (cannot lead here now)", { value: h }); o.selected = h === c.lead; return o; }));
   $("tasks").value = c.limits.tasks; $("budget").value = c.limits.budgetUsd; $("answer").value = c.limits.answerMinutes; $("unreachable").value = c.limits.unreachableMinutes;

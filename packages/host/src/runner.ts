@@ -77,6 +77,12 @@ export interface Settings {
   read: string[];
   write: string[];
   sockets: string[];
+  /**
+   * May a confined task on the owner's sign-in be held to its own part of the harness's folders (see Narrow in
+   * drivers/index.ts)? Left out: no. `widen` is told when a task held so found its session not kept.
+   */
+  narrow?: () => boolean;
+  widen?: (why: string) => void;
   /** Put the task's branch on the remote as it grows. */
   share: boolean;
   /** May the lead open a pull request? Needs a secret for the project's API host. */
@@ -758,7 +764,12 @@ async function setUpLead(
       // The lead trusts this machine's authority only when a secret is lent: nothing else is opened on the way.
       if (lent.creds.length) Object.assign(env, trust(s.secretsDir, leadDir));
     }
-    const own = key ? { read: [], write: [home] } : s.driver.folders(home);
+    // On the owner's sign-in a task is held to its own part of the harness's folders where the harness can be
+    // (Claude Code on macOS only; Linux, Windows and Codex are given all of them, as before) and a trial on
+    // this machine found a session kept where the harness's rule says (fit.ts). On a key the home folder is
+    // the task's own already.
+    let narrow = !key && s.sandbox && s.narrow?.() ? (s.driver.narrow?.(home, work.dir) ?? null) : null;
+    const own = () => (key ? { read: [], write: [home] } : (narrow ?? s.driver.folders(home)));
     const start = async (command: string[]): Promise<Subprocess<"ignore" | "pipe", "pipe", "pipe">> => {
       if (!s.sandbox) {
         // By its full path: on Windows a bare name could be a script of that name, which a shell would run (see tree.ts).
@@ -774,8 +785,9 @@ async function setUpLead(
       }
       inside = await s.sandbox.start({
         work: work.dir,
-        read: [leadDir, ...own.read, ...s.read],
-        write: [...own.write, cacheDir, ...s.write],
+        read: [leadDir, ...own().read, ...s.read],
+        write: [...own().write, cacheDir, ...s.write],
+        ...(narrow && { hide: narrow.hide, files: narrow.files }),
         proxyPort: proxy!.port,
         sockets: s.sockets,
         env,
@@ -797,6 +809,17 @@ async function setUpLead(
 
     const theLead = startLead(s.driver, setup, start, {
       line: (l) => appendFileSync(join(s.tasksDir, `${taskId}.lead.jsonl`), l + "\n"),
+      // The rule for where a session is kept held in the trial and not for this task: its next turn begins
+      // a session again with all of the harness's folders, and so does every later task, rather than fail.
+      kept(session) {
+        if (!narrow || existsSync(join(narrow.sessions, `${session}.jsonl`))) return true;
+        log(
+          `the lead's session was not kept where ${s.driver.name} was expected to keep it, so its next turn begins again`,
+        );
+        s.widen?.(`a task's session was not kept in ${narrow.sessions.replace(`${home}/`, "~/")}`);
+        narrow = null;
+        return false;
+      },
       step: (st) => {
         if (st.kind === "tools") log(`the lead's Hypha tools did not connect: ${st.missing.join(", ")}`);
       },

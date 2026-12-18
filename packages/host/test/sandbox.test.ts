@@ -174,6 +174,54 @@ describe.skipIf(none)("files", () => {
     await expect(box.start(spec("true", { read: ["relative/path"] }))).rejects.toThrow("Not a path");
   });
 
+  // A harness's own folder holds its settings, which a task needs, beside every other project's sessions.
+  test.skipIf(!mac)(
+    "macOS: inside a folder it may read, what is kept from it is not read, and its own folder there is",
+    async () => {
+      const kept = join(fixture, "readable", "sessions");
+      mkdirSync(join(kept, "theirs"), { recursive: true });
+      mkdirSync(join(kept, "mine"));
+      writeFileSync(join(kept, "theirs", "said.txt"), SECRET);
+      writeFileSync(join(fixture, "readable", "typed.txt"), SECRET);
+      const r = await inside(
+        `cd "${fixture}/readable"; cat note.txt; echo; cat sessions/theirs/said.txt typed.txt 2>&1; ls sessions 2>/dev/null | wc -l; ls sessions/theirs 2>/dev/null | wc -l; echo own > sessions/mine/s && cat sessions/mine/s; echo no > sessions/theirs/new 2>/dev/null || echo closed; echo no > sessions/new 2>/dev/null || echo closed`,
+        { write: [join(kept, "mine")], hide: [kept, join(fixture, "readable", "typed.txt")] },
+      );
+      expect(r.out).not.toContain(SECRET);
+      expect(
+        r.out
+          .split("\n")
+          .map((l) => l.trim())
+          .filter((l) => !l.includes("typed.txt") && !l.includes("said.txt")),
+      ).toEqual(["made-up-readable-text", "0", "0", "own", "closed", "closed"]);
+      expect(existsSync(join(kept, "theirs", "new")) || existsSync(join(kept, "new"))).toBe(false);
+    },
+  );
+
+  // A program replaces a file by writing another beside it under a longer name, so the names that begin as it does are its own.
+  test.skipIf(!mac)(
+    "macOS: a single file of a closed folder is written and replaced, and nothing else there is",
+    async () => {
+      const file = join(fixture, "readable", "sign-in.json");
+      const r = await inside(
+        `cd "${fixture}/readable"; echo one > sign-in.json && echo two > sign-in.json.tmp.1 && mv sign-in.json.tmp.1 sign-in.json && cat sign-in.json; echo no > beside.json 2>/dev/null || echo closed; echo no > note.txt 2>/dev/null || echo closed`,
+        { files: [file] },
+      );
+      expect(r.out.split("\n")).toEqual(["two", "closed", "closed"]);
+      expect(await Bun.file(join(fixture, "readable", "note.txt")).text()).toBe("made-up-readable-text");
+      expect(existsSync(join(fixture, "readable", "beside.json"))).toBe(false);
+    },
+  );
+
+  // Linux does neither yet. A spec that asks is refused: it would otherwise run wider, or narrower, than it says.
+  test.skipIf(mac)("Linux: a spec that keeps part of a given folder from a task is refused", async () => {
+    const part = join(fixture, "readable", "note.txt");
+    await expect(box.start(spec("true", { hide: [part] }))).rejects.toThrow("cannot keep part of a given folder");
+    await expect(box.start(spec("true", { files: [part] }))).rejects.toThrow("cannot keep part of a given folder");
+    const r = await inside("echo ran", { hide: [], files: [] });
+    expect(r.out).toBe("ran");
+  });
+
   test.skipIf(!mac || !existsSync(join(home, "Library/Containers")))(
     "macOS: with the owner's home, it learns that other apps' data folders exist and nothing in them",
     async () => {

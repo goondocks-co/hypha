@@ -4,11 +4,17 @@
 // folder beside it. So each harness is started once, through the machine's real sandbox, with what a task of
 // the owner's own would be given, and asked its version. One that cannot answer leads no confined task here,
 // and the owner is told why before a task finds out.
-import { mkdirSync, realpathSync, statSync } from "node:fs";
+//
+// The same trial settles one more thing for a harness whose own folders a task can be held to part of (see
+// Narrow in drivers/index.ts): where the harness keeps a session is its own rule, so it is started once more
+// with the narrowed folders and no network, and a session's file is looked for where the rule says. When none
+// appears there, this machine's tasks with that harness are given all of its folders, as before, and the owner
+// is told. A task is never refused or failed over it.
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import type { Config } from "./config";
-import type { Driver } from "./drivers";
+import type { Driver, Narrow } from "./drivers";
 import { programs } from "./reads";
 import type { Running, Sandbox } from "./sandbox";
 
@@ -27,6 +33,12 @@ export interface Fit {
   /** Why a harness cannot lead a confined task here. Null when it can, or when it was never tried. */
   why(harness: string): string | null;
   unfit(): Unfit[];
+  /** May a task with this harness be held to its own part of the harness's folders? Only once a trial here has kept a session where the harness's rule says. */
+  narrow(harness: string): boolean;
+  /** A run held to its own part found its session not kept: tasks with this harness are given all of its folders until it is tried again. */
+  widen(harness: string, why: string): void;
+  /** Each harness whose tasks could be held to their own part of its folders and are not, and why. */
+  wide(): Unfit[];
 }
 
 export interface Want {
@@ -38,7 +50,7 @@ export interface Want {
   installed(): Driver[];
   /** A folder of the host's own to start them in. */
   dir: string;
-  /** How long a harness has to answer. A few seconds: it only says its version. */
+  /** How long a harness has to answer. A few seconds: it only says its version, or begins a session. */
   ms?: number;
   /** Called when what can lead here has changed. */
   changed?(): void;
@@ -64,10 +76,15 @@ async function deaf(): Promise<{ port: number; close(): void }> {
   return { port: typeof at === "object" && at ? at.port : 0, close: () => server.close() };
 }
 
+/** The one line an owner reads, in the host's log, when a harness's tasks are not held to their own part of its folders. */
+const open = (harness: string, why: string) =>
+  `a task with ${harness} can read and write all of ${harness}'s own folders here, as before: ${why}`;
+
 export function fitness(w: Want): Fit {
   const ms = w.ms ?? 10_000;
   /** For each harness tried: what it was tried as, and why it failed (null: it answered). */
-  const tried = new Map<string, { as: string; why: string | null }>();
+  /** `wide`: why its tasks are not held to their own part of its folders (null: they are; left out: they cannot be). */
+  const tried = new Map<string, { as: string; why: string | null; wide?: string | null }>();
   let turn: Promise<void> = Promise.resolve();
 
   /** Everything a trial's answer depends on. A harness is tried again when any of it changes: its program (a harness updates itself), or what a task is given. */
@@ -83,9 +100,17 @@ export function fitness(w: Want): Fit {
     return JSON.stringify([program, w.env.PATH, w.env.HOME, read, write, sockets, w.cfg.pool]);
   };
 
+  /** The folder a trial starts a harness in, and the home folder it is given. */
+  const place = (d: Driver) => ({
+    work: join(w.dir, d.name, "work"),
+    home: w.cfg.pool ? join(w.dir, d.name, "home") : (w.env.HOME ?? ""),
+  });
+  /** A task's own part of the harness's folders, for the trial's own work folder. Null where a task is given all of them: on a pool's host it has a home folder of its own, and most harnesses and systems are not narrowed yet. */
+  const narrowed = (d: Driver): Narrow | null =>
+    w.cfg.pool || !d.probe ? null : (d.narrow?.(place(d).home, place(d).work) ?? null);
+
   async function attempt(sandbox: Sandbox, d: Driver): Promise<string | null> {
-    const work = join(w.dir, d.name, "work"),
-      home = w.cfg.pool ? join(w.dir, d.name, "home") : (w.env.HOME ?? "");
+    const { work, home } = place(d);
     for (const dir of [work, ...(w.cfg.pool ? [home] : [])]) mkdirSync(dir, { recursive: true, mode: 0o700 });
     // As the runner gives a task of the owner's own (see setUpLead): the harness's own folders on the owner's
     // sign-in, or on a pool's host a home folder of the task's own; the programs under the home folder; and
@@ -134,6 +159,65 @@ export function fitness(w: Want): Fit {
     }
   }
 
+  /**
+   * Does the harness keep a session where its rule says, when it is held to the narrowed folders? Null: it does.
+   * Otherwise why not, in one line. What the trial left in that folder is removed again, and nothing else.
+   */
+  async function prove(sandbox: Sandbox, d: Driver, n: Narrow): Promise<string | null> {
+    const { work, home } = place(d);
+    const list = () => {
+      try {
+        return readdirSync(n.sessions);
+      } catch {
+        return [];
+      }
+    };
+    const there = existsSync(n.sessions),
+      before = new Set(list());
+    const kept = () => list().some((f) => f.endsWith(".jsonl") && !before.has(f));
+    const port = await deaf();
+    let running: Running | undefined;
+    try {
+      running = await sandbox.start({
+        work,
+        read: [...n.read, ...programs(w.env.PATH ?? "", w.env.HOME ?? "", [d.bin]), ...w.cfg.confine.read],
+        write: [...n.write, ...w.cfg.confine.write],
+        hide: n.hide,
+        files: n.files,
+        proxyPort: port.port,
+        sockets: w.cfg.confine.sockets,
+        env: { ...w.env, ...d.probe!.env, HOME: home },
+        command: d.probe!.command,
+        tmpAs: d.tmpEnv,
+      });
+      // One that ends without keeping a session says why itself: not signed in, most often.
+      let ended: string | undefined;
+      const said = Promise.all([
+        new Response(running.process.stdout).text(),
+        new Response(running.process.stderr).text(),
+        running.process.exited,
+      ]).then(([out, err]) => (ended = line(err) || line(out) || "it said nothing"));
+      void said.catch(() => {});
+      for (const end = Date.now() + ms; !kept() && ended === undefined && Date.now() < end;) await Bun.sleep(100);
+      if (kept()) return null;
+      const where = n.sessions.replace(`${home}/`, "~/");
+      return ended === undefined
+        ? `it kept no session in ${where} within ${Math.round(ms / 1000)} seconds of being started there`
+        : `it ended before it kept a session in ${where}: ${ended}`;
+    } catch (e) {
+      return line(String((e as Error)?.message ?? e)) || "the sandbox could not start it";
+    } finally {
+      port.close();
+      await running?.end().catch(() => {});
+      try {
+        for (const f of list()) if (!before.has(f)) rmSync(join(n.sessions, f), { recursive: true, force: true });
+        if (!there) rmdirSync(n.sessions);
+      } catch {
+        // Not there, or not empty: nothing of the trial's is left to remove.
+      }
+    }
+  }
+
   async function all(again: boolean): Promise<void> {
     const { sandbox } = w;
     if (!sandbox) return;
@@ -147,9 +231,16 @@ export function fitness(w: Want): Fit {
     for (const d of here) {
       const now = as(d),
         before = tried.get(d.name);
-      if (before?.as === now && !(again && before.why)) continue;
+      if (before?.as === now && !(again && (before.why || before.wide))) continue;
       const why = await attempt(sandbox, d).catch((e) => line(String(e)) || "it could not be tried");
-      tried.set(d.name, { as: now, why });
+      const n = why ? null : narrowed(d);
+      const wide = n ? await prove(sandbox, d, n).catch((e) => line(String(e)) || "it could not be tried") : undefined;
+      tried.set(d.name, { as: now, why, ...(wide !== undefined && { wide }) });
+      if ((wide ?? null) !== (before?.wide ?? null)) {
+        moved = true;
+        if (wide) w.log?.(open(d.name, wide));
+        else if (wide === null && before?.wide) w.log?.(`a task with ${d.name} is held to its own sessions again`);
+      }
       if (why !== (before?.why ?? null)) {
         moved = true;
         w.log?.(
@@ -166,5 +257,14 @@ export function fitness(w: Want): Fit {
     check: (again = false) => (turn = turn.then(() => all(again)).catch(() => {})),
     why: (harness) => tried.get(harness)?.why ?? null,
     unfit: () => [...tried].flatMap(([harness, t]) => (t.why ? [{ harness, why: t.why }] : [])),
+    narrow: (harness) => tried.get(harness)?.wide === null,
+    widen(harness, why) {
+      const t = tried.get(harness);
+      if (!t || t.wide !== null) return;
+      t.wide = why;
+      w.log?.(open(harness, why));
+      w.changed?.();
+    },
+    wide: () => [...tried].flatMap(([harness, t]) => (t.wide ? [{ harness, why: t.wide }] : [])),
   };
 }

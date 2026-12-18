@@ -206,6 +206,26 @@ describe("a host", () => {
     expect(s.declined()[0]).toContain("no harness");
   });
 
+  it("tells a run whether its harness's tasks are held to their own sessions here, as that stands when the run asks, and passes on what a run found", async () => {
+    let proven = false;
+    const told: string[][] = [];
+    const s = setup({
+      narrow: (name) => proven && name === "claude",
+      widen: (name, why) => void told.push([name, why]),
+    });
+    await s.h.take([offer("T-1")]);
+    const { settings } = s.started[0]!;
+    expect(settings.narrow!()).toBe(false);
+    proven = true; // the trial ends after the task was taken
+    expect(settings.narrow!()).toBe(true);
+    settings.widen!("made-up reason");
+    expect(told).toEqual([["claude", "made-up reason"]]);
+    // A host that was told nothing narrows nothing.
+    const plain = setup();
+    await plain.h.take([offer("T-2")]);
+    expect(plain.started[0]!.settings.narrow!()).toBe(false);
+  });
+
   it("does not say it leads with a harness that cannot start inside its sandbox, and leads confined work with another", async () => {
     const unfit = (name: string) =>
       name === "claude" ? "made-up: its program is in a folder the sandbox shuts" : null;
