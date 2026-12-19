@@ -722,6 +722,27 @@ const tool = async (token: string, name: string, args: unknown = {}) =>
   JSON.parse((await rpc(token, "tools/call", { name, arguments: args })).body.result.content[0].text);
 
 describe("over HTTP", () => {
+  it("keeps an approved code until the machine's token has been made", async () => {
+    const started = await SELF.fetch("https://hub.test/link/start", {
+        method: "POST",
+        body: JSON.stringify({ label: "a laptop" }),
+      }).then((r) => r.json() as Promise<{ device: string; code: string }>),
+      links = env.LINKS.getByName("links"),
+      approved = { ok: true, approved: { workspace: "T0KEPT", person: "U1", label: "a laptop" } };
+    expect(await links.approve(started.code, "T0KEPT", "U1")).toEqual({ ok: true, label: "a laptop" });
+    // Asked, and the token could not be made (the workspace's object was restarting, say): asking again
+    // finds the approval where it was. Before, the first ask spent it and the second said "expired".
+    expect(await links.poll(started.device)).toEqual(approved);
+    expect(await links.poll(started.device)).toEqual(approved);
+    // The route makes the token and only then uses the code up.
+    const got = await SELF.fetch("https://hub.test/link/poll", {
+      method: "POST",
+      body: JSON.stringify({ device: started.device }),
+    }).then((r) => r.json() as Promise<{ token: string }>);
+    expect(got.token).toMatch(/^T0KEPT\.hyp_[0-9a-f]{64}$/);
+    expect(await links.poll(started.device)).toMatchObject({ ok: false, error: "not_found" });
+  });
+
   it("signs a machine in by a code approved in a workspace, and serves the tools over MCP", async () => {
     const post = (path: string, body: unknown) =>
       SELF.fetch(`https://hub.test${path}`, { method: "POST", body: JSON.stringify(body) }).then(
