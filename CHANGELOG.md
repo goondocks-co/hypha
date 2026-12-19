@@ -7,6 +7,11 @@ release they lead to.
 
 ## Unreleased
 
+- A task whose branch was being sent to the remote at the moment it ended no longer leaves its folder behind.
+  The host sends a task's branch every twenty seconds; when a send began just after the result was reported,
+  the host logged "work that could not be checked is kept" and kept the folder until its hourly clearing up,
+  though all of it was on the remote. The end of a task now waits for that send.
+
 ## v0.12.0 — 2026-12-19
 
 [Full notes](docs/releases/v0.12.0.md)
