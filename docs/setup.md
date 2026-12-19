@@ -246,7 +246,11 @@ Open the page, `http://127.0.0.1:7878`. There:
   work on (and **Save** again);
 - leave the rest until you need it. "Reference" below lists every setting.
 
-`/hypha` in Slack now lists the machine, and the app's Home tab shows it under "Your agents".
+`/hypha` in Slack now lists the machine, and the app's Home tab shows it under "Your agents". Both say
+beside a host which release of `hypha-host` it runs, as in `(host 0.11.1)`, and so does the line of hosts
+under the pipeline page: a machine that has moved itself to a release shows it there within a minute of
+starting again. One that reads "older than the hub" has not moved yet. A host on a release before this one
+says none and is listed as it was.
 
 The host is called what the machine is called (on a Mac, its local network name in Sharing settings): the
 part before the first dot, lower case, letters, digits and hyphens only, at most 30 characters, as it was

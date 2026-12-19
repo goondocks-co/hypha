@@ -3,6 +3,7 @@ import { env, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as pipeline from "../src/pipeline";
 import * as tasks from "../src/tasks";
+import { version as RELEASE } from "../../../package.json";
 import { PROJECT, usedText, world, type World } from "./sharing";
 
 const inChannel = (w: World, channel: string, ...people: string[]) => {
@@ -75,6 +76,23 @@ describe("the pipeline", () => {
       expect(page).not.toContain("<script");
       expect(pipeline.render(b, "acme/other")).toContain("Finished <small>0</small>");
       press("U1", asked, "decline");
+    }));
+
+  it("says under the board which release each host says it runs, and which are older than the hub", () =>
+    world(async ({ host, c }) => {
+      host("U1", "host-a", { version: `${RELEASE}+checkout` });
+      host("U1", "host-b", { version: "0.0.1" });
+      host("U1", "host-c");
+      const b = pipeline.board(c, "U1", "T0");
+      expect(b.hosts.map((h) => [h.name, h.release])).toEqual([
+        ["host-a", `${RELEASE}+checkout`],
+        ["host-b", "0.0.1, older than the hub"],
+        ["host-c", ""],
+      ]);
+      const page = pipeline.render(b, null);
+      expect(page).toContain(`host-a (U1, ${RELEASE}+checkout)`);
+      expect(page).toContain("host-b (U1, 0.0.1, older than the hub)");
+      expect(page).toContain("host-c (U1)");
     }));
 
   it("shows a person only their own work, what runs on their hosts and pools, and what was opened in channels they are in", () =>

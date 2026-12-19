@@ -7,6 +7,15 @@ release they lead to.
 
 ## Unreleased
 
+- Slack says which release each of your hosts runs. `/hypha`, the Home tab's "Your agents" and the line of
+  hosts under the pipeline page show it beside a host's name, as in `(host 0.11.1)`, and mark one that is
+  "older than the hub". Before, you had to sign in to a machine to learn whether it had updated itself. This
+  needs the hub of this release; a host of an earlier release says none and is listed as before.
+- A host's card says what the host is: the release of `hypha-host` it runs (`version`) and what each harness
+  it leads with says its own version is (`harnessVersions`), beside its platform, projects and what it
+  cannot do now. An agent that lists agents reads them there. A harness is asked once when the host starts,
+  and again only when it has been updated.
+
 ## v0.11.1 — 2026-12-18
 
 [Full notes](docs/releases/v0.11.1.md)

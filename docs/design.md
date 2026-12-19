@@ -435,6 +435,15 @@ through the sandbox, with what a task of its owner's would be given, and asks it
 own tasks are confined, one that cannot answer is not declared, and the host's page says why in the harness's
 or the sandbox's own words. A host that confines nothing tries nothing.
 
+What it declares is its **card**, the one statement of what a host is and can do: the release of
+`hypha-host` it runs (`version`, as an A2A agent card names an agent's own version), its platform, the
+harnesses it leads with and what each one's own program says its version is (`harnessVersions`, asked with
+`--version` when the host starts and again only when a harness has been updated), its projects, its limits,
+whether it confines, and what it cannot do now (`cannotPush`). The hub keeps a card whole and gives it back
+whole in `agents`: a field it does not know is neither refused nor dropped, so a host says something new
+without a release of the hub. The hub reads the few fields it routes by, and shows a host's release beside
+its name in Slack and under the pipeline page, marked "older than the hub" when it is.
+
 When an offer arrives the host looks at it once more. Work opened by anyone but its owner is always confined,
 and runs only on a key its owner keeps on the host and lends to the project (below): never on the owner's own
 sign-in. Without such a key the host says no, and says which key would change that. An offer that finds no

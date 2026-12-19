@@ -11,6 +11,7 @@ import type { Outcome, Run, Settings } from "../src/runner";
 import type { Sandbox } from "../src/sandbox";
 import * as going from "../src/going";
 import { put } from "../src/secrets";
+import { VERSION } from "../src/version";
 import { fileOf, keep, type Waiting } from "../src/waiting";
 import { asked, heldRefused } from "./held";
 
@@ -641,6 +642,20 @@ describe("a host", () => {
       startsFrom: true,
       tasks: { limit: 2, running: 0, waiting: 0, parked: 0 },
     });
+  });
+
+  it("says in its card which release of the program runs here, and each harness's own version", async () => {
+    // Read where its owner looks at their hosts from somewhere else: nobody signs in to a machine to learn it.
+    const s = setup();
+    await s.h.declare();
+    expect(s.calls[0]!.args.card.version).toBe(VERSION);
+    expect(VERSION).toMatch(/^\d+\.\d+\.\d+/);
+    expect(s.calls[0]!.args.card.harnessVersions).toEqual({}); // no harness has said its own yet
+    // And each harness's own, where it has said, for the harnesses the card lists and no other.
+    const told = setup({ harnessVersion: (name) => ({ claude: "2.1.339", cursor: "9.9.9" })[name] ?? null });
+    await told.h.declare();
+    expect(told.calls[0]!.args.card.harnesses).toEqual(["claude", "codex"]);
+    expect(told.calls[0]!.args.card.harnessVersions).toEqual({ claude: "2.1.339" });
   });
 
   it("gives a parked run's place to work that was held, and lets the run back before what is still held", async () => {

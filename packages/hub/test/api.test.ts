@@ -116,6 +116,29 @@ describe("who may do what", () => {
       });
     }));
 
+  it("keeps and gives back whatever an agent's card says, fields this hub has never heard of included", () =>
+    // The card is an agent's own declaration of what it is and can do. What a later host adds to it is read by
+    // whoever knows the field, and needs no release of the hub: nothing in a card is refused or dropped.
+    world(async ({ as }) => {
+      const ann = await as("U1");
+      const card = {
+        version: "9.8.7",
+        harnessVersions: { claude: "2.1.339" },
+        somethingLater: { nested: [1, "two", { three: true }] },
+        projects: ["acme/app"],
+      };
+      expect(await ann("declare", { agent: "host-a", kind: "host", available: true, card })).toMatchObject({
+        ok: true,
+      });
+      const listed = (await ann("agents")).agents.find((a: any) => a.name === "host-a");
+      expect(listed.card).toEqual(card);
+      // And it still takes work by the fields the hub does read.
+      await ann("declare", { agent: "ann-s", kind: "session" });
+      expect(
+        await ann("create_task", { agent: "ann-s", ask: "A job", assignee: "host-a", project: "acme/app" }),
+      ).toMatchObject({ ok: true, task: { assignee: "host-a" } });
+    }));
+
   it("gives a host that is not taking work none, though it is named", () =>
     world(async ({ as }) => {
       const ann = await as("U1");
