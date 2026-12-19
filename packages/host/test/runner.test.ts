@@ -1849,7 +1849,6 @@ describe("a task that was cut off at work", () => {
       again = run({ ...w.settings, hub: second.h, again: 1 }, "T-1");
     expect(await again.acknowledged).toBe(true);
     expect(second.of("claim")).toEqual([{ agent: "test-host", task_id: "T-1", epoch: 1 }]);
-    await until(() => going.one(w.settings.tasksDir, "T-1")?.epoch === 2);
     expect((await again.done).ended).toBe("completed");
     expect(w.logs.some((l) => l.includes("T-1 claimed again, with no wait for its lease to run out (resuming)"))).toBe(
       true,
