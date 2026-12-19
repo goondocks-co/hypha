@@ -573,6 +573,31 @@ describe("a task's copy", () => {
     expect(existsSync(`${root}.before`)).toBe(false);
   });
 
+  it("leaves nothing behind when the copy cannot be made", async () => {
+    const w = world(),
+      root = join(w.top, "tasks", "T-48");
+    await expect(prepare(w.project, "T-48", root, ["hypha/t-99"])).rejects.toThrow("hypha/t-99");
+    expect(existsSync(root)).toBe(false);
+  });
+
+  it("puts an earlier run's copy back as it was when the new copy cannot be made", async () => {
+    const w = world(),
+      root = join(w.top, "tasks", "T-49"),
+      first = await prepare(w.project, "T-49", root);
+    commit(first.dir, "unshared.txt", "x");
+    // The task comes back while the remote cannot be reached.
+    const away = { ...w.project, remote: join(w.top, "nowhere.git") };
+    await expect(prepare(away, "T-49", root)).rejects.toThrow();
+    expect(existsSync(join(root, "work", "unshared.txt"))).toBe(true);
+    expect(existsSync(`${root}.before`)).toBe(false);
+    // And again when it can: what was committed and never shared is still brought in.
+    const again = await prepare(w.project, "T-49", root);
+    expect(again.resumed).toBe(true);
+    expect(existsSync(join(again.dir, "unshared.txt"))).toBe(true);
+    expect((await share(again)).ahead).toBe(1);
+    expect(existsSync(`${root}.before`)).toBe(false);
+  });
+
   it("does not overwrite what another machine has put on the branch since", async () => {
     const w = world(),
       first = await prepare(w.project, "T-18", join(w.top, "tasks", "one"));
