@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.11.1 — 2026-12-18
+
+[Full notes](docs/releases/v0.11.1.md)
+
 - A remote that takes a connection and then says nothing no longer holds a task. The host's git calls end
   when the connection has gone quiet, by git's own low-speed limit and keep-alive and ssh's, within about a
   minute; a fetch that keeps moving is not ended however long it takes. A task's copy that fails this way is
