@@ -7,6 +7,11 @@ release they lead to.
 
 ## Unreleased
 
+- The Home tab lists the agents that are here first. "Your agents" shows fifteen, and showed them by name:
+  with enough names that were away, a host that was here fell under "and 29 more", and with it the release it
+  runs. Those here now come first, then those started when something arrives, then the ones away, the one
+  heard from last first. This needs the hub of this release.
+
 ## v0.13.0 — 2026-12-19
 
 [Full notes](docs/releases/v0.13.0.md)

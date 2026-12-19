@@ -1380,7 +1380,12 @@ describe("a task that waits", () => {
     expect([machine.running(), machine.waiting()]).toEqual([["T-1"], ["T-2"]]);
     await until(() => of("complete").length === 1);
     expect(of("complete")[0]).toMatchObject({ task_id: "T-2", state: "completed" });
-    expect([machine.parked(), machine.quiet()]).toEqual([["T-1"], false]);
+    // The first is still parked. When the second has cleared up the host is quiet all the same: a parked task
+    // is written down and does not count. (Whether the second is still clearing up at this moment is the
+    // machine's speed, and nothing is held about it.)
+    expect(machine.parked()).toEqual(["T-1"]);
+    await until(() => machine.quiet());
+    expect(machine.parked()).toEqual(["T-1"]);
     await machine.take([{ ...item("answer", { by: "person:U1", text: "Spaces." }), id: 3 }]);
     await machine.idle();
     expect(of("complete")[1]).toMatchObject({ task_id: "T-1", state: "completed" });

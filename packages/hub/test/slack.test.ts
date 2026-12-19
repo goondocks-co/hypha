@@ -493,6 +493,22 @@ describe("out: a person's Home", () => {
       expect(here).toContain("`host-mute` (host, <@U1>)");
     }));
 
+  it("lists the agents that are here before the ones that are away, however many of those there are", () =>
+    world(async ({ c }) => {
+      for (let n = 1; n <= 20; n++)
+        people.declare(later(c, n * 1000), "U1", { name: `ann-w-${String(n).padStart(2, "0")}`, kind: "session" });
+      const now = later(c, people.PRESENT_MS + 60_000);
+      people.declare(now, "U1", { name: "zed", kind: "host", available: true, card: { version: RELEASE } });
+      const lines = text(slack.homeView(now, "U1"))
+        .split("\n")
+        .filter((l: string) => l.startsWith("• `ann-w-") || l.startsWith("• `zed`"));
+      expect(lines).toHaveLength(15);
+      expect(lines[0]).toBe(`• \`zed\` (host ${RELEASE}) · here · taking work`);
+      // And of those away, the one heard from last comes first.
+      expect(lines[1]).toContain("• `ann-w-20` (session) · away");
+      expect(text(slack.homeView(now, "U1"))).toContain("and 6 more");
+    }));
+
   it("is published again when something of theirs changes state, once for many changes, and not for talk or for other people's work", () =>
     world(async ({ c, calls, send }) => {
       people.declare(c, "U2", { name: "host-b", kind: "host" });
