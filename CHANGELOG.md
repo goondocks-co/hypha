@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.13.0 — 2026-12-19
+
+[Full notes](docs/releases/v0.13.0.md)
+
 - A host leads with Pi. Pi does not speak the Agent Client Protocol itself, so it is led on its own commands,
   as Claude Code and Codex are, with nothing installed beside it. One that is installed and lists a model it
   can use is on the host's page and card and can be chosen as the lead. A task led by it has Hypha's tools
