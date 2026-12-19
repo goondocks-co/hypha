@@ -153,6 +153,141 @@ describe("trying ahead of time what a task needs of the machine", () => {
     expect(m.r.unpushed()).toEqual([{ project: "acme/app", why: "made-up refusal, later" }]);
   });
 
+  describe("lightly: a sign-in belongs to a forge, not to a project", () => {
+    const thirty = () => Array.from({ length: 30 }, (_, i) => project(`acme/p${String(i).padStart(2, "0")}`));
+    const calls = (m: ReturnType<typeof machine>, from = 0) =>
+      m.asked.slice(from).filter((a) => a !== "git" && a !== "gh");
+
+    it("speaks to one forge one call at a time, and to two forges side by side", async () => {
+      const here = [
+          ...thirty().slice(0, 6),
+          project("other/a", "https://forge.test/other/a.git"),
+          project("other/b", "https://forge.test/other/b.git"),
+        ],
+        open: Record<string, number> = {},
+        most: Record<string, number> = {};
+      let together = 0;
+      const call = async (p: Project) => {
+        const host = p.remote.includes("forge.test") ? "forge.test" : "example.test";
+        most[host] = Math.max(most[host] ?? 0, (open[host] = (open[host] ?? 0) + 1));
+        together = Math.max(
+          together,
+          Object.values(open).reduce((a, b) => a + b, 0),
+        );
+        await Bun.sleep(5);
+        open[host]!--;
+        return null;
+      };
+      await remotes({ projects: async () => here, ask: call, push: call }).check();
+      expect(most).toEqual({ "example.test": 1, "forge.test": 1 });
+      expect(together).toBe(2);
+    });
+
+    it("tries every project at the start, then one per forge each hour, the one tried longest ago", async () => {
+      const m = machine(thirty());
+      await m.r.check();
+      expect(calls(m)).toHaveLength(60); // thirty read, thirty asked whether they would take a push
+      let from = m.asked.length;
+      m.later(59 * 60_000);
+      await m.r.check();
+      expect(calls(m, from)).toEqual([]);
+      m.later(60_000);
+      await m.r.check();
+      expect(calls(m, from)).toEqual(["read acme/p00", "push acme/p00"]);
+      // The minute after: nothing. The hour after: the next one, so each is tried in its turn.
+      from = m.asked.length;
+      m.later(60_000);
+      await m.r.check();
+      expect(calls(m, from)).toEqual([]);
+      m.later(HOUR);
+      await m.r.check();
+      expect(calls(m, from)).toEqual(["read acme/p01", "push acme/p01"]);
+    });
+
+    it("tries the others that worked on a forge only when the one that speaks for it fails", async () => {
+      const m = machine(thirty().slice(0, 4));
+      m.push["acme/p03"] = "remote: Permission to acme/p03.git denied to pat.";
+      await m.r.check();
+      const from = m.asked.length;
+      // The sign-in ran out: the forge now says no to every push.
+      for (const n of ["acme/p00", "acme/p01", "acme/p02"])
+        m.push[n] = "fatal: could not read Username: terminal prompts disabled";
+      m.later(HOUR);
+      await m.r.check();
+      expect(calls(m, from)).toEqual([
+        "read acme/p00",
+        "push acme/p00",
+        "read acme/p01",
+        "push acme/p01",
+        "read acme/p02",
+        "push acme/p02",
+      ]);
+      expect(m.r.unpushed().map((u) => u.project)).toEqual(["acme/p00", "acme/p01", "acme/p02", "acme/p03"]);
+    });
+
+    it("does not ask a forge every hour about a project it said no to, and asks again when the owner saves", async () => {
+      const m = machine([project("acme/mine"), project("their/archived"), project("their/gone")]);
+      m.push["their/archived"] = "remote: This repository was archived so it is read-only.";
+      m.read["their/gone"] = "remote: Repository not found.";
+      await m.r.check();
+      let from = m.asked.length;
+      for (let hour = 0; hour < 24; hour++) {
+        m.later(HOUR);
+        await m.r.check();
+      }
+      expect(new Set(calls(m, from))).toEqual(new Set(["read acme/mine", "push acme/mine"]));
+      expect(calls(m, from)).toHaveLength(48);
+      expect(m.r.unpushed()).toEqual([{ project: "their/archived", why: m.push["their/archived"] }]);
+      from = m.asked.length;
+      await m.r.check(true);
+      expect(calls(m, from)).toEqual(["read their/archived", "push their/archived", "read their/gone"]);
+    });
+
+    it("does not make each project wait for a forge that is not answering, and asks them when it is back", async () => {
+      const m = machine(thirty().slice(0, 5)),
+        silence = "it did not answer within 20 seconds (example.test)";
+      for (const p of thirty().slice(0, 5)) m.read[p.name] = silence;
+      await m.r.check();
+      // One was asked; the others are shown with its answer.
+      expect(calls(m)).toEqual(["read acme/p00"]);
+      expect(m.r.failing().map((f) => f.why)).toEqual(Array(5).fill(silence));
+      expect(m.logs).toHaveLength(5);
+      // An hour on it still does not answer: one call, no more.
+      let from = m.asked.length;
+      m.later(HOUR);
+      await m.r.check();
+      expect(calls(m, from)).toEqual(["read acme/p00"]);
+      // And then it does.
+      for (const p of thirty().slice(0, 5)) m.read[p.name] = null;
+      from = m.asked.length;
+      m.later(HOUR);
+      await m.r.check();
+      expect(calls(m, from).filter((c) => c.startsWith("read"))).toHaveLength(5);
+      expect(m.r.failing()).toEqual([]);
+    });
+
+    it("tries the project a task is taken for at that moment, if its own answer is older than an hour", async () => {
+      const m = machine(thirty().slice(0, 3));
+      await m.r.check();
+      let from = m.asked.length;
+      await m.r.sure("acme/p02");
+      expect(calls(m, from)).toEqual([]);
+      // Two hours on, only p00 and p01 have spoken for the forge: p02's own answer is two hours old.
+      m.later(HOUR);
+      await m.r.check();
+      m.later(HOUR);
+      await m.r.check();
+      m.push["acme/p02"] = "remote: Permission to acme/p02.git denied to pat.";
+      from = m.asked.length;
+      await m.r.sure("acme/p02");
+      expect(calls(m, from)).toEqual(["read acme/p02", "push acme/p02"]);
+      expect(m.r.cannotPush("acme/p02")).toBe(m.push["acme/p02"]);
+      // And one this host has no checkout of is nothing to try.
+      await m.r.sure("acme/unknown");
+      expect(calls(m, from)).toHaveLength(2);
+    });
+  });
+
   it("never keeps a name or password that a remote's address holds", async () => {
     const m = machine([project("acme/app")]);
     m.push["acme/app"] =

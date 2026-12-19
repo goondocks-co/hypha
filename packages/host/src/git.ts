@@ -16,7 +16,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import type { Subprocess } from "bun";
 import { branchOf, isTerminal, type TaskState } from "@hypha/protocol";
+import { endTree } from "./tree";
 
 export interface Project {
   /** `owner/name`, from the remote. */
@@ -150,6 +152,24 @@ interface Ran {
   late: boolean;
 }
 
+const windows = process.platform === "win32";
+
+/**
+ * End a git call that is given up on, with everything it started. git speaks to a remote through a program
+ * of its own (`git-remote-https`, or ssh), and ending git alone leaves that one running with its connection
+ * to the remote open, for good: two such were found on a host four minutes after its start, and a forge that
+ * sees connections held open stops answering new ones. On macOS and Linux git leads a group of its own and
+ * the group is told to end, the way that lets git take its lock files away; on Windows the tree is ended.
+ */
+function end(p: Subprocess): void {
+  if (windows) return endTree(p, "SIGKILL");
+  try {
+    process.kill(-p.pid, "SIGTERM");
+  } catch {
+    p.kill();
+  }
+}
+
 async function spawned(
   cwd: string | null,
   args: string[],
@@ -161,6 +181,9 @@ async function spawned(
     stdout: "pipe",
     stderr: "pipe",
     env,
+    // A group of its own, so that it can be ended with what it started. On Windows that would be a window.
+    detached: !windows,
+    windowsHide: true,
   });
   const read = Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]).then(
     ([out, err, code]): Ran => ({ out, err, code, late: false }),
@@ -170,7 +193,7 @@ async function spawned(
   // Ended for time, it is not waited for: an ssh it started can hold its output open long after git is gone.
   const late = new Promise<Ran>((done) => {
     timer = setTimeout(() => {
-      p.kill();
+      end(p);
       done({ out: "", err: "", code: -1, late: true });
     }, ms);
   });
@@ -247,6 +270,39 @@ const lost = (err: string) =>
   /Could not resolve host|Couldn't (connect|resolve)|Failed to connect|Connection (refused|reset|closed|timed out)|(Recv|Send) failure|hung up unexpectedly|early EOF|unexpected disconnect|RPC failed|Network is unreachable|No route to host|name resolution|returned error: (5\d\d|429)/i.test(
     err,
   );
+
+/**
+ * Was a remote not reached, as against reached and saying no? `why` is what one of the tries below, or a
+ * task's own push, said of it. One that was not reached is worth asking again by and by; one that said no
+ * says the same until its owner changes something.
+ */
+export const away = (why: string) => /did not answer|stopped answering|timed out/i.test(why) || lost(why);
+
+// A task's own calls to a forge that are under way, by the machine they speak to. What the host tries ahead
+// of time waits for them (`idle`): a task's fetch and a try of the same forge do not run side by side.
+const under = new Map<string, Set<Promise<unknown>>>();
+function during<T>(remote: string, call: Promise<T>): Promise<T> {
+  const host = hostOf(remote)?.toLowerCase();
+  if (!host) return call;
+  const set = under.get(host) ?? new Set();
+  under.set(host, set.add(call));
+  const done = () => void set.delete(call);
+  call.then(done, done);
+  return call;
+}
+/** Resolves when no task's call to this remote's machine is under way, or after `ms` whatever is. */
+export async function idle(remote: string, ms = 120_000): Promise<void> {
+  const host = hostOf(remote)?.toLowerCase(),
+    until = Date.now() + ms;
+  for (let set = host && under.get(host); set && set.size && Date.now() < until; set = under.get(host!)) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.allSettled([...set]),
+      new Promise((r) => (timer = setTimeout(r, Math.max(1, until - Date.now())))),
+    ]);
+    clearTimeout(timer);
+  }
+}
 
 /**
  * What git said last, for a person. A fetch asked to report its progress writes that to the same place, one
@@ -382,6 +438,7 @@ export async function found(roots: string[]): Promise<{ projects: Project[]; unr
  * when it can; otherwise what git said, or that it did not answer in time and which machine that was.
  */
 export async function reachable(p: Project, ms = 20_000): Promise<string | null> {
+  await idle(p.remote);
   const args = ["ls-remote", "--symref", p.remote, "HEAD"];
   const r = await run(null, args, ms).catch((e): Ran => ({ out: "", err: String(e), code: -1, late: false }));
   if (r.late) {
@@ -422,6 +479,7 @@ function trial(dir: string): Promise<string> {
  */
 export async function pushable(p: Project, scratch: string, ms = 30_000): Promise<string | null> {
   const sha = await (tries.get(scratch) ?? trial(scratch));
+  await idle(p.remote);
   // No hook of the owner's is run for a push that is not one.
   const args = ["push", "--dry-run", "--quiet", "--no-verify", p.remote, `${sha}:refs/heads/hypha/push-check`];
   const r = await run(scratch, args, ms).catch((e): Ran => ({ out: "", err: String(e), code: -1, late: false }));
@@ -491,12 +549,12 @@ export async function prepare(
   /** Ask the remote, from the host's repository. Each of these can be asked twice with the same outcome. */
   const far = async (args: string[], ms?: number): Promise<string> => {
     try {
-      return await git(hostGit, args, ms);
+      return await during(p.remote, git(hostGit, args, ms));
     } catch (e) {
       if (retried || !(e instanceof GitError) || !e.network) throw e;
       retried = true;
       again?.(e.message);
-      return await git(hostGit, args, ms);
+      return await during(p.remote, git(hostGit, args, ms));
     }
   };
   if (!base)
@@ -639,18 +697,21 @@ export async function share(w: Work, mayPush = () => true): Promise<Progress> {
   const now = await collect(w),
     moved = Object.entries(now.heads).filter(([b, sha]) => w.shared[b] !== sha);
   if (moved.length && mayPush()) {
-    await git(
-      w.hostGit,
-      [
-        "push",
-        "--quiet",
-        "origin",
-        ...moved.flatMap(([b]) => [
-          `--force-with-lease=refs/heads/${b}:${w.shared[b] ?? ""}`,
-          `refs/heads/${b}:refs/heads/${b}`,
-        ]),
-      ],
-      600_000,
+    await during(
+      await tryGit(w.hostGit, ["remote", "get-url", "origin"]),
+      git(
+        w.hostGit,
+        [
+          "push",
+          "--quiet",
+          "origin",
+          ...moved.flatMap(([b]) => [
+            `--force-with-lease=refs/heads/${b}:${w.shared[b] ?? ""}`,
+            `refs/heads/${b}:refs/heads/${b}`,
+          ]),
+        ],
+        600_000,
+      ),
     );
     for (const [b, sha] of moved) w.shared[b] = sha;
   }

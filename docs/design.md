@@ -508,6 +508,21 @@ projects it cannot push, a task taken for one says so at the start of its thread
 open no pull request and why. A host without git takes no work and gives that as its reason. The host
 installs and repairs nothing: the programs and sign-ins are its owner's.
 
+The tries are light, because a sign-in belongs to a forge and not to a project. Every project is tried when
+the host starts and when it is found, and what failed when its owner saves the page, one call at a time to
+any one forge. After that, each hour, one project per forge that last worked is tried, the one tried longest
+ago; only if it fails are the others that worked there tried again. A project its forge said no to (no
+permission, archived, not found, no sign-in) is not asked about every hour: the answer is the same until
+its owner changes something. A forge that does not answer is asked once, not once per project. The project
+a task is taken for is tried at that moment if its own answer is older than an hour, and a try waits for a
+task's own fetch or push to the same forge. An idle host with thirty projects on one forge makes sixty git
+calls when it starts, one after another, and two an hour. It used to make sixty an hour, four at a time, and a
+forge that sees sixty connections from one machine in a few seconds stops answering it for a while, a
+task's fetch included.
+
+Whenever the host gives up on a git call it ends everything the call started, as one: git speaks to a
+remote through a program of its own, and ending git alone left that one holding its connection for good.
+
 Nobody is there to notice a call that has stopped moving either. A connection to a remote that has gone quiet
 ends the host's git call by git's own means, set in the environment the host gives it: for https, a call
 that reads ends when not one byte has come for a minute (git's low-speed limit, at one byte a second), and a

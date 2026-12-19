@@ -251,6 +251,24 @@ describe("a host", () => {
       expect(() => bare.started[0]!.settings.pushed!("made-up")).not.toThrow();
     });
 
+    it("asks about a task's own project when it takes the task, before the task is told what was found", async () => {
+      const cannot = await tried(),
+        sure: string[] = [];
+      const s = setup({
+        cannot: {
+          ...cannot,
+          // What an hourly look no longer asks of every project is asked of this one now.
+          sure: async (name) => {
+            sure.push(name);
+            cannot.pushed(name, "made-up refusal found when the task was taken");
+          },
+        },
+      });
+      await s.h.take([offer("T-1")]);
+      expect(sure).toEqual(["acme/app"]);
+      expect(s.started[0]!.settings.cannotPush!()).toBe("made-up refusal found when the task was taken");
+    });
+
     it("still takes a task for a project it cannot push, and says in its card which those are", async () => {
       const s = setup({ cannot: await tried() }, {}, { "T-1": { project: "acme/site" } });
       await s.h.declare();

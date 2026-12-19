@@ -231,6 +231,59 @@ describe("git with nobody present", () => {
       }
     }, 60_000);
 
+    it("ends what git started with it when it gives up on a call, so nothing is left holding the connection", async () => {
+      // git speaks https through a program of its own. Ended alone, git leaves that one with its connection open.
+      let open = 0;
+      const server = Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: { open: () => void open++, close: () => void open--, data() {} },
+      });
+      try {
+        // The owner's own limit, far off: the call's own time is what gives up here.
+        const said = await withEnv({ GIT_HTTP_LOW_SPEED_LIMIT: "1", GIT_HTTP_LOW_SPEED_TIME: "600" }, () =>
+          git(null, ["ls-remote", `http://127.0.0.1:${server.port}/acme/app.git`], 2_000).then(
+            () => "it answered",
+            (e) => String(e.message),
+          ),
+        );
+        expect(said).toBe("git ls-remote: timed out after 2 s waiting for 127.0.0.1");
+        for (let n = 0; n < 50 && open > 0; n++) await Bun.sleep(100);
+        expect(open).toBe(0);
+      } finally {
+        server.stop(true);
+      }
+    }, 30_000);
+
+    it("keeps what it tries ahead of time from a forge while a task's own call to it is under way", async () => {
+      let open = 0,
+        most = 0;
+      const server = Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: { open: () => void (most = Math.max(most, ++open)), close: () => void open--, data() {} },
+      });
+      const w = world(),
+        far = (name: string) => ({ ...w.project, remote: `http://127.0.0.1:${server.port}/acme/${name}.git` });
+      try {
+        // A task's copy asks the forge twice, two seconds each. A try of another project there waits for both.
+        const [copy, tried] = await withEnv(soon, () =>
+          Promise.all([
+            prepare(far("app"), "T-64", join(w.top, "tasks", "T-64")).then(
+              () => "it was made",
+              (e) => String(e.message),
+            ),
+            Bun.sleep(300).then(() => reachable(far("site"), 10_000)),
+          ]),
+        );
+        expect(copy).toContain("the remote stopped answering");
+        expect(tried).toBe("the remote stopped answering for 2 seconds");
+        expect(most).toBe(1);
+      } finally {
+        server.stop(true);
+      }
+    }, 60_000);
+
     it("asks once more for a task's copy when the remote went quiet, and says why first", async () => {
       const w = world(),
         server = silent(),
