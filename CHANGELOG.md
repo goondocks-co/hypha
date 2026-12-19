@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.13.2 — 2026-12-19
+
+[Full notes](docs/releases/v0.13.2.md)
+
 - A confined lead on Linux is told that a file it makes outside its folder is not on the machine. There a
   write to the home folder is not refused: it lands in the sandbox's own empty root and is gone with the task.
   A lead that tried it reported that the sandbox was not keeping it out.
@@ -14,13 +18,13 @@ release they lead to.
   tasks folder is what a person reads when a task went wrong, and nothing ever removed one: a host held a file
   for every task it had run. When the host starts, a log not written to for thirty days whose task has no
   folder left goes. Nothing else in the folder is touched.
-- A confined lead on Linux is told that a file it makes outside its folder is not on the machine. There a
-  write to the home folder is not refused: it lands in the sandbox's own empty root and is gone with the task.
-  A lead that tried it reported that the sandbox was not keeping it out.
 - The hub keeps nothing for a workspace it has not heard from in Slack. A request that named a made-up
   workspace in its sign-in was refused, as it should be, but left an empty set of tables and a timer behind
   for that name, for good. Now a workspace's storage is made by Slack's first word for it, and such a request
   leaves nothing. Needs the hub of this release.
+- A code approved in Slack is kept until the machine's token has been made. The code was used up when the
+  machine asked, before the token was made in the workspace's own storage; had that step failed, the machine
+  was told its sign-in had expired and the person had to start again. Needs the hub of this release.
 
 ## v0.13.1 — 2026-12-19
 
