@@ -47,7 +47,18 @@ export interface Work {
   shared: Record<string, string>;
 }
 
-export class GitError extends Error {}
+export class GitError extends Error {
+  /**
+   * The call failed on the way to the remote or went quiet there, and not because the remote said no. The
+   * same call may well go through a moment later.
+   */
+  constructor(
+    message: string,
+    readonly network = false,
+  ) {
+    super(message);
+  }
+}
 
 /**
  * Remove a folder and everything in it. A task's tools may leave folders they have shut to writing (Go keeps
@@ -79,13 +90,47 @@ export function remove(path: string): void {
  * ssh is told through GIT_SSH_COMMAND, which stands in place of whatever ssh the owner chose: so where the
  * owner chose one (that variable, GIT_SSH, or `core.sshCommand` in their git settings, given here as
  * `chosen`), theirs is left as it is and nothing is added.
+ *
+ * Nobody is there to notice a call that has stopped moving either, so a connection that has gone quiet ends
+ * the call, by git's own means and ssh's. These watch for nothing moving, never for how long a call takes:
+ * a large fetch on a slow line goes on for as long as it moves.
+ * - ssh, in the command the host builds: it gives up connecting after CONNECT_SECONDS, and asks a server
+ *   that has said nothing for 15 seconds whether it is still there, four times. These stand ahead of the
+ *   same three settings in the owner's ssh config; an owner who needs others names their own ssh, as above.
+ * - https: a dead connection is found by the system's own keep-alive in about a minute instead of ten. And
+ *   a call that reads from the remote ends when not one byte has come for QUIET_SECONDS (`quiet`). A push is
+ *   not given that one: after the last byte is sent a server may check the push for minutes and say nothing,
+ *   and ending it there leaves nobody knowing whether it landed. Where the owner set a low-speed limit of
+ *   their own, in the environment or in their git settings (`paced`), theirs stands.
  */
+export const CONNECT_SECONDS = 30,
+  QUIET_SECONDS = 60;
 export function unattended(
   env: Record<string, string | undefined>,
   chosen: string,
+  quiet = true,
+  paced = false,
 ): Record<string, string | undefined> {
-  const ssh = env.GIT_SSH_COMMAND || env.GIT_SSH || chosen ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes" };
-  return { ...env, ...ssh, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+  const ssh =
+      env.GIT_SSH_COMMAND || env.GIT_SSH || chosen
+        ? {}
+        : {
+            GIT_SSH_COMMAND: `ssh -o BatchMode=yes -o ConnectTimeout=${CONNECT_SECONDS} -o ServerAliveInterval=15 -o ServerAliveCountMax=4`,
+          },
+    alive = Object.fromEntries(
+      (
+        [
+          ["GIT_HTTP_KEEPALIVE_IDLE", "15"],
+          ["GIT_HTTP_KEEPALIVE_INTERVAL", "15"],
+          ["GIT_HTTP_KEEPALIVE_COUNT", "4"],
+        ] as const
+      ).filter(([k]) => !env[k]),
+    ),
+    pace =
+      !quiet || paced || env.GIT_HTTP_LOW_SPEED_LIMIT || env.GIT_HTTP_LOW_SPEED_TIME
+        ? {}
+        : { GIT_HTTP_LOW_SPEED_LIMIT: "1", GIT_HTTP_LOW_SPEED_TIME: String(QUIET_SECONDS) };
+  return { ...env, ...ssh, ...alive, ...pace, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
 }
 
 /** The machine a remote is on, for saying which one did not answer. Null for a folder on this machine. */
@@ -136,22 +181,38 @@ async function spawned(
   }
 }
 
-// The owner's own choice of ssh, from their git settings. Asked of git at most once a minute.
-let chosen: { at: number; value: Promise<string> } | undefined;
-function sshChosen(): Promise<string> {
+// The owner's own choices in their git settings: which ssh, and whether they set a low-speed limit for
+// https, for every remote or for one. Asked of git at most once a minute.
+const OWN = "^(core\\.sshcommand|http\\.(.+\\.)?lowspeed(limit|time))$";
+let chosen: { at: number; value: Promise<{ ssh: string; paced: boolean }> } | undefined;
+function ownChoices(): Promise<{ ssh: string; paced: boolean }> {
   if (!chosen || Date.now() - chosen.at > 60_000)
     chosen = {
       at: Date.now(),
-      value: spawned(null, ["config", "--get", "core.sshCommand"], 10_000, process.env).then(
-        (r) => (r.code === 0 ? r.out.trim() : ""),
-        () => "",
+      // Ends with 1 when nothing matches, which is the usual answer.
+      value: spawned(null, ["config", "--get-regexp", OWN], 10_000, process.env).then(
+        (r) => {
+          const lines = r.code === 0 ? r.out.split("\n") : [];
+          return {
+            // The last one said is the one git uses.
+            ssh:
+              lines
+                .findLast((l) => /^core\.sshcommand /i.test(l))
+                ?.replace(/^\S+ /, "")
+                .trim() ?? "",
+            paced: lines.some((l) => /^http\..*lowspeed(limit|time) /i.test(l)),
+          };
+        },
+        () => ({ ssh: "", paced: false }),
       ),
     };
   return chosen.value;
 }
 
-const run = async (cwd: string | null, args: string[], ms: number): Promise<Ran> =>
-  spawned(cwd, args, ms, unattended(process.env, await sshChosen()));
+const run = async (cwd: string | null, args: string[], ms: number): Promise<Ran> => {
+  const own = await ownChoices();
+  return spawned(cwd, args, ms, unattended(process.env, own.ssh, !args.includes("push"), own.paced));
+};
 
 /** Which machine a call was talking to: a remote named in it, or the `origin` of the copy it ran in. */
 async function asked(cwd: string | null, args: string[]): Promise<string | null> {
@@ -171,10 +232,43 @@ async function asked(cwd: string | null, args: string[]): Promise<string | null>
 export const plain = (text: string) => text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/@\s'"]+@/gi, "$1");
 
 /**
+ * A call that ended because the remote went quiet or never answered, in words for a person: what curl, ssh
+ * and the system say of it names a speed, a signal or a count of milliseconds. Null for any other ending.
+ */
+export function stalled(err: string): string | null {
+  const slow = /Operation too slow\. Less than \d+ bytes\/sec transferred the last (\d+) seconds/.exec(err);
+  if (slow) return `the remote stopped answering for ${slow[1]} seconds`;
+  if (/Timeout, server \S+ not responding/.test(err)) return "the remote stopped answering";
+  return /\btimed out\b|\btimeout\b/i.test(err) ? "the remote did not answer in time" : null;
+}
+
+/** Did a call fail on the way to the remote, as against the remote saying no? Then it is worth one more try. */
+const lost = (err: string) =>
+  /Could not resolve host|Couldn't (connect|resolve)|Failed to connect|Connection (refused|reset|closed|timed out)|(Recv|Send) failure|hung up unexpectedly|early EOF|unexpected disconnect|RPC failed|Network is unreachable|No route to host|name resolution|returned error: (5\d\d|429)/i.test(
+    err,
+  );
+
+/**
+ * What git said last, for a person. A fetch asked to report its progress writes that to the same place, one
+ * count over the last, and none of it says why the call failed.
+ */
+const PROGRESS =
+  /^(remote: )?(Enumerating|Counting|Compressing|Receiving|Resolving|Unpacking|Writing|Updating|Total|Delta compression)\b/;
+const said = (err: string) =>
+  err
+    .split("\n")
+    .map((l) => l.slice(l.lastIndexOf("\r", l.length - 2) + 1).trim())
+    .filter((l) => l && !PROGRESS.test(l))
+    .slice(-3)
+    .join(" ");
+
+/**
  * What git said when it refused, in a line for a person: its last lines, without the advice it adds after
  * them (which says nothing of this refusal) and without anything secret in an address.
  */
 function refusal(err: string, otherwise: string): string {
+  const quiet = stalled(err);
+  if (quiet) return quiet;
   const lines = err
       .split("\n")
       .map((l) => l.trim())
@@ -208,10 +302,17 @@ export async function git(cwd: string | null, args: string[], ms = 120_000): Pro
     const host = await asked(cwd, args);
     throw new GitError(
       `git ${args[0]}: timed out after ${Math.round(ms / 1000)} s${host ? ` waiting for ${host}` : ""}`,
+      host !== null,
     );
   }
-  if (r.code !== 0)
-    throw new GitError(`git ${args[0]}: ${r.err.trim().split("\n").slice(-3).join(" ") || `exit ${r.code}`}`);
+  if (r.code !== 0) {
+    const quiet = stalled(r.err);
+    if (quiet) {
+      const host = await asked(cwd, args);
+      throw new GitError(`git ${args[0]}: ${quiet}${host ? ` (${host})` : ""}`, true);
+    }
+    throw new GitError(`git ${args[0]}: ${said(r.err) || `exit ${r.code}`}`, lost(r.err));
+  }
   return r.out.trim();
 }
 const tryGit = (cwd: string | null, args: string[], ms?: number) => git(cwd, args, ms).catch(() => "");
@@ -345,9 +446,23 @@ const mine = (branch: string) => [
 ];
 
 /**
+ * The backstop for a fetch from the remote. What ends a fetch that has stopped moving is in `unattended`,
+ * within a minute or so; a fetch that moves may take as long as the project is large and the line is slow.
+ */
+const MOVING_MS = 3_600_000;
+/**
+ * A fetch from the remote. Quiet but for its progress, which is asked of the server on purpose: a server
+ * that is told to be quiet says nothing at all while it prepares what to send, which can take minutes for a
+ * large project and is not to be told from one that has gone. Asked for its progress, it reports as it goes.
+ */
+const fetching = (refs: string[]) => ["fetch", "--quiet", "--progress", "--no-tags", "origin", ...refs];
+
+/**
  * Make a task's copy under `root`. If the task's branch is already on the remote, the copy starts from it.
  * `from` names other tasks' branches to start from instead of the project's default branch: the task's
  * branch begins at the first one's tip, and all of them are in the lead's copy as `origin/<branch>`.
+ * What it asks of the remote is asked once more when the connection failed or went quiet, once for the whole
+ * copy: `again` is told why first. A remote that said no is not asked again.
  */
 export async function prepare(
   p: Project,
@@ -355,6 +470,7 @@ export async function prepare(
   root: string,
   from: string[] = [],
   base?: string,
+  again?: (why: string) => void,
 ): Promise<Work> {
   const hostGit = join(root, "host.git"),
     dir = join(root, "work"),
@@ -371,14 +487,24 @@ export async function prepare(
   // Copied, not linked: nothing in a task's folder shares a file with the checkout.
   await git(null, ["clone", "--bare", "--no-hardlinks", "--quiet", p.path, hostGit], 600_000);
   await git(hostGit, ["remote", "set-url", "origin", p.remote]);
+  let retried = false;
+  /** Ask the remote, from the host's repository. Each of these can be asked twice with the same outcome. */
+  const far = async (args: string[], ms?: number): Promise<string> => {
+    try {
+      return await git(hostGit, args, ms);
+    } catch (e) {
+      if (retried || !(e instanceof GitError) || !e.network) throw e;
+      retried = true;
+      again?.(e.message);
+      return await git(hostGit, args, ms);
+    }
+  };
   if (!base)
-    base = (await git(hostGit, ["ls-remote", "--symref", "origin", "HEAD"])).match(
-      /^ref: refs\/heads\/(\S+)\s+HEAD/m,
-    )?.[1];
+    base = (await far(["ls-remote", "--symref", "origin", "HEAD"])).match(/^ref: refs\/heads\/(\S+)\s+HEAD/m)?.[1];
   if (!base) throw new GitError(`could not tell which branch ${p.name} starts from`);
-  await git(hostGit, ["fetch", "--quiet", "--no-tags", "origin", `+refs/heads/${base}:refs/heads/${base}`], 600_000);
-  let resumed = (await git(hostGit, ["ls-remote", "--heads", "origin", branch, `${branch}.*`])) !== "";
-  if (resumed) await git(hostGit, ["fetch", "--quiet", "--no-tags", "origin", ...mine(branch)], 600_000);
+  await far(fetching([`+refs/heads/${base}:refs/heads/${base}`]), MOVING_MS);
+  let resumed = (await far(["ls-remote", "--heads", "origin", branch, `${branch}.*`])) !== "";
+  if (resumed) await far(fetching(mine(branch)), MOVING_MS);
   const shared: Record<string, string> = {};
   if (resumed)
     for (const l of (
@@ -414,12 +540,11 @@ export async function prepare(
   const begun = await has(branch);
   if (from.length) {
     // As the remote has them, when it does: the machine that ran each task put its branch there if it shares.
-    const there = (await git(hostGit, ["ls-remote", "--heads", "origin", ...from.map((b) => `refs/heads/${b}`)]))
+    const there = (await far(["ls-remote", "--heads", "origin", ...from.map((b) => `refs/heads/${b}`)]))
       .split("\n")
       .filter(Boolean)
       .map((l) => l.split("\t")[1]!);
-    if (there.length)
-      await git(hostGit, ["fetch", "--quiet", "--no-tags", "origin", ...there.map((r) => `+${r}:${r}`)], 600_000);
+    if (there.length) await far(fetching(there.map((r) => `+${r}:${r}`)), MOVING_MS);
     // One that is not on the remote may be in the person's checkout, where a host whose push was refused leaves a
     // task's branch at its end. The clone above brought every branch of the checkout, so that one is here already.
     const found: string[] = [];

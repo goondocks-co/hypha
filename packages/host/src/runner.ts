@@ -618,7 +618,11 @@ async function go(
         // fetched or made.
         if (inPlace) log(`goes on in the folder it was at work in when it was cut off (${inPlace.work.root})`);
         // A hub before 0.7.0 says nothing of what a task starts from: it starts from the project's default branch.
-        work = inPlace ? inPlace.work : await prepare(s.project, taskId, root, (task.from ?? []).map(branchOf));
+        work = inPlace
+          ? inPlace.work
+          : await prepare(s.project, taskId, root, (task.from ?? []).map(branchOf), undefined, (why) =>
+              log(`making its copy of ${s.project.name} did not get through (${why}): trying once more`),
+            );
       } catch (e) {
         return await finish(
           "failed",

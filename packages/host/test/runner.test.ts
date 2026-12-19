@@ -1246,6 +1246,34 @@ describe("a task that starts from other tasks' branches", () => {
       "could not push it to the remote (its page says why), so only that machine can go on from it",
     );
   });
+
+  it("asks a remote that went quiet once more, says so in the log, and fails in words that say what happened", async () => {
+    // A remote that takes the connection and then says nothing. The limit is git's own, set short here as an
+    // owner may set it: the host's is a minute.
+    const server = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }),
+      vars = { GIT_HTTP_LOW_SPEED_LIMIT: "1", GIT_HTTP_LOW_SPEED_TIME: "2" },
+      before = Object.keys(vars).map((k) => [k, process.env[k]] as const);
+    Object.assign(process.env, vars);
+    try {
+      const d = harness([say("never run")]),
+        { h, of } = hub(claimed([])),
+        w = world(d, h);
+      w.settings.project = { ...w.settings.project, remote: `http://127.0.0.1:${server.port}/acme/app.git` };
+      expect((await run(w.settings, "T-1").done).ended).toBe("failed");
+      expect(d.prompts).toEqual([]);
+      const why = "git ls-remote: the remote stopped answering for 2 seconds (127.0.0.1)";
+      expect(w.logs.filter((l) => l.includes("trying once more"))).toEqual([
+        expect.stringContaining(`making its copy of acme/app did not get through (${why}): trying once more`),
+      ]);
+      expect(of("complete")[0].result).toBe(`This host could not make a copy of acme/app to work in: ${why}`);
+    } finally {
+      server.stop(true);
+      for (const [k, v] of before) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  }, 60_000);
 });
 
 describe("a task that waits", () => {

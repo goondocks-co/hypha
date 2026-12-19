@@ -1032,6 +1032,10 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 - Read the reason in the thread, then the log and `~/.local/state/hypha/tasks/T-n.lead.jsonl`.
 - "could not make a copy" and git's own error: if it names the remote or says "timed out ... waiting for" one,
   the host's page shows the same under the folders; run the `env -i ... ls-remote` check in "A first task".
+  "the remote stopped answering for 60 seconds" or "did not answer in time" means the connection was made and
+  then went quiet: the host had already asked once more, so ask for the task again when the remote is back.
+  A remote that is only slow to start answering can be given longer with git's own `http.lowSpeedTime` (and
+  `http.lowSpeedLimit`) in your git settings, which the host then leaves as you set them.
   Otherwise it names the local checkout or the disk.
 - "cannot push to its remote with nobody at the keyboard" on the page, "This machine cannot push to ...'s
   remote" at the start of a task's thread, or "on this host only" in a task's result: the remote refused the
