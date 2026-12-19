@@ -168,8 +168,9 @@ export interface Accounts {
 
 /**
  * The harness's own answer for one folder: true when its status command ends with 0. Nothing it prints is
- * read or kept (Claude Code's names the person and their organisation). Null: it could not be started, or did
- * not answer in time.
+ * read or kept (Claude Code's names the person and their organisation), but for a harness whose command ends
+ * with 0 either way (`ready` on its driver): what that one prints is read for the answer and not kept. Null:
+ * it could not be started, or did not answer in time.
  */
 export async function asks(
   d: Driver,
@@ -188,7 +189,7 @@ export async function asks(
     const p = Bun.spawn([...first, ...status.slice(1)], {
       env: { ...rest, ...(dir && d.home && { [d.home.variable]: dir }) },
       stdin: "ignore",
-      stdout: "ignore",
+      stdout: d.ready ? "pipe" : "ignore",
       stderr: "ignore",
     });
     const late = new Promise<null>((r) => {
@@ -197,8 +198,13 @@ export async function asks(
         r(null);
       }, ms);
     });
+    // Read as it comes, so that a command with much to say is not held up by a full pipe.
+    const printed = d.ready ? new Response(p.stdout as ReadableStream<Uint8Array>).text() : null;
     const code = await Promise.race([p.exited, late]);
-    return code === null ? null : code === 0;
+    if (code === null) return null;
+    if (code !== 0 || !d.ready || !printed) return code === 0;
+    const said = await Promise.race([printed, late]);
+    return said === null ? null : d.ready(said.slice(0, 100_000));
   } catch {
     return null;
   } finally {

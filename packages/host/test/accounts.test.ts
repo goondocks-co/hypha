@@ -306,4 +306,22 @@ describe.skipIf(windows)("asking a harness whether a folder is signed in", () =>
     expect(await asks(no, null, env)).toBe(false);
     expect(await asks({ name: "three", bin: "none" } as Driver, null, env)).toBe(null);
   });
+
+  it("reads what the status command printed for a harness whose command ends with 0 either way", async () => {
+    // The test's own runtime as the command: a program on every system.
+    const prints = (what: string, code = 0) =>
+      ({
+        name: "prints",
+        bin: process.execPath,
+        signedIn: [process.execPath, "-e", `console.log(${what}); process.exit(${code})`],
+        ready: (printed: string) => printed.startsWith("a model"),
+      }) as Driver;
+    const env = { PATH: process.env.PATH ?? "" };
+    expect(await asks(prints('"a model"'), null, env)).toBe(true);
+    expect(await asks(prints('"none"'), null, env)).toBe(false);
+    // One that ends otherwise is not ready, whatever it printed.
+    expect(await asks(prints('"a model"', 1), null, env)).toBe(false);
+    // Much printed is read as it comes, and does not hold the command up.
+    expect(await asks(prints('"a model " + "x".repeat(300_000)'), null, env)).toBe(true);
+  });
 });

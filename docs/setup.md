@@ -15,7 +15,7 @@ yet. "Not run" means checked against the code and the platform's documentation o
 - **Host**: a machine that takes work, running the `hypha-host` command. It is called by a name, such as
   `studio`.
 - **Lead**: the agent a host starts for one task: Claude Code or Codex, or for your own work OpenCode,
-  Antigravity, Kiro or Grok Build ("Other harnesses" in part 2). It is listed in Hypha as
+  Antigravity, Kiro, Grok Build or Pi ("Other harnesses" in part 2). It is listed in Hypha as
   `<host name>-lead` (cut to 40 characters).
 - **Task** and **T-n**: one piece of work. `T-12` is its number, shown at the top of its card in Slack.
 - **Project**: a git checkout on a host, named `owner/name`.
@@ -167,7 +167,7 @@ It needs:
 - Claude Code or Codex, installed and signed in as you. The host runs your own work on your own sign-in,
   unless the task is confined and you lend a key for that harness to the project. With more than one
   subscription to a harness, see "Accounts" below. For your own work a host also leads with OpenCode,
-  Antigravity, Kiro or Grok Build: see "Other harnesses" below.
+  Antigravity, Kiro, Grok Build or Pi: see "Other harnesses" below.
 - To confine a task (someone else's, a pool's, or your own when you choose it), the system's sandbox. A
   machine without it runs your own tasks, not confined, and takes no task that has to be: the install script
   says in one line what is missing and goes on, and the host's page says it too.
@@ -320,9 +320,10 @@ the next session that starts. If the new file cannot be put in place, the old on
 
 ### Other harnesses
 
-A host leads your own work with four more harnesses, each over the Agent Client Protocol (ACP), which they
-speak themselves. There is nothing to install beside the harness and nothing to set: one the host finds is
-listed under **Lead** on its page and in its card, and leads when you choose it there.
+A host leads your own work with five more harnesses. Four speak the Agent Client Protocol (ACP) themselves
+and are led over it. Pi does not, and is led on its own commands, as Claude Code and Codex are. There is
+nothing to install beside the harness and nothing to set: one the host finds is listed under **Lead** on its
+page and in its card, and leads when you choose it there.
 
 | Harness | Found when | Signed in is asked with | Reports | Take a session up yourself | Delete a session |
 |---|---|---|---|---|---|
@@ -330,12 +331,14 @@ listed under **Lead** on its page and in its card, and leads when you choose it 
 | Antigravity | `agy` is on `PATH` and signed in | `agy login --status` | tokens | `agy --conversation <id>` | `agy conversations clean <id>` |
 | Kiro | `kiro-cli` is on `PATH` and signed in | `kiro-cli whoami` | credits, in the host's log | `kiro-cli chat --resume-id <id>` | `kiro-cli chat --delete-session <id>` |
 | Grok Build | `grok` is on `PATH` and signed in | `grok whoami --format json` | tokens | `grok --resume <id>` | `grok sessions delete <id>` |
+| Pi | `pi` is on `PATH` and lists a model it can use | `pi --list-models` | tokens, cost | `pi --session <id>` | in the list `pi --resume` shows |
 
 The host asks when it starts, every hour and when you save its page, and keeps only yes or no. One that says
 it is signed out is not offered until it is signed in again. Each has the one sign-in in its own default
-folder: "Accounts" below is about Claude Code and Codex.
+folder: "Accounts" below is about Claude Code and Codex. Pi is signed in to model providers, not to one
+service, so it is asked which models it could use now: it is offered while it lists any.
 
-What these four do not do yet:
+What these five do not do yet:
 
 - **They lead only your own work, and only where it is not confined.** They are not started inside the
   sandbox and run on no lent key. A host with **Confine my own tasks too** ticked, a pool's host, and
@@ -345,13 +348,26 @@ What these four do not do yet:
   folders itself. Each harness keeps a little more than the session, which its own delete command leaves:
   OpenCode a snapshot store for the task's folder, Antigravity the conversation's transcript folder and a
   description of each Hypha tool (`~/.gemini/antigravity-cli/mcp/hypha`, no token in it), Grok Build a
-  prompt history and a project folder for each folder it worked in, and all of them their logs.
+  prompt history and a project folder for each folder it worked in, and all of them their logs. Pi has no
+  command that deletes a session: it keeps one file a session under `~/.pi/agent/sessions`, in a folder
+  named for the folder it worked in.
 - **Kiro reads standing instructions only from `AGENTS.md` in the folder it works in.** The host writes that
   file in the task's own copy of the project and keeps it out of commits with that copy's own
   `.git/info/exclude`. A project with an `AGENTS.md` of its own keeps it untouched, and the task's
   instructions then open the lead's first prompt.
-- **Pi is not led.** Pi does not speak ACP itself: only through an adapter from someone else, which Hypha
-  does not install. Claude Code and Codex have no ACP of their own either, and stay on their own commands.
+- **Pi is given Hypha's tools and the task's instructions as two files in the task's own folder**, named
+  on its command line (`--extension`, `--append-system-prompt`): nothing is written in Pi's folders or in
+  the project's copy, and the task's token is in neither file. Your own extensions, skills and MCP servers
+  load as in any session of yours. It works on the model you name for it on the host's page, written as Pi
+  lists it (`provider/model`), or on Pi's own default when you name none; a model Pi does not have fails
+  the turn with what Pi said. The cost it reports is Pi's own reckoning from its price list, which on a
+  subscription is not what you are billed.
+- **Pi decides for itself whether a project's own `.pi` files load.** A task works in a copy of the project
+  in a folder of its own, so a decision you saved in Pi for your checkout does not reach it, and nobody is
+  there to be asked: Pi's `defaultProjectTrust` setting decides, which skips them unless you set it to
+  `always`. `AGENTS.md` and `CLAUDE.md` are read either way.
+- **Claude Code, Codex and Pi do not speak ACP themselves**, only through an adapter from someone else,
+  which Hypha does not install: each is led on its own commands.
 
 A lead asks nobody for permission, as with Claude Code and Codex: nobody is at the terminal, and your own
 work runs as you would run it. Where a harness asks leave for a tool, the host answers yes for that once.
