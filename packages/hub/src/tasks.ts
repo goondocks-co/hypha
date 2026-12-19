@@ -306,13 +306,15 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
  * Who holds a task without a heartbeat. A host renews its lease every 30 seconds for as long as it runs. A
  * person's session (or one that session launched) and a cloud agent keep no such clock: they work in turns
  * and runs that start and end, with nothing going in between. So their claim lasts CLOUD_LEASE_MS from the
- * last thing they said about the task, and does not lapse while the task waits on a task opened under it.
+ * last thing they said about the task.
  *
- * Nobody's claim lapses while the task waits for a person: nobody is working then, the person may answer in
- * a minute or in a week, and the machine that asked may be off until then. A host's claim also stands once
- * the person has answered, until the host has read the answer: a host that was away takes the task up again
- * with the answer when it is back, and the answer is not handed to anyone else meanwhile. (A holder without a
- * heartbeat has CLOUD_LEASE_MS from the answer, as from anything else.) Stopping the task ends any of these.
+ * Nobody's claim lapses while the task waits for someone else: for a person, or for a task opened under it.
+ * Nobody is working then, the person may answer in a minute or in a week, a part may take days, and the
+ * machine that waits may be off until then. A host's claim also stands once what it waited for has come,
+ * until the host has read it: the person's answer in its inbox, or how a task opened under its own ended. A
+ * host that was away takes the task up again with that when it is back, and it is not handed to anyone else
+ * meanwhile. (A holder without a heartbeat has CLOUD_LEASE_MS from then, as from anything else it hears.)
+ * Stopping the task ends any of these.
  */
 const NO_HEARTBEAT = "('session', 'worker', 'cloud')";
 const noHeartbeat = (c: Ctx, agent: string) =>
@@ -321,25 +323,32 @@ const noHeartbeat = (c: Ctx, agent: string) =>
 const leaseMs = (c: Ctx, agent: string) => (noHeartbeat(c, agent) ? CLOUD_LEASE_MS : LEASE_MS);
 /**
  * The same rule as SQL over `tasks`, for what time does (`tick`, `nextDue`): a claim on a task that waits for
- * a person; one held without a heartbeat while a task opened under it is still open; a host's while the
- * person's answer is unread in its inbox. `leaseCurrent` says the same of one task, and the three must agree.
+ * a person, or while a task opened under it is still open; and a host's while the person's answer, or the end
+ * of a task opened under its own, is unread in an inbox. `leaseCurrent` says the same of one task, and the
+ * three must agree.
  */
 const HELD_WAITING = `(state IN ('input-required', 'auth-required')
-  OR CASE WHEN holder IN (SELECT name FROM agents WHERE kind IN ${NO_HEARTBEAT})
-    THEN EXISTS (SELECT 1 FROM tasks under WHERE under.parent_id = tasks.id AND under.${OPEN_SQL})
-    ELSE EXISTS (SELECT 1 FROM inbox WHERE inbox.task_id = tasks.id AND inbox.agent = tasks.holder AND inbox.kind = 'answer' AND inbox.acked = 0)
-  END)`;
+  OR EXISTS (SELECT 1 FROM tasks under WHERE under.parent_id = tasks.id AND under.${OPEN_SQL})
+  OR (holder NOT IN (SELECT name FROM agents WHERE kind IN ${NO_HEARTBEAT}) AND (
+    EXISTS (SELECT 1 FROM inbox WHERE inbox.task_id = tasks.id AND inbox.agent = tasks.holder AND inbox.kind = 'answer' AND inbox.acked = 0)
+    OR EXISTS (SELECT 1 FROM inbox JOIN tasks under ON under.id = inbox.task_id WHERE under.parent_id = tasks.id AND inbox.kind = 'result' AND inbox.acked = 0))))`;
 const waitsOnOthers = (c: Ctx, t: Task) =>
   t.state === "input-required" ||
   t.state === "auth-required" ||
-  (noHeartbeat(c, t.lease!.holder)
-    ? !!first(c, `SELECT 1 AS n FROM tasks WHERE parent_id = ? AND ${OPEN_SQL} LIMIT 1`, t.id)
-    : !!first(
+  !!first(c, `SELECT 1 AS n FROM tasks WHERE parent_id = ? AND ${OPEN_SQL} LIMIT 1`, t.id) ||
+  (!noHeartbeat(c, t.lease!.holder) &&
+    (!!first(
+      c,
+      "SELECT 1 AS n FROM inbox WHERE task_id = ? AND agent = ? AND kind = 'answer' AND acked = 0 LIMIT 1",
+      t.id,
+      t.lease!.holder,
+    ) ||
+      // How a task ended goes to whoever opened it: for a host's task that is its lead, whose inbox the host reads.
+      !!first(
         c,
-        "SELECT 1 AS n FROM inbox WHERE task_id = ? AND agent = ? AND kind = 'answer' AND acked = 0 LIMIT 1",
+        "SELECT 1 AS n FROM inbox JOIN tasks under ON under.id = inbox.task_id WHERE under.parent_id = ? AND inbox.kind = 'result' AND inbox.acked = 0 LIMIT 1",
         t.id,
-        t.lease!.holder,
-      ));
+      )));
 /** Whether the holder's claim still stands. A stop imposes its own deadline, whoever holds the task. */
 export function leaseCurrent(c: Ctx, t: Task): boolean {
   const now = c.now();
@@ -359,37 +368,62 @@ const heard = (c: Ctx, t: Task, agent: string) => {
     c.sql.exec("UPDATE tasks SET lease_expires = ? WHERE id = ?", c.now() + CLOUD_LEASE_MS, t.id);
 };
 
+/**
+ * Take a task that is offered. `again`: or take up at once a task the caller still holds by that epoch, when
+ * what was working on it was cut off (a host that was killed and has started again). The lease need not run
+ * out first: it is given a new epoch now, so whatever still speaks by the old one is refused. That counts as
+ * an interruption, as the lapse it stands in for would have: a task that ends its host each time it is taken
+ * up is not taken up forever. Without `again`, a claim on a task the caller holds is refused as it always was.
+ */
 export function claim(
   c: Ctx,
   taskId: string,
   agent: string,
+  again?: number,
 ): Result<{ epoch: number; expires: number; resume: boolean; task: Task }> {
   const t = get(c, taskId);
   if (!t) return fail("not_found", `There is no task ${taskId}.`);
-  if (t.state !== "submitted")
-    return fail("wrong_state", t.lease ? `${t.id} is held by ${t.lease.holder}.` : `${t.id} is ${t.state}.`);
-  if (t.assignee && t.assignee !== agent) return fail("not_yours", `${t.id} is offered to ${t.assignee}.`);
-  if (t.waiting) {
-    const open = waitsFor(c, t);
-    return fail(
-      "wrong_state",
-      `${t.id} waits for ${listed(open.length ? open : (t.after ?? []))} to be completed. It is offered then, and nobody can take it before.`,
-    );
+  const back =
+    again !== undefined &&
+    t.lease?.holder === agent &&
+    t.lease.epoch === again &&
+    !isTerminal(t.state) &&
+    t.stopBy === null;
+  if (back) {
+    if (t.reoffers >= MAX_REOFFERS) {
+      close(c, t, "failed", `Interrupted ${t.reoffers + 1} times; not taken up again.`, "hub");
+      return fail("wrong_state", `${t.id} was interrupted ${t.reoffers + 1} times, and has failed for that.`);
+    }
+  } else {
+    if (t.state !== "submitted")
+      return fail("wrong_state", t.lease ? `${t.id} is held by ${t.lease.holder}.` : `${t.id} is ${t.state}.`);
+    if (t.assignee && t.assignee !== agent) return fail("not_yours", `${t.id} is offered to ${t.assignee}.`);
+    if (t.waiting) {
+      const open = waitsFor(c, t);
+      return fail(
+        "wrong_state",
+        `${t.id} waits for ${listed(open.length ? open : (t.after ?? []))} to be completed. It is offered then, and nobody can take it before.`,
+      );
+    }
   }
   const epoch = (first(c, "SELECT epoch FROM tasks WHERE id = ?", taskId)!.epoch as number) + 1,
-    expires = c.now() + leaseMs(c, agent);
+    expires = c.now() + leaseMs(c, agent),
+    resume = back || t.reoffers > 0;
+  // What was given to the run before (its lead's own access to the task) goes with that run's epoch.
+  revokeForTask(c, taskId);
   c.sql.exec(
-    "UPDATE tasks SET state = 'working', holder = ?, assignee = ?, epoch = ?, lease_expires = ?, updated_at = ? WHERE id = ?",
+    "UPDATE tasks SET state = 'working', question = NULL, holder = ?, assignee = ?, epoch = ?, lease_expires = ?, reoffers = reoffers + ?, updated_at = ? WHERE id = ?",
     agent,
     agent,
     epoch,
     expires,
+    back ? 1 : 0,
     c.now(),
     taskId,
   );
   const task = get(c, taskId)!;
-  record(c, task, "claimed", `agent:${agent}`, { epoch, resume: t.reoffers > 0 });
-  return { ok: true, epoch, expires, resume: t.reoffers > 0, task };
+  record(c, task, "claimed", `agent:${agent}`, { epoch, resume, ...(back && { again: true }) });
+  return { ok: true, epoch, expires, resume, task };
 }
 
 /** The task, if this agent holds it at this epoch. */
@@ -406,10 +440,41 @@ function held(c: Ctx, taskId: string, agent: string, epoch: number, stopping = f
 }
 
 /**
+ * The last holder of a task comes back for its claim, by the epoch it had, after its lease ran out: a laptop
+ * that slept with its work intact, a machine that could not reach the hub for a while. It has the claim again
+ * while nobody else has been given the task: while it is still this agent's by that epoch and time has not
+ * dealt with it yet, or it was offered again to this same agent and nobody has claimed it since. It goes on
+ * by the same epoch, since nobody was given another, and the interruption that turned out not to be one is
+ * not counted. Work the hub offered to another host meanwhile is that host's: the one that comes back is
+ * refused, as it is when the task was claimed, stopped or ended.
+ */
+function comeBack(c: Ctx, taskId: string, agent: string, epoch: number): void {
+  const t = get(c, taskId);
+  if (!t || isTerminal(t.state) || t.stopBy !== null) return;
+  if (epoch < 1 || first(c, "SELECT epoch FROM tasks WHERE id = ?", taskId)!.epoch !== epoch) return;
+  const expires = c.now() + leaseMs(c, agent);
+  if (t.lease) {
+    if (t.lease.holder === agent && !leaseCurrent(c, t))
+      c.sql.exec("UPDATE tasks SET lease_expires = ? WHERE id = ?", expires, taskId);
+    return;
+  }
+  if (t.state !== "submitted" || t.assignee !== agent || t.waiting || t.reoffers < 1) return;
+  c.sql.exec(
+    "UPDATE tasks SET state = 'working', holder = ?, lease_expires = ?, reoffers = reoffers - 1, updated_at = ? WHERE id = ?",
+    agent,
+    expires,
+    c.now(),
+    taskId,
+  );
+  record(c, t, "returned", `agent:${agent}`, { epoch });
+}
+
+/**
  * Keep the lease. This is also how a stop arrives: once a task has been told to stop, its lease is not
  * renewed and the holder is told so here. It then has until `stopBy` to report with `complete`.
  */
 export function renew(c: Ctx, taskId: string, agent: string, epoch: number): Result<{ expires: number }> {
+  comeBack(c, taskId, agent, epoch);
   const h = held(c, taskId, agent, epoch, true);
   if (!h.ok) return h;
   if (h.task.stopBy !== null)
@@ -632,7 +697,8 @@ export function tick(
       close(c, t, "failed", `Interrupted ${t.reoffers + 1} times; not offered again.`, "hub");
       continue;
     }
-    revokeForTask(c, t.id);
+    // What the holder's lead was given for the task stays until someone claims it: it is good for nothing
+    // while nobody holds the task by its epoch, and for a holder that comes back by that epoch it is again.
     c.sql.exec(
       "UPDATE tasks SET state = 'submitted', holder = NULL, lease_expires = NULL, question = NULL, reoffers = reoffers + 1, updated_at = ? WHERE id = ?",
       now,

@@ -181,6 +181,8 @@ function line(e: TaskEvent, t: Task): { text: string; blocks?: Record<string, un
       };
     case "lease_expired":
       return { text: `${sub}\`${d.holder}\` went away. This is offered again.` };
+    case "returned":
+      return { text: `${sub}${who(e.actor)} is back, and goes on with this where it was.` };
     case "breaker_tripped":
       return {
         text: `This thread is paused: its agents sent ${d.count} messages in ten minutes. \`/hypha go ${t.id}\` lets them continue.`,

@@ -175,15 +175,18 @@ export type ErrorCode = (typeof ERRORS)[number];
 
 export type Result<T = {}> = ({ ok: true } & T) | { ok: false; error: ErrorCode; message: string };
 
-/** How long a lease lasts, and how often a holder should renew it. A stop reaches a holder within one renewal. */
+/**
+ * How long a lease lasts, and how often a holder should renew it. A stop reaches a holder within one renewal.
+ * A holder whose lease ran out has its claim again by renewing with the epoch it had, while the task is still
+ * offered to it and nobody has claimed it since: a machine that slept, or could not reach the hub, goes on.
+ */
 export const LEASE_MS = 120_000;
 export const RENEW_EVERY_MS = 30_000;
 /**
  * A cloud agent is not one running process and keeps no clock: it works in runs that start and end. A person's
  * session is the same between its turns. The claim of either lasts this long from its last call about the task
- * (claim, renew, post, ask), and does not lapse while the task waits for a task opened under it. No claim,
- * a host's included, lapses while its task waits for a person. A run that died is found this late, and the
- * task is then offered to its agent again.
+ * (claim, renew, post, ask). No claim, a host's included, lapses while its task waits for a person or for a
+ * task opened under it. A run that died is found this late, and the task is then offered to its agent again.
  */
 export const CLOUD_LEASE_MS = 30 * 60_000;
 /**
@@ -369,12 +372,22 @@ export const TOOLS = {
     title: "Claim Task",
     description:
       "Take a task offered to you. Returns the epoch to pass on every later call for this task, and whether you are resuming work someone began.",
-    input: z.strictObject({ agent, task_id }),
+    input: z.strictObject({
+      agent,
+      task_id,
+      epoch: z
+        .number()
+        .int()
+        .optional()
+        .describe(
+          "Only to take up again at once a task you still hold, when what was working on it was cut off: the epoch you hold it by. You are given a new one, and the old one is refused from then on. Left out: you take a task offered to you.",
+        ),
+    }),
   },
   renew: {
     title: "Renew Lease",
     description:
-      "Keep a task you hold. A host calls every 30 seconds. A session or a cloud agent keeps its task for 30 minutes from its last renew or post, and for as long as the task waits for a person's answer or for a task opened under it. An answer of 'stopped' means stop work and report with complete.",
+      "Keep a task you hold. A host calls every 30 seconds. A session or a cloud agent keeps its task for 30 minutes from its last renew or post. Nobody's claim runs out while the task waits for a person's answer or for a task opened under it. If yours ran out and the task is still offered to you with nobody having claimed it since, this gives it back to you by the same epoch. An answer of 'stopped' means stop work and report with complete.",
     input: z.strictObject({ agent, task_id, epoch }),
   },
   post: {

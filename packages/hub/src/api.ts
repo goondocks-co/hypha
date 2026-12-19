@@ -234,7 +234,7 @@ export async function call(
     }
     case "claim":
       if (who.taskId) return no("not_yours", "A task's own token cannot claim.");
-      return routing.claim(c, (a as ToolArgs<"claim">).task_id, me);
+      return routing.claim(c, (a as ToolArgs<"claim">).task_id, me, (a as ToolArgs<"claim">).epoch);
     case "renew": {
       const d = a as ToolArgs<"renew">;
       return tasks.renew(c, d.task_id, me, d.epoch);

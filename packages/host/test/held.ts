@@ -31,6 +31,13 @@ export function refuses(tool: string, args: unknown): string | null {
     : `${tool} ${JSON.stringify(args)}: the hub of ${HELD} refuses it (${r.error.issues.map((i) => `${i.path.join(".") || "the call"}: ${i.message}`).join("; ")})`;
 }
 
+/**
+ * Whether that hub lists this field among what a tool takes: what a host asks before it sends a field only a
+ * later hub knows (`Hub.takes`), answered from the same text MCP's tools/list gave.
+ */
+export const heldTakes = (tool: string, field: string): boolean =>
+  field in ((kept.tools as Record<string, { properties?: object }>)[tool]?.properties ?? {});
+
 const refused: string[] = [];
 /** Ask about a call a stand-in hub was given. What that hub would have refused is kept for `heldRefused`. */
 export const asked = (tool: string, args: unknown): void => {

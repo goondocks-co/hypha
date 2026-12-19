@@ -354,14 +354,15 @@ export function reoffer(c: Ctx, t: Task): string | null {
  * Work offered to nobody is its person's own to take: only an agent of theirs may, whatever kind it says it
  * is, and to anyone else it is not there.
  */
-export function claim(c: Ctx, taskId: string, agent: string): ReturnType<typeof tasks.claim> {
+export function claim(c: Ctx, taskId: string, agent: string, again?: number): ReturnType<typeof tasks.claim> {
   const t = tasks.get(c, taskId),
     h = people.agent(c, agent);
   if (t && !t.assignee && (!h || h.owner !== asker(c, t).person))
     return fail("not_found", `There is no task ${taskId}.`);
-  // One held back for other tasks is taken by nobody yet, and is not moved on for being asked about.
+  // One held back for other tasks is taken by nobody yet, and is not moved on for being asked about. One its
+  // holder takes up again is already where it may be: nothing is asked of a holder that renews, either.
   if (!t || !isHost(c, h) || t.state !== "submitted" || (t.assignee && t.assignee !== agent) || t.waiting)
-    return tasks.claim(c, taskId, agent);
+    return tasks.claim(c, taskId, agent, again);
   const m = terms(c, h, asker(c, t), approvals(c, t));
   if (!m.ok || m.gate) {
     // Offered here and no longer allowed here: it moves on or ends, so it does not wait for nothing.

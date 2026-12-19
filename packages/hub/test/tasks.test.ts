@@ -83,13 +83,16 @@ describe("the core loop", () => {
 });
 
 describe("the lease", () => {
-  it("ends at the hub deadline even before the alarm runs", () =>
+  it("ends at the hub deadline even before the alarm runs: nothing is taken by it until its holder has renewed", () =>
     world((c, clock) => {
       const t = open(c),
         lease = ok(tasks.claim(c, t.id, "host-a"));
       clock.at = lease.expires;
-      expect(tasks.renew(c, t.id, "host-a", lease.epoch)).toMatchObject({ ok: false, error: "stale_epoch" });
       expect(tasks.post(c, t.id, "host-a", lease.epoch, "progress", "old run")).toMatchObject({
+        ok: false,
+        error: "stale_epoch",
+      });
+      expect(tasks.complete(c, t.id, "host-a", lease.epoch, "completed", "old run")).toMatchObject({
         ok: false,
         error: "stale_epoch",
       });
@@ -135,6 +138,128 @@ describe("the lease", () => {
         error: "stale_epoch",
       });
       ok(tasks.complete(c, "T-1", "host-a", second.epoch, "completed", "Done."));
+    }));
+
+  it("gives a holder that asks by its epoch the task again at once, with a new epoch, and refuses the old one", () =>
+    world(async (c, clock) => {
+      open(c);
+      const first = ok(tasks.claim(c, "T-1", "host-a"));
+      const lead = await people.issue(c, "U1", "lead of T-1", { taskId: "T-1", agent: "a-lead", epoch: first.epoch });
+      // A claim that names no epoch is refused, as a second claim always was: an offer read twice takes nothing.
+      expect(tasks.claim(c, "T-1", "host-a")).toMatchObject({ ok: false, error: "wrong_state" });
+      // Nor is it anyone else's to take up, or this one's by an epoch it does not hold it by.
+      expect(tasks.claim(c, "T-1", "host-b", first.epoch)).toMatchObject({ ok: false, error: "wrong_state" });
+      expect(tasks.claim(c, "T-1", "host-a", first.epoch + 1)).toMatchObject({ ok: false, error: "wrong_state" });
+      // Ten seconds after it was killed the host is back: no lease has run out, and nothing waits for one to.
+      clock.at += 10_000;
+      const second = ok(tasks.claim(c, "T-1", "host-a", first.epoch));
+      expect(second).toMatchObject({ resume: true, epoch: 2, expires: clock.at + LEASE_MS });
+      expect(tasks.get(c, "T-1")).toMatchObject({
+        state: "working",
+        lease: { holder: "host-a", epoch: 2 },
+        reoffers: 1,
+      });
+      expect(tasks.events(c, "T-1").at(-1)).toMatchObject({
+        type: "claimed",
+        data: { epoch: 2, resume: true, again: true },
+      });
+      // Whatever the run that was cut off might still send is refused, and so is what its lead was given.
+      for (const late of [
+        tasks.renew(c, "T-1", "host-a", first.epoch),
+        tasks.post(c, "T-1", "host-a", first.epoch, "progress", "late"),
+        tasks.complete(c, "T-1", "host-a", first.epoch, "completed", "late"),
+      ])
+        expect(late).toMatchObject({ ok: false, error: "stale_epoch" });
+      expect(await people.whoIs(c, lead)).toBeNull();
+      ok(tasks.complete(c, "T-1", "host-a", second.epoch, "completed", "Done."));
+    }));
+
+  it("takes a task that waited for a person up again as one at work, and none that was stopped", () =>
+    world((c) => {
+      open(c);
+      open(c);
+      const one = ok(tasks.claim(c, "T-1", "host-a")),
+        two = ok(tasks.claim(c, "T-2", "host-a"));
+      ok(tasks.ask(c, "T-1", "host-a", one.epoch, "Tabs or spaces?"));
+      ok(tasks.claim(c, "T-1", "host-a", one.epoch));
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "working", question: null });
+      ok(tasks.stop(c, "T-2", "person:U1", "Wrong repo."));
+      expect(tasks.claim(c, "T-2", "host-a", two.epoch)).toMatchObject({ ok: false, error: "wrong_state" });
+    }));
+
+  it("counts a task taken up again as interrupted, and fails one that is cut off again and again", () =>
+    world((c) => {
+      open(c);
+      let held = ok(tasks.claim(c, "T-1", "host-a"));
+      for (let i = 0; i < MAX_REOFFERS; i++) held = ok(tasks.claim(c, "T-1", "host-a", held.epoch));
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "working", reoffers: MAX_REOFFERS });
+      expect(tasks.claim(c, "T-1", "host-a", held.epoch)).toMatchObject({ ok: false, error: "wrong_state" });
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "failed", reoffers: MAX_REOFFERS });
+    }));
+
+  it("gives a holder whose lease ran out its claim back when it renews, while nobody else has been given the task", () =>
+    world(async (c, clock) => {
+      open(c);
+      const first = ok(tasks.claim(c, "T-1", "host-a"));
+      const lead = await people.issue(c, "U1", "lead of T-1", { taskId: "T-1", agent: "a-lead", epoch: first.epoch });
+      // A laptop closed for ten minutes. Its lease ran out at two, and the task was offered again: to it.
+      clock.at += 5 * LEASE_MS;
+      expect(await people.whoIs(c, lead)).toBeNull();
+      tasks.tick(c);
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "submitted", lease: null, reoffers: 1 });
+      expect(await people.whoIs(c, lead)).toBeNull();
+      // Opened again, its run is as it was and renews by the epoch it has: nobody claimed the task meanwhile.
+      const at = clock.at;
+      expect(ok(tasks.renew(c, "T-1", "host-a", first.epoch)).expires).toBe(at + LEASE_MS);
+      expect(tasks.get(c, "T-1")).toMatchObject({
+        state: "working",
+        lease: { holder: "host-a", epoch: first.epoch, expires: at + LEASE_MS },
+        // Not an interruption after all: a laptop that sleeps four times has not failed its task.
+        reoffers: 0,
+      });
+      expect(tasks.events(c, "T-1").slice(-2)).toMatchObject([
+        { type: "lease_expired", data: { holder: "host-a", epoch: first.epoch } },
+        { type: "returned", actor: "agent:host-a", data: { epoch: first.epoch } },
+      ]);
+      // It goes on by that epoch, and its lead by what it was given.
+      ok(tasks.post(c, "T-1", "host-a", first.epoch, "progress", "Still here."));
+      expect(await people.whoIs(c, lead)).toMatchObject({ taskId: "T-1", agent: "a-lead" });
+      // And the same before time has dealt with a lease that ran out: nothing is offered, nothing counted.
+      clock.at += LEASE_MS;
+      expect(tasks.leaseCurrent(c, tasks.get(c, "T-1")!)).toBe(false);
+      ok(tasks.renew(c, "T-1", "host-a", first.epoch));
+      tasks.tick(c);
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "working", lease: { epoch: first.epoch }, reoffers: 0 });
+      expect(tasks.nextDue(c)).toBe(clock.at + LEASE_MS);
+    }));
+
+  it("refuses the one that comes back when the task was claimed, given to another, stopped or ended meanwhile", () =>
+    world((c, clock) => {
+      for (let i = 0; i < 5; i++) open(c);
+      const held = [1, 2, 3, 4, 5].map((n) => ok(tasks.claim(c, `T-${n}`, "host-a")));
+      // T-5 was told to stop while its host was away: it ends at the stop's deadline, held or not.
+      ok(tasks.stop(c, "T-5", "person:U1", "Wrong repo."));
+      clock.at += LEASE_MS;
+      // Work the hub placed, which it offers to another host when the first goes away.
+      tasks.tick(c, (c, t) => {
+        if (t.id !== "T-2") return t.assignee;
+        c.sql.exec("UPDATE tasks SET assignee = 'host-b' WHERE id = 'T-2'");
+        return "host-b";
+      });
+      ok(tasks.claim(c, "T-1", "host-a")); // its own offer, read and taken by a run that began anew
+      ok(tasks.stop(c, "T-3", "person:U1", "No longer wanted."));
+      const back = (n: number) => tasks.renew(c, `T-${n}`, "host-a", held[n - 1]!.epoch);
+      expect(back(1)).toMatchObject({ ok: false, error: "stale_epoch" });
+      expect(back(2)).toMatchObject({ ok: false, error: "stale_epoch" });
+      expect(tasks.get(c, "T-2")).toMatchObject({ state: "submitted", assignee: "host-b", lease: null });
+      expect(back(3)).toMatchObject({ ok: false, error: "wrong_state" });
+      expect(tasks.get(c, "T-3")!.state).toBe("canceled");
+      expect(back(5)).toMatchObject({ ok: false, error: "wrong_state" });
+      // And an epoch nobody was ever given takes nothing: a task that was only offered is not held by renewing.
+      open(c);
+      expect(tasks.renew(c, "T-6", "host-a", 0)).toMatchObject({ ok: false, error: "stale_epoch" });
+      expect(tasks.renew(c, "T-4", "host-a", held[3]!.epoch + 1)).toMatchObject({ ok: false, error: "stale_epoch" });
+      expect(tasks.get(c, "T-4")).toMatchObject({ state: "submitted", lease: null, reoffers: 1 });
     }));
 
   it("lets a cloud agent, which works in runs and keeps no clock, hold a task by what it says, and through a wait for a person", () =>
@@ -726,26 +851,50 @@ describe("holding a task without a heartbeat", () => {
       expect(tasks.inbox(c, "ann-s").at(-1)).toMatchObject({ kind: "offer", taskId: "T-1", body: { resume: true } });
     }));
 
-  it("leaves a host's claim as it was: a host renews, whatever is open under its task", () =>
+  it("keeps a host's claim while a task opened under its own is open, and until the host has read how that ended", () =>
     world((c, clock) => {
       people.declare(c, "U1", { name: "host-a", kind: "host" });
+      people.declare(c, "U1", { name: "a-lead", kind: "lead" });
       open(c);
       const held = ok(tasks.claim(c, "T-1", "host-a"));
       expect(held.expires).toBe(clock.at + LEASE_MS);
-      part(c, "host-a");
-      clock.at += LEASE_MS - 1;
-      alarm(c, clock);
-      expect(tasks.leaseCurrent(c, tasks.get(c, "T-1")!)).toBe(true);
-      clock.at += 1;
-      expect(tasks.leaseCurrent(c, tasks.get(c, "T-1")!)).toBe(false);
+      // Its lead opens a part and waits for it. The host is stopped: nothing is renewed for two days.
+      part(c, "a-lead");
+      clock.at += 2 * IDLE_CLOSE_MS;
+      const one = ok(tasks.claim(c, "T-2", "host-b"));
+      expect(alarm(c, clock)).toBe(clock.at + LEASE_MS); // the part's own lease, and nothing of the task above it
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "working", lease: { holder: "host-a" }, reoffers: 0 });
+      // The part ends while it is still away. How it ended waits in the lead's inbox, which the host reads,
+      // and the claim stands until it has: the end of a part gives no time, and takes none away.
+      ok(tasks.complete(c, "T-2", "host-b", one.epoch, "completed", "Part done."));
+      expect(tasks.get(c, "T-1")!.lease!.expires).toBe(held.expires);
+      clock.at += 2 * IDLE_CLOSE_MS;
+      expect(alarm(c, clock)).toBeNull();
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "working", lease: { holder: "host-a" }, reoffers: 0 });
+      // Back: it renews by the epoch it kept, then reads the result. From then on its claim is a host's again.
+      const at = clock.at;
+      expect(ok(tasks.renew(c, "T-1", "host-a", held.epoch)).expires).toBe(at + LEASE_MS);
+      const got = tasks.inbox(c, "a-lead").filter((i) => i.kind === "result");
+      expect(got).toMatchObject([{ taskId: "T-2", body: { state: "completed", result: "Part done.", parent: "T-1" } }]);
+      tasks.inbox(c, "a-lead", [got[0]!.id]);
+      expect(alarm(c, clock)).toBe(at + LEASE_MS);
+      clock.at += LEASE_MS;
       alarm(c, clock);
       expect(tasks.get(c, "T-1")).toMatchObject({ state: "submitted", lease: null, reoffers: 1 });
-      // And the end of a part gives a host no time it did not renew for.
-      const again = ok(tasks.claim(c, "T-1", "host-a"));
-      clock.at += LEASE_MS - 1;
-      const one = ok(tasks.claim(c, "T-2", "host-b"));
-      ok(tasks.complete(c, "T-2", "host-b", one.epoch, "completed", "Part done."));
-      expect(tasks.get(c, "T-1")!.lease!.expires).toBe(again.expires);
+    }));
+
+  it("does not hold a host's task for a part of another task, or for one that ended and was read", () =>
+    world((c, clock) => {
+      people.declare(c, "U1", { name: "host-a", kind: "host" });
+      open(c);
+      open(c);
+      ok(tasks.claim(c, "T-1", "host-a"));
+      ok(tasks.claim(c, "T-2", "host-a"));
+      ok(tasks.create(c, { ask: "Part", createdBy: "agent:a-lead", parentId: "T-2", assignee: "host-b" }));
+      clock.at += LEASE_MS;
+      alarm(c, clock);
+      expect(tasks.get(c, "T-1")).toMatchObject({ state: "submitted", lease: null, reoffers: 1 });
+      expect(tasks.get(c, "T-2")).toMatchObject({ state: "working", lease: { holder: "host-a" } });
     }));
 
   it("keeps a host's claim while its task waits for a person, with the host away and nothing renewed", () =>

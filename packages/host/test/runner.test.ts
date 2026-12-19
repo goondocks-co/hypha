@@ -1665,6 +1665,56 @@ describe("a wait that is written down", () => {
     expect(d.prompts[1]).toContain("- T-2 completed: Part done.");
   }, 30_000);
 
+  it("is told how its parts ended while its host was stopped: in the session it waited in, or in a new one told what that one knew", async () => {
+    const ended = () => ({
+      ok: true,
+      events: [{ type: "post", data: { kind: "decision", text: "Use a text file." } }],
+      thread: [part("T-2", "completed", { result: "Part done." }), part("T-3", "failed", { result: "No such file." })],
+    });
+    for (const gone of [false, true]) {
+      const d = harness([
+        say("Opened T-2 and T-3.\\nVERDICT: waiting"),
+        ...(gone ? ["echo 'No conversation found with that id' >&2; exit 1"] : []),
+        say("One in, one to do again.\\nVERDICT: partial"),
+      ]);
+      const a = hub({
+          get_task: () => ({ ok: true, events: [], thread: [part("T-2", "working"), part("T-3", "working")] }),
+        }),
+        w = world(d, a.h, { lookEveryMs: 40 }),
+        r = run(w.settings, "T-1");
+      await until(() => one(w.settings.tasksDir, "T-1")?.for === "tasks");
+      r.abandon("this host was stopped");
+      await r.done;
+      // Stopped for longer than any lease. Both parts ended meanwhile, and the hub held the claim for them:
+      // the host renews by the epoch it kept, claims nothing, and there is no wait left to make.
+      const b = hub({ get_task: ended }),
+        kept = one(w.settings.tasksDir, "T-1")!,
+        again = run({ ...w.settings, hub: b.h }, "T-1", kept);
+      expect(kept).toMatchObject({ epoch: 1, session: "s-1", for: "tasks", summary: "Opened T-2 and T-3.", told: [] });
+      expect((await again.done).ended).toBe("completed");
+      expect([b.of("claim"), b.of("renew")[0]]).toEqual([[], { agent: "test-host", task_id: "T-1", epoch: 1 }]);
+      const told = d.prompts.at(-1)!;
+      for (const text of ["- T-2 completed: Part done.", "- T-3 failed: No such file.", "None is still open."])
+        expect(told).toContain(text);
+      if (!gone) {
+        expect(d.sessions).toEqual([undefined, "s-1"]);
+        expect(told).toStartWith("Of the tasks you opened, these have ended:");
+      } else {
+        // The session was not kept: the new one is told the ask, what was decided, and what the old one had said.
+        expect(d.sessions).toEqual([undefined, "s-1", undefined]);
+        for (const text of [
+          "Add a file called made.txt",
+          "Decisions recorded:\n- Use a text file.",
+          "could not be continued, so this is a new one",
+          "Opened T-2 and T-3.",
+        ])
+          expect(told).toContain(text);
+      }
+      expect(b.of("complete")[0]).toMatchObject({ state: "completed", epoch: 1 });
+      expect(existsSync(fileOf(w.settings.tasksDir, "T-1"))).toBe(false);
+    }
+  }, 30_000);
+
   it("goes on after its host stopped and started while a person was asked, with the answer that came meanwhile", async () => {
     const d = harness([ask, commitAndSay("Used spaces.\\nVERDICT: done")]);
     // The task as a hub gives it, whole: what is kept of a waiting task says whose it is and what it is part of.
@@ -1745,10 +1795,13 @@ describe("a task that was cut off at work", () => {
     expect(going.one(w.settings.tasksDir, "T-1")).toMatchObject({
       v: 1,
       task: "T-1",
+      epoch: 1,
       harness: "stand-in",
       session: "s-7",
       work: { dir, branch: "hypha/t-1" },
     });
+    // Claimed from an offer: nothing but its name and the task, which every hub takes.
+    expect(first.of("claim")).toEqual([{ agent: "test-host", task_id: "T-1" }]);
     expect(first.of("post").filter((p) => p.kind === "session")[0].text).toStartWith(
       '{"harness":"stand-in","id":"s-7"',
     );
@@ -1785,6 +1838,42 @@ describe("a task that was cut off at work", () => {
     // The session is the one the hub has: it is not said again. And the task has ended, so nothing is kept.
     expect(second.of("post").filter((p) => p.kind === "session")).toEqual([]);
     expect([existsSync(going.fileOf(w.settings.tasksDir, "T-1")), existsSync(dir)]).toEqual([false, false]);
+  }, 30_000);
+
+  it("is claimed again by the epoch its run held it by when its host asks for it, and goes on by the new one", async () => {
+    const d = harness([atWork, commitAndSay("Finished it.\\nVERDICT: done")]);
+    const { w, dir } = await cutOff(d);
+    // The host is back before the lease of the run that was cut off has run out, and still holds the task by
+    // its epoch: it asks by that (host.ts), and this hub gives the task again at once with the next one.
+    const second = hub(claimed(2, here, true)),
+      again = run({ ...w.settings, hub: second.h, again: 1 }, "T-1");
+    expect(await again.acknowledged).toBe(true);
+    expect(second.of("claim")).toEqual([{ agent: "test-host", task_id: "T-1", epoch: 1 }]);
+    await until(() => going.one(w.settings.tasksDir, "T-1")?.epoch === 2);
+    expect((await again.done).ended).toBe("completed");
+    expect(w.logs.some((l) => l.includes("T-1 claimed again, with no wait for its lease to run out (resuming)"))).toBe(
+      true,
+    );
+    // The same session and the same folder, as when it is offered again.
+    expect(d.sessions).toEqual([undefined, "s-7"]);
+    expect(d.prompts[1]).toStartWith("The host this task runs on stopped");
+    expect(sh(w.remote, "show", "--name-only", "--format=", "hypha/t-1").split("\n").sort()).toEqual([
+      "half.txt",
+      "made.txt",
+    ]);
+    expect(second.of("renew").every((r) => r.epoch === 2)).toBe(true);
+    expect(second.of("complete")[0]).toMatchObject({ state: "completed", epoch: 2 });
+    expect([existsSync(going.fileOf(w.settings.tasksDir, "T-1")), existsSync(dir)]).toEqual([false, false]);
+
+    // Refused (the task was stopped, ended or given to someone else in that moment): nothing is begun, and
+    // the folder is as it was, for the task to go on in if it comes back.
+    const d2 = harness([atWork]);
+    const other = await cutOff(d2);
+    const no = hub({ claim: () => ({ ok: false, error: "wrong_state", message: "T-1 is held by another-host." }) }),
+      refused = run({ ...other.w.settings, hub: no.h, again: 1 }, "T-1");
+    expect(await refused.done).toMatchObject({ ended: "not-claimed", detail: "T-1 is held by another-host." });
+    expect(existsSync(join(other.dir, "half.txt"))).toBe(true);
+    expect(going.one(other.w.settings.tasksDir, "T-1")).toMatchObject({ epoch: 1, session: "s-7" });
   }, 30_000);
 
   it("begins a new session in the same folder, told what is known, when the session was not kept", async () => {
