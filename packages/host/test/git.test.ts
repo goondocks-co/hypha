@@ -275,15 +275,18 @@ describe("git with nobody present", () => {
       try {
         // A task's copy asks the forge twice, two seconds each. A try of another project there waits for the
         // call that is under way when it is asked for.
-        const [copy, tried] = await withEnv(soon, () =>
-          Promise.all([
-            prepare(far("app"), "T-64", join(w.top, "tasks", "T-64")).then(
-              () => "it was made",
-              (e) => String(e.message),
-            ),
-            Bun.sleep(300).then(() => reachable(far("site"), 10_000)),
-          ]),
-        );
+        const [copy, tried] = await withEnv(soon, async () => {
+          const copying = prepare(far("app"), "T-64", join(w.top, "tasks", "T-64")).then(
+            () => "it was made",
+            (e) => String(e.message),
+          );
+          // The try is asked for once the copy's first call has reached the forge, not after some milliseconds:
+          // on a slow machine the copy has not begun to speak to the forge by then, and a try that finds no
+          // call under way rightly goes ahead.
+          for (let n = 0; n < 2_000 && !asked.some((a) => a.name === "app"); n++) await Bun.sleep(10);
+          const tried = await reachable(far("site"), 10_000);
+          return [await copying, tried] as const;
+        });
         expect(copy).toContain("the remote stopped answering");
         expect(tried).toBe("the remote stopped answering for 2 seconds");
         const app = asked.filter((a) => a.name === "app"),
@@ -292,7 +295,8 @@ describe("git with nobody present", () => {
         expect(site.length).toBe(1);
         // What the host promises: a try asked for while a task's call to that forge is under way does not
         // reach the forge until that call has ended. The copy's first call holds it for two seconds of quiet
-        // and the try was asked for 300 ms in, so without the wait it arrives 300 ms after the first.
+        // and the try was asked for as soon as that call reached the forge, so without the wait it arrives
+        // right after it.
         // Nothing is held about the copy's second call: a task's own call never waits for a try, so on a slow
         // machine the try takes its turn between the two, or runs beside the second.
         expect(site[0]!.at - app[0]!.at).toBeGreaterThanOrEqual(1_500);
