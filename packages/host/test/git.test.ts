@@ -256,12 +256,19 @@ describe("git with nobody present", () => {
     }, 30_000);
 
     it("keeps what it tries ahead of time from a forge while a task's own call to it is under way", async () => {
-      let open = 0,
-        most = 0;
+      // When each request reached the forge, and for which project. Counting open connections instead reads
+      // two on Windows now and then: a call that was given up on is gone before the forge sees its
+      // connection close, and the next call is already there.
+      const asked: { name: string; at: number }[] = [];
       const server = Bun.listen({
         hostname: "127.0.0.1",
         port: 0,
-        socket: { open: () => void (most = Math.max(most, ++open)), close: () => void open--, data() {} },
+        socket: {
+          data(_socket, bytes) {
+            const name = /\/acme\/(\w+)\.git/.exec(Buffer.from(bytes).toString("latin1"))?.[1];
+            if (name) asked.push({ name, at: Date.now() });
+          },
+        },
       });
       const w = world(),
         far = (name: string) => ({ ...w.project, remote: `http://127.0.0.1:${server.port}/acme/${name}.git` });
@@ -278,7 +285,13 @@ describe("git with nobody present", () => {
         );
         expect(copy).toContain("the remote stopped answering");
         expect(tried).toBe("the remote stopped answering for 2 seconds");
-        expect(most).toBe(1);
+        const app = asked.filter((a) => a.name === "app"),
+          site = asked.filter((a) => a.name === "site");
+        expect(app.length).toBe(2);
+        expect(site.length).toBe(1);
+        // The try was asked for 300 ms in, and reached the forge only once the copy's second call had had its
+        // two seconds of quiet.
+        expect(site[0]!.at - app[1]!.at).toBeGreaterThanOrEqual(1_500);
       } finally {
         server.stop(true);
       }
