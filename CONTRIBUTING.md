@@ -14,7 +14,7 @@ needed: the tests run against stand-ins on your machine.
 To run a host from your checkout instead of from a release: `./install`, which checks for git, Bun and the
 platform's tools and makes `hypha-host` a command that runs this checkout's source. Then `hypha-host link
 <hub>` and `hypha-host install`, as [the setup guide](docs/setup.md) says. Update it with `git pull`,
-`./install`, `hypha-host install`. Such a host says its version as `0.11.0+checkout`, and `hypha-host update`
+`./install`, `hypha-host install`. Such a host says its version as `0.11.1+checkout`, and `hypha-host update`
 leaves it alone. `scripts/build-host.sh <version> <outfile>` compiles the one file a release publishes.
 
 ## What a change should hold to
