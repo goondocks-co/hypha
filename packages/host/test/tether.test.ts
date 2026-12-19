@@ -23,16 +23,21 @@ const until = async (what: () => boolean, ms = 15_000) => {
 const fresh = () => realpathSync(mkdtempSync(join(tmpdir(), "hypha-tether-")));
 const pidIn = (file: string) => Number(readFileSync(file, "utf8"));
 
-/** A stand-in for a lead: it says which process it is, starts one of its own that says the same, and stays. */
+/**
+ * A stand-in for a lead: it says which process it is, starts one of its own that says the same, and another in
+ * a group of its own (as some harnesses start the commands they run), and stays. Not that last one on
+ * Windows, which has no such groups: a tree there is ended from its first process, as before.
+ */
 function lead(dir: string) {
   const file = join(dir, "lead.js");
   writeFileSync(
     file,
     `const { writeFileSync } = require("node:fs"), { join } = require("node:path");
 writeFileSync(join(${JSON.stringify(dir)}, "cwd"), process.cwd());
-if (process.argv[2] === "helper") writeFileSync(join(${JSON.stringify(dir)}, "helper.pid"), String(process.pid));
+if (process.argv[2]) writeFileSync(join(${JSON.stringify(dir)}, process.argv[2] + ".pid"), String(process.pid));
 else {
   Bun.spawn([process.execPath, __filename, "helper"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  if (process.platform !== "win32") require("node:child_process").spawn(process.execPath, [__filename, "apart"], { detached: true, stdio: "ignore" }).unref();
   process.on("SIGINT", () => { writeFileSync(join(${JSON.stringify(dir)}, "interrupted"), "yes"); process.exit(0); });
   writeFileSync(join(${JSON.stringify(dir)}, "lead.pid"), String(process.pid));
   console.log("lead is here");
@@ -56,17 +61,19 @@ setInterval(() => {}, 1000);`,
     );
     const h = Bun.spawn([bun, host], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     try {
-      expect(await until(() => existsSync(join(dir, "lead.pid")) && existsSync(join(dir, "helper.pid")))).toBe(true);
-      const [l, helper] = [pidIn(join(dir, "lead.pid")), pidIn(join(dir, "helper.pid"))];
-      expect([alive(l), alive(helper)]).toEqual([true, true]);
+      const files = ["lead.pid", "helper.pid", ...(windows ? [] : ["apart.pid"])];
+      expect(await until(() => files.every((f) => existsSync(join(dir, f))))).toBe(true);
+      const pids = files.map((f) => pidIn(join(dir, f)));
+      expect(pids.map(alive)).toEqual(pids.map(() => true));
       // It runs in the folder it was given, not the one the tether was started in.
       expect(realpathSync(readFileSync(join(dir, "cwd"), "utf8"))).toBe(work);
       h.kill("SIGKILL"); // nothing of the host's own runs after this
       await h.exited;
-      expect(await until(() => !alive(l) && !alive(helper))).toBe(true);
+      // What the lead started in a group of its own goes too: the end of the lead's group does not reach it.
+      expect(await until(() => !pids.some(alive))).toBe(true);
     } finally {
       h.kill("SIGKILL");
-      for (const f of ["lead.pid", "helper.pid"])
+      for (const f of ["lead.pid", "helper.pid", "apart.pid"])
         if (existsSync(join(dir, f)) && alive(pidIn(join(dir, f)))) process.kill(pidIn(join(dir, f)), "SIGKILL");
     }
   }, 60_000);

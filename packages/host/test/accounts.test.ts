@@ -266,4 +266,44 @@ describe.skipIf(windows)("asking a harness whether a folder is signed in", () =>
     writeFileSync(join(s.home, "bin", "standin"), "#!/bin/sh\nsleep 30\n");
     expect(await asks(s.d, null, s.env, 300)).toBeNull();
   });
+
+  it("asks a harness with one sign-in and no folder of its own about that sign-in, and runs nothing on it while it says it is signed out", async () => {
+    const m = machine();
+    const one = { name: "kiro", bin: "kiro-cli", signedIn: ["kiro-cli", "whoami"] } as Driver,
+      // One that works with no sign-in is not asked, and is there whenever it is installed.
+      free = { name: "opencode", bin: "opencode" } as Driver;
+    let signedIn: boolean | null = true;
+    const asked: string[] = [];
+    const a = accounts({
+      cfg: { accounts: {} },
+      installed: () => [one, free],
+      home: m.home,
+      env: {},
+      leadEnv: {},
+      routr: m.where().routr,
+      freshMs: 0,
+      ask: async (d) => (asked.push(d.name), signedIn),
+    });
+    await a.look();
+    expect(asked).toEqual(["kiro"]);
+    expect(a.usable("kiro").map((x) => x.name)).toEqual(["default"]);
+    signedIn = false;
+    await a.look();
+    expect(a.usable("kiro")).toEqual([]);
+    expect(a.usable("opencode").map((x) => [x.name, x.signedIn])).toEqual([["default", null]]);
+    // It could not be asked: taken as it was before anything was known.
+    signedIn = null;
+    await a.look();
+    expect(a.usable("kiro").map((x) => x.name)).toEqual(["default"]);
+  });
+
+  it("asks such a harness with its own status command, which ends with 0 only when it is signed in", async () => {
+    if (windows) return; // the stand-in for a status command here is a shell's own
+    const yes = { name: "one", bin: "true", signedIn: ["true"] } as Driver,
+      no = { name: "two", bin: "false", signedIn: ["false"] } as Driver,
+      env = { PATH: process.env.PATH ?? "" };
+    expect(await asks(yes, null, env)).toBe(true);
+    expect(await asks(no, null, env)).toBe(false);
+    expect(await asks({ name: "three", bin: "none" } as Driver, null, env)).toBe(null);
+  });
 });

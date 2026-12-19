@@ -177,14 +177,16 @@ export async function asks(
   env: Record<string, string>,
   ms = 15_000,
 ): Promise<boolean | null> {
-  if (!d.home) return null;
-  const first = program(d.home.status[0]!, env.PATH);
+  // One with a folder of its own is asked about the folder; one without, about its one sign-in.
+  const status = d.home?.status ?? d.signedIn;
+  if (!status) return null;
+  const first = program(status[0]!, env.PATH);
   if (!first) return null;
-  const { [d.home.variable]: _unset, ...rest } = env;
+  const { [d.home?.variable ?? ""]: _unset, ...rest } = env;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const p = Bun.spawn([...first, ...d.home.status.slice(1)], {
-      env: { ...rest, ...(dir && { [d.home.variable]: dir }) },
+    const p = Bun.spawn([...first, ...status.slice(1)], {
+      env: { ...rest, ...(dir && d.home && { [d.home.variable]: dir }) },
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
@@ -231,7 +233,7 @@ export function accounts(w: Want): Accounts {
             old = said.get(k);
           if (!again && old && Date.now() - old.at < fresh) return;
           // A harness with one account and no way to ask is taken as it always was: not asked.
-          const signedIn = d.home ? await ask(d, c.dir).catch(() => null) : null;
+          const signedIn = d.home || d.signedIn ? await ask(d, c.dir).catch(() => null) : null;
           said.set(k, { signedIn, at: Date.now() });
           if (old && old.signedIn !== signedIn && signedIn === false)
             w.log?.(`${d.name}'s ${c.name} account is not signed in any more, so no task runs on it`);
@@ -258,7 +260,11 @@ export function accounts(w: Want): Accounts {
       // Another account runs a task only once its harness has said it is signed in. The default one runs as it
       // always has, asked or not, and is passed over only while it is known to be signed out and another is not.
       const ready = on.filter((a) => (a.dir === null ? a.signedIn !== false : a.signedIn === true));
-      return ready.length ? ready : on.filter((a) => a.dir === null);
+      if (ready.length) return ready;
+      // A harness with one sign-in and no other account to fall back on has nothing to run on while it says
+      // that sign-in is gone: it is not offered as a lead, where one with a key or other accounts still is.
+      const one = w.installed().some((d) => d.name === harness && !d.home && d.signedIn);
+      return on.filter((a) => a.dir === null && !(one && a.signedIn === false));
     },
   };
 }

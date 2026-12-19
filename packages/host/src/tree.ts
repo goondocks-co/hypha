@@ -22,6 +22,26 @@ export function endTree(proc: Subprocess, signal: "SIGINT" | "SIGKILL"): void {
 }
 
 /**
+ * Everything a process started that is still running, deepest first (macOS and Linux). A group is ended as
+ * one, but a harness may start a command in a group of its own, which the end of the harness's group does not
+ * reach: those are found here, before the harness is ended and they are nobody's. Empty where they cannot
+ * be listed.
+ */
+export function descendants(pid: number): number[] {
+  try {
+    const out = Bun.spawnSync(["pgrep", "-P", String(pid)], { stdout: "pipe", stderr: "ignore" });
+    const kids = out.stdout
+      .toString()
+      .split("\n")
+      .map((l) => Number(l.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    return [...kids.flatMap(descendants), ...kids];
+  } catch {
+    return [];
+  }
+}
+
+/**
  * How to start a command by its name: the full path of its program, as the first words of a command line.
  * Null: there is no such program.
  *

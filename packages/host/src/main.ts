@@ -18,6 +18,7 @@ import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
 import { shown as keptSecrets } from "./secrets";
 import { relay } from "./sandbox/relay";
+import { acpTurn } from "./acp-turn";
 import { tether } from "./tether";
 import { STOP, kept, startsSoon, stepFailure, unit } from "./service";
 import { leave, session } from "./session";
@@ -64,6 +65,9 @@ if (cmd === "tether") {
   tether(rest);
   await new Promise(() => {});
 }
+// One turn of a lead that speaks the Agent Client Protocol (acp-turn.ts): what the host starts for such a
+// harness in place of the harness itself. Not a command for a person. It ends with the turn.
+if (cmd === "acp-turn") process.exit(await acpTurn(rest));
 // What a harness's hooks call, for a session that takes part (session/index.ts). Before anything else: a
 // session uses none of the host's settings, and must not be held up or failed by them.
 if (cmd === "session")
@@ -478,11 +482,12 @@ if (cmd === "run") {
     sandbox: cannotConfine ? null : sandbox,
     cfg,
     env: { ...env, TERM: "dumb" },
-    installed,
+    // A harness Hypha does not start inside the sandbox is not tried there.
+    installed: () => installed().filter((l) => !l.open),
     accounts: (harness) => acct.usable(harness).map((a) => a.dir),
     others: () => {
       const kept = keptSecrets(at.secretsDir);
-      return installed().some((l) => kept.some((s) => s.name === l.key.secret && s.host === l.key.host));
+      return installed().some((l) => kept.some((s) => s.name === l.key?.secret && s.host === l.key?.host));
     },
     dir: join(state(), "trial"),
     changed: () => h.changed(),

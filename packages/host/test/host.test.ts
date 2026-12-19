@@ -490,6 +490,43 @@ describe("a host", () => {
     expect(off.started[0]!.settings).toMatchObject({ driver: { name: "claude" }, sandbox: null });
   });
 
+  it("leads with a harness that runs on its owner's sign-in alone only that owner's own work, outside the sandbox, while it is signed in", async () => {
+    // As every harness led over the Agent Client Protocol is: no key it could run on, and not started in a sandbox.
+    const open = { name: "opencode", bin: "opencode", open: true } as Driver,
+      leads = () => [driver("claude"), open],
+      off = { confine: { ...defaults().confine, on: false }, lead: "opencode" },
+      on = (harness: string) => [{ harness, name: "default", dir: null, signedIn: true }];
+    const s = setup({ leads, accounts: on }, off);
+    await s.h.declare();
+    expect(s.calls[0]!.args.card.harnesses).toEqual(["claude", "opencode"]);
+    await s.h.take([offer("T-1")]);
+    expect(s.started[0]!.settings).toMatchObject({ driver: { name: "opencode" }, sandbox: null, guest: false });
+
+    // Signed out, it has nothing to run on: it is not on the card, and another harness leads.
+    const out = setup({ leads, accounts: (h) => (h === "opencode" ? [] : on(h)) }, off);
+    await out.h.declare();
+    expect(out.calls[0]!.args.card.harnesses).toEqual(["claude"]);
+    await out.h.take([offer("T-1")]);
+    expect(out.started[0]!.settings.driver.name).toBe("claude");
+
+    // Where the owner's own work is confined it leads none, and the host says why.
+    const confined = setup({ leads: () => [open], accounts: on }, { lead: "opencode" });
+    await confined.h.declare();
+    expect(confined.calls[0]!.args.card.harnesses).toEqual([]);
+    await confined.h.take([offer("T-1")]);
+    expect(confined.declined()[0]).toBe(
+      "`mac` cannot start opencode inside its sandbox, so it can lead no confined task: Hypha does not start opencode inside a sandbox yet",
+    );
+
+    // And it never leads anyone else's work, which runs only on a key: the host names the keys it could keep.
+    const theirs = setup({ leads, accounts: on }, off, { "T-1": { createdBy: "person:USOMEONE" } });
+    await theirs.h.take([offer("T-1")]);
+    expect(theirs.started).toHaveLength(0);
+    expect(theirs.declined()[0]).toEndWith(
+      "Its owner can add one on the host's page: `CLAUDE_KEY` for api.claude.example.test.",
+    );
+  });
+
   it("runs its owner's work unconfined unless the owner chose the sandbox for it, and nobody else's", async () => {
     expect(defaults().confine.on).toBe(false);
     const s = setup(

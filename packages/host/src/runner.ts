@@ -1036,7 +1036,7 @@ async function setUpLead(
     canPr = !noPr && (!s.sandbox || lent.creds.some((c) => c.host === apiHost));
   // A key lent for the harness's own service means the lead runs on that key, in a home folder of its own:
   // the owner's sign-in and the owner's other sessions are not within its reach. A guest's task runs no other way.
-  const key = lent.creds.find((c) => c.name === s.driver.key.secret && c.host === s.driver.key.host);
+  const key = lent.creds.find((c) => c.name === s.driver.key?.secret && c.host === s.driver.key?.host);
   if (s.guest && !key)
     return {
       why: `\`${s.host}\` runs other people's work only on a key lent for ${s.driver.name}, and has none for ${s.project.name}.`,
@@ -1070,7 +1070,7 @@ async function setUpLead(
     ...s.env,
     ...lent.env,
     ...s.driver.prepare(setup),
-    ...(key && { [s.driver.key.env]: key.placeholder, HOME: home }),
+    ...(key && { [s.driver.key!.env]: key.placeholder, HOME: home }),
     ...(dir && { [s.driver.home!.variable]: dir }),
     HYPHA_TASK_ID: taskId,
     HYPHA_TASK_TOKEN: `${s.workspace}.${token.token}`,
@@ -1178,6 +1178,7 @@ async function setUpLead(
       },
       step: (st: Step) => {
         if (st.kind === "tools") log(`the lead's Hypha tools did not connect: ${st.missing.join(", ")}`);
+        if (st.kind === "said") log(st.text);
       },
     };
     const theLead = startLead(s.driver, setup, start, on, session.from);

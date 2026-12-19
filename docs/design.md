@@ -457,6 +457,43 @@ the sandbox is the boundary. Claude Code as a lead is given only Hypha's MCP ser
 has set up for themselves. Hypha's own instructions tell the lead how to lead; Hypha calls on no other tool to
 do it.
 
+**Harnesses that speak ACP.** Every other harness is led by one driver over the Agent Client Protocol
+(protocol version 1, through the protocol's own client library): OpenCode, Antigravity, Kiro and Grok Build
+now. ACP is a conversation with a process that stays, and a host starts one process a turn. So a turn's
+command for such a harness is the host's own program as a client (`hypha-host acp-turn`): it starts the
+agent, opens a session or takes one up again (`session/resume`, or `session/load` where the agent has only
+that, whose replayed history is not read as the turn's), hands it Hypha's tools as an MCP server over HTTP
+with the task's token in a header, sets the model, sends the one prompt, and ends with the turn, the agent
+and all it started with it. An interrupted turn is cancelled (`session/cancel`), which leaves the session to
+go on in. A session that cannot be taken up fails the turn with nothing said, and the runner begins a new
+one with what was done, as for any harness. So the runner, the tether, the record of a session on the hub
+and in `going.json`, and the page are the same for every harness, and nothing is written into a harness's
+own folder: the token is said to the agent and kept nowhere.
+
+The protocol carries about half of what a driver knows. The rest is a row of facts per harness, each found
+by trying it, and a new harness is a row:
+
+| | Command | Signed in | Standing instructions | Asks nobody by | Reports |
+|---|---|---|---|---|---|
+| OpenCode | `opencode acp` | not asked | a file named in `OPENCODE_CONFIG_CONTENT`, laid over the owner's settings | its default | tokens a turn in the prompt's answer; the session's cost in `usage_update` |
+| Antigravity | `agy acp` | `agy login --status` | `_meta.antigravity.systemPrompt.append` | the `mode` option set to `auto` | tokens a turn in the prompt's answer |
+| Kiro | `kiro-cli acp` | `kiro-cli whoami` | `AGENTS.md` in the work folder | `_meta.kiro.policyPreset: ["allow-all"]` | credits a turn in `session_info_update` |
+| Grok Build | `grok agent stdio` | `grok whoami --format json` | `_meta.rules` | `_meta.yoloMode: true` | tokens a turn in the answer's `_meta` |
+
+No agent takes the protocol's own field for instructions, and each forgets its settings between processes,
+so they are sent with every request that opens a session. What still asks (`session/request_permission`) is
+answered at once, by rule: a lead of its owner's works as its owner would, so it is allowed, for that once
+where the agent offers that. An agent is served no files and no terminal: it uses its own tools. A model the
+agent does not have fails the turn, checked by what the agent then says it is on, since one takes an unknown
+model silently. A session's cost is made the turn's own with what the turn before left in the task's folder.
+What has no figure in a usage report (credits, how full the context is) is a line in the host's log.
+
+These rows run on their owner's sign-in alone and outside the sandbox: each needs folders, places and
+sockets of its own opened there, tried on macOS only, and none was tried on a key. So they lead the owner's
+own unconfined work and nothing else, and the host says so when asked for more. Claude Code and Codex have
+no ACP of their own, only adapters from others, and Pi likewise; the first two stay on their own drivers,
+which report cost and take the owner's accounts, and could become rows.
+
 **Accounts.** A person can hold more than one subscription to a harness, and a harness keeps each sign-in in
 a folder of its own, which its own documented variable names: `CLAUDE_CONFIG_DIR` for Claude Code,
 `CODEX_HOME` for Codex. So an account is a harness and the folder it is signed in from. The default folder
@@ -925,6 +962,7 @@ the first process above it that is not a shell, since the shell that ran its lin
 | Concern | Adopted | Hypha's own |
 |---|---|---|
 | Tool surface | MCP over streamable HTTP | The tool set |
+| Leading a harness | Agent Client Protocol 1, for every harness but Claude Code and Codex | The facts per harness the protocol does not carry |
 | Sign-in | OAuth 2.1 (RFC 9728, 8414, 7591, PKCE); Slack's OpenID Connect | Sign-in by code |
 | Task records | A2A 1.0's task states and `contextId` | The rest of the task and agent records |
 | Ownership | | The lease with its epoch |
@@ -945,6 +983,6 @@ None of these is built.
 - Choosing a host by budget and usage, rather than by who may use it and how busy it is.
 - Workers started in the cloud for a pool.
 - Moving a running helper to another machine.
-- Lead drivers beyond Claude Code and Codex.
+- Leading inside the sandbox, or on a lent key, with a harness that is led over ACP.
 - Pull requests on a forge other than GitHub.
 - Sandboxing tasks on Windows so a host can take other people’s work.
