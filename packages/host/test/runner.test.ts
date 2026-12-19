@@ -2158,6 +2158,8 @@ describe("what a lead is told", () => {
     // A confined lead is told what it always was: of its limits, and of the calls its lent key allows.
     const held = instructions({ ...brief, from: [], confined: true, pullRequests: true });
     expect(held).toContain("You are confined to this folder and what the host gives you.");
+    // On Linux a write outside the folder is not refused: it lands in the sandbox's own root, and a lead once reported that as a leak.
+    expect(held).toContain("in a place of this task's own, not on the machine");
     expect(held).toContain("the key lent for this is good for these calls only");
     expect(held).toContain("The `gh pr` commands go another way and are refused.");
     expect(instructions({ ...brief, from: [], pullRequests: true })).toBe(held);
