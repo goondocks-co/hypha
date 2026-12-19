@@ -864,6 +864,144 @@ describe("a host", () => {
     expect(begun[0]).toBe(1);
   });
 
+  /** Work a run was cut off from, as it is written down in the task's folder (going.ts). */
+  const cutOff = (tasksDir: string, id: string, more: Partial<going.Going> = { epoch: 4 }) => {
+    const root = join(tasksDir, id),
+      dir = join(root, "work");
+    mkdirSync(dir, { recursive: true });
+    going.keep(tasksDir, {
+      v: 1,
+      task: id,
+      harness: "codex",
+      session: `s-${id}`,
+      work: { root, dir } as going.Going["work"],
+      ...more,
+    });
+  };
+  const mine = (epoch: number) => ({ state: "working", lease: { holder: "mac", epoch, expires: 0 }, stopBy: null });
+
+  it("asks at once for work it was cut off from and still holds, by the epoch that run held it by", async () => {
+    const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
+    for (const id of ["T-1", "T-2", "T-3", "T-4", "T-6", "T-7", "T-8"]) cutOff(tasksDir, id);
+    cutOff(tasksDir, "T-5", {}); // written by a program before the epoch was kept
+    keep(
+      tasksDir,
+      waits("T-6", { work: { root: join(tasksDir, "T-6"), dir: join(tasksDir, "T-6", "work") } as never }),
+    );
+    const s = setup(
+      { tasksDir },
+      {},
+      {
+        "T-1": mine(4),
+        "T-2": mine(5), // held by a later run of this host's than the one that wrote this down
+        "T-3": { state: "submitted", lease: null, stopBy: null }, // offered again already: the offer is on its way
+        "T-4": { state: "working", lease: { holder: "vm", epoch: 4, expires: 0 }, stopBy: null },
+        "T-5": mine(4),
+        "T-6": { ...mine(3), state: "input-required" },
+        "T-7": { ...mine(4), stopBy: 1 },
+        "T-8": { state: "completed", lease: null, stopBy: null },
+      },
+    );
+    s.d.hub.takes = async (tool, field) => tool === "claim" && field === "epoch";
+    let looked = 0;
+    s.d.accountsAsked = async () => void looked++;
+    await s.h.restore();
+    // The wait is taken up as a wait, by the epoch it kept. Of the rest, only the one the hub still has as
+    // this host's by that run's epoch is asked for; it is led by the harness its session is in.
+    expect(s.started.map((x) => [x.taskId, x.settings.again, x.waited?.epoch])).toEqual([
+      ["T-6", undefined, 3],
+      ["T-1", 4, undefined],
+    ]);
+    expect([s.d.cfg.lead, s.started[1]!.settings.driver.name]).toEqual(["claude", "codex"]);
+    expect(looked).toBe(0); // on the default account, which is known before any other is looked for
+    expect(s.logs.filter((l) => l.includes("is asked for now"))).toEqual([
+      "T-1 was cut off at work here and is still this host's: it is asked for now",
+    ]);
+    // Each is looked at once: a task the hub has otherwise is dealt with as it always was.
+    const looks = () => s.calls.filter((c) => c.tool === "get_task" && c.args.task_id !== "T-6").length;
+    const before = looks();
+    await s.h.restore();
+    expect([looks(), s.started.length]).toEqual([before, 2]);
+    // And an offer for it that the hub made meanwhile is one that was taken.
+    expect(await s.h.take([offer("T-1", 7)])).toEqual([7]);
+    expect(s.started).toHaveLength(2);
+  });
+
+  it("asks for nothing a hub would not give: one that takes no claim by its epoch, a host taking no work, a full host", async () => {
+    const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
+    for (const id of ["T-1", "T-2"]) cutOff(tasksDir, id);
+    const held = { "T-1": mine(4), "T-2": mine(4) };
+    // The hub of a release before this: it lists no such field, so nothing is sent that it would refuse, and
+    // the task comes back as it always did, offered again when the lease has run out.
+    for (const takes of [undefined, async () => false]) {
+      const old = setup({ tasksDir }, {}, held);
+      if (takes) old.d.hub.takes = takes;
+      await old.h.restore();
+      expect([old.started, old.calls.filter((c) => c.tool === "claim")]).toEqual([[], []]);
+    }
+    const off = setup({ tasksDir }, { available: false }, held);
+    off.d.hub.takes = async () => true;
+    await off.h.restore();
+    expect(off.started).toEqual([]);
+    // One place: the second waits for it as an offer would, and is asked for by its epoch when there is room.
+    const one = setup({ tasksDir }, { limits: { ...defaults().limits, tasks: 1 } }, held);
+    one.d.hub.takes = async () => true;
+    await one.h.restore();
+    expect([one.started.map((x) => x.taskId), one.h.waiting()]).toEqual([["T-1"], ["T-2"]]);
+    const next = one.whenStarted("T-2");
+    one.started[0]!.finish();
+    await next;
+    expect(one.started[1]!.settings.again).toBe(4);
+    // One whose session is on an account other than the default waits for the accounts to be looked for.
+    const acc = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
+    cutOff(acc, "T-1", { epoch: 4, account: { name: "work", dir: "/accounts/work" } });
+    const other = setup({ tasksDir: acc }, {}, held);
+    other.d.hub.takes = async () => true;
+    const order: string[] = [];
+    other.d.accountsAsked = async () => void order.push("accounts");
+    const begun = other.whenStarted("T-1").then(() => order.push("begun"));
+    await other.h.restore();
+    await begun;
+    expect(order).toEqual(["accounts", "begun"]);
+    // A hub that could not be reached is asked again the next time round.
+    const away = setup({ tasksDir }, {}, held);
+    away.d.hub.takes = async () => true;
+    const call = away.d.hub.call;
+    away.d.hub.call = async () => {
+      throw new Error("offline");
+    };
+    await away.h.restore();
+    expect(away.started).toEqual([]);
+    expect(away.logs.filter((l) => l.includes("the hub could not be asked for it yet"))).toHaveLength(2);
+    away.d.hub.call = call;
+    await away.h.restore();
+    expect(away.started.map((x) => [x.taskId, x.settings.again])).toEqual([
+      ["T-1", 4],
+      ["T-2", 4],
+    ]);
+  });
+
+  it("keeps an offer of a task whose run is still here until that run has its claim back, or has ended", async () => {
+    const tasks: Record<string, { state: string }> = { "T-1": { state: "submitted" } };
+    const s = setup({}, {}, tasks);
+    expect(await s.h.take([offer("T-1", 1)])).toEqual([1]);
+    // The machine slept past its lease, and the hub offered the task again: to this host, whose run is intact.
+    expect(await s.h.take([offer("T-1", 2)])).toEqual([]);
+    expect(s.started).toHaveLength(1);
+    // The run renewed, and the hub gave it its claim back: the offer is one that was taken.
+    tasks["T-1"]!.state = "working";
+    expect(await s.h.take([offer("T-1", 2)])).toEqual([2]);
+    // A hub that refuses the renewal ends the run: the offer is then for what comes after it.
+    tasks["T-1"]!.state = "submitted";
+    expect(await s.h.take([offer("T-1", 3)])).toEqual([]);
+    const again = s.whenStarted("T-1");
+    s.started[0]!.finish({ ended: "lost" });
+    await Bun.sleep(0);
+    expect(await s.h.take([offer("T-1", 3)])).toEqual([3]);
+    await again;
+    expect([s.started.length, s.declined()]).toEqual([2, []]);
+  });
+
   it("takes nothing more once it is stopping, so what arrived then stays at the hub for when it is back", async () => {
     const stop = new AbortController(),
       inbox = Promise.withResolvers<Result<any>>();

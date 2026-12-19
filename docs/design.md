@@ -120,10 +120,33 @@ To work on a task an agent claims it and is given a **lease**: a holder, an **ep
 with each claim) and an expiry. Every write the holder makes carries its epoch, and a write with a stale epoch
 is refused, so a holder that went away and came back cannot write over the one that replaced it.
 
-A host's lease lasts two minutes and is renewed every 30 seconds. A lease that has run out cannot be renewed back to
-life. When one runs out the hub offers the task again, marked as a resume; work that no host may take any more,
-under the rules below, is closed instead. A task is offered again three times at most; interrupted a fourth
-time, it fails. The lease is what lets a host vanish safely: the hub does not need to be told.
+A host's lease lasts two minutes and is renewed every 30 seconds. When one runs out the hub offers the task
+again, marked as a resume; work that no host may take any more, under the rules below, is closed instead. A
+task is offered again three times at most; interrupted a fourth time, it fails. The lease is what lets a host
+vanish safely: the hub does not need to be told.
+
+**The last holder of a task may take its claim up again while nobody else has been given the task.** Two
+things a holder does come to that one rule.
+
+- *Its lease ran out, and its run is intact*: a laptop that slept, a machine that could not reach the hub for
+  a while. It renews by the epoch it has, and the hub accepts that while the task is still its own by that
+  epoch: time has not dealt with the lease yet, or the task was offered again to this same agent and nobody
+  has claimed it since. It goes on by the same epoch, since no other was given out; what its lead was given
+  for the task works again; and the interruption that turned out not to be one is not counted among the
+  three.
+- *Its run was cut off, and it still holds the task*: a host that was killed, or stopped for a new version of
+  itself, and has started again. It claims the task again naming the epoch it holds it by (`claim` with
+  `epoch`), and is given the next epoch at once, with no wait for the lease to run out. Whatever still speaks
+  by the old epoch is refused from then on, the lead's own access to the task included. This counts as an
+  interruption, as the lapse it stands in for would have: a task that ends its host each time is not taken up
+  forever. A `claim` that names no epoch is refused on a task its caller holds, as it always was.
+
+What "given to somebody else" means is the edge of the rule. A task that was claimed again, stopped or ended
+is not come back to. Nor is work the hub placed once the hub has offered it to another host: that offer is
+the hand-over, whether the other host has taken it yet or not, so one task is never two hosts' to take, and
+the host that comes back is refused and keeps its folder. Work that named its host is only ever offered to
+that host, and work the hub placed stays offered to its host when no other may take it, so both come back to
+it whenever it does.
 
 A stop also comes through the lease. When a person stops a task that nobody holds, it is canceled at once.
 When somebody holds it, the hub stops renewing the lease and says so in the answer to the next renewal, and
@@ -146,8 +169,18 @@ is a workflow put down until a person is there, in thirty seconds or in a week, 
 is a failure. So the hub does not expire that claim, offer the task to another host, or close it for age;
 a host that was off for days comes back to tasks that are still its own, and to the answers given
 meanwhile, unread in its inbox. The claim is on the clock again once the host has read the answer. Only a
-person's stop ends a waiting task, within the minute as for any other. A host's claim on a task that waits
-for tasks opened under it is as it was: the host must be there to renew it.
+person's stop ends a waiting task, within the minute as for any other.
+
+**The same holds for a task that waits for tasks opened under it.** Their lead has nothing to do until they
+end, a part may take days, and the lead's host may be off meanwhile. So no claim runs out while a task
+opened under its task is open, a host's included; and a host's stands after the last of them has ended until
+how it ended has been read from the inbox of whoever opened it, which for a host's task is its lead, whose
+inbox the host reads. A host that was off comes back to a task that is still its own and to those results,
+and its lead is told them in the session it waited in. The hub does not know a lead that waits for its parts
+from one still at work beside them, so a host that died at work with a part open is found when the part has
+ended and been read, not two minutes later; one that starts again asks for its task at once, as above. And
+as with an answer, there is no deadline on reading: a task whose host never comes back for an answer or a
+result stays that host's until a person stops it.
 
 A task nobody takes or approves is closed after 24 hours. A deployment can change that with
 `CLOSE_AFTER_HOURS`, from 1 to 720. For a task that waited for other tasks the time starts when it is offered.
@@ -676,7 +709,8 @@ since every pool's budget is counted with it.
 ## When a host goes away
 
 A run does not outlive the host that started it. If the host process is stopped, it ends its leads and
-everything in their sandboxes and reports nothing (killed outright, see above); the lease lapses within two
+everything in their sandboxes and reports nothing (killed outright, see above); a host that starts again
+asks for the tasks it still holds at once (below), and for one that does not the lease lapses within two
 minutes and the hub offers the task again. Work the hub placed goes back to its host if that host is here and
 may take it, else to another that may; with none, it waits for its own host while the rules allow. If the host
 cannot renew before its last confirmed lease runs out, the lead keeps working on this machine. The host starts
@@ -686,10 +720,14 @@ machine using the owner's sign-ins.
 If the hub renews the lease again, the proxy restores its usual access and the host retries any skipped push.
 The work goes on for as long as the hub is away: no number of minutes ends it (there was a limit, 15 minutes
 by default; a host is its owner's machine doing its owner's work, and a hub that cannot be reached is no
-reason to throw that work away). When the hub answers again it says whose the task is. Still this host's: the
-lease is confirmed and what was held back is sent. Another's, because the lease ran out and the task was
-offered again: the run is ended first, so that two leads never work in one folder, the log says so, and the
-task's folder is kept exactly as it is.
+reason to throw that work away). When the hub answers again it says whose the task is. Still this host's, or
+this host's again because its lease ran out and nobody else was given the task ("The lease"): the lease is
+confirmed and what was held back is sent. Another's, because it was claimed again or offered to another host
+meanwhile: the run is ended first, so that two leads never work in one folder, the log says so, and the
+task's folder is kept exactly as it is. The same for a laptop that was closed with a task at work and
+opened again: its processes are as they were, and so is its claim unless someone else was given the task.
+(A hub of 0.10.1 or before gives no claim back once its two minutes have run out: the run is ended, and
+goes on in its session when the task is offered to this host again.)
 
 **A task's session is continued across a stop of its host, whether it was waiting or at work.** A run that is
 cut off in the middle of a turn has lost nothing that matters: the work folder is on this machine, committed
@@ -706,7 +744,19 @@ was begun on, told only that it was cut off and to carry on. The host leads it w
 is in, whatever it leads with first, while that harness can still lead it here. If the harness no longer has
 the session, or its account is unticked or signed out, a new session begins in the same folder and is told the
 ask, the commits, the decisions posted, and that its own changes are there. The task is one claim further
-on at the hub (a new epoch); it is the same piece of work to its lead. This needs nothing new of the hub.
+on at the hub (a new epoch); it is the same piece of work to its lead.
+
+**A host that starts does not wait to be offered what it still holds.** `going.json` also keeps the epoch
+the run held the task by. A host that starts and finds one for a task the hub still has as this host's by
+that epoch (it was killed, or stopped for an update, and is back inside the two minutes) claims it again by
+that epoch, is given the next one at once, and goes on as above: the task is at work again within seconds of
+the host starting, where waiting for the old lease to run out and the offer to come took up to two minutes
+with nothing at work. It asks once for each task, after it has taken up the waits it kept, and only a hub
+that lists `epoch` among what `claim` takes (MCP's `tools/list`, read at that moment): a hub of 0.10.1 or
+before would refuse the call, so it is asked for nothing and the task comes back by its offer as before. A
+task the hub has offered again, given to another host, stopped or ended is left to what already deals with
+it. An offer the hub made for a task whose run is still here (its lease ran out while the machine slept) is
+kept unread until that run has its claim back by renewing, and is then one that was taken.
 
 A task that goes to another host begins anew there, from the task's branches as they were last put on the
 remote: the first host's folder and session are that machine's. The same holds on the first host when

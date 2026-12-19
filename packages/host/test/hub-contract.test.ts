@@ -5,11 +5,12 @@
 // what that hub took. The session core is held the same way by its stand-in hub (standin.ts), in every test
 // that uses one. What the program says when it meets a hub older still is at the end.
 import { afterEach, describe, expect, it } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { HOOK_EXCHANGES, PROTOCOL_VERSION, type InboxItem, type Result } from "@hypha/protocol";
 import { mover } from "../src/auto";
 import { defaults, type Config } from "../src/config";
+import * as going from "../src/going";
 import { host, serve, type Deps } from "../src/host";
 import { HUB_FROM, behind, hubSaid, releaseOf, type Hub } from "../src/hub";
 import { run } from "../src/runner";
@@ -22,6 +23,7 @@ import {
   differs,
   heldExchange,
   heldRefused,
+  heldTakes,
   heldTools,
   refuses,
   sent,
@@ -51,6 +53,7 @@ function heldHub() {
   };
   const h: Hub = {
     async close() {},
+    takes: async (tool, field) => heldTakes(tool, field),
     async call(tool: string, args: any): Promise<Result<any>> {
       calls.push({ tool, args });
       asked(tool, args);
@@ -245,6 +248,58 @@ describe(`the hub of ${HELD}, kept as text`, () => {
       expect(shape(mine)).toEqual(shape(theirs));
     }
   }, 60_000);
+
+  it("is sent nothing new by a host that starts with work it was cut off from, and still holds on that hub", async () => {
+    // A later hub gives such a task again at once to a claim that names the epoch it is held by. That hub
+    // lists no such field, would refuse a claim that had one, and refuses a second plain claim as it did:
+    // so the host asks it for nothing, and the task comes back when its lease has run out, as it always has.
+    expect(heldTakes("claim", "epoch")).toBe(false);
+    expect(refuses("claim", { agent: "bench", task_id: "T-1", epoch: 1 })).toContain(`the hub of ${HELD} refuses it`);
+    expect(answer("claim: taken already")).toMatchObject({ ok: false, error: "wrong_state" });
+    const lead = harness([]),
+      w = world(lead, heldHub().h),
+      root = join(w.settings.tasksDir, "T-1"),
+      calls: { tool: string; args: any }[] = [],
+      started: string[] = [];
+    mkdirSync(join(root, "work"), { recursive: true });
+    going.keep(w.settings.tasksDir, {
+      v: 1,
+      task: "T-1",
+      epoch: 1,
+      harness: "stand-in",
+      session: "s-1",
+      work: { root, dir: join(root, "work") } as going.Going["work"],
+    });
+    const hub: Hub = {
+      async close() {},
+      takes: async (tool, field) => heldTakes(tool, field),
+      async call(tool: string, args: any): Promise<Result<any>> {
+        calls.push({ tool, args });
+        asked(tool, args);
+        // The task as that hub showed it while the host held it: working, held by this host at epoch 1.
+        return tool === "get_task" ? answer("get_task: in hand") : answer("declare");
+      },
+    };
+    const h = host({
+      cfg: { ...defaults(), name: "bench", available: true, lead: "stand-in" },
+      hub,
+      hubUrl: w.settings.hubUrl,
+      workspace: "TTEST",
+      owner: "U1",
+      sandbox: null,
+      cannotConfine: "made-up reason",
+      projects: async () => [w.settings.project],
+      leads: () => [lead],
+      start: (s, taskId) => (started.push(taskId), run(s, taskId)),
+      tasksDir: w.settings.tasksDir,
+      secretsDir: w.settings.secretsDir,
+      env: w.settings.env,
+      log: () => {},
+    });
+    await h.restore();
+    expect(calls).toEqual([{ tool: "get_task", args: { task_id: "T-1" } }]);
+    expect([started, h.running(), going.one(w.settings.tasksDir, "T-1")?.epoch]).toEqual([[], [], 1]);
+  });
 
   it("names the person a machine is signed in as, which a host asks before anything else", () => {
     expect(answer<{ person: string }>("whoami")).toMatchObject({ ok: true, person: "U1" });

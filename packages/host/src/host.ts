@@ -1,7 +1,7 @@
 // A host: one process on a machine that says "this machine takes work: on these projects, with these
 // harnesses, within these limits", and starts a lead when work arrives.
 import { join } from "node:path";
-import { MAX_WAIT_MS, type InboxItem, type Task } from "@hypha/protocol";
+import { MAX_WAIT_MS, isTerminal, type InboxItem, type Task } from "@hypha/protocol";
 import { keyOf, type Account } from "./accounts";
 import { home, type Config } from "./config";
 import type { Driver } from "./drivers";
@@ -13,6 +13,7 @@ import { forProject } from "./secrets";
 import type { Outcome, Place, Run, Settings } from "./runner";
 import type { Sandbox } from "./sandbox";
 import * as going from "./going";
+import type { Going } from "./going";
 import * as waiting from "./waiting";
 import type { Waiting } from "./waiting";
 
@@ -79,8 +80,9 @@ export interface Host {
   tasks(): ({ task: string; parked: boolean } & ReturnType<Run["info"]>)[];
   /**
    * Take up again the tasks that waited here when this host last stopped, or lost the hub: each is written
-   * down in its folder (waiting.ts). Asked when the host starts and now and then after; one already taken up
-   * is left alone.
+   * down in its folder (waiting.ts). Then ask for the tasks it was cut off from at work and still holds
+   * (going.ts), without waiting for them to be offered again. Asked when the host starts and now and then
+   * after; one already taken up is left alone.
    */
   restore(): Promise<void>;
   /**
@@ -102,7 +104,8 @@ export const leadName = (host: string) => `${host}-lead`.slice(0, 40);
 export function host(d: Deps): Host {
   const { cfg } = d,
     runs = new Map<string, Run>(),
-    queue: { id: number; taskId: string; settings: Settings }[] = [];
+    // `id`: the offer it came by. Null: work this host was cut off from and asked for itself (`takeUp`).
+    queue: { id: number | null; taskId: string; settings: Settings }[] = [];
   // A run that waits for a person or for other tasks is parked: it is still here, and its place among the
   // running tasks is free. `returning` are parked runs that have something to go on with and wait for room.
   const parked = new Set<string>(),
@@ -138,6 +141,8 @@ export function host(d: Deps): Host {
   /** Waits being looked at now, and those said to be beyond this host, so that each is said once. */
   const restoring = new Set<string>(),
     beyond = new Set<string>();
+  /** The tasks this host was cut off from that the hub has been asked about since the host started. */
+  const lookedAt = new Set<string>();
   let quiet: (() => void)[] = [],
     unlisted: string | null = null,
     taking = 0;
@@ -259,7 +264,7 @@ export function host(d: Deps): Host {
   async function consider(id: number, taskId: string): Promise<boolean> {
     const pending = offers.get(id);
     if (pending) return acknowledge(id, pending);
-    if (runs.has(taskId) || queue.some((q) => q.taskId === taskId)) return false;
+    if (queue.some((q) => q.taskId === taskId)) return false;
     const no = async (reason: string) => {
       const result = await d.hub.call("decline", { agent: cfg.name, task_id: taskId, reason });
       if (result.ok) d.log(`${taskId} declined: ${reason}`);
@@ -273,6 +278,11 @@ export function host(d: Deps): Host {
     }
     const { task } = got;
     if (task.state !== "submitted") return true; // taken or closed since it was offered
+    // Offered again while a run of it is still here: its lease ran out with this machine asleep, or the hub
+    // out of reach. The run has its claim back at its next renewal, and the offer is then one that was taken
+    // (above); a hub that does not give it back refuses the renewal, the run ends, and the offer is for what
+    // comes after it. Until one or the other the offer is kept.
+    if (runs.has(taskId)) return false;
     // The hub may not have heard yet that the owner unticked the box.
     if (!cfg.available)
       return no(`\`${cfg.name}\` is not taking work: its owner has "Take work" unticked on its page.`);
@@ -406,7 +416,55 @@ export function host(d: Deps): Host {
     return settings;
   }
 
+  /**
+   * Work this host was cut off from (going.ts) that the hub still has as this host's, by the epoch the run
+   * that was cut off held it by: the host was killed, or stopped for a new version of itself, and is back
+   * before that run's lease has run out. It is asked for now. The hub gives it again with a new epoch, and the
+   * run goes on in the folder and the session it was in; waiting for the lease to run out and the task to be
+   * offered again took up to two minutes, with nothing at work. Asked once for each: a task the hub has
+   * offered again, given to someone else or ended is dealt with as it always was, and so is every task on
+   * a hub that does not take a claim by its epoch.
+   */
+  async function takeUp(g: Going): Promise<void> {
+    const id = g.task;
+    if (g.epoch === undefined || lookedAt.has(id) || restoring.has(id)) return;
+    if (runs.has(id) || queue.some((q) => q.taskId === id) || waiting.waits(d.tasksDir, id)) return;
+    restoring.add(id);
+    try {
+      const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: id });
+      lookedAt.add(id);
+      if (!got.ok) return;
+      const { task } = got;
+      if (isTerminal(task.state) || task.stopBy !== null) return;
+      if (task.lease?.holder !== cfg.name || task.lease.epoch !== g.epoch) return;
+      if (!cfg.available || d.cannot?.git() || !(await d.hub.takes?.("claim", "epoch"))) return;
+      // Its session is continued only on the account it was begun on, and before the accounts have been
+      // looked for only the default one is known.
+      if (g.account?.dir) await d.accountsAsked?.();
+      const settings = await fit(task, g.harness, true);
+      // Why it cannot go on here is said when it is offered again, to the people waiting on it.
+      if ("no" in settings) return;
+      if (runs.has(id) || queue.some((q) => q.taskId === id)) return;
+      settings.again = g.epoch;
+      d.log(`${id} was cut off at work here and is still this host's: it is asked for now`);
+      if (busy() < cfg.limits.tasks) begin(null, id, settings);
+      else queue.push({ id: null, taskId: id, settings });
+      changed();
+    } catch (e) {
+      lookedAt.delete(id); // Nothing was learned: it is asked again the next time round.
+      d.log(`${id} was cut off at work here, and the hub could not be asked for it yet: ${String(e).slice(0, 160)}`);
+    } finally {
+      restoring.delete(id);
+    }
+  }
+
   async function restore(): Promise<void> {
+    // A wait first: it takes no place, and a part of it that was at work here needs one.
+    await restoreWaits();
+    for (const g of going.all(d.tasksDir)) await takeUp(g);
+  }
+
+  async function restoreWaits(): Promise<void> {
     const kept = waiting.all(d.tasksDir).filter((w) => !runs.has(w.task.id));
     if (kept.some((w) => w.account)) await d.accountsAsked?.();
     for (const w of kept) {

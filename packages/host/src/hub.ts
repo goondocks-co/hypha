@@ -7,6 +7,12 @@ import { VERSION } from "./version";
 export interface Hub {
   /** Call one of the hub's tools. A refusal comes back as a result, not an error; only a broken line throws. */
   call<N extends ToolName, T = Record<string, unknown>>(tool: N, args: NoInfer<ToolArgs<N>>): Promise<Result<T>>;
+  /**
+   * Does this hub's tool take this field? Read from what the hub lists of its tools (MCP's tools/list), at the
+   * moment it is asked: a hub older than the program refuses a call with a field it does not know, so one it
+   * has only since a later release is sent only to a hub that lists it. Left out: it does not.
+   */
+  takes?(tool: ToolName, field: string): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -119,6 +125,10 @@ export async function connect(url: string, token: string, name: string): Promise
       } catch {
         throw new Error(`${tool}: ${text.slice(0, 160)}`);
       }
+    },
+    async takes(tool, field) {
+      const { tools } = await client.listTools();
+      return field in (tools.find((t) => t.name === tool)?.inputSchema.properties ?? {});
     },
     close: () => client.close(),
   };

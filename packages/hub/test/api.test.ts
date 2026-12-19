@@ -298,7 +298,7 @@ describe("a task's own token", () => {
   it("keeps the inbox of each lead run separate and signs it out when the lease ends", () =>
     world(async ({ c, as, clock }) => {
       const ann = await as("U1");
-      // A host: it keeps its task by renewing. (A session's claim would not lapse while the part below is open.)
+      // A host: it keeps its task by renewing, once nothing opened under it is open or unread (below).
       await ann("declare", { agent: "host-a", kind: "host" });
       await ann("create_task", { agent: "host-a", ask: "One" });
       await ann("create_task", { agent: "host-a", ask: "Two" });
@@ -315,12 +315,55 @@ describe("a task's own token", () => {
       });
       expect(tasks.inbox(c, "lead-a").map((item) => item.taskId)).toEqual(["T-2", "T-3"]);
 
+      // The claim does not run out while the part is open, nor before its lead has read how it ended.
       clock.at = run.expires;
+      expect(await people.whoIs(c, token)).toMatchObject({ taskId: "T-1" });
+      tasks.stop(c, "T-3", "person:U1", "Not needed.");
+      expect(await people.whoIs(c, token)).toMatchObject({ taskId: "T-1" });
+      tasks.inbox(
+        c,
+        "lead-a",
+        tasks.inbox(c, "lead-a").map((item) => item.id),
+      );
       expect(await people.whoIs(c, token)).toBeNull();
       tasks.tick(c);
       const resumed = await ann("claim", { agent: "host-a", task_id: "T-1" });
       expect(resumed).toMatchObject({ ok: true, epoch: run.epoch + 1 });
       expect(people.current(c, who)).toBe(false);
+    }));
+});
+
+describe("a task taken up again by its holder", () => {
+  it("is given a new epoch through the tool, to the one that holds it by the epoch it names and to nobody else", () =>
+    world(async ({ c, as }) => {
+      const ann = await as("U1"),
+        bob = await as("U2");
+      await ann("declare", { agent: "host-a", kind: "host" });
+      await bob("declare", { agent: "host-b", kind: "host" });
+      await ann("create_task", { agent: "host-a", ask: "One" });
+      const run = await ann("claim", { agent: "host-a", task_id: "T-1" });
+      expect(run).toMatchObject({ ok: true, epoch: 1 });
+      const { token } = await ann("task_token", { agent: "host-a", task_id: "T-1", epoch: run.epoch, lead: "lead-a" });
+      expect(await bob("claim", { agent: "host-b", task_id: "T-1", epoch: run.epoch })).toMatchObject({ ok: false });
+      expect(await ann("claim", { agent: "host-a", task_id: "T-1" })).toMatchObject({
+        ok: false,
+        error: "wrong_state",
+        message: "T-1 is held by host-a.",
+      });
+      // Its lead's own access cannot do it either: that goes with the run it was given to.
+      const lead = (await people.whoIs(c, token))!;
+      expect(await api.call(c, lead, "claim", { agent: "lead-a", task_id: "T-1", epoch: run.epoch })).toMatchObject({
+        ok: false,
+        error: "not_yours",
+      });
+      const again = await ann("claim", { agent: "host-a", task_id: "T-1", epoch: run.epoch });
+      expect(again).toMatchObject({ ok: true, epoch: run.epoch + 1, resume: true, task: { state: "working" } });
+      expect(await people.whoIs(c, token)).toBeNull();
+      expect(await ann("renew", { agent: "host-a", task_id: "T-1", epoch: run.epoch })).toMatchObject({
+        ok: false,
+        error: "stale_epoch",
+      });
+      expect(await ann("renew", { agent: "host-a", task_id: "T-1", epoch: again.epoch })).toMatchObject({ ok: true });
     }));
 });
 
@@ -687,7 +730,14 @@ describe("over HTTP", () => {
       name: string;
       title?: string;
       annotations?: { readOnlyHint?: boolean };
+      inputSchema: { properties?: Record<string, unknown>; required?: string[] };
     }[];
+    // What each tool takes is listed with it: a host reads there whether this hub gives a task back by its epoch.
+    const claim = tools.find((t) => t.name === "claim")!.inputSchema;
+    expect([Object.keys(claim.properties ?? {}).sort(), claim.required?.sort()]).toEqual([
+      ["agent", "epoch", "task_id"],
+      ["agent", "task_id"],
+    ]);
     expect(tools.every((t) => !!t.title)).toBe(true);
     expect(
       tools

@@ -19,8 +19,9 @@ yet. "Not run" means checked against the code and the platform's documentation o
 - **Task** and **T-n**: one piece of work. `T-12` is its number, shown at the top of its card in Slack.
 - **Project**: a git checkout on a host, named `owner/name`.
 - **Lease**: how a host holds a task. It lasts two minutes and the host renews it every 30 seconds. A host that
-  goes away stops renewing, and when the lease runs out the task is offered again, up to three times. Work
-  Hypha placed may go to another host; work that named a host stays with it.
+  goes away stops renewing, and when the lease runs out the task is offered again, up to three times. A host
+  that is back first goes on with its task at once, and so does one whose lease ran out while nobody else was
+  given the task. Work Hypha placed may go to another host; work that named a host stays with it.
 - **Pool**: shared hosts on shared keys, with a budget and a list of who may use them.
 
 ## What you need
@@ -403,8 +404,10 @@ goes on working.
 **By hand.** `hypha-host update` moves to the newest release now, the same way; `hypha-host update --check`
 only says whether there is one, and `hypha-host --version` says which this is. The running host then moves to
 it by itself as above. `hypha-host install` moves it at once instead, and that interrupts a task running on
-it at that moment: `/hypha pipeline` shows what is in flight. An interrupted task is offered again once its
-lease has run out, up to two minutes later; after the third time it is not offered again and fails. Another
+it at that moment: `/hypha pipeline` shows what is in flight. The host that starts asks for the task it was
+interrupted at and goes on with it within seconds, in the same folder and session ("A task that was at work
+when its host stopped", below). A host that stays away is offered the task again once its lease has run out,
+two minutes later; interrupted a fourth time, a task fails. Another
 host takes it only if Hypha chose the host: a task that named this host waits for it. The host that takes it
 starts from the task's branch as it was last put on the project's remote (a host does that every 20 seconds
 while it works). The same host also brings back what it had committed, unless the
@@ -895,33 +898,49 @@ it also goes on after the host was stopped, updated itself, or the machine was o
 starts takes it up again in the same work folder, on the same account and in the same harness session, and
 an answer given meanwhile is waiting for it at the hub. If the harness no longer has that session, or the
 account it is on has been unticked or signed out since, the lead begins a new one (on an account that may
-be used) and is told the task, what it had decided and said, its question and the answer. A lead waiting for
-tasks it opened is written down the same way. (A `host.json` written by 0.8.0 or before may hold
-`limits.answerMinutes`: it is ignored, and left out the next time the file is saved. Against a hub of 0.8.0
-or before, a question nobody answers is still closed after `CLOSE_AFTER_HOURS`, and a host away for more
-than two minutes loses its waiting tasks to a new offer, as before.)
+be used) and is told the task, what it had decided and said, its question and the answer. (A `host.json`
+written by 0.8.0 or before may hold `limits.answerMinutes`: it is ignored, and left out the next time the
+file is saved. Against a hub of 0.8.0 or before, a question nobody answers is still closed after
+`CLOSE_AFTER_HOURS`, and a host away for more than two minutes loses its waiting tasks to a new offer, as
+before.)
+
+**A lead that waits for tasks it opened** waits the same way, written down in `waiting.json` and with no
+place taken. The task stays this host's while any of those tasks is open, and after the last has ended until
+the host has read how it ended. So the host may be stopped, updated or off for days meanwhile: when it
+starts it takes the wait up again, and the lead is told in the session it waited in how each of its tasks
+ended, those that ended while the host was away included. A task it opened for this same host is cut off
+with the host like any task at work, and goes on as the next paragraphs say; its lead waits for it across
+that. (Against a hub of 0.10.1 or before, a lead that waits for its tasks needs its host back within two
+minutes: after that the task is offered again and begins from its branch.)
 
 **A host that cannot reach the hub** keeps its tasks working, for as long as that lasts: no setting ends
 them. Once the two minutes it was last given for a task have run out it pushes nothing and hands nothing
 back, and a confined lead reaches only its harness's provider and the hub; an unconfined lead can still
 write outside the machine with your own sign-ins. When the hub answers again, a task that is still this
-host's goes on as if nothing had happened and what was held back is sent. One the hub has offered again
-meanwhile is ended here, the log says so, and its folder is kept as it is. (A `host.json` written by 0.9.0 or
+host's goes on as if nothing had happened and what was held back is sent; so does one whose two minutes ran
+out, while nobody else was given it meanwhile (the thread says the host went away, and then that it is back).
+The same for a laptop closed with a task at work and opened again. A task that another host was given, or
+that was stopped or ended meanwhile, is ended here, the log says so, and its folder is kept as it is. (A hub
+of 0.10.1 or before gives no task back once its two minutes have run out: the run is ended here, and goes on
+in its session when the task is offered to this host again. A `host.json` written by 0.9.0 or
 before may hold `limits.unreachableMinutes`, `limits.budgetUsd` and `pullRequests`: they are ignored, and
 left out the next time the file is saved.)
 
 **A task that was at work when its host stopped** goes on where it was, as one that waited does. The host
-may have been stopped, updated or killed, the machine restarted, a laptop closed for longer than the two
-minutes a host holds a task, or the hub out of reach: the task's folder stays as it was, with what the lead
-had changed and not committed, and `going.json` in it says which harness, account and session the work was
-in. The hub offers the task again, and the host it was on, once it is back, goes on in the same folder and
+may have been stopped, updated or killed, or the machine restarted: the task's folder stays as it was, with
+what the lead had changed and not committed, and `going.json` in it says which harness, account and session
+the work was in. A host that starts within the two minutes it held the task for asks the hub for it at once
+and has it within seconds; one that is back later finds it offered again (to this host, when the task named
+it or no other host may take it). Either way it goes on in the same folder and
 the same harness session: the lead is told only that it was cut off. If the harness no longer has that
 session, or its account has been unticked or signed out, a new session begins in the same folder, told the
 task, its commits and decisions, and that its changes are there. A command that was running when the host
 stopped is not run again by the host: the lead sees where it was and decides. If the task goes to another
 host instead, it begins there from the branch on the remote, and what was not committed stays on the first
-machine. The folder is cleared up once the task has ended, and not before. Not built: going on when the
-host's own folder for the task is gone.
+machine. The folder is cleared up once the task has ended, and not before. A task cut off like this four
+times fails, so one that takes its host down each time does not go round forever. (Against a hub of 0.10.1
+or before the host does not ask: the task is offered again once its two minutes have run out.) Not built:
+going on when the host's own folder for the task is gone.
 
 **Taking a task's session up by hand.** Under its status line the page lists each task begun here, running or
 waiting, with the harness that leads it, the account of yours it runs on, that harness's own id for the

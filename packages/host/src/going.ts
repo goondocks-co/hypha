@@ -4,7 +4,8 @@
 // this machine, and so is the harness's session. What the next run of the task needs to go on in both is a
 // few facts, kept in the task's own folder from the moment the work begins and taken away when the run ends
 // with a result. A host that is offered the task again, and is still the one the hub has its session on,
-// finds them here and goes on, in place of beginning again (runner.ts).
+// finds them here and goes on, in place of beginning again (runner.ts). And a host that starts and finds one
+// here that the hub still has as its own asks for it at once, without waiting for an offer (host.ts).
 //
 // Beside `waiting.json` (waiting.ts), which is for a run that has nothing running and still holds its claim.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -15,6 +16,11 @@ export interface Going {
   /** The shape of this record. One a later program wrote in another shape is left alone. */
   v: 1;
   task: string;
+  /**
+   * The epoch the run held the task by. A host that starts again and still holds the task by it asks the hub
+   * for the task by this, and has it at once. Left out by a program before that could be asked.
+   */
+  epoch?: number;
   /** The harness that leads it, and that harness's own id for the session, once a turn has said it. */
   harness: string;
   session?: string;

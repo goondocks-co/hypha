@@ -94,6 +94,11 @@ export interface Settings {
    * can only be taken up again from the folder it began in. Left out: the default account.
    */
   account?: { name: string; dir: string | null };
+  /**
+   * The epoch this host still holds the task by, from a run that was cut off at work (going.ts): the task is
+   * claimed by it, and the hub gives it again at once with a new one. Left out: it is claimed from an offer.
+   */
+  again?: number;
   /** Told each time the task's branch was put on the remote (null), or could not be (what git said). */
   pushed?: (why: string | null) => void;
   /**
@@ -197,7 +202,10 @@ export interface Run {
    * it; the account when the task runs on one of its owner's.
    */
   info(): { harness: string; session?: string; account?: { name: string; dir: string | null }; dir?: string };
-  /** Stop working on it here without reporting: the host is going away. The task is offered again when its lease runs out. */
+  /**
+   * Stop working on it here without reporting: the host is going away. A host that starts again here asks
+   * for the task at once; one that does not is offered it again when its lease has run out.
+   */
   abandon(why: string): void;
   done: Promise<Outcome>;
 }
@@ -321,11 +329,14 @@ async function go(
     const c = await s.hub.call<"claim", { epoch: number; resume: boolean; task: Task }>("claim", {
       agent: s.host,
       task_id: taskId,
+      ...(s.again !== undefined && { epoch: s.again }),
     });
     acknowledge(offerDecided(c));
     if (!c.ok) return { task: taskId, ended: "not-claimed", detail: c.message };
     claimed = c;
-    log(`claimed${claimed.resume ? " (resuming)" : ""}`);
+    log(
+      `claimed${s.again === undefined ? "" : " again, with no wait for its lease to run out"}${claimed.resume ? " (resuming)" : ""}`,
+    );
   }
   const { epoch, task } = claimed,
     held = { agent: s.host, task_id: taskId, epoch };
@@ -460,6 +471,7 @@ async function go(
       going.keep(s.tasksDir, {
         v: 1,
         task: taskId,
+        epoch,
         harness: s.driver.name,
         ...(sessionId && { session: sessionId }),
         ...(marked.account && { account: marked.account }),
@@ -1356,6 +1368,9 @@ async function runTurns(
     before && !stopped()
       ? await (t.waited!.for === "answer" ? forAnswer(before) : forTasks(before, before.summary))
       : undefined;
+  // What it waited for may have come while the host was stopped: there was no wait left to make, and the
+  // session it is told in may be gone all the same, as after any stop.
+  if (before && pending && "prompt" in pending) pending.after ??= before;
   /** What the lead had said before the wait that has just ended, until its next turn has begun. */
   let after: Before | undefined = t.cut ? { summary: "", cut: true } : undefined;
   for (;;) {

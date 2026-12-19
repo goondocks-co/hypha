@@ -7,6 +7,19 @@ release they lead to.
 
 ## Unreleased
 
+- A task comes back to its host at once. A host that was killed, restarted or stopped for an update, and
+  starts again while it still holds a task, asks the hub for it and goes on in the same folder and session
+  within seconds. Before, nothing was at work until the old claim had run out, up to two minutes. This needs
+  the hub of this release; against an older hub a host behaves as before.
+- A laptop that slept, or a machine that could not reach the hub, for longer than the two minutes a host
+  holds a task keeps the task when it is back, while nobody else was given it: its run goes on as it was.
+  Before, the run was ended and begun again from its session. Work Hypha placed and has offered to another
+  host meanwhile is that host's, and the first one's run is ended as before.
+- A lead that waits for tasks it opened outlasts a long stop of its host, as a wait for a person does: the
+  task stays its host's while any of those tasks is open and until the host has read how they ended. A host
+  that was off for days takes the wait up again, and the lead is told in the same session how each of its
+  tasks ended. Before, the host had to be back within two minutes.
+
 ## v0.10.1 — 2026-12-18
 
 [Full notes](docs/releases/v0.10.1.md)
