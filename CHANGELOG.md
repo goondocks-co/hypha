@@ -7,6 +7,8 @@ release they lead to.
 
 ## Unreleased
 
+- A confined lead on Linux is told that a file it makes outside its folder is not on the machine. There a write to the home folder is not refused: it lands in the sandbox's own empty root and is gone with the task. A lead that tried it reported that the sandbox was not keeping it out.
+
 ## v0.13.1 — 2026-12-19
 
 [Full notes](docs/releases/v0.13.1.md)
