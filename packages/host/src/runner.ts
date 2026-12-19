@@ -120,6 +120,8 @@ export interface Settings {
   usageEveryMs?: number;
   /** How often a run that waits for tasks it opened looks at them again. Left out: every five minutes. */
   lookEveryMs?: number;
+  /** How often a task's branch is sent to the remote as it grows. Left out: every twenty seconds. */
+  shareEveryMs?: number;
   /** The environment a lead starts from: PATH, HOME and the like. Nothing secret. */
   env: Record<string, string>;
   log: (text: string) => void;
@@ -483,7 +485,8 @@ async function go(
     }
   };
   let branchChecked = true,
-    stopSharing: (() => void) | undefined;
+    /** Ends the sending of the branch as it grows, and gives the send that is under way, if one is. */
+    stopSharing: (() => Promise<void> | undefined) | undefined;
   const tally = new Map<string, Tally>(),
     usageFile = join(root, "usage.json");
   const usageEvery = s.usageEveryMs ?? USAGE_EVERY_MS;
@@ -722,7 +725,8 @@ async function go(
     // the branch is sent again, or a run that had finished would report without it.
     retryShare = () => (shareSkipped || sharing ? keep() : undefined);
     // A lead opening a pull request waits for its last commit to reach the remote.
-    stopSharing = repeat(sendBranch, 20_000);
+    const noMore = repeat(sendBranch, s.shareEveryMs ?? 20_000);
+    stopSharing = () => (noMore(), sharing);
 
     const where = () => {
       if (!progress || !branchChecked) return "";
@@ -882,7 +886,7 @@ async function go(
     usage?.stop();
     delete hooks.wake;
     delete hooks.abandon;
-    stopSharing?.();
+    const underWay = stopSharing?.();
     await running?.end();
     await running?.closeProxy();
     // A run that waits and is ended because this host is going away has lost nothing: what it wrote down
@@ -905,6 +909,10 @@ async function go(
             : `its work is kept in ${work.root}, to go on in if the task comes back to this host`,
         );
       } else if (work) {
+        // The branch is sent every so often, and a send may have begun in the run's last moment, after its
+        // result was reported. Until that send ends nothing is known of the branch, and what it writes down
+        // must not come after what is written down is dropped: so it is waited for.
+        await underWay;
         going.drop(s.tasksDir, taskId);
         await cleanWork(
           s.project,
