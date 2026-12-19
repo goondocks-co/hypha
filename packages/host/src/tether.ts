@@ -14,7 +14,7 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
-import { endTree } from "./tree";
+import { descendants, endTree } from "./tree";
 import { BUILT } from "./version";
 
 const windows = process.platform === "win32";
@@ -46,11 +46,19 @@ export function tether([cwd, , ...command]: string[]): void {
       if (done.exitCode !== 0) child.kill();
       return;
     }
+    // What the lead started in groups of its own is found first: once the lead is gone it is nobody's.
+    const apart = descendants(child.pid);
     try {
       process.kill(-child.pid, signal);
     } catch {
       child.kill(signal);
     }
+    for (const pid of apart)
+      try {
+        process.kill(pid, signal);
+      } catch {
+        // Gone with the group.
+      }
   };
   child.on("error", (e) => {
     console.error(`hypha: ${command[0]}: ${e.message}`);

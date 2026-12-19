@@ -52,6 +52,8 @@ jobs:
           scripts/build-host.sh 0.0.0-rc.0 "$RUNNER_TEMP/hypha-host"
           test "$("$RUNNER_TEMP/hypha-host" --version)" = 0.0.0-rc.0
           "$RUNNER_TEMP/hypha-host" relay 18999 "$RUNNER_TEMP/none" -- true
+          # The client for a turn over the Agent Client Protocol is in the file, with the protocol's library.
+          test "$("$RUNNER_TEMP/hypha-host" acp-turn || true)" = '{"t":"error","message":"usage: acp-turn <settings file> <prompt> [session]"}'
 
   # Windows, on both of its processors: the host, and the plugins' hooks in the shell Git brings and in
   # both PowerShells. A
@@ -77,6 +79,7 @@ jobs:
         run: |
           scripts/build-host.sh 0.0.0-rc.0 "$RUNNER_TEMP/hypha-host.exe"
           test "$("$RUNNER_TEMP/hypha-host.exe" --version | tr -d '\r')" = 0.0.0-rc.0
+          test "$("$RUNNER_TEMP/hypha-host.exe" acp-turn | tr -d '\r' || true)" = '{"t":"error","message":"usage: acp-turn <settings file> <prompt> [session]"}'
       # Against that file served from this machine: it is installed when it is the one the checksums list,
       # and nothing is when it is not.
       - name: The install script installs a release's file, and refuses one that is not the release's

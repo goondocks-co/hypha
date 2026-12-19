@@ -14,7 +14,8 @@ yet. "Not run" means checked against the code and the platform's documentation o
   (such as `https://hypha-hub.you.workers.dev`) and its domain name, without `https://`, is `<hub-domain>`.
 - **Host**: a machine that takes work, running the `hypha-host` command. It is called by a name, such as
   `studio`.
-- **Lead**: the agent a host starts for one task: Claude Code or Codex. It is listed in Hypha as
+- **Lead**: the agent a host starts for one task: Claude Code or Codex, or for your own work OpenCode,
+  Antigravity, Kiro or Grok Build ("Other harnesses" in part 2). It is listed in Hypha as
   `<host name>-lead` (cut to 40 characters).
 - **Task** and **T-n**: one piece of work. `T-12` is its number, shown at the top of its card in Slack.
 - **Project**: a git checkout on a host, named `owner/name`.
@@ -165,7 +166,8 @@ It needs:
 - git, and `curl` to install it.
 - Claude Code or Codex, installed and signed in as you. The host runs your own work on your own sign-in,
   unless the task is confined and you lend a key for that harness to the project. With more than one
-  subscription to a harness, see "Accounts" below.
+  subscription to a harness, see "Accounts" below. For your own work a host also leads with OpenCode,
+  Antigravity, Kiro or Grok Build: see "Other harnesses" below.
 - To confine a task (someone else's, a pool's, or your own when you choose it), the system's sandbox. A
   machine without it runs your own tasks, not confined, and takes no task that has to be: the install script
   says in one line what is missing and goes on, and the host's page says it too.
@@ -315,6 +317,44 @@ Updating and removing are as below. An update moves the old file aside as `hypha
 (`hypha-host.exe.2.old` when that one is still running, and so on), since Windows will not replace a program
 that is running. Each is removed once nothing runs from it: by the next update, the next start of the host or
 the next session that starts. If the new file cannot be put in place, the old one is put back.
+
+### Other harnesses
+
+A host leads your own work with four more harnesses, each over the Agent Client Protocol (ACP), which they
+speak themselves. There is nothing to install beside the harness and nothing to set: one the host finds is
+listed under **Lead** on its page and in its card, and leads when you choose it there.
+
+| Harness | Found when | Signed in is asked with | Reports | Take a session up yourself | Delete a session |
+|---|---|---|---|---|---|
+| OpenCode | `opencode` is on `PATH` | not asked: it works with no sign-in | tokens, cost | `opencode --session <id>` | `opencode session delete <id>` |
+| Antigravity | `agy` is on `PATH` and signed in | `agy login --status` | tokens | `agy --conversation <id>` | `agy conversations clean <id>` |
+| Kiro | `kiro-cli` is on `PATH` and signed in | `kiro-cli whoami` | credits, in the host's log | `kiro-cli chat --resume-id <id>` | `kiro-cli chat --delete-session <id>` |
+| Grok Build | `grok` is on `PATH` and signed in | `grok whoami --format json` | tokens | `grok --resume <id>` | `grok sessions delete <id>` |
+
+The host asks when it starts, every hour and when you save its page, and keeps only yes or no. One that says
+it is signed out is not offered until it is signed in again. Each has the one sign-in in its own default
+folder: "Accounts" below is about Claude Code and Codex.
+
+What these four do not do yet:
+
+- **They lead only your own work, and only where it is not confined.** They are not started inside the
+  sandbox and run on no lent key. A host with **Confine my own tasks too** ticked, a pool's host, and
+  anyone else's work use Claude Code or Codex.
+- **A task's session is yours to keep or delete.** As with any harness, the sessions a task leaves are in
+  the harness's own history on your machine. The host deletes none, and writes nothing into a harness's
+  folders itself. Each harness keeps a little more than the session, which its own delete command leaves:
+  OpenCode a snapshot store for the task's folder, Antigravity the conversation's transcript folder and a
+  description of each Hypha tool (`~/.gemini/antigravity-cli/mcp/hypha`, no token in it), Grok Build a
+  prompt history and a project folder for each folder it worked in, and all of them their logs.
+- **Kiro reads standing instructions only from `AGENTS.md` in the folder it works in.** The host writes that
+  file in the task's own copy of the project and keeps it out of commits with that copy's own
+  `.git/info/exclude`. A project with an `AGENTS.md` of its own keeps it untouched, and the task's
+  instructions then open the lead's first prompt.
+- **Pi is not led.** Pi does not speak ACP itself: only through an adapter from someone else, which Hypha
+  does not install. Claude Code and Codex have no ACP of their own either, and stay on their own commands.
+
+A lead asks nobody for permission, as with Claude Code and Codex: nobody is at the terminal, and your own
+work runs as you would run it. Where a harness asks leave for a tool, the host answers yes for that once.
 
 ### Accounts
 

@@ -151,9 +151,14 @@ export function host(d: Deps): Host {
     unlisted: string | null = null,
     taking = 0;
 
-  const usable = () => d.leads().filter((l) => !cfg.harnesses || cfg.harnesses.includes(l.name));
-  /** Can it lead a confined task? One that could not start inside the sandbox when tried cannot. */
-  const confinable = (l: Driver) => !d.unfit?.(l.name);
+  // A harness that runs on its owner's sign-in alone (it has no key to run on) is there for this host only
+  // while that sign-in is: one that says it is signed out, or whose account is not ticked, is not listed.
+  const found = (l: Driver) => !!l.key || !d.accounts || d.accounts(l.name).length > 0;
+  const usable = () => d.leads().filter((l) => found(l) && (!cfg.harnesses || cfg.harnesses.includes(l.name)));
+  /** Why it cannot lead a confined task: Hypha does not start it inside the sandbox, or it could not start there when tried. Null: it can. */
+  const unfit = (l: Driver) =>
+    l.open ? `Hypha does not start ${l.name} inside a sandbox yet` : (d.unfit?.(l.name) ?? null);
+  const confinable = (l: Driver) => !unfit(l);
   // What the machine says it leads with. While the owner's own tasks are confined every task here is, so a
   // harness that cannot start confined leads nothing; with that off it still leads the owner's own.
   const offered = () => usable().filter((l) => !(cfg.confine.on || cfg.pool) || confinable(l));
@@ -369,7 +374,7 @@ export function host(d: Deps): Host {
     }
     const confined = cfg.confine.on || !own;
     const kept = own && !confined ? [] : forProject(d.secretsDir, project.name);
-    const lent = (l: Driver) => kept.some((x) => x.name === l.key.secret && x.host === l.key.host);
+    const lent = (l: Driver) => kept.some((x) => x.name === l.key?.secret && x.host === l.key?.host);
     // The owner's own work runs on an account of theirs that is ticked on the page, or confined on a key lent
     // to the project. A harness with neither leads none of it.
     const signedIn = (l: Driver) => !d.accounts || d.accounts(l.name).length > 0 || lent(l);
@@ -386,7 +391,7 @@ export function host(d: Deps): Host {
       return no(`\`${cfg.name}\` no longer leads with ${harness}, which this task's session was begun in.`);
     if (!able.length)
       return no(
-        `\`${cfg.name}\` cannot start ${all.map((l) => l.name).join(" or ")} inside its sandbox, so it can lead no confined task: ${d.unfit?.(all[0]!.name) ?? "no reason given"}`,
+        `\`${cfg.name}\` cannot start ${all.map((l) => l.name).join(" or ")} inside its sandbox, so it can lead no confined task: ${unfit(all[0]!) ?? "no reason given"}`,
       );
     if (!driver && own)
       return no(
@@ -394,7 +399,7 @@ export function host(d: Deps): Host {
       );
     if (!driver)
       return no(
-        `\`${cfg.name}\` runs ${cfg.pool ? "work only on a key kept here for its pool" : "other people's work only on a key its owner has lent"}, and keeps none for ${project.name}. Its owner can add one on the host's page: ${all.map((l) => `\`${l.key.secret}\` for ${l.key.host}`).join(", or ")}.`,
+        `\`${cfg.name}\` runs ${cfg.pool ? "work only on a key kept here for its pool" : "other people's work only on a key its owner has lent"}, and keeps none for ${project.name}. Its owner can add one on the host's page: ${all.flatMap((l) => (l.key ? [`\`${l.key.secret}\` for ${l.key.host}`] : [])).join(", or ")}.`,
       );
     if (confined && !d.sandbox)
       return no(

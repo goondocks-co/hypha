@@ -2,6 +2,7 @@
 // every harness supports with documented commands. A driver only describes: what to put on disk, the command
 // for a turn, and how to read the harness's output. The runner starts the command (inside the task's sandbox
 // when there is one), so a driver never starts or stops anything itself.
+import { acpDrivers } from "./acp";
 import { claude } from "./claude";
 import { codex } from "./codex";
 import { program } from "../tree";
@@ -66,8 +67,11 @@ export interface Home {
   status: string[];
 }
 
-/** Something worth showing while a turn runs. */
-export type Step = { kind: "tools"; missing: string[] };
+/**
+ * Something worth showing while a turn runs. `said`: one line for the host's log, for what a harness reports
+ * that has no figure of its own in a turn (how full its context is, credits where it counts no money).
+ */
+export type Step = { kind: "tools"; missing: string[] } | { kind: "said"; text: string };
 
 export interface Driver {
   name: string;
@@ -81,6 +85,17 @@ export interface Driver {
   };
   /** Where it keeps a sign-in, and how another folder is named to it. Left out: it has one account, in its default folder. */
   home?: Home;
+  /**
+   * For a harness with no such folder: asks it whether it is signed in, ending with 0 only when it is. A
+   * harness that says it is not is not offered as a lead. Left out too: it is not asked, and is taken as there
+   * when it is installed (one that works with no sign-in at all).
+   */
+  signedIn?: string[];
+  /**
+   * True for a harness Hypha does not start inside the sandbox: it leads its owner's own work where that is
+   * not confined, and nothing else.
+   */
+  open?: boolean;
   /**
    * The harness's own folders under a home folder: its sign-in, settings and sessions. A confined lead needs
    * them. `dir`: the folder of the account the task runs on, when that is not the harness's default folder.
@@ -98,8 +113,12 @@ export interface Driver {
   probe?: { command: string[]; env: Record<string, string> };
   /** The places this harness must reach to work at all: its model, its sign-in. */
   reach: string[];
-  /** Running on a key instead of a person's sign-in: the secret a host keeps for it, where it is used, and the variable the harness reads it from. */
-  key: { secret: string; host: string; env: string };
+  /**
+   * Running on a key instead of a person's sign-in: the secret a host keeps for it, where it is used, and the
+   * variable the harness reads it from. Left out: it runs only on its owner's sign-in, so it leads no work of
+   * anyone else's and none of a pool's.
+   */
+  key?: { secret: string; host: string; env: string };
   /** Environment variables this harness keeps its temp files by, beside the usual one. */
   tmpEnv: string[];
   /** Write what a turn needs under `dir`. Returns environment the harness must be started with. */
@@ -112,7 +131,9 @@ export interface Driver {
   read(line: string, turn: Turn): Step[];
 }
 
-const DRIVERS: Record<string, Driver> = { claude, codex };
+// Claude Code and Codex each have a driver of their own, on the harness's own commands. Every other harness
+// is led over the Agent Client Protocol by one driver, and is a row in its table (acp.ts).
+const DRIVERS: Record<string, Driver> = { claude, codex, ...acpDrivers };
 
 /** The harnesses this machine can lead with: a driver exists and its command is installed. */
 export const installed = (): Driver[] => Object.values(DRIVERS).filter((d) => program(d.bin) !== null);

@@ -15,6 +15,17 @@ release they lead to.
   it leads with says its own version is (`harnessVersions`), beside its platform, projects and what it
   cannot do now. An agent that lists agents reads them there. A harness is asked once when the host starts,
   and again only when it has been updated.
+- A host leads with more harnesses than Claude Code and Codex: OpenCode, Antigravity, Kiro and Grok Build,
+  each over the Agent Client Protocol, which they all speak. One that is installed, and signed in where it
+  has a sign-in to ask about, is on the host's page and card and can be chosen as the lead, with nothing new
+  to set. A task led by one has the same as any other: Hypha's tools from its first turn with the task's own
+  token, a question to a person and its answer, its session written down and gone on with after a stop, and
+  an end with its host. These four lead your own work where it is not confined: they are not started inside
+  the sandbox yet and run on no lent key, so they take no confined task, nobody else's work and no pool's.
+  What each reports of usage is shown as it reports it: tokens from OpenCode, Antigravity and Grok Build, a
+  cost from OpenCode alone, and Kiro's credits in the host's log.
+- A host that is killed takes with it the commands a lead had started in a process group of their own, as
+  some harnesses start every command they run. Before, such a command ran on with nothing holding it.
 
 ## v0.11.1 — 2026-12-18
 
