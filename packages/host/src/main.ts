@@ -20,6 +20,7 @@ import { shown as keptSecrets } from "./secrets";
 import { relay } from "./sandbox/relay";
 import { acpTurn } from "./acp-turn";
 import { tether } from "./tether";
+import { STORED_PATHS, storedFolders, withFolders } from "./tree";
 import { STOP, kept, startsSoon, stepFailure, unit } from "./service";
 import { leave, session } from "./session";
 import { program } from "./session/alive";
@@ -455,6 +456,24 @@ if (cmd === "run") {
   else {
     const left = await sandbox.reap().catch(() => 0);
     if (left) log(`ended ${left} left running by a host that stopped without warning`);
+  }
+  // Windows: the folders an installer has added since this host was installed are looked in too (see tree.ts).
+  if (windows) {
+    const stored = STORED_PATHS.flatMap((key) => {
+      try {
+        const r = Bun.spawnSync(["reg", "query", key, "/v", "Path"], { stdout: "pipe", stderr: "ignore" });
+        return storedFolders(r.stdout.toString(), process.env).filter((f) => existsSync(f));
+      } catch {
+        return [];
+      }
+    });
+    const { path, added } = withFolders(process.env.PATH ?? "", stored);
+    if (added.length) {
+      process.env.PATH = path;
+      log(
+        `also looking for programs in what Windows' own list has gained since this host was installed: ${added.join("; ")}`,
+      );
+    }
   }
   // What a lead is started with: where programs are and who it runs as, and nothing else the host was given.
   // Windows programs need rather more of the system's own settings to start at all.

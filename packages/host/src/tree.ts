@@ -48,7 +48,8 @@ export function descendants(pid: number): number[] {
  * On Windows a name is looked up the way a shell would, and what is found may be a script (`codex.cmd`).
  * A script runs through `cmd.exe`, which reads a task's text (its prompt is an argument) as commands, so a
  * host never starts one. The one kind it can get past is npm's: the script npm writes for a tool installed
- * with it only starts Node on a file, so the host starts Node on that file itself.
+ * with it only starts Node on a file, or a program the tool brought with it (`opencode.exe`), so the host
+ * starts that itself.
  */
 export function program(name: string, path = process.env.PATH, platform = process.platform): string[] | null {
   const at = isAbsolute(name)
@@ -66,19 +67,68 @@ export const npmTarget = (text: string): string | null =>
   // Its last line: "%_prog%"  "%dp0%\node_modules\<package>\<file>" %*
   /"%_prog%"\s+"%dp0%\\([^"%]+)"\s+%\*\s*$/.exec(text)?.[1] ?? null;
 
-/** What npm's script for a tool starts: Node, and the tool's own file. Null: not a script npm wrote. */
+/** The program npm's script starts for a tool that is a program of its own, relative to the script's folder. Null: it starts none. */
+export const npmProgram = (text: string): string | null =>
+  // Its last line, and all of it: "%dp0%\node_modules\<package>\bin\<name>.exe"   %*
+  /(?:^|\n)[ \t]*"%dp0%\\([^"%]+\.exe)"\s+%\*\s*$/i.exec(text)?.[1] ?? null;
+
+/**
+ * What npm's script for a tool starts: Node and the tool's own file, or the tool's own program. Null: not a
+ * script npm wrote.
+ */
 export function npmScript(script: string, path = process.env.PATH): string[] | null {
-  let file: string | null;
+  let file: string | null, own: string | null;
   try {
-    file = npmTarget(readFileSync(script, "utf8"));
+    const text = readFileSync(script, "utf8");
+    file = npmTarget(text);
+    own = file ? null : npmProgram(text);
   } catch {
     return null;
   }
+  const dir = dirname(script);
+  if (own) return existsSync(join(dir, own)) ? [join(dir, own)] : null;
   if (!file) return null;
   // Node beside the script is the one the script itself would use; otherwise the one on PATH.
-  const dir = dirname(script),
-    beside = join(dir, "node.exe"),
+  const beside = join(dir, "node.exe"),
     node = existsSync(beside) ? beside : Bun.which("node", path === undefined ? {} : { PATH: path }),
     target = join(dir, file);
   return node && /\.exe$/i.test(node) && existsSync(target) ? [node, target] : null;
+}
+
+/**
+ * Where Windows keeps the folders programs are looked for in: the machine's list, then the person's. An
+ * installer adds its folder to one of them, and a program already running is not told. A host kept going by
+ * Task Scheduler is started with the list of the day it was installed (service.ts), so a program installed
+ * since (`gh`, a harness) is one its owner's terminal finds and the host does not. So a host on Windows reads
+ * both lists each time it starts and looks in their folders too, after the ones it was given.
+ */
+export const STORED_PATHS = [
+  "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
+  "HKCU\\Environment",
+];
+
+/**
+ * The folders in what `reg query <key> /v Path` prints. `%NAME%` in a stored list stands for a setting's
+ * value; a name with no value here is left as written, which is no folder.
+ */
+export function storedFolders(printed: string, env: Record<string, string | undefined>): string[] {
+  const value = /^[ \t]*Path[ \t]+REG_(?:EXPAND_)?SZ[ \t]+(.*)$/im.exec(printed)?.[1] ?? "";
+  const named = (name: string) => Object.entries(env).find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1];
+  return value
+    .split(";")
+    .map((f) => f.trim().replace(/%([^%;]+)%/g, (all, name) => named(name) ?? all))
+    .filter(Boolean);
+}
+
+/** `path` with each of `more` that it does not name added after it. Windows reads a folder's name the same in either case, with or without a last backslash. */
+export function withFolders(path: string, more: string[]): { path: string; added: string[] } {
+  const key = (f: string) => f.toLowerCase().replace(/[\\/]+$/, "");
+  const have = new Set(path.split(";").map(key));
+  const added = more.filter((f) => {
+    const k = key(f);
+    if (!k || have.has(k)) return false;
+    have.add(k);
+    return true;
+  });
+  return { path: [path, ...added].filter(Boolean).join(";"), added };
 }

@@ -292,7 +292,9 @@ PATH, add it to your user Path under **Edit environment variables for your accou
 1. Run `hypha-host --version` to check the installation. Make sure `claude` or `codex` also works in this window.
 2. Run `hypha-host link HUB_URL` with your workspace’s HTTPS hub address in place of `HUB_URL`. Enter the
    `/hypha link` command it prints in Slack. Wait for PowerShell to confirm your sign-in.
-3. Run `hypha-host install` in that same window. The scheduled task inherits its PATH.
+3. Run `hypha-host install` in that same window. The scheduled task inherits its PATH. A program you install
+   later whose installer adds its folder to Windows' own Path (`gh`, another harness) is found the next time
+   the host starts, with nothing to run again.
 4. Open the settings URL printed by the host (normally `http://127.0.0.1:7878`). Turn on **Take work**, add
    your checkout folders, click **Save** and check **Projects found**. Then [try a first task](#3-a-first-task).
 
@@ -527,7 +529,9 @@ it has the service manager's own settings and only these copied from the shell `
 when set there: `PATH`, `LANG`, `HYPHA_HOME`, `HYPHA_STATE`; the proxy settings `HTTPS_PROXY`, `HTTP_PROXY`
 and `NO_PROXY` (in either case) with `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`, which the connection to the
 hub and `git` both use; `GIT_SSH_COMMAND`; and on Linux `SSH_AUTH_SOCK`, the address of your SSH agent (macOS
-gives a service its own agent's address). Run `hypha-host install` again after changing any of them. An agent
+gives a service its own agent's address). Run `hypha-host install` again after changing any of them. On
+Windows a host also reads the machine's and your own stored Path each time it starts, and looks in the folders
+added there since it was installed. An agent
 that exists only in one terminal, or one forwarded from another machine, is gone when that terminal is. Use a
 key that needs no passphrase, an agent that lasts as long as you are signed in, or a credential helper.
 
