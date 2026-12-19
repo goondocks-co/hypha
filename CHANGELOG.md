@@ -24,8 +24,9 @@ release they lead to.
   the sandbox yet and run on no lent key, so they take no confined task, nobody else's work and no pool's.
   What each reports of usage is shown as it reports it: tokens from OpenCode, Antigravity and Grok Build, a
   cost from OpenCode alone, and Kiro's credits in the host's log.
-- A host that is killed takes with it the commands a lead had started in a process group of their own, as
-  some harnesses start every command they run. Before, such a command ran on with nothing holding it.
+- On macOS and Linux a host that is killed takes with it the commands a lead had started in a process group
+  of their own, as some harnesses start every command they run. Before, such a command ran on with nothing
+  holding it.
 
 ## v0.11.1 — 2026-12-18
 

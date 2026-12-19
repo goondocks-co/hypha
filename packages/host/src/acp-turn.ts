@@ -185,8 +185,10 @@ export async function acpTurn(argv: string[], agents: Agent[] = AGENTS): Promise
   const request = <T = any>(method: string, params: unknown, ms?: number): Promise<T> => {
     const asked = conn.agent.request(method as any, params as any) as Promise<T>;
     return Promise.race([ms ? within(asked, ms, `${agent.name}: ${method}`) : asked, ended]).catch(async (e) => {
-      // A connection that closed is an agent that ended: what it ended with says more than that it did.
-      await Promise.race([ended.catch(() => {}), new Promise((r) => setTimeout(r, 1000))]);
+      // An answer that refuses says why itself. A connection that closed is an agent that ended, and what it
+      // ended with says more than that it did: its end is waited for a moment.
+      if (typeof (e as any)?.code === "number") throw e;
+      await Promise.race([ended.catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
       if (gone) return ended;
       throw e;
     });
