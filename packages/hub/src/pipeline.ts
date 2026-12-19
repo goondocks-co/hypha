@@ -13,6 +13,7 @@ import * as channels from "./channels";
 import { first, rows, type Ctx } from "./db";
 import * as people from "./people";
 import * as pools from "./pools";
+import { shown } from "./release";
 import * as routing from "./routing";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
@@ -135,7 +136,8 @@ export interface Board {
   at: number;
   viewer: string;
   cards: Card[];
-  hosts: { name: string; whose: string; here: boolean; taking: boolean }[];
+  /** `release`: what the host says it runs, as it is shown. Empty when it says none. */
+  hosts: { name: string; whose: string; release: string; here: boolean; taking: boolean }[];
 }
 
 const nameOf = (c: Ctx, person: string): string =>
@@ -219,6 +221,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
       .map((h) => ({
         name: h.name,
         whose: pools.of(c, h.name) ? `pool ${pools.of(c, h.name)}` : nameOf(c, h.owner),
+        release: shown(h.card),
         here: h.here,
         taking: h.available,
       })),
@@ -296,7 +299,7 @@ ${t.parts.length ? `<div class="parts">${t.parts.map((p) => card(p, true)).join(
 <div class="top"><span>Signed in as ${esc(b.viewer)}. Read-only: to answer, approve or stop, open the thread. Reloads every 30 seconds.</span><form method="post" action="/pipeline/out"><button>Sign out</button></form></div>
 <nav><a href="/pipeline" class="${project ? "" : "on"}">All projects</a>${projects.map((p) => `<a href="/pipeline?project=${encodeURIComponent(p)}" class="${p === project ? "on" : ""}">${esc(p)}</a>`).join("")}</nav>
 <main>${col("Needs a person", "Waiting for a yes or an answer.", "needs")}${col("Queued", "Opened, and no host has taken it yet.", "queued")}${col("Working", "A host holds it.", "working")}${col("Finished", "In the last seven days.", "finished")}</main>
-<p class="hosts">Hosts: ${b.hosts.map((h) => `${esc(h.name)} (${esc(h.whose)}${h.here ? (h.taking ? "" : ", not taking work") : ", away"})`).join(" · ") || "none"}</p>`;
+<p class="hosts">Hosts: ${b.hosts.map((h) => `${esc(h.name)} (${esc(h.whose)}${h.release ? `, ${esc(h.release)}` : ""}${h.here ? (h.taking ? "" : ", not taking work") : ", away"})`).join(" · ") || "none"}</p>`;
 }
 
 // ---------- the routes ----------

@@ -10,6 +10,7 @@ import * as people from "./people";
 import * as pipeline from "./pipeline";
 import { DAY_MS } from "./retention";
 import * as pools from "./pools";
+import { shown } from "./release";
 import * as routing from "./routing";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
@@ -72,6 +73,12 @@ const STATE_WORDS: Record<Task["state"], string> = {
 const stateWords = (c: Ctx, t: Task) =>
   t.waiting && t.state === "submitted" ? `waiting for ${tasks.listed(tasks.waitsFor(c, t))}` : STATE_WORDS[t.state];
 const are = (ids: unknown[]) => (ids.length === 1 ? "is" : "are");
+
+/** The release a host says it runs, after what kind of agent it is: ` 0.11.1`. Nothing when it names none. */
+const runs = (a: people.Agent): string => {
+  const release = a.kind === "host" ? shown(a.card) : "";
+  return release && ` ${release}`;
+};
 
 function card(c: Ctx, t: Task): Record<string, unknown>[] {
   return [
@@ -633,7 +640,7 @@ export function homeView(c: Ctx, person: string): { type: "home"; blocks: Record
       listed(
         agents.map(
           (a) =>
-            `• \`${a.name}\` (${a.kind}) · ${a.here ? "here" : a.woken ? wake.state(a.woken) : `away, last heard from ${when(a.seenAt)}`}${a.available ? " · taking work" : ""}`,
+            `• \`${a.name}\` (${a.kind}${runs(a)}) · ${a.here ? "here" : a.woken ? wake.state(a.woken) : `away, last heard from ${when(a.seenAt)}`}${a.available ? " · taking work" : ""}`,
         ),
         "_None yet. An agent appears here the first time it connects with one of your sign-ins._",
       ),
@@ -972,7 +979,7 @@ export function onCommand(
             ? `:warning: ${behind.n} thing${Number(behind.n) === 1 ? " has" : "s have"} not been shown in Slack since ${when(Number(behind.since))}.\n`
             : "");
       return {
-        text: `${quiet}${here.length ? `*Here now*\n${here.map((a) => `• \`${a.name}\` (${a.kind}, <@${a.owner}>)${a.here || !a.woken ? "" : ` · ${wake.state(a.woken)}`}${a.available ? "" : " · not taking work"}`).join("\n")}` : "Nobody is connected right now."}\n${help(user, operators)}`,
+        text: `${quiet}${here.length ? `*Here now*\n${here.map((a) => `• \`${a.name}\` (${a.kind}${runs(a)}, <@${a.owner}>)${a.here || !a.woken ? "" : ` · ${wake.state(a.woken)}`}${a.available ? "" : " · not taking work"}`).join("\n")}` : "Nobody is connected right now."}\n${help(user, operators)}`,
       };
     }
     case "link":

@@ -5,6 +5,7 @@ import type { Ctx } from "../src/db";
 import * as people from "../src/people";
 import * as slack from "../src/slack";
 import * as tasks from "../src/tasks";
+import { version as RELEASE } from "../../../package.json";
 
 let n = 0;
 type Call = { method: string; body: any };
@@ -461,6 +462,35 @@ describe("out: a person's Home", () => {
       expect(shown).toContain("• `host-a` (host) · here · taking work");
       expect(shown).not.toContain("host-b");
       expect(shown).toContain("• `mac` · not used yet · `/hypha unlink mac` takes it back");
+    }));
+
+  it("shows beside each host the release it says it runs, marked when it is older than the hub, and nothing for one that says none", () =>
+    world(async ({ c, calls, send }) => {
+      people.declare(c, "U1", { name: "host-new", kind: "host", available: true, card: { version: RELEASE } });
+      people.declare(c, "U1", { name: "host-dev", kind: "host", card: { version: `${RELEASE}+checkout` } });
+      people.declare(c, "U1", { name: "host-old", kind: "host", card: { version: "0.0.1" } });
+      people.declare(c, "U1", {
+        name: "host-mute",
+        kind: "host",
+        card: { description: "From before a host said it." },
+      });
+      people.declare(c, "U1", { name: "host-odd", kind: "host", card: { version: "<!channel> 9.9.9" } });
+      slack.onEvent(c, opened("E1", "U1"));
+      await slack.project(c, send);
+      const shown = text(published(calls, "U1")[0]!.body.view);
+      expect(shown).toContain(`• \`host-new\` (host ${RELEASE}) · here · taking work`);
+      expect(shown).toContain(`• \`host-dev\` (host ${RELEASE}+checkout) · here`);
+      expect(shown).toContain("• `host-old` (host 0.0.1, older than the hub) · here");
+      expect(shown).toContain("• `host-mute` (host) · here");
+      expect(shown).toContain("• `host-odd` (host) · here");
+      // Another kind of agent's `version` is its own, not a release of Hypha, and is not shown as one.
+      people.declare(c, "U1", { name: "ann-s", kind: "session", available: true, card: { version: "0.0.1" } });
+      expect(slack.onCommand(c, "U1", "").text).toContain("`ann-s` (session, <@U1>)");
+      // And in what `/hypha` alone answers with.
+      const here = slack.onCommand(c, "U1", "").text;
+      expect(here).toContain(`\`host-new\` (host ${RELEASE}, <@U1>)`);
+      expect(here).toContain("`host-old` (host 0.0.1, older than the hub, <@U1>)");
+      expect(here).toContain("`host-mute` (host, <@U1>)");
     }));
 
   it("is published again when something of theirs changes state, once for many changes, and not for talk or for other people's work", () =>

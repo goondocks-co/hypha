@@ -26,6 +26,7 @@ import { holder, other, ours } from "./single";
 import { background, begin, end, files, holder as updating, locked, mover, standing, wish } from "./auto";
 import { clearOld, isChannel, update } from "./update";
 import { BUILT, VERSION } from "./version";
+import { versions } from "./harness-version";
 
 const log = (text: string) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${text}`);
 const windows = process.platform === "win32";
@@ -501,6 +502,9 @@ if (cmd === "run") {
     changed: () => h.changed(),
     log,
   });
+  // What each harness's own program says its version is, for the card: asked as the host starts and again
+  // when a harness has been updated, never on a timer.
+  const harnessVersions = versions({ installed, env: { ...env, TERM: "dumb" }, changed: () => h.changed() });
   const h = host({
     cfg,
     hub,
@@ -511,6 +515,11 @@ if (cmd === "run") {
     cannotConfine,
     projects: () => projects(cfg.folders),
     leads: installed,
+    harnessVersion: (harness) => {
+      // Asked again only when the harness's program is another file than it was: a look is a few stats.
+      void harnessVersions.look();
+      return harnessVersions.of(harness);
+    },
     unfit: fit.why,
     narrow: fit.narrow,
     widen: fit.widen,

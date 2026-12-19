@@ -15,6 +15,7 @@ import type { Sandbox } from "./sandbox";
 import * as going from "./going";
 import type { Going } from "./going";
 import * as waiting from "./waiting";
+import { VERSION } from "./version";
 import type { Waiting } from "./waiting";
 
 export interface Deps {
@@ -31,6 +32,8 @@ export interface Deps {
   projects(): Promise<Project[]>;
   /** The harnesses installed here that Hypha can lead with. */
   leads(): Driver[];
+  /** What a harness's own program says its version is (see harness-version.ts). Null: it has not said. */
+  harnessVersion?(harness: string): string | null;
   /** Why a harness cannot start inside this machine's sandbox, when it was tried and could not (see fit.ts); null otherwise. */
   unfit?(harness: string): string | null;
   /** May a task with this harness be held to its own part of the harness's folders, and what to say when one held so lost its session (see fit.ts). */
@@ -187,6 +190,16 @@ export function host(d: Deps): Host {
         startsFrom: true,
         platform: process.platform,
         cannotPush,
+        // The release of this program that runs here (an agent card's `version`), and what each harness's own
+        // program says its version is, where it has said: read by whoever chooses where work goes, and by
+        // its owner looking at their hosts from somewhere else.
+        version: VERSION,
+        harnessVersions: Object.fromEntries(
+          leads.flatMap((l) => {
+            const version = d.harnessVersion?.(l.name);
+            return version ? [[l.name, version]] : [];
+          }),
+        ),
       },
     });
     // A name is the first person's to use it. A machine called what someone else's is has to be called something else.
