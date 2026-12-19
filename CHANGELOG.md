@@ -7,18 +7,10 @@ release they lead to.
 
 ## Unreleased
 
-## v0.11.2 — 2026-12-19
+## v0.12.0 — 2026-12-19
 
-[Full notes](docs/releases/v0.11.2.md)
+[Full notes](docs/releases/v0.12.0.md)
 
-- Slack says which release each of your hosts runs. `/hypha`, the Home tab's "Your agents" and the line of
-  hosts under the pipeline page show it beside a host's name, as in `(host 0.11.1)`, and mark one that is
-  "older than the hub". Before, you had to sign in to a machine to learn whether it had updated itself. This
-  needs the hub of this release; a host of an earlier release says none and is listed as before.
-- A host's card says what the host is: the release of `hypha-host` it runs (`version`) and what each harness
-  it leads with says its own version is (`harnessVersions`), beside its platform, projects and what it
-  cannot do now. An agent that lists agents reads them there. A harness is asked once when the host starts,
-  and again only when it has been updated.
 - A host leads with more harnesses than Claude Code and Codex: OpenCode, Antigravity, Kiro and Grok Build,
   each over the Agent Client Protocol, which they all speak. One that is installed, and signed in where it
   has a sign-in to ask about, is on the host's page and card and can be chosen as the lead, with nothing new
@@ -31,6 +23,19 @@ release they lead to.
 - On macOS and Linux a host that is killed takes with it the commands a lead had started in a process group
   of their own, as some harnesses start every command they run. Before, such a command ran on with nothing
   holding it.
+
+## v0.11.2 — 2026-12-19
+
+[Full notes](docs/releases/v0.11.2.md)
+
+- Slack says which release each of your hosts runs. `/hypha`, the Home tab's "Your agents" and the line of
+  hosts under the pipeline page show it beside a host's name, as in `(host 0.11.1)`, and mark one that is
+  "older than the hub". Before, you had to sign in to a machine to learn whether it had updated itself. This
+  needs the hub of this release; a host of an earlier release says none and is listed as before.
+- A host's card says what the host is: the release of `hypha-host` it runs (`version`) and what each harness
+  it leads with says its own version is (`harnessVersions`), beside its platform, projects and what it
+  cannot do now. An agent that lists agents reads them there. A harness is asked once when the host starts,
+  and again only when it has been updated.
 
 ## v0.11.1 — 2026-12-18
 
