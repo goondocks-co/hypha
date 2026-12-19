@@ -632,7 +632,12 @@ export function homeView(c: Ctx, person: string): { type: "home"; blocks: Record
     ),
   );
 
-  const agents = [...names].map((n) => people.agent(c, n)!);
+  // Only so many are listed. Those here now come first, then those started when something arrives, then the
+  // ones away, the one heard from last first: a host that is here is not left out behind names that are not.
+  const order = (a: people.Agent) => (a.here ? 0 : a.woken ? 1 : 2);
+  const agents = [...names]
+    .map((n) => people.agent(c, n)!)
+    .sort((a, b) => order(a) - order(b) || (order(a) === 2 ? b.seenAt - a.seenAt : 0) || a.name.localeCompare(b.name));
   blocks.push(
     { type: "divider" },
     header("Your agents"),
