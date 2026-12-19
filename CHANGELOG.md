@@ -7,7 +7,13 @@ release they lead to.
 
 ## Unreleased
 
-- A confined lead on Linux is told that a file it makes outside its folder is not on the machine. There a write to the home folder is not refused: it lands in the sandbox's own empty root and is gone with the task. A lead that tried it reported that the sandbox was not keeping it out.
+- A confined lead on Linux is told that a file it makes outside its folder is not on the machine. There a
+  write to the home folder is not refused: it lands in the sandbox's own empty root and is gone with the task.
+  A lead that tried it reported that the sandbox was not keeping it out.
+- A host takes away the lead logs of tasks that ended more than a month ago. `T-n.lead.jsonl` in the host's
+  tasks folder is what a person reads when a task went wrong, and nothing ever removed one: a host held a file
+  for every task it had run. When the host starts, a log not written to for thirty days whose task has no
+  folder left goes. Nothing else in the folder is touched.
 
 ## v0.13.1 — 2026-12-19
 

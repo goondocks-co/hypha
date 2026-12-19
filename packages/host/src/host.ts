@@ -12,6 +12,7 @@ import { programs } from "./reads";
 import { forProject } from "./secrets";
 import type { Outcome, Place, Run, Settings } from "./runner";
 import type { Sandbox } from "./sandbox";
+import { forgetOld } from "./logs";
 import * as going from "./going";
 import type { Going } from "./going";
 import * as waiting from "./waiting";
@@ -487,6 +488,8 @@ export function host(d: Deps): Host {
   }
 
   async function restore(): Promise<void> {
+    const old = forgetOld(d.tasksDir);
+    if (old) d.log(`took away ${old} lead log${old === 1 ? "" : "s"} of tasks that ended more than a month ago`);
     // A wait first: it takes no place, and a part of it that was at work here needs one.
     await restoreWaits();
     for (const g of going.all(d.tasksDir)) await takeUp(g);

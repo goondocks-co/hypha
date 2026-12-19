@@ -1045,7 +1045,8 @@ does any variable or setting say where updates come from: they are this reposito
 
 **Files on a host:** `~/.config/hypha/` holds `host.json`, `token`, `url`, `secrets/` and `projects`, each
 project's choice for the sessions of every harness. `~/.local/state/hypha/` holds `host.log`, `tasks/` with
-one folder per task and `tasks/T-n.lead.jsonl`, the lead's own output, and `sessions/` with a small record of
+one folder per task and `tasks/T-n.lead.jsonl`, the lead's own output (kept for a month after it was last
+written to), and `sessions/` with a small record of
 each session that is open. A task that is waiting for a person, or for tasks its lead opened, has
 `waiting.json` in its folder; it goes when the task goes on. The updater keeps three small files there: `update.stamp` (when it last
 looked), `update.json` (what it last did) and `update.lock` (while one is at work).
