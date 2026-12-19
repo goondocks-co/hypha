@@ -279,7 +279,8 @@ const lost = (err: string) =>
 export const away = (why: string) => /did not answer|stopped answering|timed out/i.test(why) || lost(why);
 
 // A task's own calls to a forge that are under way, by the machine they speak to. What the host tries ahead
-// of time waits for them (`idle`): a task's fetch and a try of the same forge do not run side by side.
+// of time waits for them (`idle`): a try does not begin while a task's call to the same forge is under way.
+// A task's own call waits for nothing, so one may begin beside a try that is already running.
 const under = new Map<string, Set<Promise<unknown>>>();
 function during<T>(remote: string, call: Promise<T>): Promise<T> {
   const host = hostOf(remote)?.toLowerCase();
