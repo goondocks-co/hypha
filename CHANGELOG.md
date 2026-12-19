@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.11.0 — 2026-12-18
+
+[Full notes](docs/releases/v0.11.0.md)
+
 - A task comes back to its host at once. A host that was killed, restarted or stopped for an update, and
   starts again while it still holds a task, asks the hub for it and goes on in the same folder and session
   within seconds. Before, nothing was at work until the old claim had run out, up to two minutes. This needs
