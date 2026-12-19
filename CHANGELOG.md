@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+- A host leads with Pi. Pi does not speak the Agent Client Protocol itself, so it is led on its own commands,
+  as Claude Code and Codex are, with nothing installed beside it. One that is installed and lists a model it
+  can use is on the host's page and card and can be chosen as the lead. A task led by it has Hypha's tools
+  from its first turn with the task's own token, a question to a person and its answer, its session written
+  down and gone on with after a stop, and an end with its host; its tokens and Pi's own reckoning of cost
+  are reported. Like OpenCode, Antigravity, Kiro and Grok Build it leads your own work where that is not
+  confined: it is not started inside the sandbox yet and runs on no lent key.
+
 ## v0.12.1 — 2026-12-19
 
 [Full notes](docs/releases/v0.12.1.md)

@@ -5,6 +5,7 @@
 import { acpDrivers } from "./acp";
 import { claude } from "./claude";
 import { codex } from "./codex";
+import { pi } from "./pi";
 import { program } from "../tree";
 
 export interface Setup {
@@ -92,6 +93,11 @@ export interface Driver {
    */
   signedIn?: string[];
   /**
+   * For a harness whose `signedIn` command ends with 0 whether or not it is ready to work: what that command
+   * printed says which. Left out: the way the command ends says it, and nothing it prints is read.
+   */
+  ready?(printed: string): boolean;
+  /**
    * True for a harness Hypha does not start inside the sandbox: it leads its owner's own work where that is
    * not confined, and nothing else.
    */
@@ -131,9 +137,9 @@ export interface Driver {
   read(line: string, turn: Turn): Step[];
 }
 
-// Claude Code and Codex each have a driver of their own, on the harness's own commands. Every other harness
-// is led over the Agent Client Protocol by one driver, and is a row in its table (acp.ts).
-const DRIVERS: Record<string, Driver> = { claude, codex, ...acpDrivers };
+// A harness that speaks the Agent Client Protocol itself is led by one driver, and is a row in its table
+// (acp.ts). One that does not has a driver of its own, on the harness's own commands: Claude Code, Codex, Pi.
+const DRIVERS: Record<string, Driver> = { claude, codex, ...acpDrivers, pi };
 
 /** The harnesses this machine can lead with: a driver exists and its command is installed. */
 export const installed = (): Driver[] => Object.values(DRIVERS).filter((d) => program(d.bin) !== null);

@@ -450,12 +450,27 @@ sign-in. Without such a key the host says no, and says which key would change th
 room waits its turn, unread at the hub, so a restart of the host cannot lose it.
 
 **The lead harness.** The host's owner chooses, on the host's page, which of the installed harnesses leads.
-Version 1 drives Claude Code (`claude -p`) and Codex (`codex exec`). Each turn is one process, continued by
-session id (`claude -p --resume`, `codex exec resume`). The harness's own permission prompts,
+Version 1 drives Claude Code (`claude -p`), Codex (`codex exec`) and Pi (`pi -p`) on their own commands. Each
+turn is one process, continued by session id (`claude -p --resume`, `codex exec resume`, `pi --session`). The harness's own permission prompts,
 and Codex's own sandbox, are turned off: nobody is at the terminal to answer a prompt, and for a confined task
 the sandbox is the boundary. Claude Code as a lead is given only Hypha's MCP server, not the others its owner
 has set up for themselves. Hypha's own instructions tell the lead how to lead; Hypha calls on no other tool to
 do it.
+
+**Pi.** Pi asks nobody for permission and has no sandbox of its own, so nothing is turned off. A turn is
+`pi -p --mode json`, whose first line names the session; `--session` goes on in one and fails when it is
+gone, where `--session-id` would begin an empty one in its place. The task's instructions go beside Pi's own
+system prompt (`--append-system-prompt`, a file), and a model it is named but does not have ends the turn
+before anything is sent. Hypha's tools are an extension file in the task's folder
+(`--extension`) that registers the hub as an MCP server for that run, with the token named in a header as
+`${...}` for Pi to fill from its environment: Pi's settings would take the same server, but only from its
+own folder or from `.pi/mcp.json` in the project, and a host writes in neither. The owner's own extensions,
+skills and servers load as in any session of theirs, and whether the project's `.pi` files load is Pi's own
+rule for a folder nobody has decided about. Each message of the model's carries what that call used, with a
+cost reckoned from Pi's price list, and a turn's figures are their sum. Pi is signed in to providers, and
+`pi auth check` asks about one that is named, so a host asks which models it could use (`pi --list-models`)
+and reads the answer, since that command ends the same way with none: the one status command whose output
+is read. Like the ACP rows below it runs on its owner's sign-ins alone and outside the sandbox.
 
 **Harnesses that speak ACP.** Every other harness is led by one driver over the Agent Client Protocol
 (protocol version 1, through the protocol's own client library): OpenCode, Antigravity, Kiro and Grok Build
@@ -490,9 +505,9 @@ What has no figure in a usage report (credits, how full the context is) is a lin
 
 These rows run on their owner's sign-in alone and outside the sandbox: each needs folders, places and
 sockets of its own opened there, tried on macOS only, and none was tried on a key. So they lead the owner's
-own unconfined work and nothing else, and the host says so when asked for more. Claude Code and Codex have
-no ACP of their own, only adapters from others, and Pi likewise; the first two stay on their own drivers,
-which report cost and take the owner's accounts, and could become rows.
+own unconfined work and nothing else, and the host says so when asked for more. Claude Code, Codex and Pi have
+no ACP of their own, only adapters from others, and stay on drivers of their own; the first two report cost
+and take the owner's accounts. Any of the three could become a row.
 
 **Accounts.** A person can hold more than one subscription to a harness, and a harness keeps each sign-in in
 a folder of its own, which its own documented variable names: `CLAUDE_CONFIG_DIR` for Claude Code,
