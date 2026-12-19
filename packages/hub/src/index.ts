@@ -77,14 +77,15 @@ export default {
     }
     if (url.pathname === "/link/poll" && req.method === "POST") {
       const body = (await req.json().catch(() => ({}))) as { device?: unknown };
-      const r = await links.poll(typeof body.device === "string" ? body.device : "");
+      const device = typeof body.device === "string" ? body.device : "",
+        r = await links.poll(device);
       if (!r.ok) return Response.json(r, { status: 404 });
       if (!r.approved) return Response.json({ ok: true, token: null });
       const { workspace, person, label } = r.approved;
-      return Response.json({
-        ok: true,
-        token: `${workspace}.${await env.HUB.getByName(workspace).issue(person, label)}`,
-      });
+      const token = await env.HUB.getByName(workspace).issue(person, label);
+      // Only now is the code used up. Had the token not been made, the machine's next ask finds its approval still here.
+      await links.done(device);
+      return Response.json({ ok: true, token: `${workspace}.${token}` });
     }
     // The MCP endpoint, which takes a bearer of either kind (`<workspace>.<secret>` from a sign-in by code, or
     // an OAuth access token from a sign-in through a browser), and the OAuth endpoints.

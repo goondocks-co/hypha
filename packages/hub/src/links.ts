@@ -64,10 +64,16 @@ export class Links extends DurableObject<Env> {
       r = this.sql.exec("SELECT * FROM links WHERE device_hash = ? AND expires > ?", hash, this.now()).toArray()[0];
     if (!r) return { ok: false, error: "not_found", message: "This sign-in has expired. Start again." };
     if (!r.person) return { ok: true, approved: null };
-    this.sql.exec("DELETE FROM links WHERE device_hash = ?", hash);
+    // The code stays until `done`: the token is made in another object, and had that failed after the code
+    // was gone, the machine would be told its sign-in had expired with the person's approval already spent.
     return {
       ok: true,
       approved: { workspace: r.workspace as string, person: r.person as string, label: r.label as string },
     };
+  }
+
+  /** The machine's token has been made: the code has done its work. */
+  async done(device: string): Promise<void> {
+    this.sql.exec("DELETE FROM links WHERE device_hash = ?", await sha256(device));
   }
 }
