@@ -531,17 +531,45 @@ export async function prepare(
   base?: string,
   again?: (why: string) => void,
 ): Promise<Work> {
-  const hostGit = join(root, "host.git"),
-    dir = join(root, "work"),
-    branch = branchOf(task);
   // A copy left here by an earlier run of this task may hold commits that reached nowhere else. It is set
-  // aside, and what it has is brought into the new copy below.
+  // aside, what it has is brought into the new copy, and it is removed only when the new copy is whole.
   const before = existsSync(join(root, "work")) ? `${root}.before` : null;
   if (before) {
     remove(before);
     renameSync(root, before);
   } else remove(root);
   mkdirSync(root, { recursive: true, mode: 0o700 });
+  let work: Work;
+  try {
+    work = await copy(p, task, root, before, from, base, again);
+  } catch (e) {
+    // A copy that could not be made holds nothing of the task's own that the one set aside does not. It goes,
+    // so a task that failed here leaves nothing, and the one set aside is put back as it was, to be brought
+    // in when the task comes to this host again.
+    remove(root);
+    try {
+      if (before) renameSync(before, root);
+    } catch {
+      // It stays where it was set aside.
+    }
+    throw e;
+  }
+  if (before) remove(before);
+  return work;
+}
+
+async function copy(
+  p: Project,
+  task: string,
+  root: string,
+  before: string | null,
+  from: string[],
+  base: string | undefined,
+  again: ((why: string) => void) | undefined,
+): Promise<Work> {
+  const hostGit = join(root, "host.git"),
+    dir = join(root, "work"),
+    branch = branchOf(task);
   // From the person's checkout, which is on this machine and is the owner's: quick, and nothing is downloaded twice.
   // Copied, not linked: nothing in a task's folder shares a file with the checkout.
   await git(null, ["clone", "--bare", "--no-hardlinks", "--quiet", p.path, hostGit], 600_000);
@@ -591,7 +619,6 @@ export async function prepare(
       `refs/heads/${branch}:refs/heads/${branch}`,
       `refs/heads/${branch}.*:refs/heads/${branch}.*`,
     ]);
-    remove(before);
     resumed ||= (await tryGit(hostGit, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])) !== "";
   }
   const has = async (b: string) =>

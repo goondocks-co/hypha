@@ -296,6 +296,46 @@ describe("a partitioned task", () => {
     },
   );
 
+  it("waits, as it ends, for a push that began after its result was reported, and keeps nothing", async () => {
+    const d = harness([commitAndSay("VERDICT: done")]);
+    let w: ReturnType<typeof world>;
+    const pushing = () => join(w.remote, "pushing"),
+      release = () => join(w.remote, "release-push"),
+      until = async (test: () => boolean) => {
+        for (let n = 0; n < 2_000 && !test(); n++) await Bun.sleep(10);
+        expect(test()).toBe(true);
+      };
+    const { h, of } = hub({
+      // The task ends at the hub while the branch has just grown again: the next look sends it, and that push
+      // is still under way when the hub has answered and the run goes on to clear up.
+      complete: async () => {
+        writeFileSync(
+          join(w.remote, "hooks", "pre-receive"),
+          "#!/bin/sh\ntouch pushing\nwhile [ ! -e release-push ]; do sleep 0.01; done\n",
+          { mode: 0o700 },
+        );
+        sh(join(w.settings.tasksDir, "T-1", "work"), "commit", "--allow-empty", "-m", "one more");
+        await until(() => existsSync(pushing()));
+        setTimeout(() => writeFileSync(release(), ""), 300);
+        return { ok: true };
+      },
+    });
+    w = world(d, h, { shareEveryMs: 20 });
+    try {
+      expect(await run(w.settings, "T-1").done).toMatchObject({ ended: "completed" });
+    } finally {
+      writeFileSync(release(), "");
+    }
+    expect(of("complete")).toHaveLength(1);
+    expect(w.logs.filter((l) => l.includes("could not be checked"))).toEqual([]);
+    expect(w.logs.filter((l) => l.includes("are kept in"))).toEqual([]);
+    // All of it is on the remote, so nothing of the task stays on this machine: not its folder, and not what
+    // was written down of it.
+    expect(sh(w.remote, "log", "--format=%s", "-1", "hypha/t-1")).toBe("one more");
+    expect(existsSync(join(w.settings.tasksDir, "T-1"))).toBe(false);
+    expect(going.one(w.settings.tasksDir, "T-1")).toBeNull();
+  }, 30_000);
+
   it("leaves an underway push to finish when its lease runs out", async () => {
     const ready = Promise.withResolvers<void>(),
       pending = Promise.withResolvers<Result<any>>();

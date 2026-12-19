@@ -7,6 +7,15 @@ release they lead to.
 
 ## Unreleased
 
+- A task whose branch was being sent to the remote at the moment it ended no longer leaves its folder behind.
+  The host sends a task's branch every twenty seconds; when a send began just after the result was reported,
+  the host logged "work that could not be checked is kept" and kept the folder until its hourly clearing up,
+  though all of it was on the remote. The end of a task now waits for that send.
+- A task that failed because its copy of the project could not be made leaves no folder on the host. Before,
+  the host's own copy of the repository stayed in the task's folder for good. And when a task came back to a
+  host that still held commits of it that were never shared, and the new copy could not be made, those
+  commits were set aside where the next try did not look: the earlier copy is now put back as it was.
+
 ## v0.12.0 — 2026-12-19
 
 [Full notes](docs/releases/v0.12.0.md)
