@@ -1,5 +1,6 @@
 // The hub's core, driven directly: each test gets its own object, and a clock the test moves.
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { used } from "./used";
 import { describe, expect, it } from "vitest";
 import { CLOUD_LEASE_MS, IDLE_CLOSE_MS, LEASE_MS, MAX_REOFFERS, STOP_GRACE_MS, isTraceparent } from "@hypha/protocol";
 import type { Ctx } from "../src/db";
@@ -9,7 +10,7 @@ import * as tasks from "../src/tasks";
 let n = 0;
 /** Run `fn` against a fresh object's tables with a clock that starts at `t0` and moves only when told. */
 async function world<T>(fn: (c: Ctx, clock: { at: number }) => T | Promise<T>): Promise<T> {
-  const stub = env.HUB.getByName(`test-${++n}`);
+  const stub = await used(env.HUB.getByName(`test-${++n}`));
   return runInDurableObject(stub, (_obj, state) => {
     const clock = { at: 1_800_000_000_000 };
     return fn({ sql: state.storage.sql, now: () => clock.at }, clock);

@@ -229,7 +229,9 @@ async function signIn(req: Request, env: Env, url: URL, oauth: OAuthHelpers): Pr
       const who = await identity(env, code, callback);
       if (!who || who.nonce !== data.nonce) return deny();
       const hub = env.HUB.getByName(who.workspace);
-      if (!(await hub.known()))
+      // Null: the workspace's object has never been set up, which `known` has just said too.
+      const token = (await hub.known()) ? await hub.browserSignIn(who.person, who.name, data.label) : null;
+      if (token === null)
         return page(
           "Hypha is not in that workspace",
           "<p>You signed in with a Slack workspace where Hypha has not been used. Run Hypha's command in that workspace first, then start again from the app.</p>",
@@ -237,8 +239,7 @@ async function signIn(req: Request, env: Env, url: URL, oauth: OAuthHelpers): Pr
           headers,
         );
 
-      const token = await hub.browserSignIn(who.person, who.name, data.label),
-        userId = user(who.workspace, who.person),
+      const userId = user(who.workspace, who.person),
         signIn = await sha256(token);
       const { redirectTo } = await oauth.completeAuthorization({
         request: original,

@@ -1,5 +1,6 @@
 // What a signed-in caller may and may not do, through the same door every tool call uses.
 import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { used } from "./used";
 import { describe, expect, it } from "vitest";
 import { BREAKER_COUNT, LEASE_MS } from "@hypha/protocol";
 import root from "../../../package.json";
@@ -17,7 +18,7 @@ async function world<T>(
     as: (person: string) => Promise<(tool: string, args?: unknown) => Promise<any>>;
   }) => Promise<T>,
 ): Promise<T> {
-  const stub = env.HUB.getByName(`api-${++n}`);
+  const stub = await used(env.HUB.getByName(`api-${++n}`));
   return runInDurableObject(stub, (_obj, state) => {
     const clock = { at: 1_800_000_000_000 },
       c: Ctx = { sql: state.storage.sql, now: () => clock.at };

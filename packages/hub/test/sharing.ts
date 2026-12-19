@@ -1,6 +1,7 @@
 // A workspace to try sharing in: made-up people, their hosts, what they say in Slack, and a stand-in for
 // what Slack answers when asked who is in a channel. Used by the tests of channels, pools, usage and routing.
 import { env, runInDurableObject } from "cloudflare:test";
+import { used } from "./used";
 import type { Task } from "@hypha/protocol";
 import * as api from "../src/api";
 import * as channels from "../src/channels";
@@ -45,7 +46,7 @@ export const WORKSPACE = "T0";
 export const PROJECT = "acme/app";
 
 export async function world<T>(fn: (w: World) => Promise<T>): Promise<T> {
-  const stub = env.HUB.getByName(`sharing-${++n}`);
+  const stub = await used(env.HUB.getByName(`sharing-${++n}`));
   return runInDurableObject(stub, (_obj, state) => {
     const clock = { at: 1_800_000_000_000 },
       c: Ctx = { sql: state.storage.sql, now: () => clock.at };

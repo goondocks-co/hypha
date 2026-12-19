@@ -29,6 +29,13 @@ function duration(configured: string | undefined, unit: number, fallback: number
 
 export class Hub extends DurableObject<Env> {
   private c: Ctx;
+  /**
+   * Has Slack ever spoken for this workspace? Until it has, this object writes nothing: no table, no alarm.
+   * The Worker opens one of these by a name read from a bearer or a cookie before anything has checked it
+   * (hook.ts, mcp.ts, pipeline.ts), and an object that never wrote is gone when it shuts down. One that wrote
+   * stays for good, so a made-up name must not make it write.
+   */
+  private setUp: boolean;
   /** Calls that are waiting for something to change, by what they wait for. */
   private waiting = new Map<string, Set<() => void>>();
   /** How long a task nobody holds may wait to be taken or approved: a day, or what this deployment sets (an hour to 30 days). */
@@ -55,13 +62,34 @@ export class Hub extends DurableObject<Env> {
         set?.forEach((wake) => wake());
       },
     };
-    ctx.blockConcurrencyWhile(async () => {
-      migrate(ctx.storage);
-      const due = retention.nextDue(this.c),
-        alarm = await ctx.storage.getAlarm();
-      if (alarm === null || due < alarm) await ctx.storage.setAlarm(Math.max(due, this.c.now()));
-    });
+    // A read: it leaves nothing behind.
+    this.setUp =
+      ctx.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_migrations'").toArray()
+        .length > 0;
+    if (this.setUp) ctx.blockConcurrencyWhile(() => this.lay());
   }
+
+  /** The tables as this release has them, and the alarm for what time will next do. */
+  private async lay(): Promise<void> {
+    migrate(this.ctx.storage);
+    this.setUp = true;
+    const due = retention.nextDue(this.c),
+      alarm = await this.ctx.storage.getAlarm();
+    if (alarm === null || due < alarm) await this.ctx.storage.setAlarm(Math.max(due, this.c.now()));
+  }
+  /**
+   * Before anything that only Slack, or a person Slack has vouched for in this workspace, can have asked for:
+   * the first of these is what makes the workspace's object.
+   */
+  private async begin(): Promise<void> {
+    if (!this.setUp) await this.lay();
+  }
+  /** What a caller with a sign-in is told where there is none: in a workspace nobody has heard from, every one. */
+  private static readonly SIGNED_OUT = {
+    ok: false as const,
+    error: "signed_out" as const,
+    message: "This sign-in is not valid here. Sign in again.",
+  };
 
   /** After anything that may have changed something: set the alarm for what time will next do, and show Slack. */
   private async finish<T>(r: T): Promise<T> {
@@ -199,6 +227,7 @@ export class Hub extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    if (!this.setUp) return;
     tasks.tick(this.c, routing.reoffer, this.idleMs);
     this.ctx.storage.transactionSync(() => retention.sweep(this.c, this.retainMs, this.projectingThread));
     this.ctx.waitUntil(this.drainSlack());
@@ -233,8 +262,9 @@ export class Hub extends DurableObject<Env> {
     version?: number,
     session?: string,
   ): Promise<Result<Record<string, unknown>>> {
+    if (!this.setUp) return Hub.SIGNED_OUT;
     let who = await people.whoIs(this.c, token);
-    if (!who) return { ok: false, error: "signed_out", message: "This sign-in is not valid here. Sign in again." };
+    if (!who) return Hub.SIGNED_OUT;
     const a = (args ?? {}) as { wait_s?: number; agent?: string; task_id?: string };
     const renamed = (person: string): Result<Record<string, unknown>> | null =>
       session && typeof a.agent === "string" && people.elsewhere(this.c, person, a.agent, session)
@@ -256,7 +286,7 @@ export class Hub extends DurableObject<Env> {
     ) {
       await this.wait(tool === "inbox" ? `agent:${String(a.agent).toLowerCase()}` : `task:${a.task_id}`, ms);
       who = await people.whoIs(this.c, token);
-      if (!who) return { ok: false, error: "signed_out", message: "This sign-in is not valid here. Sign in again." };
+      if (!who) return Hub.SIGNED_OUT;
       const since = renamed(who.person);
       if (since) return since;
       r = await api.call(this.c, who, tool, tool === "inbox" ? { ...a, ack: [] } : args, version, this.read);
@@ -268,13 +298,8 @@ export class Hub extends DurableObject<Env> {
 
   /** A session's hook says the session is here, or has ended, and is told its name (api.enter). */
   async enter(token: string, s: Parameters<typeof api.enter>[2], version?: number) {
-    const who = await people.whoIs(this.c, token);
-    if (!who)
-      return {
-        ok: false as const,
-        error: "signed_out" as const,
-        message: "This sign-in is not valid here. Sign in again.",
-      };
+    const who = this.setUp ? await people.whoIs(this.c, token) : null;
+    if (!who) return Hub.SIGNED_OUT;
     const r = api.enter(this.c, who, s, version);
     if (!r.ok) return this.finish(r);
     slack.stale(this.c, who.person);
@@ -283,13 +308,8 @@ export class Hub extends DurableObject<Env> {
 
   /** Where an agent is called to start it, set from a machine signed in as its person. Not a tool: the key must not pass through a model. */
   async setWake(token: string, agent: string, url: string | null, key: string | null) {
-    const who = await people.whoIs(this.c, token);
-    if (!who)
-      return {
-        ok: false as const,
-        error: "signed_out" as const,
-        message: "This sign-in is not valid here. Sign in again.",
-      };
+    const who = this.setUp ? await people.whoIs(this.c, token) : null;
+    if (!who) return Hub.SIGNED_OUT;
     if (who.taskId)
       return {
         ok: false as const,
@@ -300,37 +320,47 @@ export class Hub extends DurableObject<Env> {
   }
 
   // What the Worker's own routes and the Slack side use. None of these is reachable with a token alone.
+  /** For a code a person approved in Slack (index.ts): the command that approved it came to this object first. */
   async issue(person: string, label: string) {
+    await this.begin();
     const token = await people.issue(this.c, person, label);
     slack.stale(this.c, person);
     return this.finish(token);
   }
-  sawPerson(id: string, name?: string) {
+  /** No route of the Worker calls this: a person is seen where Slack speaks of them (slack.ts, channels.ts). */
+  async sawPerson(id: string, name?: string) {
+    await this.begin();
     people.sawPerson(this.c, id, name);
   }
   // For signing in through a browser (oauth.ts).
   /** Has this workspace ever been heard from in Slack? A browser sign-in is not taken for one that has not. */
   known() {
-    return !!first(this.c, "SELECT 1 FROM people LIMIT 1");
+    return this.setUp && !!first(this.c, "SELECT 1 FROM people LIMIT 1");
   }
   async signedIn(token: string) {
-    return (await people.whoIs(this.c, token)) !== null;
+    return this.setUp && (await people.whoIs(this.c, token)) !== null;
   }
+  // The next three come only after `known` said yes (oauth.ts, pipeline.ts). One that came without it would be
+  // refused and write nothing: null, which the caller answers as it does for a workspace that is not known.
   async browserSignIn(person: string, name: string | undefined, label: string) {
+    if (!this.setUp) return null;
     people.sawPerson(this.c, person, name);
     const token = await people.issue(this.c, person, label, undefined, true);
     slack.stale(this.c, person);
     return this.finish(token);
   }
   keepBrowser(person: string, hashes: string[]) {
+    if (!this.setUp) return 0;
     const n = people.keepBrowser(this.c, person, hashes);
     if (n) slack.stale(this.c, person);
     return this.finish(n);
   }
+  // No route of the Worker calls these two: Slack's commands list and take back sign-ins (slack.ts).
   signIns(person: string) {
-    return people.signIns(this.c, person);
+    return this.setUp ? people.signIns(this.c, person) : [];
   }
   revoke(person: string, label?: string) {
+    if (!this.setUp) return 0;
     const n = people.revoke(this.c, person, label);
     slack.stale(this.c, person);
     return this.finish(n);
@@ -338,27 +368,32 @@ export class Hub extends DurableObject<Env> {
 
   // The pipeline page. A browser's secret reads it and does nothing else.
   webSignIn(person: string, name?: string) {
+    if (!this.setUp) return null;
     return pipeline.signIn(this.c, person, name);
   }
   webSignOut(secret: string) {
+    if (!this.setUp) return;
     return pipeline.signOut(this.c, secret);
   }
   /** The page for whoever this browser is, or null when it is not signed in. `workspace` is this object's own name. */
   async pipeline(workspace: string, secret: string, project: string | null): Promise<string | null> {
-    const person = await pipeline.whoIs(this.c, secret);
+    const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
     if (!person) return null;
     // Who is in the channels this work was opened in, as Slack says now. Kept briefly; not learned counts as not in.
     for (const ch of pipeline.channelsInView(this.c).slice(0, 20))
       await channels.learn(this.c, this.read, workspace, ch, person).catch(() => {});
     return pipeline.render(pipeline.board(this.c, person, workspace), project);
   }
-  createTask(a: tasks.NewTask) {
+  /** No route of the Worker calls this: a task is opened by a tool call or from Slack. */
+  async createTask(a: tasks.NewTask) {
+    await this.begin();
     return this.finish(routing.open(this.c, a));
   }
 
   // From Slack, after the Worker has checked the signature.
   async slackEvent(envelope: SlackEvent, wait = true) {
     if (!envelope.event_id) return;
+    await this.begin();
     await this.acceptSlack(`event:${envelope.event_id}`, { event: envelope });
     const work = this.drainSlack();
     if (wait) await work;
@@ -366,12 +401,14 @@ export class Hub extends DurableObject<Env> {
   }
 
   async slackAction(payload: SlackAction, delivery: string) {
+    await this.begin();
     await this.acceptSlack(`action:${delivery}`, { action: payload });
     this.ctx.waitUntil(this.drainSlack());
   }
 
   /** `workspace` is this object's own name. */
   async slackCommand(user: string, text: string, channel = "", workspace = "") {
+    await this.begin();
     // Commands return a result in the original response. Leave time for the trip back to Slack.
     const signal = AbortSignal.timeout(1250);
     await slack.beforeCommand(this.c, (method, params) => this.readSlack(method, params, signal), user, text);

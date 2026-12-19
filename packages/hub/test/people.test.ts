@@ -1,4 +1,5 @@
 import { env, runInDurableObject } from "cloudflare:test";
+import { used } from "./used";
 import { describe, expect, it } from "vitest";
 import type { Ctx } from "../src/db";
 import * as people from "../src/people";
@@ -6,7 +7,7 @@ import * as tasks from "../src/tasks";
 
 let n = 0;
 async function world<T>(fn: (c: Ctx, clock: { at: number }) => T | Promise<T>): Promise<T> {
-  const stub = env.HUB.getByName(`people-${++n}`);
+  const stub = await used(env.HUB.getByName(`people-${++n}`));
   return runInDurableObject(stub, (_obj, state) => {
     const clock = { at: 1_800_000_000_000 };
     return fn({ sql: state.storage.sql, now: () => clock.at }, clock);
