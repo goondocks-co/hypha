@@ -273,7 +273,7 @@ describe("git with nobody present", () => {
       const w = world(),
         far = (name: string) => ({ ...w.project, remote: `http://127.0.0.1:${server.port}/acme/${name}.git` });
       try {
-        // A task's copy asks the forge twice, two seconds each. A try of another project there waits for both.
+        // A task's copy asks the forge twice, two seconds each. A try of another project there waits its turn.
         const [copy, tried] = await withEnv(soon, () =>
           Promise.all([
             prepare(far("app"), "T-64", join(w.top, "tasks", "T-64")).then(
@@ -289,9 +289,11 @@ describe("git with nobody present", () => {
           site = asked.filter((a) => a.name === "site");
         expect(app.length).toBe(2);
         expect(site.length).toBe(1);
-        // The try was asked for 300 ms in, and reached the forge only once the copy's second call had had its
-        // two seconds of quiet.
-        expect(site[0]!.at - app[1]!.at).toBeGreaterThanOrEqual(1_500);
+        // Each call holds the forge for its two seconds of quiet, and the try was asked for 300 ms in. With
+        // turns, it reaches the forge that long after one of the copy's calls or before the other; which of
+        // the two is not held to, since on a slow machine it gets in between them. Without turns it arrives
+        // 300 ms after the copy's first.
+        for (const call of app) expect(Math.abs(site[0]!.at - call.at)).toBeGreaterThanOrEqual(1_500);
       } finally {
         server.stop(true);
       }
