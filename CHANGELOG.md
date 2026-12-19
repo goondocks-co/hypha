@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.11.2 — 2026-12-19
+
+[Full notes](docs/releases/v0.11.2.md)
+
 - Slack says which release each of your hosts runs. `/hypha`, the Home tab's "Your agents" and the line of
   hosts under the pipeline page show it beside a host's name, as in `(host 0.11.1)`, and mark one that is
   "older than the hub". Before, you had to sign in to a machine to learn whether it had updated itself. This
