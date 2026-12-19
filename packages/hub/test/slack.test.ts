@@ -1,5 +1,6 @@
 // Slack in both directions, with a stand-in for Slack's API that records what it was asked to post.
 import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
+import { used } from "./used";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Ctx } from "../src/db";
 import * as people from "../src/people";
@@ -12,7 +13,7 @@ type Call = { method: string; body: any };
 async function world<T>(
   fn: (w: { c: Ctx; calls: Call[]; send: slack.Send; fail: { on: boolean } }) => Promise<T>,
 ): Promise<T> {
-  const stub = env.HUB.getByName(`slack-${++n}`);
+  const stub = await used(env.HUB.getByName(`slack-${++n}`));
   return runInDurableObject(stub, (_obj, state) => {
     const calls: Call[] = [],
       fail = { on: false };
@@ -857,7 +858,7 @@ describe("the Worker's Slack routes", () => {
 
   it("can recover an acknowledged mention while its Slack read is still unanswered", async () => {
     const team = "T0DURABLE",
-      hub = env.HUB.getByName(team);
+      hub = await used(env.HUB.getByName(team));
     await runInDurableObject(hub, (obj, state) => {
       (obj as any).env = {
         ...(obj as any).env,
@@ -926,7 +927,7 @@ describe("the Worker's Slack routes", () => {
 
   it("acts on one button delivery and runs repeated commands inline", async () => {
     const team = "T0REPEAT",
-      hub = env.HUB.getByName(team);
+      hub = await used(env.HUB.getByName(team));
     const question = await runInDurableObject(hub, (_obj, state) => {
       const c = { sql: state.storage.sql, now: Date.now };
       slack.onEvent(c, mention("E1", "fix the build"));
@@ -1004,7 +1005,7 @@ describe("the Worker's Slack routes", () => {
 
   it("returns the usual command refusal within Slack's deadline when membership is stalled", async () => {
     const team = "T0SLOWCOMMAND",
-      hub = env.HUB.getByName(team);
+      hub = await used(env.HUB.getByName(team));
     await runInDurableObject(hub, (obj, state) => {
       (obj as any).env = {
         ...(obj as any).env,

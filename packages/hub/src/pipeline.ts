@@ -389,14 +389,15 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     const who = await identify(env, code, `${url.origin}${CALLBACK}`);
     if (!who || who.nonce !== nonce) return signInPage(400, "Slack did not confirm who you are. Start again.");
     const hub = env.HUB.getByName(who.workspace);
-    if (!(await hub.known()))
+    // Null: the workspace's object has never been set up, which `known` has just said too.
+    const secret = (await hub.known()) ? await hub.webSignIn(who.person, who.name) : null;
+    if (secret === null)
       return html(
         "Hypha is not in that workspace",
         '<div class="sign"><h1>Hypha is not in that workspace</h1><p>You signed in with a Slack workspace where Hypha has not been used.</p></div>',
         403,
         [done],
       );
-    const secret = await hub.webSignIn(who.person, who.name);
     return new Response(null, {
       status: 302,
       headers: new Headers([

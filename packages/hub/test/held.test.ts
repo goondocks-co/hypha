@@ -10,6 +10,7 @@
 // To keep the answers of a later hub release: check that release out, set KEEP below to true, run this file,
 // and save what it prints as the host tests' hub-<that release>/tools.json (see HUB_FROM in the host).
 import { env, runInDurableObject } from "cloudflare:test";
+import { used } from "./used";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { PROTOCOL_VERSION, TOOLS, type ToolName } from "@hypha/protocol";
@@ -26,7 +27,7 @@ type Answers = Record<string, { tool: string; args: unknown; answer: any }>;
 
 /** One task from offer to result, and one said no to, as packages/host makes the calls. */
 async function play(): Promise<Answers> {
-  const stub = env.HUB.getByName("held");
+  const stub = await used(env.HUB.getByName("held"));
   return runInDurableObject(stub, async (_obj, state) => {
     const clock = { at: 1_800_000_000_000 },
       c: Ctx = { sql: state.storage.sql, now: () => clock.at };

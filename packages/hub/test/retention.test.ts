@@ -1,4 +1,5 @@
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { used } from "./used";
 import { describe, expect, it } from "vitest";
 import { BUDGET_WINDOW_MS } from "@hypha/protocol";
 import type { Ctx } from "../src/db";
@@ -12,7 +13,7 @@ const HOUR = 3_600_000;
 let instance = 0;
 
 async function workspace(days?: string | null, hours = "24") {
-  const hub = env.HUB.getByName(`retention-${++instance}`);
+  const hub = await used(env.HUB.getByName(`retention-${++instance}`));
   const clock = { at: Date.now() };
   const db = <T>(fn: (c: Ctx) => T) => runInDurableObject(hub, (obj) => fn(Reflect.get(obj, "c") as Ctx));
   const due = () => runInDurableObject(hub, (_obj, state) => state.storage.getAlarm());

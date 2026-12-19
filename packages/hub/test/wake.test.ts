@@ -1,5 +1,6 @@
 // An agent that runs only when called: its person says where, and the hub calls when something arrives.
 import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { used } from "./used";
 import { describe, expect, it } from "vitest";
 import type { Ctx } from "../src/db";
 import * as people from "../src/people";
@@ -8,10 +9,10 @@ import * as wake from "../src/wake";
 
 let n = 0;
 type Call = { url: string; key: string; body: any };
-function world<T>(
+async function world<T>(
   fn: (w: { c: Ctx; calls: Call[]; post: wake.Post; clock: { at: number }; answer: { status: number } }) => Promise<T>,
 ): Promise<T> {
-  return runInDurableObject(env.HUB.getByName(`wake-${++n}`), (_o, state) => {
+  return runInDurableObject(await used(env.HUB.getByName(`wake-${++n}`)), (_o, state) => {
     const calls: Call[] = [],
       clock = { at: 1_800_000_000_000 },
       answer = { status: 200 };
