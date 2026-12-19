@@ -1636,7 +1636,8 @@ describe("a wait that is written down", () => {
     const waits = run(w2.settings, "T-1");
     let ended = false;
     void waits.done.then(() => (ended = true));
-    for (let i = 0; i < 100 && !w2.logs.some((l) => l.includes("the hub cannot be reached")); i++) await Bun.sleep(20);
+    // Until it has said so, not for two seconds: on a slow machine the run takes longer than that to reach its wait.
+    await until(() => w2.logs.some((l) => l.includes("the hub cannot be reached")));
     await Bun.sleep(200);
     expect(ended).toBe(false);
     expect(w2.logs.filter((l) => l.includes("the hub cannot be reached"))).toHaveLength(1);
