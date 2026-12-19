@@ -67,7 +67,12 @@ export const npmTarget = (text: string): string | null =>
   // Its last line: "%_prog%"  "%dp0%\node_modules\<package>\<file>" %*
   /"%_prog%"\s+"%dp0%\\([^"%]+)"\s+%\*\s*$/.exec(text)?.[1] ?? null;
 
-/** The program npm's script starts for a tool that is a program of its own, relative to the script's folder. Null: it starts none. */
+/**
+ * The program npm's script starts for a tool that is a program of its own, as a path from the script's
+ * folder. Null: it starts none. The path may go up a folder, as npm writes it for a tool installed in a
+ * project (`%dp0%\..\<package>\...`): the script is its owner's, found on its owner's Path, and what is kept
+ * out is a place the host cannot read from the line itself, a variable or a script.
+ */
 export const npmProgram = (text: string): string | null =>
   // Its last line, and all of it: "%dp0%\node_modules\<package>\bin\<name>.exe"   %*
   /(?:^|\n)[ \t]*"%dp0%\\([^"%]+\.exe)"\s+%\*\s*$/i.exec(text)?.[1] ?? null;
@@ -114,9 +119,11 @@ export const STORED_PATHS = [
 export function storedFolders(printed: string, env: Record<string, string | undefined>): string[] {
   const value = /^[ \t]*Path[ \t]+REG_(?:EXPAND_)?SZ[ \t]+(.*)$/im.exec(printed)?.[1] ?? "";
   const named = (name: string) => Object.entries(env).find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1];
+  // Turned to values before the list is split: a setting may itself hold several folders.
   return value
+    .replace(/%([^%;]+)%/g, (all, name) => named(name) ?? all)
     .split(";")
-    .map((f) => f.trim().replace(/%([^%;]+)%/g, (all, name) => named(name) ?? all))
+    .map((f) => f.trim())
     .filter(Boolean);
 }
 

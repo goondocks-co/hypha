@@ -87,6 +87,8 @@ describe("starting a command by its name", () => {
     expect(npmProgram(ownShim("node_modules\\opencode-ai\\bin\\opencode.exe"))).toBe(
       "node_modules\\opencode-ai\\bin\\opencode.exe",
     );
+    // As npm writes it for a tool installed in a project: a path from the script's folder, up and down.
+    expect(npmProgram(ownShim("..\\opencode-ai\\bin\\opencode.exe"))).toBe("..\\opencode-ai\\bin\\opencode.exe");
     // The script for a Node tool starts Node, not the file: that is the other reading's.
     expect(npmProgram(shim("node_modules\\tool\\tool.exe"))).toBeNull();
     expect(npmProgram("@echo off\r\necho %*\r\n")).toBeNull();
@@ -120,6 +122,12 @@ describe("the folders Windows has stored for finding programs", () => {
       }),
     ).toEqual(["C:\\WINDOWS\\system32", "C:\\Program Files\\GitHub CLI\\", "%NOBODY%\\bin"]);
     expect(storedFolders(printed("REG_SZ", "C:\\one"), {})).toEqual(["C:\\one"]);
+    // A setting that holds several folders is several.
+    expect(storedFolders(printed("REG_EXPAND_SZ", "C:\\one;%Tools%"), { TOOLS: "C:\\two;C:\\three" })).toEqual([
+      "C:\\one",
+      "C:\\two",
+      "C:\\three",
+    ]);
     // No such value, or the query failed: nothing.
     expect(storedFolders("", {})).toEqual([]);
     expect(storedFolders("\r\nHKEY_CURRENT_USER\\Environment\r\n    TEMP    REG_SZ    C:\\t\r\n", {})).toEqual([]);
