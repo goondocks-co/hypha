@@ -7,6 +7,21 @@ release they lead to.
 
 ## Unreleased
 
+- A remote that takes a connection and then says nothing no longer holds a task. The host's git calls end
+  when the connection has gone quiet, by git's own low-speed limit and keep-alive and ssh's, within about a
+  minute; a fetch that keeps moving is not ended however long it takes. A task's copy that fails this way is
+  asked for once more, the log says so, and what a person reads is "the remote stopped answering for 60
+  seconds". Before, a fetch that stalled held its task for up to ten minutes with nothing said anywhere. A
+  low-speed limit or ssh command of your own, in your git settings, stands in place of the host's.
+- A host gives up on a git call with everything the call started. Ending git alone left the program it
+  speaks https through running, holding its connection to the forge for good.
+- What a host tries ahead of time is light. A machine with thirty projects on one forge made sixty git calls
+  to it every hour, four at a time, after which the forge stopped answering that machine for a while, a
+  task's own fetch included. Now every project is tried when the host starts and when you save its page, one
+  call at a time to any one forge; each hour one project per forge that last worked, and the others only if
+  it fails; and the project a task is taken for, at that moment. A project its forge said no to, such as
+  someone else's repository, is not asked about every hour.
+
 ## v0.11.0 — 2026-12-18
 
 [Full notes](docs/releases/v0.11.0.md)

@@ -189,7 +189,7 @@ It needs:
 - For pull requests, the GitHub CLI, `gh`, signed in (see "Pull requests").
 
 The host installs none of this and puts none of it right: these are your programs and your sign-ins. It
-tries each harmlessly when it starts and about every hour after, and says on its page, in red, what it
+tries each harmlessly when it starts and, more lightly, about every hour after, and says on its page, in red, what it
 cannot do now and what git said: run git at all (then it takes no work, and tells whoever asks why), read a
 project's remote, push to it, or open a pull request with `gh`. A task it takes for a project it cannot push
 says so at the start of its thread. See "A first task" and "When something is wrong".
@@ -471,12 +471,16 @@ gives a service its own agent's address). Run `hypha-host install` again after c
 that exists only in one terminal, or one forwarded from another machine, is gone when that terminal is. Use a
 key that needs no passphrase, an agent that lasts as long as you are signed in, or a credential helper.
 
-When it starts, about every hour after, and for a project when it is found, the host asks each project's
+When it starts, and for a project when it is found, the host asks each project's
 remote whether it can be read this way, and whether it would take a push: a dry run from a repository of the
 host's own, which signs in, hears from the remote whether this machine may write, and sends nothing. Your
 checkout is not gone into for it and nothing is left on the remote. One that cannot be read or pushed is
 shown in red on the host's page under the folders, with what git said (never a name or password that an
-address holds), and saving the page asks again. A call to a remote that gets no answer is ended and reported
+address holds), and saving the page asks again. About every hour after, it asks one project on each forge
+(github.com, say) that last worked, since your sign-in there is one for all of them, and the others only if
+that one fails; and it asks about a project again at the moment it takes a task for it. A project the forge
+said no to, such as someone else's repository you cloned, stays in red and is not asked about again until
+the host starts or you save the page. A call to a remote that gets no answer is ended and reported
 as "timed out after 120 s waiting for github.com", with the remote's own name.
 
 To check by hand, from your checkout in PowerShell on Windows:
@@ -1032,6 +1036,10 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 - Read the reason in the thread, then the log and `~/.local/state/hypha/tasks/T-n.lead.jsonl`.
 - "could not make a copy" and git's own error: if it names the remote or says "timed out ... waiting for" one,
   the host's page shows the same under the folders; run the `env -i ... ls-remote` check in "A first task".
+  "the remote stopped answering for 60 seconds" or "did not answer in time" means the connection was made and
+  then went quiet: the host had already asked once more, so ask for the task again when the remote is back.
+  A remote that is only slow to start answering can be given longer with git's own `http.lowSpeedTime` (and
+  `http.lowSpeedLimit`) in your git settings, which the host then leaves as you set them.
   Otherwise it names the local checkout or the disk.
 - "cannot push to its remote with nobody at the keyboard" on the page, "This machine cannot push to ...'s
   remote" at the start of a task's thread, or "on this host only" in a task's result: the remote refused the

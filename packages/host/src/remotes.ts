@@ -10,12 +10,23 @@
 // - each project's remote would take a push: a dry run, which signs in and sends nothing (see `pushable`).
 // - `gh` is signed in, where a project is on GitHub: a lead working as its owner opens pull requests with it.
 //
-// Tried when the host starts, about every hour after, for a project when it is found, and for what failed
-// when the owner saves the page. This is the one place that holds the answers: the page shows them, the log
-// has each once per change, a host's card names the projects it cannot push, and a task taken for one of
-// those says so at the start of its thread (runner.ts). A task's own push reports here too (`pushed`).
+// Every project is tried when the host starts and when it is found, and what failed when the owner saves the
+// page. After that the tries are light, because a sign-in belongs to a forge, not to a project, and a forge
+// that sees sixty connections from one machine in a few seconds stops answering it, a task's own fetch
+// included (that is how this was found):
+// - One call at a time to any one forge. Different forges do not wait for each other.
+// - About every hour, one project per forge that last worked is tried, the one tried longest ago. Only if
+//   that one fails are the others that worked there tried again.
+// - A project its forge said no to (no permission, archived, not found, no sign-in) says the same until its
+//   owner changes something: it is tried again when the host starts and on Save, not every hour. One whose
+//   forge was not reached is tried again once the forge answers.
+// - A project a task is taken for is tried at that moment if its own answer is older than an hour (`sure`).
+// - A try waits for a task's own fetch or push to the same forge (`idle` in git.ts).
+// This is the one place that holds the answers: the page shows them, the log has each once per change, a
+// host's card names the projects it cannot push, and a task taken for one of those says so at the start of
+// its thread (runner.ts). A task's own push reports here too (`pushed`).
 // Nothing is installed or put right by the host: these are its owner's programs and sign-ins.
-import { hostOf, plain, reachable, runs, type Project } from "./git";
+import { away, hostOf, plain, reachable, runs, type Project } from "./git";
 
 export interface Unreached {
   project: string;
@@ -24,10 +35,13 @@ export interface Unreached {
 
 export interface Remotes {
   /**
-   * Try what has not been tried, and what was last tried an hour ago or more. Never throws.
+   * Try what has not been tried, and for each forge last looked at an hour ago or more, one project that
+   * worked there. Never throws.
    * `again`: also try once more what failed, for when the owner says they have changed something.
    */
   check(again?: boolean): Promise<void>;
+  /** A task is taken for this project: try it now if its own answer is older than an hour. Never throws. */
+  sure(project: string): Promise<void>;
   /** Why this machine cannot run git. Null when it can, and until it has been tried. */
   git(): string | null;
   /** Why `gh` cannot be used here as the owner. Null when it can, until it has been tried, and with no project on GitHub. */
@@ -105,7 +119,13 @@ export function remotes(w: Want): Remotes {
     short = (why: string) => plain(why).slice(0, 240),
     brief = (why: string | null) => (why ? short(why) : null);
   /** By project name: the remote that was asked and when, why it could not be read, and why it would not take a push. */
-  const asked = new Map<string, { remote: string; at: number; why: string | null; push: string | null }>();
+  type Answer = { remote: string; at: number; why: string | null; push: string | null };
+  const asked = new Map<string, Answer>();
+  /** By forge: when one of its projects that worked was last tried to see that the forge and the sign-in still do. */
+  const looked = new Map<string, number>();
+  const forge = (p: Project) => hostOf(p.remote)?.toLowerCase() ?? "",
+    fine = (a: Answer | undefined) => !!a && !a.why && !a.push,
+    unreached = (a: Answer | undefined) => !!a && !fine(a) && away(a.why ?? a.push ?? "");
   // Each of the two programs: when it was tried, and why it failed (null: it did not).
   let git: { at: number; why: string | null } | undefined, gh: { at: number; why: string | null } | undefined;
   let turn: Promise<void> = Promise.resolve(),
@@ -142,6 +162,69 @@ export function remotes(w: Want): Remotes {
     return { at: now(), why: await how().catch(failed) };
   }
 
+  /** Read one project's remote and ask whether it would take a push. */
+  async function one(p: Project): Promise<Answer> {
+    const before = asked.get(p.name),
+      why = brief(await ask(p).catch(failed));
+    // One that cannot be read is not asked whether it would take a push: the same answer twice.
+    const push = why || !w.push ? null : brief(await w.push(p).catch(failed)),
+      is = { remote: p.remote, at: now(), why, push };
+    asked.set(p.name, is);
+    say(
+      before?.why,
+      why,
+      (x) => `${p.name}: this machine could not read its remote with nobody present: ${x}`,
+      `${p.name}: its remote can be read again`,
+    );
+    sayPush(p.name, before?.push, push);
+    return is;
+  }
+
+  /** One forge's projects, one call at a time. */
+  async function look(host: string, its: Project[], again: boolean): Promise<void> {
+    // Never tried, or its remote is another now; and with `again`, what failed.
+    const first = its.filter((p) => {
+      const before = asked.get(p.name);
+      return !before || before.remote !== p.remote || (again && !fine(before));
+    });
+    let worked = false,
+      reached = false;
+    for (const [i, p] of first.entries()) {
+      const is = await one(p);
+      worked ||= fine(is);
+      reached ||= !unreached(is);
+      if (reached) continue;
+      // The forge itself did not answer. The others there are not each made to wait for the same silence:
+      // they are given its answer, and asked when the forge is back.
+      for (const q of first.slice(i + 1)) {
+        const before = asked.get(q.name);
+        asked.set(q.name, { remote: q.remote, at: now(), why: is.why, push: is.push });
+        say(
+          before?.why,
+          is.why,
+          (x) => `${q.name}: this machine could not read its remote with nobody present: ${x}`,
+          `${q.name}: its remote can be read again`,
+        );
+        sayPush(q.name, before?.push, is.push);
+      }
+      break;
+    }
+    const last = looked.get(host);
+    if (last === undefined || worked) looked.set(host, now());
+    if (last === undefined || worked || now() - last < HOUR) return;
+    looked.set(host, now());
+    const rest = its.filter((p) => !first.includes(p)),
+      good = rest.filter((p) => fine(asked.get(p.name))).sort((a, b) => asked.get(a.name)!.at - asked.get(b.name)!.at),
+      lost = rest.filter((p) => unreached(asked.get(p.name)));
+    // The one tried longest ago speaks for the forge and the sign-in. If it no longer works, the others
+    // that did are asked too; if it does, so are those the forge did not answer for before.
+    const [speaker, ...others] = good.length ? good : lost;
+    if (!speaker) return;
+    const is = await one(speaker);
+    if (good.length) for (const p of fine(is) ? lost : others) await one(p);
+    else if (!unreached(is)) for (const p of others) await one(p);
+  }
+
   async function all(again: boolean): Promise<void> {
     if (w.git) {
       const before = git;
@@ -161,29 +244,10 @@ export function remotes(w: Want): Remotes {
         asked.delete(name);
         if (a.why || a.push) moved = true;
       }
-    const due = here.filter((p) => {
-      const before = asked.get(p.name);
-      return (
-        !before || before.remote !== p.remote || (again && (before.why || before.push)) || now() - before.at >= HOUR
-      );
-    });
-    const one = async () => {
-      for (let p = due.shift(); p; p = due.shift()) {
-        const before = asked.get(p.name),
-          why = brief(await ask(p).catch(failed));
-        // One that cannot be read is not asked whether it would take a push: the same answer twice.
-        const push = why || !w.push ? null : brief(await w.push(p).catch(failed));
-        asked.set(p.name, { remote: p.remote, at: now(), why, push });
-        say(
-          before?.why,
-          why,
-          (x) => `${p.name}: this machine could not read its remote with nobody present: ${x}`,
-          `${p.name}: its remote can be read again`,
-        );
-        sayPush(p.name, before?.push, push);
-      }
-    };
-    await Promise.all([one(), one(), one(), one()]);
+    const forges = new Map<string, Project[]>();
+    for (const p of here) forges.set(forge(p), [...(forges.get(forge(p)) ?? []), p]);
+    for (const host of looked.keys()) if (!forges.has(host)) looked.delete(host);
+    await Promise.all([...forges].map(([host, its]) => look(host, its, again)));
     // Asked only where it is used: a host with no project on GitHub is told nothing about `gh`.
     if (w.gh && here.some((p) => onGitHub(p.remote))) {
       const before = gh;
@@ -207,6 +271,16 @@ export function remotes(w: Want): Remotes {
     gh: () => gh?.why ?? null,
     failing: () => [...asked].flatMap(([project, a]) => (a.why ? [{ project, why: a.why }] : [])),
     unpushed: () => [...asked].flatMap(([project, a]) => (a.push ? [{ project, why: a.push }] : [])),
+    sure: (project) =>
+      (turn = turn
+        .then(async () => {
+          if (git?.why) return;
+          const p = (await w.projects()).find((x) => x.name === project),
+            before = p && asked.get(p.name);
+          if (p && !(before && before.remote === p.remote && now() - before.at < HOUR)) await one(p);
+        })
+        .catch(() => {})
+        .then(tell)),
     cannotPush: (project) => asked.get(project)?.push ?? null,
     pushed(project, why) {
       const before = asked.get(project),

@@ -50,7 +50,8 @@ export interface Deps {
    * What this machine cannot do now, found by trying it (remotes.ts): run git, push to a project's remote,
    * open a pull request as its owner. Left out: nothing is known of any of it, and nothing is said.
    */
-  cannot?: Pick<Remotes, "git" | "unpushed" | "cannotPush" | "pushed" | "noPullRequest">;
+  cannot?: Pick<Remotes, "git" | "unpushed" | "cannotPush" | "pushed" | "noPullRequest"> &
+    Partial<Pick<Remotes, "sure">>;
   /** Run a task from an offer, or (`waited`) take one up again that waited here when the host stopped. */
   start(s: Settings, taskId: string, waited?: Waiting): Run;
   /** Folders the host keeps: tasks' copies, and secrets. */
@@ -386,6 +387,15 @@ export function host(d: Deps): Host {
       return no(
         `\`${cfg.name}\` cannot confine a task${own ? "" : ", and takes other people's work only confined"}: ${d.cannotConfine ?? "no reason given"}`,
       );
+
+    // What the host found of this project's remote may be hours old: only one project per forge is tried
+    // each hour. For the one a task is taken for it is asked now, briefly: the task does not wait on a
+    // remote that is slow to answer, and says what it finds by its own push if this comes too late.
+    if (d.cannot?.sure) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([d.cannot.sure(project.name), new Promise((r) => (timer = setTimeout(r, 10_000)))]);
+      clearTimeout(timer);
+    }
 
     const settings: Settings = {
       hub: d.hub,

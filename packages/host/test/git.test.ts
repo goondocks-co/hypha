@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  GitError,
   branchOf,
   collect,
   found,
@@ -19,6 +20,7 @@ import {
   runs,
   remember,
   share,
+  stalled,
   sweep,
   unattended,
 } from "../src/git";
@@ -90,7 +92,12 @@ describe("git with nobody present", () => {
   it("lets nothing ask a question, and leaves the owner's own choice of ssh as it is", () => {
     expect(unattended({ PATH: "/usr/bin" }, "")).toEqual({
       PATH: "/usr/bin",
-      GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
+      GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4",
+      GIT_HTTP_KEEPALIVE_IDLE: "15",
+      GIT_HTTP_KEEPALIVE_INTERVAL: "15",
+      GIT_HTTP_KEEPALIVE_COUNT: "4",
+      GIT_HTTP_LOW_SPEED_LIMIT: "1",
+      GIT_HTTP_LOW_SPEED_TIME: "60",
       GIT_TERMINAL_PROMPT: "0",
       GCM_INTERACTIVE: "never",
     });
@@ -102,6 +109,44 @@ describe("git with nobody present", () => {
       GIT_TERMINAL_PROMPT: "0",
       GCM_INTERACTIVE: "never",
     });
+  });
+
+  it("ends a read that has gone quiet, never a push, and leaves the owner's own limits as they are", () => {
+    const pace = (e: Record<string, string | undefined>) => [e.GIT_HTTP_LOW_SPEED_LIMIT, e.GIT_HTTP_LOW_SPEED_TIME];
+    expect(pace(unattended({}, ""))).toEqual(["1", "60"]);
+    // A push: the server may check it for minutes after the last byte and say nothing meanwhile.
+    expect(pace(unattended({}, "", false))).toEqual([undefined, undefined]);
+    // Theirs, from their git settings or from the environment: nothing is put in its place or beside it.
+    expect(pace(unattended({}, "", true, true))).toEqual([undefined, undefined]);
+    expect(pace(unattended({ GIT_HTTP_LOW_SPEED_TIME: "300" }, ""))).toEqual([undefined, "300"]);
+    expect(unattended({ GIT_HTTP_KEEPALIVE_IDLE: "120" }, "")).toMatchObject({
+      GIT_HTTP_KEEPALIVE_IDLE: "120",
+      GIT_HTTP_KEEPALIVE_INTERVAL: "15",
+    });
+    // A push still finds a dead connection, by the system's keep-alive and by ssh's.
+    expect(unattended({}, "", false)).toMatchObject({ GIT_HTTP_KEEPALIVE_COUNT: "4" });
+    expect(unattended({}, "", false).GIT_SSH_COMMAND).toContain("ServerAliveInterval=15");
+  });
+
+  it("says in plain words that a remote went quiet, whoever noticed", () => {
+    expect(
+      stalled(
+        "fatal: unable to access 'https://example.test/acme/app.git/': Operation too slow. Less than 1 bytes/sec transferred the last 60 seconds",
+      ),
+    ).toBe("the remote stopped answering for 60 seconds");
+    expect(stalled("Timeout, server example.test not responding.\nfatal: the remote end hung up unexpectedly")).toBe(
+      "the remote stopped answering",
+    );
+    for (const said of [
+      "ssh: connect to host example.test port 22: Operation timed out",
+      "Connection timed out during banner exchange",
+      "fatal: unable to access 'https://example.test/': SSL connection timeout",
+      "fatal: unable to access 'https://example.test/': Recv failure: Operation timed out",
+    ])
+      expect(stalled(said)).toBe("the remote did not answer in time");
+    // A remote that answered, and said no.
+    expect(stalled("remote: Permission to acme/app.git denied to pat.")).toBeNull();
+    expect(stalled("fatal: repository 'https://example.test/acme/app.git/' not found")).toBeNull();
   });
 
   it("knows which machine a remote is on, and that a folder is on none", () => {
@@ -157,6 +202,165 @@ describe("git with nobody present", () => {
         /repository|does not exist|not found/i,
       );
     }, 20_000);
+
+    /**
+     * A remote that takes the connection and then says nothing, as GitHub once did to a host for four minutes
+     * in the middle of a task's fetch. The owner's own limit, set here in the environment, is short so the
+     * test is: the host's is a minute, and is the same setting.
+     */
+    const silent = () => Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const soon = { GIT_HTTP_LOW_SPEED_LIMIT: "1", GIT_HTTP_LOW_SPEED_TIME: "2" };
+
+    it("ends a call whose remote took the connection and then went quiet, long before its time is up", async () => {
+      const server = silent();
+      try {
+        const began = Date.now();
+        const e: GitError = await withEnv(soon, () =>
+          git(null, ["ls-remote", `http://127.0.0.1:${server.port}/acme/app.git`], 60_000).then(
+            () => {
+              throw new Error("it answered");
+            },
+            (e) => e,
+          ),
+        );
+        expect(e.message).toBe("git ls-remote: the remote stopped answering for 2 seconds (127.0.0.1)");
+        expect(e.network).toBe(true);
+        expect(Date.now() - began).toBeLessThan(30_000);
+      } finally {
+        server.stop(true);
+      }
+    }, 60_000);
+
+    it("ends what git started with it when it gives up on a call, so nothing is left holding the connection", async () => {
+      // git speaks https through a program of its own. Ended alone, git leaves that one with its connection open.
+      let open = 0;
+      const server = Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: { open: () => void open++, close: () => void open--, data() {} },
+      });
+      try {
+        // The owner's own limit, far off: the call's own time is what gives up here.
+        const said = await withEnv({ GIT_HTTP_LOW_SPEED_LIMIT: "1", GIT_HTTP_LOW_SPEED_TIME: "600" }, () =>
+          git(null, ["ls-remote", `http://127.0.0.1:${server.port}/acme/app.git`], 2_000).then(
+            () => "it answered",
+            (e) => String(e.message),
+          ),
+        );
+        expect(said).toBe("git ls-remote: timed out after 2 s waiting for 127.0.0.1");
+        for (let n = 0; n < 50 && open > 0; n++) await Bun.sleep(100);
+        expect(open).toBe(0);
+      } finally {
+        server.stop(true);
+      }
+    }, 30_000);
+
+    it("keeps what it tries ahead of time from a forge while a task's own call to it is under way", async () => {
+      let open = 0,
+        most = 0;
+      const server = Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: { open: () => void (most = Math.max(most, ++open)), close: () => void open--, data() {} },
+      });
+      const w = world(),
+        far = (name: string) => ({ ...w.project, remote: `http://127.0.0.1:${server.port}/acme/${name}.git` });
+      try {
+        // A task's copy asks the forge twice, two seconds each. A try of another project there waits for both.
+        const [copy, tried] = await withEnv(soon, () =>
+          Promise.all([
+            prepare(far("app"), "T-64", join(w.top, "tasks", "T-64")).then(
+              () => "it was made",
+              (e) => String(e.message),
+            ),
+            Bun.sleep(300).then(() => reachable(far("site"), 10_000)),
+          ]),
+        );
+        expect(copy).toContain("the remote stopped answering");
+        expect(tried).toBe("the remote stopped answering for 2 seconds");
+        expect(most).toBe(1);
+      } finally {
+        server.stop(true);
+      }
+    }, 60_000);
+
+    it("asks once more for a task's copy when the remote went quiet, and says why first", async () => {
+      const w = world(),
+        server = silent(),
+        root = join(w.top, "tasks", "T-60"),
+        whys: string[] = [];
+      try {
+        // The connection is back at the second asking.
+        const work = await withEnv(soon, () =>
+          prepare(
+            { ...w.project, remote: `http://127.0.0.1:${server.port}/acme/app.git` },
+            "T-60",
+            root,
+            [],
+            undefined,
+            (why) => {
+              whys.push(why);
+              sh(join(root, "host.git"), "remote", "set-url", "origin", w.remote);
+            },
+          ),
+        );
+        expect(whys).toEqual(["git ls-remote: the remote stopped answering for 2 seconds (127.0.0.1)"]);
+        expect(work).toMatchObject({ branch: "hypha/t-60", base: "main" });
+        expect(existsSync(join(work.dir, "README.md"))).toBe(true);
+      } finally {
+        server.stop(true);
+      }
+    }, 60_000);
+
+    it("fails a task's copy after the second asking, in words that say what happened", async () => {
+      const w = world(),
+        server = silent(),
+        whys: string[] = [];
+      try {
+        const said = await withEnv(soon, () =>
+          prepare(
+            { ...w.project, remote: `http://127.0.0.1:${server.port}/acme/app.git` },
+            "T-61",
+            join(w.top, "tasks", "T-61"),
+            [],
+            undefined,
+            (why) => whys.push(why),
+          ).then(
+            () => "it was made",
+            (e) => String(e.message),
+          ),
+        );
+        expect(said).toBe("git ls-remote: the remote stopped answering for 2 seconds (127.0.0.1)");
+        expect(whys).toHaveLength(1);
+      } finally {
+        server.stop(true);
+      }
+    }, 60_000);
+
+    it("does not ask again a remote that answered no, or one that answered", async () => {
+      const w = world(),
+        whys: string[] = [];
+      const again = (why: string) => void whys.push(why);
+      await expect(
+        prepare({ ...w.project, remote: join(w.top, "no-such.git") }, "T-62", join(w.top, "a"), [], undefined, again),
+      ).rejects.toThrow(/repository|does not exist|not found/i);
+      await prepare(w.project, "T-63", join(w.top, "b"), [], undefined, again);
+      expect(whys).toEqual([]);
+    });
+
+    it("leaves a fetch's progress out of what it says went wrong, and knows a connection that broke", async () => {
+      // What a fetch asked for its progress leaves behind when the connection breaks in the middle.
+      const broke =
+        "!printf 'remote: Counting objects: 50%% (1/2)\\rremote: Counting objects: 100%% (2/2), done.\\nReceiving objects:  40%% (2/5)\\rfatal: early EOF\\n' >&2; exit 1";
+      const e: GitError = await git(null, ["-c", `alias.broke=${broke}`, "broke"]).then(
+        () => {
+          throw new Error("it ended well");
+        },
+        (e) => e,
+      );
+      expect(e.message).toBe("git -c: fatal: early EOF");
+      expect(e.network).toBe(true);
+    });
   });
 });
 
