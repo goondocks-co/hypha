@@ -55,6 +55,50 @@ describe("a personal host", () => {
       expect(tasks.events(c, id).at(-1)).toMatchObject({ type: "passed", data: { from: "bench-a", to: "bench-b" } });
     }));
 
+  it("leaves interrupted work with its own host when the only other host has stopped answering too", () =>
+    world(async ({ c, clock, host }) => {
+      host("U1", "bench-a");
+      host("U1", "bench-b");
+      const opened = routing.open(c, { ask: "A job", createdBy: "person:U1", project: PROJECT });
+      if (!opened.ok) throw new Error(opened.message);
+      const id = opened.task.id,
+        holder = tasks.get(c, id)!.assignee!,
+        other = holder === "bench-a" ? "bench-b" : "bench-a",
+        first = routing.claim(c, id, holder);
+      if (!first.ok) throw new Error(first.message);
+      // Both machines are cut off together a quarter of a minute later (one network, say). When the lease runs
+      // out both are "here" and neither is answering: moving the work from one silent host to another would
+      // only end the first one's run when they come back.
+      clock.at += 15_000;
+      people.touch(c, holder);
+      people.touch(c, other);
+      clock.at = first.expires;
+      expect(people.agent(c, other)?.here).toBe(true);
+      tasks.tick(c, routing.reoffer);
+      expect(tasks.get(c, id)).toMatchObject({ state: "submitted", assignee: holder, lease: null });
+      expect(offers({ c } as World, other)).toEqual([]);
+    }));
+
+  it("gives work back to a host it was moved from for not answering, when the host it moved to stops in its turn", () =>
+    world(async ({ c, clock, host }) => {
+      host("U1", "bench-a");
+      const opened = routing.open(c, { ask: "A job", createdBy: "person:U1", project: PROJECT });
+      if (!opened.ok) throw new Error(opened.message);
+      const id = opened.task.id,
+        first = routing.claim(c, id, "bench-a");
+      if (!first.ok) throw new Error(first.message);
+      clock.at = first.expires;
+      host("U1", "bench-b");
+      tasks.tick(c, routing.reoffer);
+      const second = routing.claim(c, id, "bench-b");
+      if (!second.ok) throw new Error(second.message);
+      // The first machine is back and the second has gone. The first never said no to the work.
+      clock.at = second.expires;
+      host("U1", "bench-a");
+      tasks.tick(c, routing.reoffer);
+      expect(tasks.get(c, id)).toMatchObject({ state: "submitted", assignee: "bench-a", lease: null });
+    }));
+
   it("gives interrupted work back to its own host when that host is still answering, whoever else is here", () =>
     world(async ({ c, clock, host }) => {
       host("U1", "bench-a");

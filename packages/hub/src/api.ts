@@ -23,8 +23,12 @@ import * as tasks from "./tasks";
 
 const no = (error: ErrorCode, message: string) => ({ ok: false as const, error, message });
 
-/** The agent this call acts as, if the caller may. A person's first use of a free name takes it. */
-function actAs(c: Ctx, who: people.Who, name: string): Result<{ agent: string }> {
+/**
+ * The agent this call acts as, if the caller may. A person's first use of a free name takes it. `heard`: the
+ * call is the agent's own word, so the agent was heard from now. Not so when the hub reads again for a call
+ * that has been waiting: whoever asked may have gone since.
+ */
+function actAs(c: Ctx, who: people.Who, name: string, heard = true): Result<{ agent: string }> {
   name = name.toLowerCase();
   if (who.taskId)
     return who.agent === name ? { ok: true, agent: name } : no("not_yours", `This token acts only as ${who.agent}.`);
@@ -33,7 +37,7 @@ function actAs(c: Ctx, who: people.Who, name: string): Result<{ agent: string }>
     if (!made.ok) return made;
   } else if (!people.mayActAs(c, who, name))
     return no("not_yours", `The name ${name} belongs to someone else's agent.`);
-  people.touch(c, name);
+  if (heard) people.touch(c, name);
   return { ok: true, agent: name };
 }
 
@@ -127,6 +131,7 @@ export async function call(
   raw: unknown,
   version = PROTOCOL_VERSION,
   read?: Read,
+  heard = true,
 ): Promise<Result<Record<string, unknown>>> {
   if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
   if (version < PROTOCOL_VERSION) return no("old_protocol", old(version));
@@ -138,7 +143,7 @@ export async function call(
 
   let me = "";
   if ("agent" in a && typeof a.agent === "string") {
-    const as = actAs(c, who, a.agent);
+    const as = actAs(c, who, a.agent, heard);
     if (!as.ok) return as;
     me = as.agent;
   }

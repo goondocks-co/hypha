@@ -297,15 +297,30 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
 
 // ---------- when a host does not take it, or goes away ----------
 
-/** The next host for work the hub placed: never one that has passed on it, and no new owner to ask once one has said yes. */
-function next(c: Ctx, t: Task, from: string): Choice | undefined {
+/**
+ * Is a host still answering? One that is running starts a call at least every 50 seconds (its inbox waits
+ * that long at most), and every RENEW_EVERY_MS while it holds work. So one not heard from for a minute has
+ * gone. `here` cannot say this when a lease runs out: it allows as long as a lease lasts, and a host says
+ * other things after its last renewal, so at that moment a host that stopped is still "here" by a few
+ * seconds, every time.
+ */
+const answering = (c: Ctx, h: people.Agent) => c.now() - h.seenAt < 2 * RENEW_EVERY_MS;
+
+/**
+ * The next host for work the hub placed: never one that has said no to it, and no new owner to ask once one
+ * has said yes. A host the hub took it from for not answering has said nothing, and may be given it again
+ * later. `answers`: only a host that is answering now, for work whose own host has stopped.
+ */
+function next(c: Ctx, t: Task, from: string, answers = false): Choice | undefined {
   if (!routed(c, t.id)) return undefined;
   const approved = approvals(c, t);
   const tried = tasks
     .events(c, t.id)
-    .filter((e) => e.type === "passed")
+    .filter((e) => e.type === "passed" && e.actor !== "hub")
     .map((e) => String(e.data.from));
-  return candidates(c, asker(c, t), t.project, approved, [...tried, from]).find((x) => !x.gate || !approved.length);
+  return candidates(c, asker(c, t), t.project, approved, [...tried, from]).find(
+    (x) => (!x.gate || !approved.length) && (!answers || answering(c, x.host)),
+  );
 }
 
 /** Give a task to another host. Returns the host to offer it to now, or null when its owner is being asked first. */
@@ -334,14 +349,6 @@ export function decline(c: Ctx, taskId: string, agent: string, reason: string): 
 }
 
 /**
- * Is a host whose lease has just run out still answering? A host that is, calls every RENEW_EVERY_MS: it
- * renews. So one not heard from for two of those has gone. `here` cannot say this: it allows as long as a
- * lease lasts, and a host says other things after its last renewal (it reads its inbox, it posts), so at the
- * moment its lease runs out a host that stopped is still "here" by a few seconds, every time.
- */
-const answering = (c: Ctx, h: people.Agent) => c.now() - h.seenAt < 2 * RENEW_EVERY_MS;
-
-/**
  * Who an interrupted task is offered to now (for `tasks.tick`). Work the hub placed can move to an eligible
  * host: it goes back to its own when that host is still answering, else to another that may take it. With
  * nobody to pass it to, the offer waits for its previous host while its terms still allow it.
@@ -351,10 +358,13 @@ export function reoffer(c: Ctx, t: Task): string | null {
   const h = people.agent(c, t.assignee),
     auto = routed(c, t.id);
   if (!auto && !isHost(c, h)) return t.assignee;
-  const m = isHost(c, h) ? terms(c, h, asker(c, t), approvals(c, t)) : null;
-  if (h && m?.ok && !m.gate && (!auto || (eligible(h, t.project) && answering(c, h)))) return h.name;
-  const to = next(c, t, t.assignee);
-  if (!to && (!m || (m.ok && !m.gate))) return t.assignee;
+  const m = isHost(c, h) ? terms(c, h, asker(c, t), approvals(c, t)) : null,
+    may = !!m?.ok && !m.gate;
+  if (h && may && (!auto || (eligible(h, t.project) && answering(c, h)))) return h.name;
+  // Its own host may still take it and has stopped: it goes only to a host that is answering, so that two
+  // machines cut off together do not have the work moved from one that is silent to another that is.
+  const to = next(c, t, t.assignee, may);
+  if (!to && (!m || may)) return t.assignee;
   const reason =
     m && !m.ok
       ? m.message

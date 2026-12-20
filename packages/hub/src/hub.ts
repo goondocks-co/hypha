@@ -289,7 +289,9 @@ export class Hub extends DurableObject<Env> {
       if (!who) return Hub.SIGNED_OUT;
       const since = renamed(who.person);
       if (since) return since;
-      r = await api.call(this.c, who, tool, tool === "inbox" ? { ...a, ack: [] } : args, version, this.read);
+      // Read again for the caller, who has said nothing since: this is not word from it (see `answering` in
+      // routing.ts, which a host that stopped while its inbox waited would otherwise pass for a while).
+      r = await api.call(this.c, who, tool, tool === "inbox" ? { ...a, ack: [] } : args, version, this.read, false);
     }
     // Saying what an agent is, or naming a lead, changes the list on that person's Home.
     if (r.ok && (tool === "declare" || tool === "task_token")) slack.stale(this.c, who.person);

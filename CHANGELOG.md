@@ -11,7 +11,7 @@ release they lead to.
   the hub gave the work back to that host if it had been heard from in the last two minutes. A host that has
   just stopped always has been, so the work waited for a machine that was closed while another stood idle.
   Now it goes back only to a host heard from in the last minute, and otherwise to another host that may take
-  it. Work that names its host still waits for that host.
+  it and is itself answering. Work that names its host still waits for that host.
 
 ## v0.13.3 — 2026-12-19
 
