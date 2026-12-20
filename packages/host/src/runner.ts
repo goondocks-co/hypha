@@ -970,10 +970,12 @@ export async function clearLeft(
       try {
         // Older files did not have a reported field.
         const text = JSON.stringify({ ...left, reported: left.reported ?? null });
-        // The task may have come back here and ended again while the hub was asked, leaving a report of its
-        // own: only the one that was sent goes.
-        if ((await o.said(g.task, left.run, text)) && !o.here(g.task) && read() === was)
+        if (await o.said(g.task, left.run, text)) {
+          // The task may have come back here and ended again while the hub was asked, leaving a report of its
+          // own: only the one that was sent goes, and a newer one is for the next look, with the folder as it is.
+          if (o.here(g.task) || read() !== was) continue;
           rmSync(usageFile, { force: true });
+        }
       } catch (e) {
         // The hub could not be asked: looked at again the next time, with the folder as it is.
         log(`could not say what its run here used: ${String(e).slice(0, 160)}`);

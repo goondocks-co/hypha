@@ -2058,14 +2058,10 @@ describe("a task that was cut off at work", () => {
       file3 = join(dirname(newer.dir), "usage.json"),
       later = JSON.stringify({ run: 2, counted: [], reported: null });
     writeFileSync(file3, text);
-    const o3 = {
-      ...o,
-      ended: async () => null,
-      said: async () => (writeFileSync(file3, later), true),
-      log: newer.w.settings.log,
-    };
+    const o3 = { ...o, said: async () => (writeFileSync(file3, later), true), log: newer.w.settings.log };
     expect(await clearLeft(newer.w.settings.tasksDir, o3)).toEqual([]);
     expect(readFileSync(file3, "utf8")).toBe(later);
+    expect(existsSync(going.fileOf(newer.w.settings.tasksDir, "T-1"))).toBe(true); // found again at the next look
   }, 30_000);
 
   it("keeps the folder of a task that is still open, and clears it up once the task has ended", async () => {
