@@ -244,18 +244,17 @@ export function host(d: Deps): Host {
     asking = true;
     void d
       .accountsAsked(true)
-      .then(() =>
-        Promise.all(
-          queue.map(async (q) => {
-            const chosen = await q.again?.().catch(() => null);
-            // One that cannot be chosen for now keeps what it had, and one that has begun meanwhile has begun.
-            if (!chosen || "no" in chosen || !queue.includes(q)) return;
-            if (chosen.driver.name !== q.settings.driver.name)
-              d.log(`${q.taskId} will be led by ${chosen.driver.name}, not ${q.settings.driver.name}`);
-            q.settings = chosen;
-          }),
-        ),
-      )
+      .then(async () => {
+        // One after another, as offers are considered: choosing looks at the machine's checkouts with git.
+        for (const q of [...queue]) {
+          const chosen = queue.includes(q) && (await q.again?.().catch(() => null));
+          // One that cannot be chosen for now keeps what it had, and one that has begun meanwhile has begun.
+          if (!chosen || "no" in chosen || !queue.includes(q)) continue;
+          if (chosen.driver.name !== q.settings.driver.name)
+            d.log(`${q.taskId} will be led by ${chosen.driver.name}, not ${q.settings.driver.name}`);
+          q.settings = chosen;
+        }
+      })
       .catch(() => {})
       .finally(() => {
         asking = false;
