@@ -47,9 +47,11 @@ export interface Deps {
   accounts?(harness: string): Account[];
   /**
    * Resolves when each harness has been asked which of its accounts are signed in (accounts.ts). A task taken
-   * up again is given its account only after that: before it, only the default account is known.
+   * up again is given its account only after that: before it, only the default account is known. With
+   * `again`, each is asked now though it was asked within the hour: a lead that failed may have found its
+   * sign-in gone.
    */
-  accountsAsked?(): Promise<void>;
+  accountsAsked?(again?: boolean): Promise<void>;
   /**
    * What this machine cannot do now, found by trying it (remotes.ts): run git, push to a project's remote,
    * open a pull request as its owner. Left out: nothing is known of any of it, and nothing is said.
@@ -259,6 +261,9 @@ export function host(d: Deps): Host {
     if (id !== null) offers.set(id, r.acknowledged);
     void r.done.then((o: Outcome) => {
       d.log(`${taskId} ${o.ended}: ${o.detail.split("\n")[0]!.slice(0, 160)}`);
+      // A sign-in that ran out is found by the lead that needed it. The harnesses are asked again now, not
+      // at the next hour, so the task after this one is led by one that can run.
+      if (o.ended === "failed") void d.accountsAsked?.(true);
       runs.delete(taskId);
       on.delete(taskId);
       // A run can end while parked (it was stopped, or the host is going away): it is not coming back for a place.
@@ -331,11 +336,11 @@ export function host(d: Deps): Host {
    * that must lead it, for a task taken up again in a session that harness keeps; with `prefer`, the one that
    * leads it if it can, and another does if not. `no`: why it cannot run here.
    */
-  async function fit(task: Task, harness?: string, prefer = false): Promise<Settings | { no: string }> {
+  async function fit(task: Task, harness?: string, prefer = false, say = true): Promise<Settings | { no: string }> {
     if (prefer && harness) {
       const wanted = harness;
       harness = undefined;
-      const any = await fit(task);
+      const any = await fit(task, undefined, false, false);
       if ("no" in any || any.driver.name === wanted) return any;
       const same = await fit(task, wanted);
       // Only where it would have been chosen at all: on an account that may be used now, or a key lent for it.
@@ -384,9 +389,17 @@ export function host(d: Deps): Host {
       // A task taken up again goes on with the harness its session is in, whatever is ticked now: which
       // account it runs on is settled where it is taken up.
       leads = own ? (harness ? able : able.filter(signedIn)) : able.filter(lent);
+    // A harness whose every account has said it is signed out leads the owner's work only when no other can:
+    // its default account is still run on when it is all there is, and then the harness says what is wrong.
+    const out = (l: Driver) => own && !lent(l) && !!d.accounts && d.accounts(l.name).every((a) => a.signedIn === false);
+    const ready = leads.filter((l) => !out(l)),
+      first = ready.length ? ready : leads;
     const driver = harness
       ? leads.find((l) => l.name === harness)
-      : (leads.find((l) => l.name === cfg.lead) ?? leads[0]);
+      : (first.find((l) => l.name === cfg.lead) ?? first[0]);
+    const wanted = !harness && driver && leads.find((l) => l.name === cfg.lead);
+    if (say && wanted && wanted !== driver && out(wanted))
+      d.log(`${taskId} is led by ${driver.name}: ${wanted.name} says it is signed out`);
     if (!all.length) return no(`\`${cfg.name}\` has no harness installed that Hypha can lead with.`);
     if (harness && !all.some((l) => l.name === harness))
       return no(`\`${cfg.name}\` no longer leads with ${harness}, which this task's session was begun in.`);

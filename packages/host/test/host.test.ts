@@ -490,6 +490,62 @@ describe("a host", () => {
     expect(off.started[0]!.settings).toMatchObject({ driver: { name: "claude" }, sandbox: null });
   });
 
+  it("leads with another harness while the one set to lead says it is signed out, runs on that one when it is all there is, and asks again after a task that failed", async () => {
+    const account = (harness: string, signedIn: boolean | null) => [{ harness, name: "default", dir: null, signedIn }],
+      own = { confine: { ...defaults().confine, on: false }, lead: "claude" };
+    // Claude Code, set to lead, has said its sign-in is gone; Codex is signed in. As a host is whose owner's
+    // sign-in ran out while it was away: the default account is still returned, since it may be all there is.
+    const asked: (boolean | undefined)[] = [];
+    let claude: boolean | null = false;
+    const s = setup(
+      {
+        accounts: (h) => account(h, h === "claude" ? claude : true),
+        accountsAsked: async (again) => void asked.push(again),
+      },
+      own,
+    );
+    await s.h.declare();
+    expect(s.calls[0]!.args.card.harnesses).toEqual(["claude", "codex"]);
+    await s.h.take([offer("T-1")]);
+    expect(s.started[0]!.settings).toMatchObject({ driver: { name: "codex" }, sandbox: null });
+    expect(s.logs).toContain("T-1 is led by codex: claude says it is signed out");
+    // It ends well: nobody is asked anything.
+    s.started[0]!.finish();
+    await Bun.sleep(0);
+    expect(asked).toEqual([]);
+
+    // Signed in again, or never asked: the harness set to lead leads, and nothing is said.
+    for (const now of [true, null]) {
+      claude = now;
+      const n = s.started.length;
+      await s.h.take([offer(`T-${n + 1}`, n + 1)]);
+      expect(s.started[n]!.settings.driver.name).toBe("claude");
+      expect(s.logs.filter((l) => l.includes("is led by"))).toHaveLength(1);
+    }
+    // A task that fails may have found a sign-in gone: each harness is asked again now, not at the next hour.
+    s.started[1]!.finish({
+      ended: "failed",
+      detail: "The lead (claude) stopped with an error: Failed to authenticate",
+    });
+    await Bun.sleep(0);
+    expect(asked).toEqual([true]);
+
+    // Every harness signed out: the one set to lead runs, and says itself what is wrong.
+    const none = setup({ accounts: (h) => account(h, false) }, own);
+    await none.h.take([offer("T-1")]);
+    expect(none.started[0]!.settings.driver.name).toBe("claude");
+    expect(none.logs.filter((l) => l.includes("is led by"))).toEqual([]);
+
+    // A key lent to the project is what a confined task of the owner's runs on: the sign-in is not asked about.
+    const lent = setup(
+      { accounts: (h) => account(h, h !== "claude"), secretsDir: keys(["claude"]) },
+      { lead: "claude" },
+    );
+    await lent.h.take([offer("T-1")]);
+    expect(lent.started[0]!.settings).toMatchObject({ driver: { name: "claude" } });
+    expect(lent.started[0]!.settings.sandbox).not.toBeNull();
+  });
+
   it("leads with a harness that runs on its owner's sign-in alone only that owner's own work, outside the sandbox, while it is signed in", async () => {
     // As every harness led over the Agent Client Protocol is: no key it could run on, and not started in a sandbox.
     const open = { name: "opencode", bin: "opencode", open: true } as Driver,

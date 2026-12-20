@@ -7,6 +7,12 @@ release they lead to.
 
 ## Unreleased
 
+- A host no longer keeps leading with a harness whose sign-in has run out. While the harness set to lead
+  says it is signed out and another one can lead, the other leads the owner's work, and the log says which.
+  After a task fails the host asks each harness again at once whether it is signed in. Before, it went on
+  leading with the one set to lead and every task failed the same way. With no harness signed in, the one
+  set to lead still runs and says itself what is wrong.
+
 ## v0.13.6 — 2026-12-19
 
 [Full notes](docs/releases/v0.13.6.md)
