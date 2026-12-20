@@ -534,8 +534,6 @@ export async function prepare(
   // A copy left here by an earlier run of this task may hold commits that reached nowhere else. It is set
   // aside, what it has is brought into the new copy, and it is removed only when the new copy is whole.
   const before = existsSync(join(root, "work")) ? `${root}.before` : null;
-  // A copy is made here anew: nothing written down of an earlier one may have this one removed.
-  rmSync(root + LEFT, { force: true });
   if (before) {
     remove(before);
     renameSync(root, before);
@@ -557,6 +555,9 @@ export async function prepare(
     throw e;
   }
   if (before) remove(before);
+  // The copy here is a new one: what was written down of an earlier one that could not be removed is not
+  // to have this one removed. Until here it stands, for an earlier one that was put back.
+  rmSync(root + LEFT, { force: true });
   return work;
 }
 
@@ -801,13 +802,13 @@ export function discard(w: Work): string | null {
 export function discardLeft(tasksDir: string, skip: (task: string) => boolean): string[] {
   if (!existsSync(tasksDir)) return [];
   const gone: string[] = [];
-  for (const name of readdirSync(tasksDir)) {
-    // Only a file of that name beside a task's folder is read as one: never the tasks' folder itself.
-    const task = /^(T-\d+)\.left$/.exec(name)?.[1];
+  for (const e of readdirSync(tasksDir, { withFileTypes: true })) {
+    // Only a plain file named for a task, beside its folder, is read as one.
+    const task = e.isFile() ? /^(T-\d+)\.left$/.exec(e.name)?.[1] : undefined;
     if (!task || skip(task)) continue;
     try {
       remove(join(tasksDir, task));
-      rmSync(join(tasksDir, name), { force: true });
+      rmSync(join(tasksDir, e.name), { force: true });
       gone.push(task);
     } catch {
       // Still held: tried again at the next look.

@@ -2131,11 +2131,13 @@ describe("a task that was cut off at work", () => {
       expect(existsSync(root3)).toBe(false);
       expect(existsSync(mark)).toBe(false);
       expect(said("can be removed now")).toEqual(["T-1 the folder it was at work in can be removed now, and is gone"]);
-      // A file of that name in a task's folder is the task's own, and no reason to remove anything.
+      // A file of that name in a task's folder is the task's own, and no reason to remove anything; nor is
+      // a folder of that name beside it.
       const d4 = harness([atWork]);
       const mine = await cutOff(d4);
       writeFileSync(join(dirname(mine.dir), ".left"), "");
-      writeFileSync(join(dirname(mine.dir), "left-to-remove"), "");
+      writeFileSync(join(dirname(mine.dir), "T-1.left"), "");
+      mkdirSync(`${dirname(mine.dir)}.left`);
       expect(await clearLeft(mine.w.settings.tasksDir, { ...o, ended: async () => false })).toEqual([]);
       expect(existsSync(join(mine.dir, "half.txt"))).toBe(true);
     }

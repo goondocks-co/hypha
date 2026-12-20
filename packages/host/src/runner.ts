@@ -1034,7 +1034,7 @@ async function cleanWork(
       const held = discard(work);
       if (held)
         log(
-          `its folder cannot be removed yet, some program is still in it (${held.slice(0, 160)}): the host tries again within the hour`,
+          `its folder cannot be removed yet, some program is still in it (${held.slice(0, 160)}): the host tries again at its next clearing up`,
         );
     } catch (e) {
       log(`its folder could not be removed, nor written down to be tried again: ${String(e).slice(0, 160)}`);
