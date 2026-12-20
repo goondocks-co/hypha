@@ -2087,32 +2087,46 @@ describe("a task that was cut off at work", () => {
     expect(await clearLeft(w.settings.tasksDir, o)).toEqual(["T-1"]);
     expect(existsSync(dirname(dir))).toBe(false);
 
-    // One that cannot be removed yet (on Windows, a folder some program is still in; here, one whose place
-    // may not be written to) is said, marked and left, and goes at a later look, when it can.
-    if (!windows) {
+    // One that cannot be removed yet is said, marked and left, and goes at a later look, when it can. On
+    // Windows that is a folder some program is still in, as a plugin's helper was when this was found; a
+    // program is put in it here. Elsewhere nothing holds a folder so, and one whose place may not be written
+    // to stands in.
+    {
       const d3 = harness([atWork]);
       const held = await cutOff(d3),
         root3 = dirname(held.dir),
-        o3 = { ...o, log: held.w.settings.log };
-      chmodSync(held.w.settings.tasksDir, 0o500);
+        o3 = { ...o, log: held.w.settings.log },
+        said = (text: string) => held.w.logs.filter((l) => l.includes(text));
+      let letGo: () => Promise<unknown>;
+      if (windows) {
+        const inIt = Bun.spawn(["ping", "-n", "60", "127.0.0.1"], {
+          cwd: held.dir,
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+          windowsHide: true,
+        });
+        letGo = () => (inIt.kill(), inIt.exited);
+      } else {
+        chmodSync(held.w.settings.tasksDir, 0o500);
+        letGo = async () => chmodSync(held.w.settings.tasksDir, 0o700);
+      }
       try {
         expect(await clearLeft(held.w.settings.tasksDir, o3)).toEqual([]);
         expect(existsSync(join(held.dir, "half.txt"))).toBe(false); // what could go has gone
-        expect(readdirSync(root3)).toEqual(["left-to-remove"]);
-        expect(held.w.logs.filter((l) => l.includes("its folder cannot be removed yet"))).toHaveLength(1);
+        expect(readdirSync(root3)).toContain("left-to-remove");
+        expect(said("its folder cannot be removed yet, some program is still in it")).toHaveLength(1);
         expect(await clearLeft(held.w.settings.tasksDir, o3)).toEqual([]); // still held: marked again, said once
-        expect(readdirSync(root3)).toEqual(["left-to-remove"]);
+        expect(readdirSync(root3)).toContain("left-to-remove");
       } finally {
-        chmodSync(held.w.settings.tasksDir, 0o700);
+        await letGo();
       }
       expect(await clearLeft(held.w.settings.tasksDir, { ...o3, here: () => true })).toEqual([]); // at work here again
       expect(existsSync(root3)).toBe(true);
       expect(await clearLeft(held.w.settings.tasksDir, o3)).toEqual([]);
       expect(existsSync(root3)).toBe(false);
-      expect(held.w.logs.filter((l) => l.includes("can be removed now, and is gone"))).toEqual([
-        "T-1 the folder it was at work in can be removed now, and is gone",
-      ]);
-      expect(held.w.logs.filter((l) => l.includes("its folder cannot be removed yet"))).toHaveLength(1);
+      expect(said("can be removed now")).toEqual(["T-1 the folder it was at work in can be removed now, and is gone"]);
+      expect(said("its folder cannot be removed yet")).toHaveLength(1);
     }
 
     // One that holds commits that reached nowhere else is kept, as at the end of any run, and is not looked at again.
