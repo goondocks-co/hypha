@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -2050,6 +2050,22 @@ describe("a task that was cut off at work", () => {
     ).toEqual([]);
     expect(existsSync(join(root2, "usage.json"))).toBe(true);
     expect(kept.w.logs.filter((l) => l.includes("usage that the hub has not accepted is kept in"))).toHaveLength(1);
+
+    // The task came back here and ended again while the hub was asked, and left a report of its own: the
+    // hub took the one that was sent, and the newer one stays.
+    const d3 = harness([atWork]);
+    const newer = await cutOff(d3),
+      file3 = join(dirname(newer.dir), "usage.json"),
+      later = JSON.stringify({ run: 2, counted: [], reported: null });
+    writeFileSync(file3, text);
+    const o3 = {
+      ...o,
+      ended: async () => null,
+      said: async () => (writeFileSync(file3, later), true),
+      log: newer.w.settings.log,
+    };
+    expect(await clearLeft(newer.w.settings.tasksDir, o3)).toEqual([]);
+    expect(readFileSync(file3, "utf8")).toBe(later);
   }, 30_000);
 
   it("keeps the folder of a task that is still open, and clears it up once the task has ended", async () => {

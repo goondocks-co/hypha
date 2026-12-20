@@ -957,9 +957,12 @@ export async function clearLeft(
     // or would not take it from a host the task had left): said now, whether or not the task has ended, so
     // that it is counted and the folder is not kept for its sake.
     const usageFile = join(g.work.root, "usage.json");
-    let left: UsageReport | null = null;
+    const read = () => (existsSync(usageFile) ? readFileSync(usageFile, "utf8") : null);
+    let was: string | null = null,
+      left: UsageReport | null = null;
     try {
-      if (o.said && existsSync(usageFile)) left = JSON.parse(readFileSync(usageFile, "utf8")) as UsageReport;
+      was = o.said ? read() : null;
+      left = was === null ? null : (JSON.parse(was) as UsageReport);
     } catch {
       // A report that cannot be read is kept where it is, as one the hub would not take is.
     }
@@ -967,7 +970,10 @@ export async function clearLeft(
       try {
         // Older files did not have a reported field.
         const text = JSON.stringify({ ...left, reported: left.reported ?? null });
-        if ((await o.said(g.task, left.run, text)) && !o.here(g.task)) rmSync(usageFile, { force: true });
+        // The task may have come back here and ended again while the hub was asked, leaving a report of its
+        // own: only the one that was sent goes.
+        if ((await o.said(g.task, left.run, text)) && !o.here(g.task) && read() === was)
+          rmSync(usageFile, { force: true });
       } catch (e) {
         // The hub could not be asked: looked at again the next time, with the folder as it is.
         log(`could not say what its run here used: ${String(e).slice(0, 160)}`);

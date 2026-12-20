@@ -253,6 +253,9 @@ export async function call(
       // The holder posts with its epoch. A lead on the task's own token is not the holder, and posts as itself.
       // What a holder says its run has used is counted, and may stop work a pool can no longer pay for.
       if (d.epoch !== undefined && d.kind === "usage") {
+        // Asked again here: Slack may have been waited for since the caller was let act as this agent, and
+        // a name can change hands in that time.
+        if (!people.mayActAs(c, who, me)) return no("not_yours", `The name ${me} belongs to someone else's agent.`);
         const r = routing.used(c, d.task_id, me, d.epoch, d.text);
         return r.ok || seen ? r : no("not_found", `There is no task ${d.task_id}.`);
       }

@@ -131,6 +131,35 @@ describe("what a run used", () => {
         error: "stale_epoch",
       });
       expect([spent("team"), spent("lab")]).toEqual([2, 0]);
+      // Nor when they take the task under that name and hold it: their own run is theirs to say, no other.
+      c.sql.exec("UPDATE tasks SET lease_expires = 0, assignee = NULL WHERE id = ?", t.id);
+      tasks.tick(c);
+      const third = await u3("claim", { agent: "pool-1", task_id: t.id });
+      expect(await post(u3, "pool-1", third.epoch, usedText(first.epoch, 0))).toMatchObject({
+        ok: false,
+        error: "not_yours",
+      });
+      expect(await post(u3, "pool-1", third.epoch, usedText(third.epoch, 500_000))).toEqual({ ok: true });
+      expect([spent("team"), spent("lab")]).toEqual([2, 0]);
+      expect(usage.total(usage.used(c)).usd).toBe(2.5);
+    }));
+
+  it("keeps a run with the person its work was for when it was taken, though the agent that asked has left the list", () =>
+    world(async ({ c, cmd, host, as }) => {
+      host("U1", "host-a");
+      cmd("U1", "C1", "price model-x 1 0.1 5");
+      const u1 = await as("U1"),
+        made = await u1("create_task", { agent: "lead-1", ask: "A job", assignee: "host-a", project: PROJECT }),
+        id = (made as { task: { id: string } }).task.id;
+      const { epoch } = await u1("claim", { agent: "host-a", task_id: id });
+      const post = (input: number) =>
+        u1("post", { agent: "host-a", task_id: id, epoch, kind: "usage", text: usedText(epoch, input) });
+      const mine = () => usage.total(usage.used(c, { person: "U1" })).usd;
+      expect(await post(1_000_000)).toEqual({ ok: true });
+      expect(mine()).toBe(1);
+      expect(cmd("U1", "C1", "forget lead-1")).toContain("off the list");
+      expect(await post(2_000_000)).toEqual({ ok: true });
+      expect(mine()).toBe(2);
     }));
 
   it("is priced by model, a dated name by the longest priced name it begins with, and cache writes dearer than input", () =>

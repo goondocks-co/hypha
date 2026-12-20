@@ -389,7 +389,7 @@ export function claim(c: Ctx, taskId: string, agent: string, again?: number): Re
   // One held back for other tasks is taken by nobody yet, and is not moved on for being asked about. One its
   // holder takes up again is already where it may be: nothing is asked of a holder that renews, either.
   if (!t || !isHost(c, h) || t.state !== "submitted" || (t.assignee && t.assignee !== agent) || t.waiting)
-    return tasks.claim(c, taskId, agent, again);
+    return tasks.claim(c, taskId, agent, again, t && { person: asker(c, t).person });
   const m = terms(c, h, asker(c, t), approvals(c, t));
   if (!m.ok || m.gate) {
     // Offered here and no longer allowed here: it moves on or ends, so it does not wait for nothing.
@@ -399,7 +399,7 @@ export function claim(c: Ctx, taskId: string, agent: string, again?: number): Re
     }
     return m.ok ? fail("not_yours", `${t.id} may run on \`${agent}\` only once <@${h.owner}> has said yes to it.`) : m;
   }
-  const r = tasks.claim(c, taskId, agent);
+  const r = tasks.claim(c, taskId, agent, undefined, { person: asker(c, t).person });
   if (!r.ok) return r;
   c.sql.exec("UPDATE tasks SET pool = ? WHERE id = ?", m.pool, taskId);
   return { ...r, task: tasks.get(c, taskId)! };
@@ -425,19 +425,25 @@ export function used(c: Ctx, taskId: string, agent: string, epoch: number, text:
     t = tasks.get(c, taskId);
   if (!t) return posted;
   const run = tasks.events(c, t.id).find((e) => e.type === "claimed" && e.data.epoch === report.run);
+  // Whose the agent was when it took the run, where that was written down (claims from 0.13.5 on). A name
+  // taken off the list is anyone's to use next, and the runs under it stay the person's who made them: the
+  // one who has the name now says nothing of them, holding the task or not.
+  const owner = run?.actor === `agent:${agent}` ? run.data.owner : undefined,
+    same = typeof owner === "string" && owner === people.agent(c, agent)?.owner;
+  if (posted.ok && typeof owner === "string" && !same)
+    return fail("not_yours", `Run ${report.run} of ${t.id} was not ${agent}'s, so ${agent} cannot say what it used.`);
   // A run that was cut off says what it used once its host is back, with the epoch it had. By then the task
-  // may have gone to another holder or have ended. It is still what that run used: taken from the agent
-  // whose run it was, while that name is still the person's it was when the run began (a name taken off the
-  // list is anyone's to use next). Without this a host that lost a task could never say it, and kept the
-  // task's folder for good waiting to.
-  if (!posted.ok) {
-    const whose = run?.actor === `agent:${agent}` ? run.data.owner : null;
-    if (report.run !== epoch || typeof whose !== "string" || whose !== people.agent(c, agent)?.owner) return posted;
-  }
-  // The pool the host was in when it took the run, where that was written down (claims from 0.13.5 on):
-  // a host that has changed pools since does not move what the run cost to another budget.
-  const pool = (run && "pool" in run.data ? (run.data.pool as string | null) : pools.of(c, agent)) ?? null;
-  const kept = usage.keep(c, t, agent, report, { person: asker(c, t).person, pool });
+  // may have gone to another holder or have ended. It is still what that run used, and is taken from the
+  // agent whose run it was. Without this a host that lost a task could never say it, and kept the task's
+  // folder for good waiting to.
+  if (!posted.ok && (report.run !== epoch || !same)) return posted;
+  // The pool the host was in when it took the run, and who the work was for then, where written down: a
+  // host that has changed pools since, or an asking agent whose name has passed on, does not move what the
+  // run cost to another budget or another person's share.
+  const at = <T>(key: "pool" | "person", now: () => T) => (run && key in run.data ? (run.data[key] as T) : now()),
+    pool = at<string | null | undefined>("pool", () => pools.of(c, agent)) ?? null,
+    person = at<string | null>("person", () => asker(c, t).person);
+  const kept = usage.keep(c, t, agent, report, { person, pool });
   if (!kept.ok) return posted.ok ? kept : posted;
   if (!posted.ok) tasks.record(c, t, "post", `agent:${agent}`, { kind: "usage", text });
   if (pool) meter(c, pool);

@@ -821,8 +821,9 @@ meanwhile: the run is ended first, so that two leads never work in one folder, t
 task's folder is kept exactly as it is. What that run had used is still said: the hub takes a run's usage
 from the host whose run it was, with the epoch it had, after the task has gone to another holder or has
 ended, also when the host's owner can no longer see the task (it went on to someone else's host). Each claim
-writes down whose the agent was and which pool it was in: the report is taken only while the name is still
-that person's, and it counts against that pool whatever pool the host is in by then. A report the host could
+writes down whose the agent was, which pool it was in and who the work was for: a run's usage is taken only
+while the name is still that person's, holding the task or not, and it counts against that pool and that
+person's share whatever has changed by then. A report the host could
 not send at the time is sent when it next looks over the folders of tasks that were cut off. The same for a
 laptop that was closed with a task at work and
 opened again: its processes are as they were, and so is its claim unless someone else was given the task.
