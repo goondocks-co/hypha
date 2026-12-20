@@ -1,6 +1,6 @@
 {
   "name": "hypha",
-  "version": "0.13.4",
+  "version": "0.13.5",
   "description": "Connect Codex sessions to your team's Hypha workspace in Slack.",
   "author": {
     "name": "Hypha"

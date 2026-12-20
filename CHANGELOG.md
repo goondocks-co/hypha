@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.13.5 — 2026-12-19
+
+[Full notes](docs/releases/v0.13.5.md)
+
 - A host that lost a task says what its run used, and lets the task's folder go. When work moved to another
   host, the first host's last usage report was refused, because the task was no longer its own: the figures
   were never counted, and the host kept the task's folder for good, waiting to send them. Now the hub takes a
