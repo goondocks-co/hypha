@@ -8,7 +8,15 @@
 // The order is always: the opener's own host, then a pool, then another person's offered host. Once an
 // owner has said yes, work that host fails or declines moves only to the opener's own hosts, a pool, or the
 // host already approved, never to a third person's.
-import { PROJECT, isTerminal, type Actor, type ErrorCode, type Result, type Task } from "@hypha/protocol";
+import {
+  PROJECT,
+  RENEW_EVERY_MS,
+  isTerminal,
+  type Actor,
+  type ErrorCode,
+  type Result,
+  type Task,
+} from "@hypha/protocol";
 import { first, rows, type Ctx } from "./db";
 import * as channels from "./channels";
 import * as people from "./people";
@@ -326,8 +334,17 @@ export function decline(c: Ctx, taskId: string, agent: string, reason: string): 
 }
 
 /**
+ * Is a host whose lease has just run out still answering? A host that is, calls every RENEW_EVERY_MS: it
+ * renews. So one not heard from for two of those has gone. `here` cannot say this: it allows as long as a
+ * lease lasts, and a host says other things after its last renewal (it reads its inbox, it posts), so at the
+ * moment its lease runs out a host that stopped is still "here" by a few seconds, every time.
+ */
+const answering = (c: Ctx, h: people.Agent) => c.now() - h.seenAt < 2 * RENEW_EVERY_MS;
+
+/**
  * Who an interrupted task is offered to now (for `tasks.tick`). Work the hub placed can move to an eligible
- * host. With nobody to pass it to, the offer waits for its previous host while its terms still allow it.
+ * host: it goes back to its own when that host is still answering, else to another that may take it. With
+ * nobody to pass it to, the offer waits for its previous host while its terms still allow it.
  */
 export function reoffer(c: Ctx, t: Task): string | null {
   if (!t.assignee) return null;
@@ -335,7 +352,7 @@ export function reoffer(c: Ctx, t: Task): string | null {
     auto = routed(c, t.id);
   if (!auto && !isHost(c, h)) return t.assignee;
   const m = isHost(c, h) ? terms(c, h, asker(c, t), approvals(c, t)) : null;
-  if (h && m?.ok && !m.gate && (!auto || eligible(h, t.project))) return h.name;
+  if (h && m?.ok && !m.gate && (!auto || (eligible(h, t.project) && answering(c, h)))) return h.name;
   const to = next(c, t, t.assignee);
   if (!to && (!m || (m.ok && !m.gate))) return t.assignee;
   const reason =

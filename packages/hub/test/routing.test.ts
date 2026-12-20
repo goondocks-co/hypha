@@ -33,6 +33,46 @@ describe("a personal host", () => {
       expect(tasks.get(c, opened.task.id)).toMatchObject({ state: "submitted", assignee: "bench-b" });
     }));
 
+  it("moves interrupted work to its owner's other host when its own stopped answering, though it spoke after its last renewal", () =>
+    world(async ({ c, clock, host }) => {
+      host("U1", "bench-a");
+      const opened = routing.open(c, { ask: "A job", createdBy: "person:U1", project: PROJECT });
+      if (!opened.ok) throw new Error(opened.message);
+      const id = opened.task.id,
+        first = routing.claim(c, id, "bench-a");
+      if (!first.ok) throw new Error(first.message);
+      // It read its inbox a quarter of a minute after it took the task, and then the machine was closed.
+      clock.at += 15_000;
+      people.touch(c, "bench-a");
+      // When its lease runs out the person's second machine is here. The first was heard from 105 seconds
+      // ago: "here" by the two minutes a host is allowed, and gone by any reading of what it has done since.
+      clock.at = first.expires;
+      host("U1", "bench-b");
+      expect(people.agent(c, "bench-a")?.here).toBe(true);
+      tasks.tick(c, routing.reoffer);
+      expect(tasks.get(c, id)).toMatchObject({ state: "submitted", assignee: "bench-b", lease: null });
+      expect(offers({ c } as World, "bench-b")).toEqual([id]);
+      expect(tasks.events(c, id).at(-1)).toMatchObject({ type: "passed", data: { from: "bench-a", to: "bench-b" } });
+    }));
+
+  it("gives interrupted work back to its own host when that host is still answering, whoever else is here", () =>
+    world(async ({ c, clock, host }) => {
+      host("U1", "bench-a");
+      const opened = routing.open(c, { ask: "A job", createdBy: "person:U1", project: PROJECT });
+      if (!opened.ok) throw new Error(opened.message);
+      const id = opened.task.id,
+        first = routing.claim(c, id, "bench-a");
+      if (!first.ok) throw new Error(first.message);
+      // The host is running and says so, but the task's lease was not renewed (its run died, say).
+      clock.at = first.expires - RENEW_EVERY_MS;
+      people.touch(c, "bench-a");
+      clock.at = first.expires;
+      host("U1", "bench-b");
+      tasks.tick(c, routing.reoffer);
+      expect(tasks.get(c, id)).toMatchObject({ state: "submitted", assignee: "bench-a", lease: null });
+      expect(offers({ c } as World, "bench-b")).toEqual([]);
+    }));
+
   it("keeps interrupted work offered to its host until it returns when there is no replacement", () =>
     world(async ({ c, clock, host }) => {
       host("U1", "bench-a");

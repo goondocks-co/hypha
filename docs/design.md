@@ -800,8 +800,11 @@ since every pool's budget is counted with it.
 A run does not outlive the host that started it. If the host process is stopped, it ends its leads and
 everything in their sandboxes and reports nothing (killed outright, see above); a host that starts again
 asks for the tasks it still holds at once (below), and for one that does not the lease lapses within two
-minutes and the hub offers the task again. Work the hub placed goes back to its host if that host is here and
-may take it, else to another that may; with none, it waits for its own host while the rules allow. If the host
+minutes and the hub offers the task again. Work the hub placed goes back to its host if that host is still
+answering and may take it, else to another that may; with none, it waits for its own host while the rules
+allow. Still answering means heard from within a minute, two of the half-minutes a host renews at: a host that
+stopped is always within the two minutes that count as here when its lease runs out, since both run from the
+last thing it said. If the host
 cannot renew before its last confirmed lease runs out, the lead keeps working on this machine. The host starts
 no new push or hand-back, and the confined lead's proxy closes connections to everything except the harness's
 provider and the hub. A push already underway can finish. An unconfined lead can still write outside this
