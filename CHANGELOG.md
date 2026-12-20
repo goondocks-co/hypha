@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+- A host on Windows finds a program installed after the host was. Task Scheduler starts it with the Path of
+  the day `hypha-host install` ran, so `gh` installed since was found by its owner's terminal and not by the
+  host, which said it had no `gh`. A host there now reads Windows' stored Path, the machine's and the
+  person's, each time it starts, and looks in the folders added since.
+- A host on Windows leads with OpenCode installed with npm. npm's script for it starts a program of its own
+  and not Node, a shape the host did not read, so the harness was not listed though it was installed.
+
 ## v0.13.2 — 2026-12-19
 
 [Full notes](docs/releases/v0.13.2.md)
