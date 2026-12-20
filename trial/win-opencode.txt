@@ -1,0 +1,2 @@
+opencode 1.18.29
+Microsoft Windows [Version 10.0.26300.10253]
