@@ -940,13 +940,49 @@ export async function clearLeft(
     ended(task: string): Promise<boolean | null>;
     /** Is it running here, held for room, or waiting to be taken up again? */
     here(task: string): boolean;
+    /**
+     * Say to the hub what a run here used (its usage report, as it was kept), with that run's epoch. True
+     * when the hub took it; false when it would not; it throws when the hub could not be asked. Asked of
+     * every folder that holds a report, also one whose task is still open.
+     */
+    said?(task: string, run: number, text: string): Promise<boolean>;
     log: Settings["log"];
   },
 ): Promise<string[]> {
   const cleared: string[] = [];
   for (const g of going.all(tasksDir)) {
-    if (o.here(g.task) || !(await o.ended(g.task).catch(() => null)) || o.here(g.task)) continue;
+    if (o.here(g.task)) continue;
     const log = (text: string) => o.log(`${g.task} ${text}`);
+    // What the run that was cut off here had used, when it could not be said then (the hub was out of reach,
+    // or would not take it from a host the task had left): said now, whether or not the task has ended, so
+    // that it is counted and the folder is not kept for its sake.
+    const usageFile = join(g.work.root, "usage.json");
+    const read = () => (existsSync(usageFile) ? readFileSync(usageFile, "utf8") : null);
+    let was: string | null = null,
+      left: UsageReport | null = null;
+    try {
+      was = o.said ? read() : null;
+      left = was === null ? null : (JSON.parse(was) as UsageReport);
+    } catch {
+      // A report that cannot be read is kept where it is, as one the hub would not take is.
+    }
+    if (o.said && left && Number.isInteger(left.run)) {
+      try {
+        // Older files did not have a reported field.
+        const text = JSON.stringify({ ...left, reported: left.reported ?? null });
+        if (await o.said(g.task, left.run, text)) {
+          // The task may have come back here and ended again while the hub was asked, leaving a report of its
+          // own: only the one that was sent goes, and a newer one is for the next look, with the folder as it is.
+          if (o.here(g.task) || read() !== was) continue;
+          rmSync(usageFile, { force: true });
+        }
+      } catch (e) {
+        // The hub could not be asked: looked at again the next time, with the folder as it is.
+        log(`could not say what its run here used: ${String(e).slice(0, 160)}`);
+        continue;
+      }
+    }
+    if (o.here(g.task) || !(await o.ended(g.task).catch(() => null)) || o.here(g.task)) continue;
     let progress: Progress | undefined;
     try {
       progress = await collect(g.work);
@@ -954,7 +990,7 @@ export async function clearLeft(
       log(`could not check the branch: ${String((e as Error).message)}`);
     }
     going.drop(tasksDir, g.task);
-    await cleanWork(null, g.work, progress, !!progress, () => false, join(g.work.root, "usage.json"), log);
+    await cleanWork(null, g.work, progress, !!progress, () => false, usageFile, log);
     if (!existsSync(g.work.root)) {
       log("has ended, so the folder it was at work in here is gone");
       cleared.push(g.task);

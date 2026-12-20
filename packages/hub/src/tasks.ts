@@ -380,6 +380,8 @@ export function claim(
   taskId: string,
   agent: string,
   again?: number,
+  /** Written down with the claim, beside whose the agent is and its pool: who the work is for (routing.asker). */
+  more: { person?: string | null } = {},
 ): Result<{ epoch: number; expires: number; resume: boolean; task: Task }> {
   const t = get(c, taskId);
   if (!t) return fail("not_found", `There is no task ${taskId}.`);
@@ -422,7 +424,12 @@ export function claim(
     taskId,
   );
   const task = get(c, taskId)!;
-  record(c, task, "claimed", `agent:${agent}`, { epoch, resume, ...(back && { again: true }) });
+  // Whose the agent was and which pool it was in when it took this run, and who the work was for: a name
+  // can pass to someone else and a host can change pools, and what the run used is still that person's to
+  // say, that pool's to pay and that asker's share.
+  const owner = (first(c, "SELECT owner FROM agents WHERE name = ?", agent)?.owner as string | undefined) ?? null,
+    pool = (first(c, "SELECT pool FROM pool_hosts WHERE host = ?", agent)?.pool as string | undefined) ?? null;
+  record(c, task, "claimed", `agent:${agent}`, { epoch, resume, ...(back && { again: true }), owner, pool, ...more });
   return { ok: true, epoch, expires, resume, task };
 }
 

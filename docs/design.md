@@ -818,7 +818,14 @@ reason to throw that work away). When the hub answers again it says whose the ta
 this host's again because its lease ran out and nobody else was given the task ("The lease"): the lease is
 confirmed and what was held back is sent. Another's, because it was claimed again or offered to another host
 meanwhile: the run is ended first, so that two leads never work in one folder, the log says so, and the
-task's folder is kept exactly as it is. The same for a laptop that was closed with a task at work and
+task's folder is kept exactly as it is. What that run had used is still said: the hub takes a run's usage
+from the host whose run it was, with the epoch it had, after the task has gone to another holder or has
+ended, also when the host's owner can no longer see the task (it went on to someone else's host). Each claim
+writes down whose the agent was, which pool it was in and who the work was for: a run's usage is taken only
+while the name is still that person's, holding the task or not, and it counts against that pool and that
+person's share whatever has changed by then. A report the host could
+not send at the time is sent when it next looks over the folders of tasks that were cut off. The same for a
+laptop that was closed with a task at work and
 opened again: its processes are as they were, and so is its claim unless someone else was given the task.
 (A hub of 0.10.1 or before gives no claim back once its two minutes have run out: the run is ended, and
 goes on in its session when the task is offered to this host again.)
