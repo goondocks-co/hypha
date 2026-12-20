@@ -1098,6 +1098,7 @@ describe("a task on a host", () => {
     // The same for a GitHub Enterprise Cloud tenant's API, and for a host name written in capitals.
     { stored: true, only: undefined, remote: "work-github:acme/app.git", api: "api.acme.ghe.com", pr: false },
     { stored: true, only: undefined, remote: "ssh://git@SSH.GitHub.com:443/acme/app.git", api: "api.github.com" },
+    { stored: true, only: undefined, remote: "SSH://git@github.com/acme/app.git", api: "api.github.com" },
   ] as { stored: boolean; only?: string[]; remote?: string; api?: string; pr?: boolean }[])(
     "lends a confined task the project API key for pull requests alone, when one is kept (%j)",
     async ({ stored, only, remote = "https://example.test/acme/app.git", api = "api.example.test", pr = true }) => {

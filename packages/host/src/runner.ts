@@ -28,6 +28,7 @@ import {
   handBack,
   prepare,
   pullRequest,
+  hostOf,
   plain,
   share,
   type Progress,
@@ -1063,7 +1064,7 @@ async function setUpLead(
     cacheDir = join(work.root, CACHE);
   mkdirSync(leadDir, { recursive: true });
   const mine = forProject(s.secretsDir, s.project.name);
-  const remoteHost = s.project.remote.match(/^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^:/]+)/)?.[1]?.toLowerCase() ?? "";
+  const remoteHost = hostOf(s.project.remote)?.toLowerCase() ?? "";
   // GitHub takes ssh on port 443 under a second name.
   const apiHost = `api.${remoteHost === "ssh.github.com" ? "github.com" : remoteHost}`;
   // A secret for the project's own API reaches a task only for pull requests, whatever else it was kept for:
