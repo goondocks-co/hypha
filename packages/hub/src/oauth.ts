@@ -99,9 +99,19 @@ export function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
 function page(title: string, body: string, status = 200, headers = new Headers()): Response {
   headers.set("content-type", "text/html; charset=utf-8");
   headers.set("cache-control", "no-store");
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("referrer-policy", "same-origin");
+  // The page that asks comes with the sign-in library's own policy, which forbids framing it. The pages that only
+  // say what went wrong get the same here. No `form-action`: the form's answer is a redirect to Slack and on to the
+  // app's own address, and a browser holds every step of that to the rule.
+  if (!headers.has("content-security-policy"))
+    headers.set(
+      "content-security-policy",
+      "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+    );
   return new Response(
-    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>${ICON}
-<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem}button{font:inherit;padding:.5rem 1rem;margin-right:.5rem}</style>
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>${ICON}
+<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem}button{font:inherit;padding:.5rem 1rem;margin-right:.5rem}</style>
 <h1>${esc(title)}</h1>${body}`,
     { status, headers },
   );

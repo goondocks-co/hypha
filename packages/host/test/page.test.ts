@@ -193,8 +193,11 @@ describe("the host's own page", () => {
     expect(page).toContain('<div class="warn" id="nopr"></div>');
     expect(page).toContain("state.noGit ?");
     expect(page).toContain("state.noPullRequest ?");
-    expect(page).toContain('<input type="checkbox" id="auto"> Keep hypha-host current by itself.');
+    expect(page).toContain('<input type="checkbox" id="auto"> <span>Keep hypha-host current by itself.');
     expect(page).toContain('autoUpdate: $("auto").checked');
+    // A warning's red has a lighter one for a dark window: the one colour was 2.9 to 1 there.
+    expect(page).toContain("@media (prefers-color-scheme:dark){:root{--warn:#f08a80}}");
+    expect(page).toContain(".warn{color:var(--warn)}");
     // The hub's release beside its address, and what an older hub means in the line for what needs a person.
     expect(page).toContain('(state.hub ? " (Hypha " + state.hub + ")" : "")');
     expect(page).toContain(", state.unlisted, state.hubOld, ");

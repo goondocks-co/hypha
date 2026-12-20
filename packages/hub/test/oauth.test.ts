@@ -177,6 +177,9 @@ describe("signing in through a browser", () => {
     expect(flow.html).toContain("<strong>client.example</strong>");
     expect(flow.html).toContain("its name is not verified");
     expect(flow.asked.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    // Its form's answer goes on to Slack and then to the app's own address: no rule on where a form may lead.
+    expect(flow.asked.headers.get("content-security-policy")).not.toContain("form-action");
+    expect(flow.html).toContain('<html lang="en">');
     // Slack is asked only who the person is.
     expect(Object.fromEntries(flow.toSlack!.searchParams)).toMatchObject({
       response_type: "code",
@@ -284,6 +287,16 @@ describe("signing in through a browser", () => {
     const elsewhere = await authorize(clientId, { workspace: "T0NEVERHEARDOF", person: "U1" });
     expect(elsewhere.back!.status).toBe(403);
     expect(await elsewhere.back!.text()).toContain("Hypha is not in that workspace");
+
+    // The pages that only say what went wrong cannot be framed either, and load nothing.
+    const bare = await get("/authorize");
+    expect(bare.status).toBe(400);
+    expect(await bare.text()).toContain("Could not sign in");
+    for (const said of [bare, elsewhere.back!]) {
+      expect(said.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+      expect(said.headers.get("content-security-policy")).toContain("default-src 'none'");
+      expect(said.headers.get("x-content-type-options")).toBe("nosniff");
+    }
     expect(await hub.signIns("U1")).toEqual([]);
   });
 

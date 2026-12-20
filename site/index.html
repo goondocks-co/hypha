@@ -120,7 +120,8 @@
           <a href="/setup/#1-the-hub-once-per-slack-workspace">Set up the hub and Slack app first.</a>
         </p>
         <p>
-          Install Git. To run tasks on this machine, sign in to Claude Code or Codex. Both installers verify the
+          Install Git. To run tasks on this machine, sign in to Claude Code or Codex, or to
+          <a href="/setup/#other-harnesses">another coding tool a host can lead</a>. Both installers verify the
           download’s SHA-256 checksum.
         </p>
         <h3 id="windows">Windows 11 · PowerShell</h3>
@@ -159,7 +160,7 @@ hypha-host install</code></pre>
           <li>Under <strong>What this machine takes</strong>, turn on <strong>Take work</strong>.</li>
           <li>
             In <strong>Folders to look in for projects</strong>, enter one checkout or parent folder per line. Choose
-            Claude Code or Codex under <strong>Lead with</strong> and click <strong>Save</strong>.
+            your coding tool under <strong>Lead with</strong> and click <strong>Save</strong>.
           </li>
           <li>Check <strong>Projects found</strong>. Untick any repositories you want to exclude and save again.</li>
         </ol>
@@ -170,9 +171,10 @@ hypha-host install</code></pre>
         <details>
           <summary>Updates and optional beta channel</summary>
           <p>
-            Hosts follow stable by default. Run <code>hypha-host update --channel beta</code> to include betas and
-            release candidates, or <code>hypha-host update --channel stable</code> to switch back. After an update, run
-            <code>hypha-host install</code> when the host is idle to restart it.
+            A host keeps itself current. It looks for a newer release once a day and moves to it when no task is running
+            or waiting, with nothing for you to do. Hosts follow stable releases by default. Run
+            <code>hypha-host update --channel beta</code> to include betas and release candidates, or
+            <code>hypha-host update --channel stable</code> to switch back.
             <a href="/setup/#updating-a-host">How updates work →</a>
           </p>
         </details>

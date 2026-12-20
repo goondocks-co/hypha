@@ -11,6 +11,9 @@ export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === "/health") return Response.json({ ok: true });
+    // The hub's address alone, opened in a browser: the one page it has for people.
+    if (url.pathname === "/" && req.method === "GET")
+      return new Response(null, { status: 302, headers: { location: "/pipeline", "cache-control": "no-store" } });
 
     const links = env.LINKS.getByName("links");
     if (url.pathname.startsWith("/slack/") && req.method === "POST") {
