@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.13.3 — 2026-12-19
+
+[Full notes](docs/releases/v0.13.3.md)
+
 - A host on Windows finds a program installed after the host was. Task Scheduler starts it with the Path of
   the day `hypha-host install` ran, so `gh` installed since was found by its owner's terminal and not by the
   host, which said it had no `gh`. A host there now reads Windows' stored Path, the machine's and the
