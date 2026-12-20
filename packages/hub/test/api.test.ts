@@ -833,6 +833,24 @@ describe("over HTTP", () => {
     expect(await waited).toMatchObject({ ok: false, error: "not_found" });
   });
 
+  it("does not take the end of an inbox's wait for word from whoever asked", async () => {
+    const hub = env.HUB.getByName("T0HEARD");
+    const a = await hub.issue("U1", "mac");
+    await hub.call(a, "declare", { agent: "bench", kind: "host" });
+    const seen = () =>
+      runInDurableObject(
+        hub,
+        async (_o, state) =>
+          state.storage.sql.exec("SELECT seen_at FROM agents WHERE name = 'bench'").one().seen_at as number,
+      );
+    const waiting = hub.call(a, "inbox", { agent: "bench", wait_s: 1 });
+    await new Promise((r) => setTimeout(r, 200));
+    const asked = await seen();
+    // Nothing arrives. The hub reads the inbox again when the wait is over, for a caller who may have gone.
+    expect(await waiting).toMatchObject({ ok: true, items: [] });
+    expect(await seen()).toBe(asked);
+  });
+
   it("wakes a waiting inbox when something arrives, and sets the alarm for the lease", async () => {
     const hub = env.HUB.getByName("T0WAIT");
     const a = await hub.issue("U1", "mac"),
