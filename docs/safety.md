@@ -195,7 +195,10 @@ What that does and does not protect:
 - A secret with no "Limit to" can be used for any request to its host: a task may make any call there, as
   you, with that key. A limit (the pull-request one, or lines of your own) narrows that to named calls. The
   one exception is a secret for the project's own API host, such as `api.github.com`: it reaches a task only
-  for pull requests, under the pull-request limit unless it was kept with limits of its own. Keeping one
+  for pull requests, under the pull-request limit unless it was kept with limits of its own. A key for
+  GitHub's API (`api.github.com`, or `api.<name>.ghe.com`) is held to that for every project, however the
+  project's remote is written: before 0.13.6 a remote that named GitHub by an ssh alias, or by
+  `ssh.github.com`, was not recognised, and such a key kept with no limit reached the task with none. Keeping one
   here for a project is what lets that project's confined tasks open a pull request: there is no setting
   beside it.
 - The reply is not cleaned. If a service echoes the key back in a reply or an error, the task can read it.

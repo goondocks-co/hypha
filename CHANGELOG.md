@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+- A key for GitHub's API reaches a confined task only for pull requests, however the project's remote is
+  written. The host recognised the project's own API by putting `api.` before the remote's host name. With
+  a remote that names GitHub by an ssh alias, or by `ssh.github.com`, that matched nothing, and a key kept
+  for `api.github.com` with no limit of its own was lent with none: the task could make any call the key
+  allows. Now such a key is held to the pull-request limit for every project, and `ssh.github.com` is read
+  as GitHub. A key kept with limits of its own is unchanged, and so is the owner's own unconfined work, which
+  is lent nothing.
+
 ## v0.13.5 — 2026-12-19
 
 [Full notes](docs/releases/v0.13.5.md)
