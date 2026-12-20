@@ -952,6 +952,10 @@ export async function clearLeft(
   },
 ): Promise<string[]> {
   const cleared: string[] = [];
+  // First the folders that could not be removed when their tasks were done with them: nothing that goes
+  // wrong with another task's folder below keeps these from being tried.
+  for (const task of discardLeft(tasksDir, o.here))
+    o.log(`${task} the folder it was at work in can be removed now, and is gone`);
   for (const g of going.all(tasksDir)) {
     if (o.here(g.task)) continue;
     const log = (text: string) => o.log(`${g.task} ${text}`);
@@ -998,9 +1002,6 @@ export async function clearLeft(
       cleared.push(g.task);
     }
   }
-  // And the folders that could not be removed when their tasks were done with them.
-  for (const task of discardLeft(tasksDir, o.here))
-    o.log(`${task} the folder it was at work in can be removed now, and is gone`);
   return cleared;
 }
 
@@ -1028,14 +1029,15 @@ async function cleanWork(
   if (existsSync(usageFile)) log(`usage that the hub has not accepted is kept in ${usageFile}`);
   else if (!checked) log(`work that could not be checked is kept in ${work.root}`);
   else if (!localWorkers && (!progress?.ahead || handed || shared(work, progress))) {
+    // The task has its result either way, and this is no part of it.
     try {
-      discard(work);
+      const held = discard(work);
+      if (held)
+        log(
+          `its folder cannot be removed yet, some program is still in it (${held.slice(0, 160)}): the host tries again within the hour`,
+        );
     } catch (e) {
-      // The task has its result all the same, and this is no part of it.
-      const why = String((e as Error).message).slice(0, 160);
-      log(
-        `its folder cannot be removed yet, some program is still in it (${why}): the host tries again within the hour`,
-      );
+      log(`its folder could not be removed, nor written down to be tried again: ${String(e).slice(0, 160)}`);
     }
   } else log(`commits that reached neither the remote nor the checkout are kept in ${work.root}`);
 }
