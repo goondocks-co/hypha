@@ -603,7 +603,10 @@ permission. For a confined task to open a pull request, on GitHub:
 
 The task never holds the key. The host puts it on the few calls that limit allows, and on one accepted pull
 request call per run. Pull requests work for GitHub only: the host looks for the API at `api.` followed by
-the remote's host name, and checks that GitHub's pull-request reference for the branch points at the
+the remote's host name (`ssh.github.com` is read as `github.com`). A remote that names GitHub by an ssh
+alias of your own does not say where the project is: its confined tasks are told to open no pull request, and
+a key for GitHub's API is held to the pull-request limit all the same. The host checks that GitHub's
+pull-request reference for the branch points at the
 branch's tip; if it cannot, the result says it could not confirm one. Not run: these steps as a whole, though one
 pull request has been opened this way on a limited key.
 

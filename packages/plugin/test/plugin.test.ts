@@ -117,7 +117,20 @@ describe.each(SHELLS.map((s) => [s.name, s] as const))(
         },
         { HYPHA_KEEP_S: "0.1" },
       );
-      await m.until(() => hub.routes().filter((r) => r === "renew").length >= 2);
+      // The keeper is watched too: one that ended before it renewed twice is the failure, with what it said,
+      // and not half a minute of waiting for calls that will not come.
+      let ended: { code: number; err: string } | undefined;
+      void keeper.done.then((r) => (ended = r));
+      const renewed = () => hub.routes().filter((r) => r === "renew").length >= 2;
+      await m.until(
+        () => renewed() || !!ended,
+        30_000,
+        () => `the keeper is still running, and the hub was called for ${hub.routes().join(", ") || "nothing"}`,
+      );
+      if (!renewed())
+        throw new Error(
+          `the keeper ended with code ${ended!.code} before it renewed twice (${hub.routes().join(", ")}): ${ended!.err.slice(0, 600)}`,
+        );
       hub.given = ["a claim ended"];
       expect((await keeper.done).code).toBe(0);
     }, 120_000);

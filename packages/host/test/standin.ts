@@ -230,9 +230,10 @@ export function machine(session = "0a1b2c3d-1111-2222-3333-444455556666") {
         if (!again || !crashed(r)) return r;
       }
     },
-    async until(test: () => boolean, ms = 30_000) {
+    /** `seen`: what there was instead, for the failure to say: a wait that runs out with nothing said cannot be read afterwards. */
+    async until(test: () => boolean, ms = 30_000, seen?: () => string) {
       for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) if (test()) return;
-      throw new Error("waited too long");
+      throw new Error(`waited too long${seen ? `: ${seen()}` : ""}`);
     },
     async gone() {
       hub.stop();

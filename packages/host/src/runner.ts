@@ -28,6 +28,7 @@ import {
   handBack,
   prepare,
   pullRequest,
+  hostOf,
   plain,
   share,
   type Progress,
@@ -1026,6 +1027,9 @@ async function cleanWork(
   else log(`commits that reached neither the remote nor the checkout are kept in ${work.root}`);
 }
 
+/** A secret's host that is GitHub's API: github.com's, or that of a GitHub Enterprise Cloud tenant (`api.<name>.ghe.com`). */
+export const forgeApi = (host: string): boolean => /^api\.(?:github\.com|[a-z0-9-]+\.ghe\.com)$/i.test(host);
+
 const shared = (w: Work, p: Progress | undefined) =>
   !!p && Object.entries(p.heads).every(([b, sha]) => w.shared[b] === sha);
 
@@ -1060,13 +1064,17 @@ async function setUpLead(
     cacheDir = join(work.root, CACHE);
   mkdirSync(leadDir, { recursive: true });
   const mine = forProject(s.secretsDir, s.project.name);
-  const apiHost = `api.${s.project.remote.match(/^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^:/]+)/)?.[1] ?? ""}`;
+  const remoteHost = hostOf(s.project.remote)?.toLowerCase() ?? "";
+  // GitHub takes ssh on port 443 under a second name.
+  const apiHost = `api.${remoteHost === "ssh.github.com" ? "github.com" : remoteHost}`;
   // A secret for the project's own API reaches a task only for pull requests, whatever else it was kept for:
-  // keeping one here for the project is what lets a confined lead open one.
+  // keeping one here for the project is what lets a confined lead open one. A key for GitHub's API is held
+  // to that whatever the remote looks like: a remote may name GitHub by an ssh alias of the owner's, which
+  // says nothing of where the project is, and a limit must not hang on recognising it.
   // An unconfined lead is the owner's own work with the owner's own environment: nothing is lent, nothing
   // swapped, and it opens a pull request with whatever sign-in the owner has for the project's forge.
   const lent = s.sandbox
-    ? lend(mine.map((x) => (x.host === apiHost ? { ...x, only: x.only ?? PRESETS.pr! } : x)))
+    ? lend(mine.map((x) => (x.host === apiHost || forgeApi(x.host) ? { ...x, only: x.only ?? PRESETS.pr! } : x)))
     : { env: {}, creds: [] };
   // Where the host found beforehand that a pull request cannot be opened from here, the lead is told to open
   // none and why, instead of finding out by trying: its branch would not reach the remote (and a lead waits

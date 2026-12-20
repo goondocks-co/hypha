@@ -1090,14 +1090,21 @@ describe("a task on a host", () => {
     { stored: false, only: undefined },
     { stored: true, only: undefined },
     { stored: true, only: ["GET /repos/{project}"] },
-  ])(
+    // GitHub's second name for ssh is GitHub.
+    { stored: true, only: undefined, remote: "ssh://git@ssh.github.com:443/acme/app.git", api: "api.github.com" },
+    // The remote names GitHub by an ssh alias of the owner's. Nothing says the project is on GitHub, so the
+    // lead is told to open no pull request; and a key for GitHub's API is held to the limit all the same.
+    { stored: true, only: undefined, remote: "work-github:acme/app.git", api: "api.github.com", pr: false },
+    // The same for a GitHub Enterprise Cloud tenant's API, and for a host name written in capitals.
+    { stored: true, only: undefined, remote: "work-github:acme/app.git", api: "api.acme.ghe.com", pr: false },
+    { stored: true, only: undefined, remote: "ssh://git@SSH.GitHub.com:443/acme/app.git", api: "api.github.com" },
+    { stored: true, only: undefined, remote: "SSH://git@github.com/acme/app.git", api: "api.github.com" },
+  ] as { stored: boolean; only?: string[]; remote?: string; api?: string; pr?: boolean }[])(
     "lends a confined task the project API key for pull requests alone, when one is kept (%j)",
-    async ({ stored, only }) => {
+    async ({ stored, only, remote = "https://example.test/acme/app.git", api = "api.example.test", pr = true }) => {
       const { h } = hub(),
         driver = harness(["printf '%s\\n' 'SAY VERDICT: done'"]),
         w = world(driver, h);
-      const remote = "https://example.test/acme/app.git",
-        api = "api.example.test";
       if (stored)
         put(w.settings.secretsDir, {
           name: "PROJECT_KEY",
@@ -1132,8 +1139,10 @@ describe("a task on a host", () => {
         // Keeping the key here for the project is the permission: there is no setting beside it.
         if (stored) {
           expect(lent).toMatchObject([{ name: "PROJECT_KEY", host: api, only: only ?? PRESETS.pr }]);
-          expect(instructions).toContain("open one pull request");
-          expect(instructions).toContain("the key lent for this is good for these calls only");
+          if (pr) {
+            expect(instructions).toContain("open one pull request");
+            expect(instructions).toContain("the key lent for this is good for these calls only");
+          } else expect(instructions).toContain("Do not open pull requests");
         } else {
           expect(lent).toEqual([]);
           expect(instructions).toContain("Do not open pull requests");
