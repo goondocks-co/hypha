@@ -237,15 +237,32 @@ export function host(d: Deps): Host {
   // still begin on a harness that has just signed out. One asking at a time: a failure meanwhile asks once
   // more after it, since a harness may have answered before it failed.
   let asking = false,
-    more = false;
+    more = false,
+    choosing = false,
+    anew = false;
   function askAgain() {
     if (!d.accountsAsked) return;
     if (asking) return void (more = true);
     asking = true;
     void d
       .accountsAsked(true)
-      .then(async () => {
-        // One after another, as offers are considered: choosing looks at the machine's checkouts with git.
+      .catch(() => {})
+      .then(() => {
+        asking = false;
+        if (more) {
+          more = false;
+          askAgain();
+        }
+        void chooseAgain();
+      });
+  }
+  /** One after another, as offers are considered: choosing looks at the machine's checkouts with git. */
+  async function chooseAgain() {
+    if (choosing) return void (anew = true); // an answer came meanwhile: the round is made once more
+    choosing = true;
+    try {
+      do {
+        anew = false;
         for (const q of [...queue]) {
           const chosen = queue.includes(q) && (await q.again?.().catch(() => null));
           // One that cannot be chosen for now keeps what it had, and one that has begun meanwhile has begun.
@@ -254,15 +271,10 @@ export function host(d: Deps): Host {
             d.log(`${q.taskId} will be led by ${chosen.driver.name}, not ${q.settings.driver.name}`);
           q.settings = chosen;
         }
-      })
-      .catch(() => {})
-      .finally(() => {
-        asking = false;
-        if (more) {
-          more = false;
-          askAgain();
-        }
-      });
+      } while (anew);
+    } finally {
+      choosing = false;
+    }
   }
 
   function fill() {
