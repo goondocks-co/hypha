@@ -423,12 +423,20 @@ export function used(c: Ctx, taskId: string, agent: string, epoch: number, text:
     );
   const posted = tasks.post(c, taskId, agent, epoch, "usage", text),
     t = tasks.get(c, taskId);
+  if (!t) return posted;
+  const run = tasks.events(c, t.id).find((e) => e.type === "claimed" && e.data.epoch === report.run);
   // A run that was cut off says what it used once its host is back, with the epoch it had. By then the task
-  // may have gone to another holder or have ended. It is still what that run used, and `keep` takes it only
-  // from the agent whose run it was. Without this a host that lost a task could never say it, and kept the
+  // may have gone to another holder or have ended. It is still what that run used: taken from the agent
+  // whose run it was, while that name is still the person's it was when the run began (a name taken off the
+  // list is anyone's to use next). Without this a host that lost a task could never say it, and kept the
   // task's folder for good waiting to.
-  if (!t || (!posted.ok && report.run !== epoch)) return posted;
-  const pool = pools.of(c, agent) ?? null;
+  if (!posted.ok) {
+    const whose = run?.actor === `agent:${agent}` ? run.data.owner : null;
+    if (report.run !== epoch || typeof whose !== "string" || whose !== people.agent(c, agent)?.owner) return posted;
+  }
+  // The pool the host was in when it took the run, where that was written down (claims from 0.13.5 on):
+  // a host that has changed pools since does not move what the run cost to another budget.
+  const pool = (run && "pool" in run.data ? (run.data.pool as string | null) : pools.of(c, agent)) ?? null;
   const kept = usage.keep(c, t, agent, report, { person: asker(c, t).person, pool });
   if (!kept.ok) return posted.ok ? kept : posted;
   if (!posted.ok) tasks.record(c, t, "post", `agent:${agent}`, { kind: "usage", text });

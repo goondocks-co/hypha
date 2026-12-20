@@ -11,8 +11,9 @@ release they lead to.
   host, the first host's last usage report was refused, because the task was no longer its own: the figures
   were never counted, and the host kept the task's folder for good, waiting to send them. Now the hub takes a
   run's usage from the host whose run it was, with the epoch it had, also after the task has moved on or
-  ended, and the host sends it when it clears the folder up once the task has ended. Needs both the hub and
-  the host of this release; with an earlier hub a host behaves as before.
+  ended, and also when the host's owner can no longer see the task. It counts against the pool the host was
+  in when it took the run, and is taken only while the host's name is still the same person's. A report a
+  host could not send at the time is sent at its next look over the folders of tasks that were cut off.
 
 ## v0.13.4 — 2026-12-19
 

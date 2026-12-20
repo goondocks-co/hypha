@@ -422,7 +422,11 @@ export function claim(
     taskId,
   );
   const task = get(c, taskId)!;
-  record(c, task, "claimed", `agent:${agent}`, { epoch, resume, ...(back && { again: true }) });
+  // Whose the agent was and which pool it was in when it took this run: a name can pass to someone else and
+  // a host can change pools, and what the run used is still that person's to say and that pool's to pay.
+  const owner = (first(c, "SELECT owner FROM agents WHERE name = ?", agent)?.owner as string | undefined) ?? null,
+    pool = (first(c, "SELECT pool FROM pool_hosts WHERE host = ?", agent)?.pool as string | undefined) ?? null;
+  record(c, task, "claimed", `agent:${agent}`, { epoch, resume, ...(back && { again: true }), owner, pool });
   return { ok: true, epoch, expires, resume, task };
 }
 

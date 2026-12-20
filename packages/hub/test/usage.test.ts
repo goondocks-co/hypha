@@ -1,9 +1,10 @@
 // What work used and what it cost: from the usage posts a host makes, priced from the workspace's list.
 import { describe, expect, it } from "vitest";
 import { BUDGET_WINDOW_MS, LEASE_MS } from "@hypha/protocol";
+import * as pools from "../src/pools";
 import * as tasks from "../src/tasks";
 import * as usage from "../src/usage";
-import { usedText, world } from "./sharing";
+import { PROJECT, usedText, world } from "./sharing";
 
 describe("what a run used", () => {
   it("counts once however often it is said, the latest totals replacing the ones before", () =>
@@ -66,6 +67,70 @@ describe("what a run used", () => {
       expect(await post(usedText(again.epoch, 1_000_000), "host-a", again.epoch)).toEqual({ ok: true });
       expect(await post(usedText(epoch, 0), "host-a2", epoch)).toMatchObject({ ok: false, error: "wrong_state" });
       expect(cost()).toBe(4.25);
+    }));
+
+  it("takes a cut-off run's figures from its host when the task has left its owner's sight, for the pool it ran in, and from nobody the name passed to", () =>
+    world(async ({ c, cmd, host, as, say, slackSays }) => {
+      slackSays.members.C3 = ["U3"];
+      slackSays.users.U3 = {};
+      host("UP", "pool-1", { pool: true });
+      cmd("UP", "C1", "pool create team");
+      cmd("UP", "C1", "pool create lab");
+      cmd("UP", "C1", "pool team host add pool-1");
+      cmd("UP", "C1", "pool team member add U3");
+      cmd("U3", "C3", `project add ${PROJECT}`);
+      cmd("UP", "C3", "pool attach team");
+      cmd("UP", "C1", "price model-x 1 0.1 5");
+      const up = await as("UP"),
+        u3 = await as("U3"),
+        t = await say("U3", "C3", "fix the build");
+      expect(t.assignee).toBe("pool-1");
+      const first = await up("claim", { agent: "pool-1", task_id: t.id });
+      const post = (who: typeof up, agent: string, epoch: number, text: string) =>
+        who("post", { agent, task_id: t.id, epoch, kind: "usage", text });
+      const spent = (pool: string) => usage.total(usage.used(c, { pool })).usd;
+      expect(await post(up, "pool-1", first.epoch, usedText(first.epoch, 1_000_000))).toEqual({ ok: true });
+      expect([spent("team"), spent("lab")]).toEqual([1, 0]);
+
+      // The pool's host stops, and the work goes on with its asker's own host. The pool host's owner is not
+      // in the channel, and the task no longer runs on anything of theirs: to them it is not there.
+      c.sql.exec("UPDATE tasks SET lease_expires = 0, assignee = NULL WHERE id = ?", t.id);
+      tasks.tick(c);
+      host("U3", "host-c");
+      const second = await u3("claim", { agent: "host-c", task_id: t.id });
+      expect(await up("get_task", { task_id: t.id })).toMatchObject({ ok: false, error: "not_found" });
+      // The host has moved to another pool meanwhile. What its run used is still said, and still the first pool's.
+      cmd("UP", "C1", "pool team host remove pool-1");
+      cmd("UP", "C1", "pool lab host add pool-1");
+      expect(pools.of(c, "pool-1")).toBe("lab");
+      expect(await post(up, "pool-1", first.epoch, usedText(first.epoch, 2_000_000))).toEqual({ ok: true });
+      expect([spent("team"), spent("lab")]).toEqual([2, 0]);
+      // Of a run that was not its own, and of a task that is not there, it is told the same thing.
+      expect(await post(up, "pool-1", second.epoch, usedText(second.epoch, 0))).toMatchObject({
+        ok: false,
+        error: "not_found",
+      });
+      expect(await post(up, "pool-1", first.epoch, usedText(first.epoch, 0, "model-x", { run: 99 }))).toMatchObject({
+        ok: false,
+        error: "not_found",
+      });
+      expect(await post(up, "pool-1", 1, "nonsense")).toMatchObject({ ok: false, error: "not_found" });
+      expect(
+        await up("post", { agent: "pool-1", task_id: "T-999", epoch: 1, kind: "usage", text: "{}" }),
+      ).toMatchObject({
+        ok: false,
+        error: "not_found",
+      });
+
+      // The name is taken off the list and someone else takes it: the asker, who can see the task. The run
+      // under that name was not theirs, and they say nothing of it.
+      expect(cmd("UP", "C1", "forget pool-1")).toContain("off the list");
+      host("U3", "pool-1");
+      expect(await post(u3, "pool-1", first.epoch, usedText(first.epoch, 0))).toMatchObject({
+        ok: false,
+        error: "stale_epoch",
+      });
+      expect([spent("team"), spent("lab")]).toEqual([2, 0]);
     }));
 
   it("is priced by model, a dated name by the longest priced name it begins with, and cache writes dearer than input", () =>

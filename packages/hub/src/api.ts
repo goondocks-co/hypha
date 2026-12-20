@@ -160,7 +160,11 @@ export async function call(
   let seen: Task | undefined;
   if (ABOUT_A_TASK.has(tool) && "task_id" in a && typeof a.task_id === "string") {
     seen = await visible(c, who, a.task_id, read);
-    if (!seen) return no("not_found", `There is no task ${a.task_id}.`);
+    // What a run used is its host's to say also when its owner can no longer see the task (it went on to
+    // someone else's host). `routing.used` takes it only from whose run it was, and anything else is
+    // answered below as for a task that is not there.
+    const usedByRun = tool === "post" && !who.taskId && "kind" in a && a.kind === "usage" && a.epoch !== undefined;
+    if (!seen && !usedByRun) return no("not_found", `There is no task ${a.task_id}.`);
   }
 
   switch (tool as ToolName) {
@@ -248,12 +252,14 @@ export async function call(
       const d = a as ToolArgs<"post">;
       // The holder posts with its epoch. A lead on the task's own token is not the holder, and posts as itself.
       // What a holder says its run has used is counted, and may stop work a pool can no longer pay for.
+      if (d.epoch !== undefined && d.kind === "usage") {
+        const r = routing.used(c, d.task_id, me, d.epoch, d.text);
+        return r.ok || seen ? r : no("not_found", `There is no task ${d.task_id}.`);
+      }
       if (d.epoch !== undefined)
-        return d.kind === "usage"
-          ? routing.used(c, d.task_id, me, d.epoch, d.text)
-          : d.kind === "session"
-            ? tasks.session(c, d.task_id, me, d.epoch, d.text)
-            : tasks.post(c, d.task_id, me, d.epoch, d.kind ?? "progress", d.text);
+        return d.kind === "session"
+          ? tasks.session(c, d.task_id, me, d.epoch, d.text)
+          : tasks.post(c, d.task_id, me, d.epoch, d.kind ?? "progress", d.text);
       if (!who.taskId) return no("invalid", "Pass the epoch from claim.");
       // Which session a lead works in is its host's to say, with the epoch it holds the task by.
       if (d.kind === "session")

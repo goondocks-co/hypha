@@ -2025,8 +2025,14 @@ describe("a task that was cut off at work", () => {
     // The hub cannot be asked: nothing is touched, and it is looked at again the next time.
     expect(await clearLeft(w.settings.tasksDir, o)).toEqual([]);
     expect(existsSync(going.fileOf(w.settings.tasksDir, "T-1"))).toBe(true);
-    // The hub takes it: the report is gone, and the folder with it.
+    // The task is still open, or its host's owner can no longer see it (null): the report is said all the
+    // same, and the folder stays as it is for the task to come back to.
     answer = true;
+    expect(await clearLeft(w.settings.tasksDir, { ...o, ended: async () => null })).toEqual([]);
+    expect(existsSync(join(root, "usage.json"))).toBe(false);
+    expect(existsSync(join(dir, "half.txt"))).toBe(true);
+    expect(existsSync(going.fileOf(w.settings.tasksDir, "T-1"))).toBe(true);
+    // And once the task has ended the folder goes, with nothing more to say.
     expect(await clearLeft(w.settings.tasksDir, o)).toEqual(["T-1"]);
     expect(told).toEqual([
       ["T-1", 1, text],
