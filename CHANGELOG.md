@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.13.4 — 2026-12-19
+
+[Full notes](docs/releases/v0.13.4.md)
+
 - Work Hypha placed moves to another of your hosts when its own stops answering. When a host's lease ran out,
   the hub gave the work back to that host if it had been heard from in the last two minutes. A host that has
   just stopped always has been, so the work waited for a machine that was closed while another stood idle.
