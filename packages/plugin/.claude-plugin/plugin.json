@@ -1,6 +1,6 @@
 {
   "name": "hypha",
-  "version": "0.13.2",
+  "version": "0.13.3",
   "description": "Take part in your team's Hypha from Claude Code: this session is listed, can be reached from Slack, and can hand work to other agents and machines.",
   "author": { "name": "Hypha" },
   "keywords": ["hypha", "agents", "mcp", "slack", "coordination"],
