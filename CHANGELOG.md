@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.13.6 — 2026-12-19
+
+[Full notes](docs/releases/v0.13.6.md)
+
 - A key for GitHub's API reaches a confined task only for pull requests, however the project's remote is
   written. The host recognised the project's own API by putting `api.` before the remote's host name. With
   a remote that names GitHub by an ssh alias, or by `ssh.github.com`, that matched nothing, and a key kept
