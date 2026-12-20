@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -2086,6 +2086,34 @@ describe("a task that was cut off at work", () => {
     expect(existsSync(join(dir, "half.txt"))).toBe(true);
     expect(await clearLeft(w.settings.tasksDir, o)).toEqual(["T-1"]);
     expect(existsSync(dirname(dir))).toBe(false);
+
+    // One that cannot be removed yet (on Windows, a folder some program is still in; here, one whose place
+    // may not be written to) is said, marked and left, and goes at a later look, when it can.
+    if (!windows) {
+      const d3 = harness([atWork]);
+      const held = await cutOff(d3),
+        root3 = dirname(held.dir),
+        o3 = { ...o, log: held.w.settings.log };
+      chmodSync(held.w.settings.tasksDir, 0o500);
+      try {
+        expect(await clearLeft(held.w.settings.tasksDir, o3)).toEqual([]);
+        expect(existsSync(join(held.dir, "half.txt"))).toBe(false); // what could go has gone
+        expect(readdirSync(root3)).toEqual(["left-to-remove"]);
+        expect(held.w.logs.filter((l) => l.includes("its folder cannot be removed yet"))).toHaveLength(1);
+        expect(await clearLeft(held.w.settings.tasksDir, o3)).toEqual([]); // still held: marked again, said once
+        expect(readdirSync(root3)).toEqual(["left-to-remove"]);
+      } finally {
+        chmodSync(held.w.settings.tasksDir, 0o700);
+      }
+      expect(await clearLeft(held.w.settings.tasksDir, { ...o3, here: () => true })).toEqual([]); // at work here again
+      expect(existsSync(root3)).toBe(true);
+      expect(await clearLeft(held.w.settings.tasksDir, o3)).toEqual([]);
+      expect(existsSync(root3)).toBe(false);
+      expect(held.w.logs.filter((l) => l.includes("can be removed now, and is gone"))).toEqual([
+        "T-1 the folder it was at work in can be removed now, and is gone",
+      ]);
+      expect(held.w.logs.filter((l) => l.includes("its folder cannot be removed yet"))).toHaveLength(1);
+    }
 
     // One that holds commits that reached nowhere else is kept, as at the end of any run, and is not looked at again.
     const d2 = harness([

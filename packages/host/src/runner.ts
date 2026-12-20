@@ -25,6 +25,7 @@ import {
   branchOf,
   collect,
   discard,
+  discardLeft,
   handBack,
   prepare,
   pullRequest,
@@ -997,6 +998,9 @@ export async function clearLeft(
       cleared.push(g.task);
     }
   }
+  // And the folders that could not be removed when their tasks were done with them.
+  for (const task of discardLeft(tasksDir, o.here))
+    o.log(`${task} the folder it was at work in can be removed now, and is gone`);
   return cleared;
 }
 
@@ -1023,8 +1027,17 @@ async function cleanWork(
     progress && Object.entries(progress.heads).some(([b, sha]) => b !== work.branch && work.shared[b] !== sha);
   if (existsSync(usageFile)) log(`usage that the hub has not accepted is kept in ${usageFile}`);
   else if (!checked) log(`work that could not be checked is kept in ${work.root}`);
-  else if (!localWorkers && (!progress?.ahead || handed || shared(work, progress))) discard(work);
-  else log(`commits that reached neither the remote nor the checkout are kept in ${work.root}`);
+  else if (!localWorkers && (!progress?.ahead || handed || shared(work, progress))) {
+    try {
+      discard(work);
+    } catch (e) {
+      // The task has its result all the same, and this is no part of it.
+      const why = String((e as Error).message).slice(0, 160);
+      log(
+        `its folder cannot be removed yet, some program is still in it (${why}): the host tries again within the hour`,
+      );
+    }
+  } else log(`commits that reached neither the remote nor the checkout are kept in ${work.root}`);
 }
 
 /** A secret's host that is GitHub's API: github.com's, or that of a GitHub Enterprise Cloud tenant (`api.<name>.ghe.com`). */

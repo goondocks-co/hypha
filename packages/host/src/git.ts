@@ -772,7 +772,46 @@ export async function handBack(p: Project, w: Work): Promise<boolean> {
   );
 }
 
-export const discard = (w: Work) => remove(w.root);
+/** In a task's folder that could not be removed when the task was done with it: it goes when it can. */
+const LEFT = "left-to-remove";
+function left(root: string): void {
+  try {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    writeFileSync(join(root, LEFT), "");
+  } catch {
+    // It cannot be marked either: it stays, and whoever asked for it to go has said so.
+  }
+}
+
+/**
+ * Remove a task's folder. A folder that some program is still in cannot go on Windows, and a helper that a
+ * plugin of the harness leaves running for some seconds after the lead is enough: all else in it goes, the
+ * folder stays. It is marked then, for `discardLeft` to remove later, and the error is thrown on.
+ */
+export function discard(w: Work): void {
+  try {
+    remove(w.root);
+  } catch (e) {
+    left(w.root);
+    throw e;
+  }
+}
+
+/** Remove each task's folder that `discard` could not, but those of the tasks `skip` names. The tasks whose folder went. */
+export function discardLeft(tasksDir: string, skip: (task: string) => boolean): string[] {
+  if (!existsSync(tasksDir)) return [];
+  return readdirSync(tasksDir).filter((task) => {
+    const root = join(tasksDir, task);
+    if (!existsSync(join(root, LEFT)) || skip(task)) return false;
+    try {
+      remove(root);
+      return true;
+    } catch {
+      left(root); // the mark went with what could go
+      return false;
+    }
+  });
+}
 
 // ---------- clearing up ----------
 

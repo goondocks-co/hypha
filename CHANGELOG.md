@@ -7,6 +7,12 @@ release they lead to.
 
 ## Unreleased
 
+- **A task's folder that cannot be removed yet is removed later, and its task ends as it should.** On
+  Windows a folder that some program is still in cannot go, and a helper that a plugin of the harness leaves
+  running for some seconds after the lead is enough. The host then logged the task as failed over it, after
+  its real result was reported, and the empty folder stayed for good. Now it says so in its log, marks the
+  folder, and removes it at its next hourly clearing up or when it next starts.
+
 ## v0.13.7 — 2026-12-20
 
 [Full notes](docs/releases/v0.13.7.md)
