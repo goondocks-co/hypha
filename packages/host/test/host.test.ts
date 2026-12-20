@@ -530,36 +530,40 @@ describe("a host", () => {
     await Bun.sleep(0);
     expect(asked).toEqual([true]);
 
-    // A task already waiting for a place had its lead chosen before the failure: it is chosen again once
-    // the harnesses have answered, and nothing begins before they have.
-    let answer = () => {};
+    // A task waiting for a place had its lead chosen before the failure: it is chosen again once the
+    // harnesses have answered. Nothing waits on the answer, so the task that takes the freed place at once
+    // begins as it was chosen; a failure while the harnesses are being asked asks once more after.
+    const answers: (() => void)[] = [];
     claude = null;
     const q = setup(
       {
         accounts: (h) => account(h, h === "claude" ? claude : true),
-        accountsAsked: () => new Promise<void>((r) => (answer = r)),
+        accountsAsked: () => new Promise<void>((r) => answers.push(r)),
       },
       { ...own, limits: { ...defaults().limits, tasks: 1 } },
     );
-    await q.h.take([offer("T-1", 1)]);
-    await q.h.take([offer("T-2", 2)]);
-    expect(q.started.map((x) => x.settings.driver.name)).toEqual(["claude"]);
+    for (const n of [1, 2, 3, 4]) await q.h.take([offer(`T-${n}`, n)]);
+    const led = () => q.started.map((x) => [x.taskId, x.settings.driver.name]);
+    expect(led()).toEqual([["T-1", "claude"]]);
+    claude = false;
     q.started[0]!.finish({ ended: "failed", detail: "Failed to authenticate" });
     await Bun.sleep(0);
-    expect(q.started).toHaveLength(1); // the place is free, and held until the harnesses have answered
-    void q.h.take([offer("T-3", 3)]); // offered meanwhile: it waits for the answer too
+    q.started[1]!.finish({ ended: "failed", detail: "Failed to authenticate" });
     await Bun.sleep(0);
-    claude = false;
-    answer();
-    await Bun.sleep(5);
-    expect(q.started.map((x) => [x.taskId, x.settings.driver.name])).toEqual([
+    // Each took the freed place as it was chosen: no answer has come yet.
+    expect(led()).toEqual([
       ["T-1", "claude"],
-      ["T-2", "codex"],
+      ["T-2", "claude"],
+      ["T-3", "claude"],
     ]);
-    expect(q.logs).toContain("T-2 is led by codex: claude says it is signed out");
-    q.started[1]!.finish();
+    expect(answers).toHaveLength(1);
+    answers[0]!();
     await Bun.sleep(5);
-    expect(q.started[2]).toMatchObject({ taskId: "T-3", settings: { driver: { name: "codex" } } });
+    expect(q.logs).toContain("T-4 will be led by codex, not claude");
+    expect(answers).toHaveLength(2); // the failure that came while asking: asked once more
+    q.started[2]!.finish({ ended: "failed", detail: "Failed to authenticate" });
+    await Bun.sleep(0);
+    expect(led()[3]).toEqual(["T-4", "codex"]);
 
     // Every harness signed out: the one set to lead runs, and says itself what is wrong.
     const none = setup({ accounts: (h) => account(h, false) }, own);

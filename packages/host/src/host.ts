@@ -230,11 +230,43 @@ export function host(d: Deps): Host {
   const changed = () => void declare().catch((e) => d.log(`declare: ${String(e).slice(0, 160)}`));
 
   /** Fill the places that are free: runs coming back first, then offers that were held for room. */
-  /** While each harness is asked again after a task failed: nothing begins on what was known before. */
-  let asking: Promise<void> | null = null;
+  // A sign-in that ran out is found by the lead that needed it. After a task fails each harness is asked
+  // again now, not at the next hour, and what waits for a place is then given its lead again: it was chosen
+  // before the answer. Nothing waits on this. A task that begins before the answer is in (the place the
+  // failed one left is filled at once) begins as it was chosen, so as many tasks as the host has places can
+  // still begin on a harness that has just signed out. One asking at a time: a failure meanwhile asks once
+  // more after it, since a harness may have answered before it failed.
+  let asking = false,
+    more = false;
+  function askAgain() {
+    if (!d.accountsAsked) return;
+    if (asking) return void (more = true);
+    asking = true;
+    void d
+      .accountsAsked(true)
+      .then(() =>
+        Promise.all(
+          queue.map(async (q) => {
+            const chosen = await q.again?.().catch(() => null);
+            // One that cannot be chosen for now keeps what it had, and one that has begun meanwhile has begun.
+            if (!chosen || "no" in chosen || !queue.includes(q)) return;
+            if (chosen.driver.name !== q.settings.driver.name)
+              d.log(`${q.taskId} will be led by ${chosen.driver.name}, not ${q.settings.driver.name}`);
+            q.settings = chosen;
+          }),
+        ),
+      )
+      .catch(() => {})
+      .finally(() => {
+        asking = false;
+        if (more) {
+          more = false;
+          askAgain();
+        }
+      });
+  }
 
   function fill() {
-    if (asking) return;
     while (busy() < cfg.limits.tasks) {
       const back = returning.shift(),
         next = back ? undefined : queue.shift();
@@ -272,24 +304,7 @@ export function host(d: Deps): Host {
     if (id !== null) offers.set(id, r.acknowledged);
     void r.done.then((o: Outcome) => {
       d.log(`${taskId} ${o.ended}: ${o.detail.split("\n")[0]!.slice(0, 160)}`);
-      // A sign-in that ran out is found by the lead that needed it. The harnesses are asked again now, not
-      // at the next hour, and until they have answered no task begins: the one after this is led by a
-      // harness that can run, also when it was already waiting for a place with its lead chosen.
-      if (o.ended === "failed" && d.accountsAsked && !asking)
-        asking = d
-          .accountsAsked(true)
-          .then(async () => {
-            for (const q of [...queue]) {
-              const chosen = await q.again?.().catch(() => null);
-              if (chosen && !("no" in chosen)) q.settings = chosen;
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            asking = null;
-            fill();
-            changed();
-          });
+      if (o.ended === "failed") askAgain();
       runs.delete(taskId);
       on.delete(taskId);
       // A run can end while parked (it was stopped, or the host is going away): it is not coming back for a place.
@@ -344,16 +359,15 @@ export function host(d: Deps): Host {
     // A task that was cut off at work here, and whose session the hub still has on this host, goes on in that
     // session (runner.ts): so it is led by the harness the session is in, while that one can still lead it.
     const left = task.session?.host === cfg.name ? going.one(d.tasksDir, taskId) : null;
-    if (asking) await asking;
-    const choose = () => fit(task, left?.harness, true),
+    const choose = (say = true) => fit(task, left?.harness, true, say),
       settings = await choose();
     if ("no" in settings) return no(settings.no);
-    if (busy() < cfg.limits.tasks && !asking) {
+    if (busy() < cfg.limits.tasks) {
       begin(id, taskId, settings);
       changed();
       return acknowledge(id, offers.get(id)!);
     }
-    queue.push({ id, taskId, settings, again: choose });
+    queue.push({ id, taskId, settings, again: () => choose(false) });
     d.log(`${taskId} waits: ${busy()} of ${cfg.limits.tasks} tasks are running`);
     changed();
     return false;
