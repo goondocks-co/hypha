@@ -7,6 +7,9 @@ release they lead to.
 
 ## Unreleased
 
+- **Sign out** on the pipeline page works. It answered "Not allowed" in a browser and left the browser
+  signed in: the page told browsers to name no page as the origin of a request, and its own sign-out asks
+  for exactly that. Taking back every sign-in with `/hypha unlink` did sign such a browser out, as before.
 - A host no longer keeps leading with a harness whose sign-in has run out. While the harness set to lead
   says it is signed out and another one can lead, the other leads the owner's work, and the log says which.
   After a task fails the host asks each harness again at once whether it is signed in. Before, it went on
