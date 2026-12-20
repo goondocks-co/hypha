@@ -555,6 +555,9 @@ export async function prepare(
     throw e;
   }
   if (before) remove(before);
+  // The copy here is a new one: what was written down of an earlier one that could not be removed is not
+  // to have this one removed. Until here it stands, for an earlier one that was put back.
+  rmSync(root + LEFT, { force: true });
   return work;
 }
 
@@ -772,7 +775,47 @@ export async function handBack(p: Project, w: Work): Promise<boolean> {
   );
 }
 
-export const discard = (w: Work) => remove(w.root);
+/**
+ * Beside a task's folder that could not be removed when the task was done with it: the folder goes when it
+ * can. Beside it and not in it, so that nothing a task writes in its folder is ever a reason to remove one.
+ */
+const LEFT = ".left";
+
+/**
+ * Remove a task's folder. A folder that some program is still in cannot go on Windows, and a helper that a
+ * plugin of the harness leaves running for some seconds after the lead is enough: all else in it goes, the
+ * folder stays. Null when it is gone. When it is not, that is written down for `discardLeft` to remove it
+ * later, and why it stayed is the answer. It throws when that could not be written down either.
+ */
+export function discard(w: Work): string | null {
+  try {
+    remove(w.root);
+  } catch (e) {
+    writeFileSync(w.root + LEFT, "");
+    return String((e as Error).message);
+  }
+  rmSync(w.root + LEFT, { force: true });
+  return null;
+}
+
+/** Remove each task's folder that `discard` could not, but those of the tasks `skip` names. The tasks whose folder went. */
+export function discardLeft(tasksDir: string, skip: (task: string) => boolean): string[] {
+  if (!existsSync(tasksDir)) return [];
+  const gone: string[] = [];
+  for (const e of readdirSync(tasksDir, { withFileTypes: true })) {
+    // Only a plain file named for a task, beside its folder, is read as one.
+    const task = e.isFile() ? /^(T-\d+)\.left$/.exec(e.name)?.[1] : undefined;
+    if (!task || skip(task)) continue;
+    try {
+      remove(join(tasksDir, task));
+      rmSync(join(tasksDir, e.name), { force: true });
+      gone.push(task);
+    } catch {
+      // Still held: tried again at the next look.
+    }
+  }
+  return gone;
+}
 
 // ---------- clearing up ----------
 

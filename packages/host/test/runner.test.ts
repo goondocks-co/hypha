@@ -2087,6 +2087,61 @@ describe("a task that was cut off at work", () => {
     expect(await clearLeft(w.settings.tasksDir, o)).toEqual(["T-1"]);
     expect(existsSync(dirname(dir))).toBe(false);
 
+    // One that cannot be removed yet is said, written down beside it and left, and goes at a later look,
+    // when it can. On Windows that is a folder some program is still in, as a plugin's helper was when this
+    // was found: a program is put in it here. Nothing holds a folder so elsewhere, where only the later
+    // look is tried, on what `discard` would have written down.
+    {
+      const d3 = harness([atWork]);
+      const held = await cutOff(d3),
+        tasks = held.w.settings.tasksDir,
+        root3 = dirname(held.dir),
+        mark = `${root3}.left`,
+        o3 = { ...o, log: held.w.settings.log },
+        said = (text: string) => held.w.logs.filter((l) => l.includes(text));
+      if (windows) {
+        const inIt = Bun.spawn(["ping", "-n", "60", "127.0.0.1"], {
+          cwd: held.dir,
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+          windowsHide: true,
+        });
+        try {
+          expect(await clearLeft(tasks, o3)).toEqual([]);
+          expect(existsSync(join(held.dir, "half.txt"))).toBe(false); // what could go has gone
+          expect(existsSync(root3)).toBe(true);
+          expect(existsSync(mark)).toBe(true);
+          expect(said("its folder cannot be removed yet, some program is still in it")).toHaveLength(1);
+          expect(await clearLeft(tasks, o3)).toEqual([]); // still held: it stays written down, and is said once
+          expect(existsSync(mark)).toBe(true);
+          expect(said("its folder cannot be removed yet")).toHaveLength(1);
+        } finally {
+          inIt.kill();
+          await inIt.exited;
+        }
+      } else {
+        going.drop(tasks, "T-1");
+        writeFileSync(mark, "");
+      }
+      expect(await clearLeft(tasks, { ...o3, here: () => true })).toEqual([]); // at work here again
+      expect(existsSync(root3)).toBe(true);
+      expect(existsSync(mark)).toBe(true);
+      expect(await clearLeft(tasks, o3)).toEqual([]);
+      expect(existsSync(root3)).toBe(false);
+      expect(existsSync(mark)).toBe(false);
+      expect(said("can be removed now")).toEqual(["T-1 the folder it was at work in can be removed now, and is gone"]);
+      // A file of that name in a task's folder is the task's own, and no reason to remove anything; nor is
+      // a folder of that name beside it.
+      const d4 = harness([atWork]);
+      const mine = await cutOff(d4);
+      writeFileSync(join(dirname(mine.dir), ".left"), "");
+      writeFileSync(join(dirname(mine.dir), "T-1.left"), "");
+      mkdirSync(`${dirname(mine.dir)}.left`);
+      expect(await clearLeft(mine.w.settings.tasksDir, { ...o, ended: async () => false })).toEqual([]);
+      expect(existsSync(join(mine.dir, "half.txt"))).toBe(true);
+    }
+
     // One that holds commits that reached nowhere else is kept, as at the end of any run, and is not looked at again.
     const d2 = harness([
       "echo 'SESSION s-7'; echo made > made.txt && git add -A && git commit -q -m 'add made.txt'; echo half > half.txt; exec sleep 30",

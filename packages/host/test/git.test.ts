@@ -566,7 +566,10 @@ describe("a task's copy", () => {
       root = join(w.top, "tasks", "T-19"),
       first = await prepare(w.project, "T-19", root);
     commit(first.dir, "unshared.txt", "x");
+    // Written down of an earlier run's folder that could not be removed: it is not to remove this one.
+    writeFileSync(`${root}.left`, "");
     const again = await prepare(w.project, "T-19", root); // the host died and the task came back
+    expect(existsSync(`${root}.left`)).toBe(false);
     expect(again.resumed).toBe(true);
     expect(existsSync(join(again.dir, "unshared.txt"))).toBe(true);
     expect((await share(again)).ahead).toBe(1);
