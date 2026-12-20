@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.13.8 — 2026-12-20
+
+[Full notes](docs/releases/v0.13.8.md)
+
 - **A task's folder that cannot be removed yet is removed later, and its task ends as it should.** On
   Windows a folder that some program is still in cannot go, and a helper that a plugin of the harness leaves
   running for some seconds after the lead is enough. The host then logged the task as failed over it, after
