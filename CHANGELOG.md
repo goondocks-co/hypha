@@ -7,14 +7,19 @@ release they lead to.
 
 ## Unreleased
 
+## v0.13.7 — 2026-12-20
+
+[Full notes](docs/releases/v0.13.7.md)
+
 - **Sign out** on the pipeline page works. It answered "Not allowed" in a browser and left the browser
   signed in: the page told browsers to name no page as the origin of a request, and its own sign-out asks
   for exactly that. Taking back every sign-in with `/hypha unlink` did sign such a browser out, as before.
 - A host no longer keeps leading with a harness whose sign-in has run out. While the harness set to lead
   says it is signed out and another one can lead, the other leads the owner's work, and the log says which.
-  After a task fails the host asks each harness again at once whether it is signed in. Before, it went on
-  leading with the one set to lead and every task failed the same way. With no harness signed in, the one
-  set to lead still runs and says itself what is wrong.
+  After a task fails the host asks each harness again at once whether it is signed in, and tasks still
+  waiting for a place are given their lead again. Before, it went on leading with the one set to lead and
+  every task failed the same way. With no harness signed in, the one set to lead still runs and says
+  itself what is wrong.
 
 ## v0.13.6 — 2026-12-19
 
