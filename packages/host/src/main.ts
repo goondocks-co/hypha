@@ -548,7 +548,7 @@ if (cmd === "run") {
     narrow: fit.narrow,
     widen: fit.widen,
     accounts: acct.usable,
-    accountsAsked: () => acct.look(),
+    accountsAsked: (again) => acct.look(again),
     cannot: reach,
     start: run,
     ...at,

@@ -251,7 +251,9 @@ p{margin:4px 0}.wait{color:var(--wait)}.last{color:var(--dim);font-size:12px}foo
 const HEADERS = {
   "content-type": "text/html; charset=utf-8",
   "cache-control": "no-store",
-  "referrer-policy": "no-referrer",
+  // Nothing of an address leaves for another site. Not "no-referrer": under it a browser sends the page's own
+  // form with `Origin: null`, and the sign-out below, which asks whose form it is, would refuse its own page.
+  "referrer-policy": "same-origin",
   "x-content-type-options": "nosniff",
   // No script runs on these pages, and nothing loads from anywhere else.
   "content-security-policy":

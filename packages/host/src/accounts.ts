@@ -242,7 +242,10 @@ export function accounts(w: Want): Accounts {
           const signedIn = d.home || d.signedIn ? await ask(d, c.dir).catch(() => null) : null;
           said.set(k, { signedIn, at: Date.now() });
           if (old && old.signedIn !== signedIn && signedIn === false)
-            w.log?.(`${d.name}'s ${c.name} account is not signed in any more, so no task runs on it`);
+            w.log?.(
+              // The default account is still run on when no other account or harness can lead (host.ts).
+              `${d.name}'s ${c.name} account is not signed in any more, so ${c.dir === null ? "another leads while one can" : "no task runs on it"}`,
+            );
         }),
       );
       for (const c of each)

@@ -406,7 +406,13 @@ left.
 
 An account that stops being signed in is passed over, and the page says so beside it. Untick the default
 account to keep your tasks off it. A harness with no account ticked leads none of your work, and the other
-harness leads it in its place. With no account of any harness ticked, the host declines your work and says
+harness leads it in its place. So does a harness whose sign-in has run out: while it says it is signed out
+and another harness can lead, the other one leads your work, and the log says so
+(`T-12 is led by codex: claude says it is signed out`). A sign-in that runs out is found by the task that
+needed it, which fails saying so; the host then asks each harness again at once, and tasks offered or still
+waiting for a place after that are led by one that can run. A task that begins in the second or two before
+the harnesses have answered begins as it was chosen. When no harness is signed in, the one set to lead runs
+and says itself what is wrong. With no account of any harness ticked, the host declines your work and says
 so. Other people's tasks, and every task on a pool's host, run on a lent key and on none of your
 accounts.
 

@@ -295,10 +295,13 @@ describe("a browser", () => {
       (await SELF.fetch(`${HUB}/hook/inbox?agent=x`, { headers: { authorization: `Bearer ${secret}` } })).status,
     ).toBe(401);
 
-    // Only the page's own form signs out.
+    // Only the page's own form signs out. A browser names the page a form is on only when the page's referrer
+    // policy lets it: under "no-referrer" it sends `Origin: null`, also from the page's own form.
     const out = (origin: string) =>
       SELF.fetch(`${HUB}/pipeline/out`, { method: "POST", redirect: "manual", headers: { cookie: s.cookie, origin } });
+    expect((await get("/pipeline", s.cookie)).headers.get("referrer-policy")).toBe("same-origin");
     expect((await out("https://elsewhere.example")).status).toBe(403);
+    expect((await out("null")).status).toBe(403);
     expect((await get("/pipeline", s.cookie)).status).toBe(200);
     expect((await out(HUB)).status).toBe(303);
     expect((await get("/pipeline", s.cookie)).status).toBe(401);
