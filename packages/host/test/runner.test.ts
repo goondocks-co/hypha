@@ -2004,6 +2004,48 @@ describe("a task that was cut off at work", () => {
     }
   }, 30_000);
 
+  it("says what a run that was cut off here used once its task has ended elsewhere, and then lets the folder go", async () => {
+    const d = harness([atWork]);
+    const { w, dir } = await cutOff(d);
+    const root = dirname(dir),
+      text = JSON.stringify({ run: 1, counted: [], reported: { harness: "standin", input: 5, output: 7 } });
+    writeFileSync(join(root, "usage.json"), text);
+    const told: unknown[] = [];
+    let answer: boolean | Error = new Error("offline");
+    const o = {
+      ended: async () => true,
+      here: () => false,
+      said: async (task: string, run: number, said: string) => {
+        told.push([task, run, said]);
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+      log: w.settings.log,
+    };
+    // The hub cannot be asked: nothing is touched, and it is looked at again the next time.
+    expect(await clearLeft(w.settings.tasksDir, o)).toEqual([]);
+    expect(existsSync(going.fileOf(w.settings.tasksDir, "T-1"))).toBe(true);
+    // The hub takes it: the report is gone, and the folder with it.
+    answer = true;
+    expect(await clearLeft(w.settings.tasksDir, o)).toEqual(["T-1"]);
+    expect(told).toEqual([
+      ["T-1", 1, text],
+      ["T-1", 1, text],
+    ]);
+    expect(existsSync(root)).toBe(false);
+
+    // A hub that will not take it (one of an earlier release): kept, as before, and said once.
+    const d2 = harness([atWork]);
+    const kept = await cutOff(d2),
+      root2 = dirname(kept.dir);
+    writeFileSync(join(root2, "usage.json"), text);
+    expect(
+      await clearLeft(kept.w.settings.tasksDir, { ...o, said: async () => false, log: kept.w.settings.log }),
+    ).toEqual([]);
+    expect(existsSync(join(root2, "usage.json"))).toBe(true);
+    expect(kept.w.logs.filter((l) => l.includes("usage that the hub has not accepted is kept in"))).toHaveLength(1);
+  }, 30_000);
+
   it("keeps the folder of a task that is still open, and clears it up once the task has ended", async () => {
     const d = harness([atWork]);
     const { w, dir } = await cutOff(d);

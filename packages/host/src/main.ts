@@ -677,6 +677,8 @@ if (cmd === "run") {
         return r.ok ? isTerminal(r.task.state) : null;
       },
       here: (task) => h.running().includes(task) || h.waiting().includes(task) || waits(at.tasksDir, task),
+      said: async (task, run, text) =>
+        (await hub.call("post", { agent: cfg.name, task_id: task, epoch: run, kind: "usage", text })).ok,
       log,
     }).catch((e) => log(`clearing up: ${String(e).slice(0, 160)}`));
   };

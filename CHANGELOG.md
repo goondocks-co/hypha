@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+- A host that lost a task says what its run used, and lets the task's folder go. When work moved to another
+  host, the first host's last usage report was refused, because the task was no longer its own: the figures
+  were never counted, and the host kept the task's folder for good, waiting to send them. Now the hub takes a
+  run's usage from the host whose run it was, with the epoch it had, also after the task has moved on or
+  ended, and the host sends it when it clears the folder up once the task has ended. Needs both the hub and
+  the host of this release; with an earlier hub a host behaves as before.
+
 ## v0.13.4 — 2026-12-19
 
 [Full notes](docs/releases/v0.13.4.md)

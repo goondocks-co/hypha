@@ -48,6 +48,24 @@ describe("what a run used", () => {
       expect(await post(usedText(epoch, 0), "host-a2", other.epoch)).toMatchObject({ ok: false, error: "not_yours" });
       expect(await post(usedText(other.epoch, 250_000), "host-a2", other.epoch)).toEqual({ ok: true });
       expect(cost()).toBe(3.75);
+
+      // The first host is back, and its second run had used more than it got to say. The task is another's
+      // now: with the epoch that run had, it still says what that run used, and nothing about any other.
+      expect(await post(usedText(again.epoch, 750_000), "host-a", again.epoch)).toEqual({ ok: true });
+      expect(cost()).toBe(4);
+      expect(await post(usedText(other.epoch, 0), "host-a", other.epoch)).toMatchObject({
+        ok: false,
+        error: "not_yours",
+      });
+      expect(await post(usedText(again.epoch, 0), "host-a2", again.epoch)).toMatchObject({
+        ok: false,
+        error: "stale_epoch",
+      });
+      // And once the task has ended, the same.
+      await u1("complete", { agent: "host-a2", task_id: t.id, epoch: other.epoch, result: "Done." });
+      expect(await post(usedText(again.epoch, 1_000_000), "host-a", again.epoch)).toEqual({ ok: true });
+      expect(await post(usedText(epoch, 0), "host-a2", epoch)).toMatchObject({ ok: false, error: "wrong_state" });
+      expect(cost()).toBe(4.25);
     }));
 
   it("is priced by model, a dated name by the longest priced name it begins with, and cache writes dearer than input", () =>

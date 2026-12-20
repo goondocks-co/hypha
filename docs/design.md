@@ -818,7 +818,9 @@ reason to throw that work away). When the hub answers again it says whose the ta
 this host's again because its lease ran out and nobody else was given the task ("The lease"): the lease is
 confirmed and what was held back is sent. Another's, because it was claimed again or offered to another host
 meanwhile: the run is ended first, so that two leads never work in one folder, the log says so, and the
-task's folder is kept exactly as it is. The same for a laptop that was closed with a task at work and
+task's folder is kept exactly as it is. What that run had used is still said: the hub takes a run's usage
+from the host whose run it was, with the epoch it had, after the task has gone to another holder or has
+ended, and the host says it when it clears the folder up. The same for a laptop that was closed with a task at work and
 opened again: its processes are as they were, and so is its claim unless someone else was given the task.
 (A hub of 0.10.1 or before gives no claim back once its two minutes have run out: the run is ended, and
 goes on in its session when the task is offered to this host again.)

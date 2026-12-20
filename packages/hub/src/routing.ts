@@ -408,7 +408,8 @@ export function claim(c: Ctx, taskId: string, agent: string, again?: number): Re
 // ---------- what was used ----------
 
 /**
- * A holder says what its run has used so far. Kept, and counted at once: if that brings the pool to its
+ * A holder says what its run has used so far, or an agent what a run of its own used that was cut off. Kept,
+ * and counted at once: if that brings the pool to its
  * budget, or a person to their share, their work on the pool is told to stop. Hosts report at an interval
  * while a task runs, so a budget is passed by what is spent between reports and while the work stops, and
  * by more when a report is late or does not arrive.
@@ -420,12 +421,17 @@ export function used(c: Ctx, taskId: string, agent: string, epoch: number, text:
       "invalid",
       "A usage post is JSON: {run, counted: [{secret, host, model, input, cached, written, output, calls}], reported}.",
     );
-  const posted = tasks.post(c, taskId, agent, epoch, "usage", text);
-  if (!posted.ok) return posted;
-  const t = tasks.get(c, taskId)!,
-    pool = pools.of(c, agent) ?? null;
+  const posted = tasks.post(c, taskId, agent, epoch, "usage", text),
+    t = tasks.get(c, taskId);
+  // A run that was cut off says what it used once its host is back, with the epoch it had. By then the task
+  // may have gone to another holder or have ended. It is still what that run used, and `keep` takes it only
+  // from the agent whose run it was. Without this a host that lost a task could never say it, and kept the
+  // task's folder for good waiting to.
+  if (!t || (!posted.ok && report.run !== epoch)) return posted;
+  const pool = pools.of(c, agent) ?? null;
   const kept = usage.keep(c, t, agent, report, { person: asker(c, t).person, pool });
-  if (!kept.ok) return kept;
+  if (!kept.ok) return posted.ok ? kept : posted;
+  if (!posted.ok) tasks.record(c, t, "post", `agent:${agent}`, { kind: "usage", text });
   if (pool) meter(c, pool);
   return { ok: true };
 }
