@@ -1137,8 +1137,8 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   A folder the host could not look in is listed under **Folders** with the reason: a
   path that is a file, one that is not there, or one this machine will not let the host list (on a Mac, allow
   it under Files and Folders in Privacy & Security).
-- The page says it could not read the host's settings, and the form is hidden: the page saves the whole
-  form, so it takes no save until it has shown the host's settings once. The reason is on the page; it tries
+- The page says it could not read the host's settings, and the form is hidden: the page saves what
+  differs from the host's settings, so it takes no save until it has shown them once. The reason is on the page; it tries
   again every 15 seconds.
 
 **A task fails at once** (the card says "failed" or "declined")
