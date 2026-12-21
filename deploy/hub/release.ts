@@ -45,9 +45,21 @@ async function read(url: string, limit: number, get: typeof fetch) {
 const decode = (s: string) => Uint8Array.from(atob(s.trim()), (c) => c.charCodeAt(0));
 
 export async function discover(pin: string, target?: Target, get = fetch): Promise<Release> {
-  if (!pin.trim()) throw new Error("Missing hub signing key.");
   if (target && !isStable(target.release)) throw new Error("Invalid target.");
-  const source = target ? "download/v" + target.release : "latest/download";
+  const m = await signedManifest(pin, target?.release, get);
+  if (target && target.sha256 !== m.sha256) throw new Error("Unexpected hub digest.");
+  return m;
+}
+
+// Only for reconciling the already installed release. Approved upgrades also pin the digest above.
+export function installedRelease(pin: string, release: string, get = fetch) {
+  if (!isStable(release)) throw new Error("Invalid installed release.");
+  return signedManifest(pin, release, get);
+}
+
+async function signedManifest(pin: string, tag: string | undefined, get: typeof fetch): Promise<Release> {
+  if (!pin.trim()) throw new Error("Missing hub signing key.");
+  const source = tag ? "download/v" + tag : "latest/download";
   const bytes = await read(releases + "/" + source + "/hub.json", 8192, get);
   const m: Release = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   if (!isStable(m?.release)) throw new Error("Expected a stable release.");
@@ -65,7 +77,7 @@ export async function discover(pin: string, target?: Target, get = fetch): Promi
     !Array.isArray(m.rollbackFrom) ||
     !m.rollbackFrom.every(isStable) ||
     typeof m.migration !== "string" ||
-    (target && (target.release !== m.release || target.sha256 !== m.sha256))
+    (tag !== undefined && tag !== m.release)
   )
     throw new Error("Unexpected hub manifest.");
   return m;

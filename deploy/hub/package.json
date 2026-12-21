@@ -6,6 +6,9 @@
     "node": ">=22.19.0"
   },
   "scripts": {
+    "test": "node --experimental-strip-types --test installer.test.mjs",
+    "plan": "node --experimental-strip-types installer.mjs plan",
+    "apply": "node --experimental-strip-types installer.mjs apply",
     "deploy": "node --experimental-strip-types deploy.mjs"
   },
   "devDependencies": {
