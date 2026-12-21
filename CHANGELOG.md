@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.13.9 — 2026-12-20
+
+[Full notes](docs/releases/v0.13.9.md)
+
 - A host's page keeps what you changed and have not saved: its look at the host every 15 seconds no longer
   puts the saved settings back over it. It says "Changes not saved yet." and has a Discard changes button.
 - A host's page: a change made while a save is on its way stays and is said to be unsaved, and a box or a
