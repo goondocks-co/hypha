@@ -51,9 +51,9 @@ export async function discover(pin: string, target?: Target, get = fetch): Promi
   return m;
 }
 
-// Only for reconciling the already installed release. Approved upgrades also pin the digest above.
-export function installedRelease(pin: string, release: string, get = fetch) {
-  if (!isStable(release)) throw new Error("Invalid installed release.");
+// Operator-selected releases are pinned by tag. Build approvals additionally pin the digest above.
+export function releaseByTag(pin: string, release: string, get = fetch) {
+  if (!isStable(release)) throw new Error("Invalid release tag.");
   return signedManifest(pin, release, get);
 }
 

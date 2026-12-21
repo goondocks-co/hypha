@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { reconcile } from "./installer.mjs";
-import input from "./example.json" with { type: "json" };
+import example from "./example.json" with { type: "json" };
 import base from "./wrangler.json" with { type: "json" };
 
+const input = { name: example.name, automatic: example.automatic };
 const account = "a".repeat(32),
   namespace = "b".repeat(32);
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -32,13 +33,13 @@ function trial(bindings, fault) {
     active = crypto.randomUUID(),
     staged;
   let next = crypto.randomUUID();
-  const release = bindings && fault !== "tag" ? "0.16.0" : "0.17.0";
+  const release = bindings && !["tag", "upgrade", "unreviewed"].includes(fault) ? "0.16.0" : "0.17.0";
   const bytes = Buffer.from("bundle " + release);
   const manifest = JSON.stringify({
     release,
     format: 1,
     migration: "v1",
-    rollbackFrom: [],
+    rollbackFrom: fault === "upgrade" ? ["0.16.0"] : [],
     bindings: { HUB: "Hub", LINKS: "Links", OAUTH_KV: "kv_namespace" },
     compatibility_date: base.compatibility_date,
     compatibility_flags: base.compatibility_flags,
@@ -60,6 +61,8 @@ function trial(bindings, fault) {
       if (fault === "split") versions.push({ version_id: next, percentage: 0 });
       return JSON.stringify([{ id, versions }]);
     }
+    if (command === "versions list")
+      return JSON.stringify([{ id: fault === "unpublished" ? next : staged ? next : active }]);
     if (command === "versions view")
       return JSON.stringify({ id: args[2], resources: { bindings: args[2] === active ? bindings : staged } });
     const file = args[args.indexOf("--config") + 1];
@@ -74,8 +77,10 @@ function trial(bindings, fault) {
     } else {
       assert.equal(command, "versions deploy");
       assert.equal(args[2], next + "@100%");
+      if (fault === "no-switch") return "";
       bindings = staged;
       active = next;
+      staged = undefined;
       next = crypto.randomUUID();
       return "";
     }
@@ -158,6 +163,7 @@ test("invalid inputs stop before inspection", async () => {
   let calls = 0;
   for (const [value, id] of [
     [input, ""],
+    [{ ...input, minimumRelease: "latest" }, account],
     [input, account + "0"],
     [{ ...input, name: "../bad" }, account],
     [{ ...input, automatic: "false" }, account],
@@ -182,4 +188,23 @@ test("CLI hides Wrangler diagnostics and account", (t) => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Hub installation failed/);
   assert.doesNotMatch(result.stdout + result.stderr, new RegExp(account + "|private-detail"));
+});
+
+test("minimumRelease upgrades only a reviewed source, never downgrades or reapplies", async () => {
+  const settings = example;
+  const t = trial(hub(), "upgrade");
+  assert.match(await t.call("plan", settings), /Upgrade hub from 0.16.0 to 0.17.0/);
+  assert.equal(t.writes.length, 0);
+  await t.call("apply", settings);
+  assert.equal(t.writes[0].vars.HYPHA_RELEASE, "0.17.0");
+  for (const minimumRelease of ["0.16.0", "0.17.0"])
+    assert.match(await t.call("apply", { ...input, minimumRelease }), /Unchanged at 0.17.0/);
+  assert.equal(t.writes.length, 2);
+  for (const other of [trial(hub(), "unreviewed"), trial(hub(), "unpublished"), trial(null)])
+    await assert.rejects(other.call("apply", { ...settings, minimumRelease: "0.18.0" }));
+  await assert.rejects(trial(hub(), "unreviewed").call("apply", settings), /manual review/);
+});
+
+test("a successful CLI exit alone does not confirm the deployment", async () => {
+  await assert.rejects(trial(hub(), "no-switch").call(), /Cannot confirm the serving deployment/);
 });

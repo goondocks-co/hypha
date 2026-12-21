@@ -55,7 +55,7 @@ export async function deployDirect(
 ) {
   const { account, name, token } = target;
   const root = "https://api.cloudflare.com/client/v4/accounts/" + account + "/workers/scripts/" + name;
-  async function api<T>(path: string, body?: FormData | string): Promise<T> {
+  async function api<T>(path: string, body?: FormData | string, retries = 0): Promise<T> {
     const headers = new Headers({ authorization: "Bearer " + token });
     if (typeof body === "string") headers.set("content-type", "application/json");
     const r = await get(root + path, {
@@ -64,6 +64,12 @@ export async function deployDirect(
       redirect: "error",
       signal: AbortSignal.timeout(30000),
     });
+    // Newly uploaded versions can take a moment to become readable. Never replay a write.
+    if (r.status === 404 && !body && retries > 0 && active()) {
+      await r.body?.cancel();
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      return api<T>(path, undefined, retries - 1);
+    }
     requireState(r.ok);
     const data = await r.json<{ success: boolean; result: T }>();
     requireState(data.success && data.result);
@@ -76,9 +82,9 @@ export async function deployDirect(
     requireState(d?.id && d.versions.length === 1 && v?.percentage === 100 && v.version_id);
     return { id: d.id, version: v.version_id };
   }
-  async function bindings(id: string) {
+  async function bindings(id: string, retries = 0) {
     requireState(/^[a-f0-9-]{36}$/i.test(id));
-    const version = await api<Version>("/versions/" + id);
+    const version = await api<Version>("/versions/" + id, undefined, retries);
     requireState(version.id === id);
     return version.resources.bindings;
   }
@@ -131,7 +137,8 @@ export async function deployDirect(
   await latest(before.version);
   requireState(active() && (await current()).id === before.id && active());
   const uploaded = await api<{ id: string }>("/versions?bindings_inherit=strict", form);
-  const staged = await bindings(uploaded.id);
+  requireState(uploaded.id && uploaded.id !== before.version);
+  const staged = await bindings(uploaded.id, 2);
   requireState(
     unchanged(rows) === unchanged(staged) &&
       variable(staged, "HYPHA_RELEASE") === release.release &&

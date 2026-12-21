@@ -26,6 +26,7 @@ async function fixture(fault = "") {
   ).join("");
   let latest = initial,
     active = true;
+  let reads = 0;
   const changes: string[] = [];
   const api = "https://api.cloudflare.com/client/v4/accounts/" + target.account + "/workers/scripts/" + target.name;
   const transport = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -71,6 +72,7 @@ async function fixture(fault = "") {
       });
     if (path === "/versions") return result({ items: [{ id: fault === "unpublished" ? "unpublished" : latest }] });
     expect(path).toBe("/versions/" + latest);
+    if (staged && fault === "propagating" && !reads++) return new Response(null, { status: 404 });
     const vars = {
       HYPHA_ACCOUNT_ID: target.account,
       HYPHA_WORKER_NAME: target.name,
@@ -98,8 +100,8 @@ async function fixture(fault = "") {
   };
 }
 
-it("stages the authenticated bytes and promotes only the verified inactive version", async () => {
-  const f = await fixture();
+it.each(["ready", "propagating"])("stages once and promotes only the verified inactive version (%s)", async (state) => {
+  const f = await fixture(state);
   await f.run();
   expect(f.changes).toEqual(["/versions?bindings_inherit=strict", "/deployments"]);
 });

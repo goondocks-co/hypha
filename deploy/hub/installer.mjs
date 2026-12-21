@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { serving, view, wrangler } from "./deploy.mjs";
-import { discover, download, installedRelease, isStable } from "./release.ts";
+import { discover, download, releaseByTag, isStable, newer } from "./release.ts";
 import base from "./wrangler.json" with { type: "json" };
 import publicKey from "./public-key.json" with { type: "json" };
 
@@ -44,6 +44,7 @@ function inspect(name, version, vars, run) {
     if (b?.text !== value) changes.push(key);
     bindings.delete(key);
   }
+  bindings.delete("HYPHA_RELEASE");
   return {
     release: stamp.text,
     namespace: kv.namespace_id,
@@ -56,24 +57,45 @@ function inspect(name, version, vars, run) {
 
 export async function reconcile(mode, input, account, { run = wrangler, get = fetch, pin = publicKey } = {}) {
   if (!hex(account)) throw new Refusal("Set CLOUDFLARE_ACCOUNT_ID to a 32-digit hex ID.");
-  const { name, automatic } = input ?? {};
+  const { name, automatic, minimumRelease } = input ?? {};
   if (
     !["plan", "apply"].includes(mode) ||
     typeof name !== "string" ||
     !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name) ||
     typeof automatic !== "boolean" ||
-    Object.keys(input).length !== 2
+    (minimumRelease !== undefined && !isStable(minimumRelease)) ||
+    Object.keys(input).some((k) => !["name", "automatic", "minimumRelease"].includes(k))
   )
-    throw new Refusal("Expected only a Worker name and a boolean automatic setting.");
+    throw new Refusal("Expected name, automatic (boolean) and optionally minimumRelease (stable version).");
+  account = account.toLowerCase();
   const vars = { HYPHA_ACCOUNT_ID: account, HYPHA_WORKER_NAME: name, AUTO_UPDATE: automatic ? "on" : "off" };
   const before = serving(name, run);
   if (before && !uuid(before.id)) throw new Refusal("Unknown deployment.");
   const live = before && inspect(name, before.version, vars, run);
   const status = `UPDATE_TOKEN ${live?.token ? "present" : "missing"}${automatic && live?.token ? "" : " (notices only)"}`;
-  if (live && !live.changes.length) return `Unchanged at ${live.release}. ${status}.`;
-  const m = live ? await installedRelease(pin, live.release, get) : await discover(pin, undefined, get);
+  const upgrade = live && minimumRelease && newer(minimumRelease, live.release);
+  if (live && !upgrade && !live.changes.length) return `Unchanged at ${live.release}. ${status}.`;
+  const checkLatest = (expected) => {
+    // Wrangler lists deployable versions oldest first. A rollback or an abandoned upload
+    // can otherwise silently inherit a different version's secrets.
+    const list = JSON.parse(run(["versions", "list", "--name", name, "--json"]));
+    if (!Array.isArray(list) || list.at(-1)?.id !== expected)
+      throw new Refusal("Unexpected latest Worker version. Review Cloudflare deployments before applying settings.");
+  };
+  if (live) checkLatest(before.version);
+  const m = live
+    ? await releaseByTag(pin, upgrade ? minimumRelease : live.release, get)
+    : await discover(pin, undefined, get);
+  if (minimumRelease && newer(minimumRelease, m.release))
+    throw new Refusal("The latest stable release does not meet minimumRelease.");
+  if (upgrade && !m.rollbackFrom.includes(live.release))
+    throw new Refusal("This upgrade needs manual review. Check the release notes.");
   const bytes = await download(m, get);
-  const action = live ? `Set ${live.changes.join(", ")} at ${m.release}` : `Create hub at ${m.release}`;
+  const action = !live
+    ? `Create hub at ${m.release}`
+    : upgrade
+      ? `Upgrade hub from ${live.release} to ${m.release} and apply settings`
+      : `Set ${live.changes.join(", ")} at ${m.release}`;
   if (mode === "plan") return `Plan: ${action}. ${status}.`;
 
   const config = {
@@ -82,7 +104,7 @@ export async function reconcile(mode, input, account, { run = wrangler, get = fe
     main: "index.js",
     compatibility_date: m.compatibility_date,
     compatibility_flags: m.compatibility_flags,
-    vars: live ? vars : { ...vars, HYPHA_RELEASE: m.release },
+    vars: live && !upgrade ? vars : { ...vars, HYPHA_RELEASE: m.release },
   };
   if (live) {
     config.kv_namespaces = [{ binding: "OAUTH_KV", id: live.namespace }];
@@ -98,7 +120,9 @@ export async function reconcile(mode, input, account, { run = wrangler, get = fe
     const file = join(dir, "wrangler.json");
     writeFileSync(join(dir, config.main), bytes);
     writeFileSync(file, JSON.stringify(config));
+    if (live) checkLatest(before.version);
     recheck();
+    let expected;
     if (!live) run(["deploy", "--config", file]);
     else {
       const out = run(["versions", "upload", "--config", file, "--keep-vars"]);
@@ -106,14 +130,23 @@ export async function reconcile(mode, input, account, { run = wrangler, get = fe
       // Check what --keep-vars and secret inheritance actually produced before moving traffic.
       const staged = inspect(name, version, vars, run);
       if (
+        staged.release !== m.release ||
         staged.changes.length ||
         !isDeepStrictEqual(live.bindings, staged.bindings) ||
         !isDeepStrictEqual(live.runtime, staged.runtime)
       )
         throw new Refusal("Uploaded version did not preserve hub bindings or runtime settings.");
+      checkLatest(version);
       recheck();
       run(["versions", "deploy", version + "@100%", "--config", file, "--yes"]);
+      expected = version;
     }
+    const after = serving(name, run);
+    if (!after || (expected && after.version !== expected))
+      throw new Refusal("Cannot confirm the serving deployment. Check Cloudflare and plan again.");
+    const applied = inspect(name, after.version, vars, run);
+    if (applied.changes.length || applied.release !== m.release)
+      throw new Refusal("Cannot confirm the release and settings. Check Cloudflare and plan again.");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,5 +1,5 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import worker from "../src/index";
 import { RELEASE } from "../src/release";
 
@@ -20,25 +20,6 @@ const legacyUpdate = {
   HYPHA_ORIGIN: "https://synthetic-update-origin.test",
   DEPLOY_HOOK: "https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/synthetic-hook",
 };
-type SetupEnv = Env & Partial<typeof workerUpdate>;
-
-// The per-Worker readiness implementation lands separately. Keep the real legacy check.
-vi.mock(import("../src/updates/cloudflare"), async (importOriginal) => {
-  const actual = await importOriginal();
-  return {
-    ...actual,
-    installation(bindings: SetupEnv) {
-      const live = actual.installation(bindings);
-      const workerReady =
-        (bindings.AUTO_UPDATE ?? "on") === "on" &&
-        bindings.HYPHA_ACCOUNT_ID === workerUpdate.HYPHA_ACCOUNT_ID &&
-        bindings.HYPHA_WORKER_NAME === workerUpdate.HYPHA_WORKER_NAME &&
-        bindings.UPDATE_TOKEN === workerUpdate.UPDATE_TOKEN;
-      return { ...live, automatic: live.automatic || workerReady };
-    },
-  };
-});
-
 const fresh: Env = { ...env };
 delete fresh.SLACK_SIGNING_SECRET;
 delete fresh.SLACK_CLIENT_ID;
@@ -128,8 +109,9 @@ const configured = "Per-Worker automatic updates are enabled. Deployment permiss
 const off = "Automatic updates are off. The hub still checks for releases.";
 const legacy = "Automatic updates are configured through a legacy Workers Builds Deploy Hook.";
 
-it.each<[string, Partial<SetupEnv>, string]>([
+it.each<[string, Partial<Env>, string]>([
   ["unconfigured", {}, missing],
+  ["missing token alongside legacy", { ...workerUpdate, ...legacyUpdate, UPDATE_TOKEN: "" }, missing],
   ["missing token", { ...workerUpdate, UPDATE_TOKEN: "" }, missing],
   ["invalid account", { ...workerUpdate, HYPHA_ACCOUNT_ID: "synthetic-invalid-account" }, missing],
   ["invalid Worker name", { ...workerUpdate, HYPHA_WORKER_NAME: "synthetic/invalid-worker" }, missing],
