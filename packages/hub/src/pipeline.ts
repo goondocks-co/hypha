@@ -243,6 +243,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
       conversation: a.conversation,
       project,
       terms: a.terms,
+      by: a.by,
       version: a.version,
       standing: a.status === "waiting" ? a.agreed : undefined,
       status: a.status,
@@ -426,7 +427,7 @@ function paginate<T>(
 
 type AgreementRow = Pick<
   agreements.Agreement,
-  "id" | "conversation" | "version" | "terms" | "since" | "waiting" | "status"
+  "id" | "conversation" | "version" | "terms" | "by" | "since" | "waiting" | "status"
 > & {
   parties: Pick<agreements.Agreement["parties"][number], "state" | "name" | "owner">[];
   standing: agreements.Agreement["agreed"];
@@ -448,9 +449,9 @@ function agreementTable(items: AgreementRow[], at: number) {
     const parties = a.parties
       .map((p) => `<div class="party"><strong>${esc(p.name)}</strong><small>${esc(p.owner)} · ${p.state}</small></div>`)
       .join("");
-    const terms = (label: string, v: number, text: string) =>
-      `<div class="terms"><small>${label} v${v}</small>${esc(text)}</div>`;
-    const standing = a.standing ? terms("Still agreed", a.standing.version, a.standing.terms) : "";
+    const terms = (label: string, v: number, by: string, text: string) =>
+      `<div class="terms"><small>${label} v${v} · words of ${esc(by)}</small>${esc(text)}</div>`;
+    const standing = a.standing ? terms("Still agreed", a.standing.version, a.standing.by, a.standing.terms) : "";
     const label =
       a.status === "reported"
         ? "Reported done"
@@ -459,7 +460,7 @@ function agreementTable(items: AgreementRow[], at: number) {
           : a.status[0]!.toUpperCase() + a.status.slice(1);
     return `<div class="entry"><div><strong>${a.id}</strong><small>${link}</small></div>
     <div>${tag(label, closed(a) ? "" : a.status === "agreed" ? "ok" : "warn")}<small>${ago(at, a.since)}</small></div>
-    <div data-label="Parties">${parties}</div><div>${standing}${terms(a.status === "waiting" ? "Proposed" : "Terms", a.version, a.terms)}</div>
+    <div data-label="Parties">${parties}</div><div>${standing}${terms(a.status === "waiting" ? "Proposed" : "Terms", a.version, a.by, a.terms)}</div>
     <div data-label="Next">${esc(a.waiting)}</div></div>`;
   });
   return `<div class="card log agreements"><div class="entry cap"><div>Number</div><div>State</div><div>Parties</div><div>Terms</div><div>Next</div></div>${entries.join("")}</div>`;

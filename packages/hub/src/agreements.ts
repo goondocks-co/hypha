@@ -110,6 +110,12 @@ function describe(c: Ctx, viewer: string, id: string, conversation: string, part
       .filter((_, i) => seats.includes(i))
       .map((p) => p.info.name)
       .join(", ");
+  // Terms often say "I". Whose words they are is said by the name that lead goes by now.
+  const author = (v: Version) => {
+    const s = log.find((s) => s.version === v.version && s.terms)!;
+    const seat = parties[s.party]!;
+    return seat.member === s.member ? seat.info.name : s.speaker;
+  };
   const others = (seats: number[]) => names(parties.map((_, i) => i).filter((i) => !seats.includes(i)));
   const last = log.at(-1)!;
   const wait = ended
@@ -120,20 +126,22 @@ function describe(c: Ctx, viewer: string, id: string, conversation: string, part
         pending && `Waiting for acceptance from ${others(pending.accepted)}.`,
         withdrawing.length &&
           `${names(withdrawing)} asked to end v${agreed!.version}. Waiting for withdrawal from ${others(withdrawing)}.`,
+        // Nothing can be reported done while changed terms wait for an answer.
         agreed &&
+          !pending &&
           (done
             ? `${names([done.party])} reported v${agreed.version} done. Waiting for confirmation from ${others([done.party, ...confirmed])}.`
-            : "Waiting for a done report from any party."),
+            : "Nobody has reported it done yet."),
       ]
         .filter(Boolean)
         .join(" ");
-  const standing = agreed && { version: agreed.version, terms: agreed.terms, by: agreed.by };
+  const standing = agreed && { version: agreed.version, terms: agreed.terms, by: author(agreed) };
   return {
     id,
     conversation,
     version: current.version,
     terms: current.terms,
-    by: current.by,
+    by: author(current),
     status: ended ?? (pending ? "waiting" : done ? "reported" : "agreed"),
     ...(standing && !ended && { agreed: standing }),
     waiting: wait,
@@ -432,7 +440,8 @@ export function introduction(a: Agreement) {
       `Proposed v${a.version} by ${a.by}. ${a.agreed ? "" : "Nothing agreed yet. "}${a.waiting}`,
       quote(a.terms),
     );
-    if (a.agreed) lines.push(`Agreed v${a.agreed.version} still stands.`, quote(a.agreed.terms));
-  } else lines.push(`Agreed v${a.version}. ${a.waiting}`, quote(a.terms));
+    if (a.agreed)
+      lines.push(`Agreed v${a.agreed.version} still stands, in the words of ${a.agreed.by}.`, quote(a.agreed.terms));
+  } else lines.push(`Agreed v${a.version}, in the words of ${a.by}. ${a.waiting}`, quote(a.terms));
   return lines.join("\n");
 }

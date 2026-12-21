@@ -160,7 +160,7 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     route: "peers",
     fields: mine,
     status: 200,
-    body: "You have not said what you are working on. Use declare with working_on.\napp-ann-2 (yours, here, reachable) has not said what it is working on.\nTasks at work: none.\nOpen conversations: C-1 with app-ann-2 (yours).\nA-2 in C-1 · app-ann, app-ann-2\nProposed v1 by app-ann-2. Nothing agreed yet. Waiting for acceptance from app-ann.\n> Keep the old index until search ships.\nA-1 in C-1 · app-ann, app-ann-2\nAgreed v1. Waiting for a done report from any party.\n> Wait for storage on main before integrating search.",
+    body: "You have not said what you are working on. Use declare with working_on.\napp-ann-2 (yours, here, reachable) has not said what it is working on.\nTasks at work: none.\nOpen conversations: C-1 with app-ann-2 (yours).\nA-2 in C-1 · app-ann, app-ann-2\nProposed v1 by app-ann-2. Nothing agreed yet. Waiting for acceptance from app-ann.\n> Keep the old index until search ships.\nA-1 in C-1 · app-ann, app-ann-2\nAgreed v1, in the words of app-ann. Nobody has reported it done yet.\n> Wait for storage on main before integrating search.",
     headers: { [PEERS_SEEN]: "1" },
   },
   {

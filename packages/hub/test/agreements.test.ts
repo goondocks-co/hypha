@@ -91,7 +91,7 @@ it("replays a dropped invitation without accepting, and restores both sides afte
       expect(body).toContain("A-1 in C-1");
       expect(body).toContain("Proposed v2 by beta. Waiting for acceptance from alpha.");
       expect(body).toContain("> Search may ship\n> after the rollout.");
-      expect(body).toContain("Agreed v1 still stands.\n> " + terms);
+      expect(body).toContain("Agreed v1 still stands, in the words of alpha.\n> " + terms);
     }
     expect(page(w, "U1")).toContain("Still agreed v1");
     expect(await a.answer("accept")).toMatchObject({ ok: false, message: expect.stringContaining("Search may ship") });
@@ -197,6 +197,13 @@ it("keeps a party through absence, an ending, name reuse and a return", () =>
     const restored = await a.read();
     expect(restored.parties[1].name).toBe("later");
     expect(restored.history[1].speaker).toBe("returned");
+    // Terms say "I": whose they are is told by the name that lead has now, once it has been renamed too.
+    await b.answer("change", 1, { agent: "later", terms: "I land storage first. You wait for main." });
+    await a.answer("accept", 2);
+    b.enter(false, "renamed");
+    expect((await a.poll()).body).toContain(
+      "Agreed v2, in the words of renamed. Nobody has reported it done yet.\n> I land storage first.",
+    );
   }));
 
 it.each([true, false])("uses the conversation's readers and thread with a shared channel: %s", (shared) =>

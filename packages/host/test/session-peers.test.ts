@@ -96,7 +96,7 @@ it("restores the terms and the unanswered proposal on each fresh introduction", 
     expect(out).toContain("Waiting for acceptance from app-ann.");
     expect(out).toContain("Keep the old index until search ships.");
     expect(out).toContain("A-1 in C-1");
-    expect(out).toContain("Agreed v1.");
+    expect(out).toContain("Agreed v1, in the words of app-ann.");
     expect(out).toContain("Wait for storage on main before integrating search.");
   }
 });
