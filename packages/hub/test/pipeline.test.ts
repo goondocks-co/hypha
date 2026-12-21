@@ -69,30 +69,163 @@ describe("the pipeline", () => {
         stalled: true,
       });
 
-      const page = pipeline.render(b, null);
-      expect(page).toContain("Needs a person <small>1</small>");
+      const page = pipeline.render(b);
+      expect(page).toContain('Needs a person <span class="count">1</span>');
       expect(page).toContain("Waiting for <b>U1</b> to say whether this may run on host-a");
-      expect(page).toContain('rel="noreferrer">pull request</a>');
+      expect(pipeline.render(b, new URLSearchParams("view=finished"))).toContain('rel="noreferrer">Pull request</a>');
       expect(page).not.toContain("<script");
-      expect(pipeline.render(b, "acme/other")).toContain("Finished <small>0</small>");
+      expect(page).toContain("Finished <b>1</b>");
+      host("U1", "other-host", { projects: ["acme/other"] });
+      const other = pipeline.render(pipeline.board(c, "U1", "T0"), new URLSearchParams("project=acme%2Fother"));
+      expect(other).toContain("Finished <b>0</b>");
+      expect(other).toContain("Nothing in flight");
+      expect(other).not.toContain("write the changelog");
       press("U1", asked, "decline");
     }));
 
-  it("says under the board which release each host says it runs, and which are older than the hub", () =>
+  it("shows three cards and expands only the requested column", () =>
+    world(async ({ c }) => {
+      for (let i = 0; i < 5; i++)
+        tasks.create(c, { createdBy: "person:U1", ask: "queued task " + i, project: PROJECT });
+      const b = pipeline.board(c, "U1", "T0");
+      const first = pipeline.render(b);
+      expect(first.match(/<article/g)).toHaveLength(3);
+      expect(first).toContain("Show 2 more");
+      expect(first).toContain("view=board&#38;more=queued");
+      const full = pipeline.render(b, new URLSearchParams("more=queued"));
+      expect(full.match(/<article/g)).toHaveLength(5);
+      expect(full).not.toContain("Show 2 more");
+      expect(
+        pipeline.render(b, new URLSearchParams("view=bogus&project=unknown&more=no&result=bad&state=no&page=-4")),
+      ).toBe(first);
+    }));
+
+  it("pages finished work newest first and keeps the result when changing projects", () =>
+    world(async ({ c, clock }) => {
+      for (let i = 1; i <= 13; i++) {
+        clock.at += 1000;
+        const made = tasks.create(c, { createdBy: "person:U1", ask: "job " + i, project: PROJECT });
+        if (!made.ok) throw new Error(made.message);
+        c.sql.exec("UPDATE tasks SET state = ? WHERE id = ?", i < 12 ? "failed" : "completed", made.task.id);
+      }
+      const b = pipeline.board(c, "U1", "T0");
+      const page = (rest = "") => pipeline.render(b, new URLSearchParams("view=finished" + rest));
+      const first = page();
+      expect(first).toContain("<h1>Finished</h1>");
+      expect(first.match(/class="entry"/g)).toHaveLength(10);
+      expect(first).toContain("1–10 of 13");
+      expect(first.indexOf("job 13")).toBeLessThan(first.indexOf("job 12"));
+      expect(first).not.toContain("Newer</a>");
+      expect(first).toContain("Older →</a>");
+      const last = page("&page=2");
+      expect(last).toContain("11–13 of 13");
+      expect(last).toContain("Newer</a>");
+      expect(last).not.toContain("Older →</a>");
+      expect(page("&page=99")).toBe(last);
+      expect(page("&page=2x")).toBe(first);
+      const failed = page("&result=failed");
+      expect(failed).toContain("Failed <b>11</b>");
+      expect(failed).toContain("Done <b>2</b>");
+      expect(failed).not.toContain("job 13");
+      expect(failed).toContain("view=finished&#38;result=failed&#38;page=2");
+      expect(failed).toContain("view=finished&#38;project=" + encodeURIComponent(PROJECT) + "&#38;result=failed");
+      expect(pipeline.render(b)).not.toContain("job 13");
+    }));
+
+  it("counts hosts by state and offers even a project with only a host", () =>
+    world(async ({ c, host, clock }) => {
+      const page = (rest = "") =>
+        pipeline.render(pipeline.board(c, "U1", "T0"), new URLSearchParams("view=hosts" + rest));
+      expect(page()).toContain("No hosts");
+      host("U1", "first", { projects: ["other/app"], harnesses: ["Codex", "Claude"] });
+      expect(page()).toContain("Hosts <b>1</b>");
+      expect(page()).toContain("Codex, Claude");
+      clock.at += 6 * 60000;
+      for (let i = 1; i < 30; i++) host("U1", "machine-" + i);
+      c.sql.exec("UPDATE agents SET available=0 WHERE name='machine-1'");
+      expect(page().match(/class="entry"/g)).toHaveLength(30);
+      const away = page("&state=away");
+      for (const label of [
+        "Taking work <b>28",
+        "Not taking work <b>1",
+        "Away <b>1",
+        "All <b>30",
+        "view=hosts&#38;project=other%2Fapp&#38;state=away",
+      ])
+        expect(away).toContain(label);
+      expect(away).not.toContain("machine-1");
+      expect(page("&project=other%2Fapp")).toContain("Hosts <b>1</b>");
+    }));
+
+  it("keeps a private lease out of the host row, menus, counts and picker", () =>
+    world(async ({ c, host, as }) => {
+      host("U1", "host-a");
+      const made = tasks.create(c, {
+        createdBy: "person:U1",
+        ask: "private job",
+        project: "private/repo",
+        assignee: "host-a",
+      });
+      if (!made.ok) throw new Error(made.message);
+      const a = await as("U1");
+      await a("claim", { agent: "host-a", task_id: made.task.id });
+      const page = (person: string, view: string) =>
+        pipeline.render(pipeline.board(c, person, "T0"), new URLSearchParams({ view }));
+      expect(page("U1", "hosts")).toContain("private job");
+      const mine = pipeline.render(
+        pipeline.board(c, "U1", "T0"),
+        new URLSearchParams("view=hosts&project=private%2Frepo"),
+      );
+      expect(mine).toContain("private job");
+      expect(mine).toContain("view=finished&#38;project=private%2Frepo");
+      for (const view of ["board", "finished", "hosts"]) {
+        const html = page("U2", view);
+        expect(html).not.toContain("private");
+        expect(html).not.toContain(made.task.id);
+        expect(html).toContain("Board <b>0</b>");
+        expect(html).toContain("Finished <b>0</b>");
+      }
+      expect(page("U2", "board")).toContain('Working <span class="count">0');
+      expect(page("U2", "hosts")).toContain("None visible");
+    }));
+
+  it("escapes task, host and project text in markup and addresses", () =>
+    world(async ({ c, host }) => {
+      const raw = '<"&',
+        safe = "&#60;&#34;&#38;";
+      host("U1", "host-a", { projects: [raw] });
+      tasks.create(c, { createdBy: "person:U1", ask: "ask" + raw, project: PROJECT });
+      const b = pipeline.board(c, "U1", "T0");
+      b.hosts[0]!.name = "host" + raw;
+      expect(pipeline.render(b)).toContain("ask" + safe);
+      const html = pipeline.render(b, new URLSearchParams({ view: "hosts", project: raw }));
+      expect(html).toContain("host" + safe);
+      expect(html).toContain(`aria-label="Project, ${safe}">${safe}</summary>`);
+      expect(html).toContain("view=board&#38;project=%3C%22%26");
+      expect(html).not.toContain(raw);
+    }));
+
+  it("compares host releases with the hub", () =>
     world(async ({ host, c }) => {
       host("U1", "host-a", { version: `${RELEASE}+checkout` });
       host("U1", "host-b", { version: "0.0.1" });
       host("U1", "host-c");
+      host("U1", "host-d", { version: "999.0.0" });
       const b = pipeline.board(c, "U1", "T0");
       expect(b.hosts.map((h) => [h.name, h.release])).toEqual([
         ["host-a", `${RELEASE}+checkout`],
-        ["host-b", "0.0.1, older than the hub"],
-        ["host-c", ""],
+        ["host-b", "0.0.1"],
+        ["host-c", null],
+        ["host-d", "999.0.0"],
       ]);
-      const page = pipeline.render(b, null);
-      expect(page).toContain(`host-a (U1, ${RELEASE}+checkout)`);
-      expect(page).toContain("host-b (U1, 0.0.1, older than the hub)");
-      expect(page).toContain("host-c (U1)");
+      const html = pipeline.render(b, new URLSearchParams("view=hosts"));
+      for (const pair of ["host-a", "host-b", "host-c", "host-d"])
+        expect(html).toContain(pair + "</strong><small>U1</small>");
+      expect(html).toContain(`${RELEASE}+checkout</div>`);
+      expect(html).toContain('0.0.1<small class="warn">Older than the hub');
+      expect(html).toContain('999.0.0<small class="warn">Newer than the hub');
+      expect(html).toContain("1 older than the hub");
+      expect(html).toContain("Not reported");
     }));
 
   it("shows a person only their own work, what runs on their hosts and pools, and what was opened in channels they are in", () =>
@@ -153,7 +286,7 @@ describe("the pipeline", () => {
       const b = pipeline.board(c, "U1", "T0");
       expect(b.cards).toHaveLength(1);
       expect(b.cards[0]).toMatchObject({ id: t.id, usd: 1, parts: [{ id: part.task.id, stage: "queued" }] });
-      expect(pipeline.render(b, null)).toContain("$1.00");
+      expect(pipeline.render(b)).toContain("$1.00");
     }));
 });
 
@@ -172,14 +305,17 @@ describe("work in several tasks", () => {
         two = (await part("the next part", { after: [one.id] })).task;
       const cards = () => {
         const b = pipeline.board(c, "U1", "T0");
-        return { page: pipeline.render(b, null), top: b.cards[0]!, parts: b.cards[0]!.parts };
+        return { page: pipeline.render(b), top: b.cards[0]!, parts: b.cards[0]!.parts };
       };
       expect(cards().parts).toMatchObject([
         { id: one.id, stage: "queued", waits: [] },
         { id: two.id, stage: "queued", waits: [one.id] },
       ]);
-      expect(cards().page).toContain(`<b>${two.id}</b> <i class="tag">waits for ${one.id}</i>`);
-      expect(cards().page.match(/waits for/g)).toHaveLength(1);
+      expect(cards().page).toContain(`${two.id}</b><span class="tag warn">Waits for ${one.id}</span>`);
+      expect(cards().page.match(/Waits for/g)).toHaveLength(1);
+      const picked = pipeline.render(pipeline.board(c, "U1", "T0"), new URLSearchParams({ project: PROJECT }));
+      expect(picked).toContain('Queued <span class="count">2');
+      expect(picked).not.toContain("the whole of it");
 
       // Hours on, the session that opened them has said nothing: it is waiting for them, not late.
       w.clock.at += 3 * 3_600_000;
@@ -187,7 +323,7 @@ describe("work in several tasks", () => {
       const run = await a("claim", { agent: "host-a", task_id: one.id });
       await a("complete", { agent: "host-a", task_id: one.id, epoch: run.epoch, result: "Done." });
       expect(cards().parts[1]).toMatchObject({ id: two.id, waits: [] });
-      expect(cards().page).not.toContain("waits for");
+      expect(cards().page).not.toContain("Waits for");
     }));
 });
 
@@ -282,9 +418,17 @@ describe("a browser", () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(page.headers.get("cache-control")).toBe("no-store");
-    expect(html).toContain("Signed in as Pat");
+    expect(html).toContain("Signed in as <strong>Pat");
+    const junk = await get("/pipeline?view=constructor&project=%FF&state=%&result=x&page=--&more=*", s.cookie);
+    expect(junk.status).toBe(200);
+    expect((await junk.text()).split("<main>")[1]?.split("<time>")[0]).toBe(
+      html.split("<main>")[1]?.split("<time>")[0],
+    );
     expect(html).toContain("paint the shed");
-    expect(html).toContain("Queued <small>1</small>");
+    expect(html).toContain('Queued <span class="count">1</span>');
+    const hosts = await (await get("/pipeline?view=hosts&state=away", s.cookie)).text();
+    expect(hosts).toContain("<h1>Hosts</h1>");
+    expect(hosts).toContain('<meta http-equiv="refresh" content="30">');
 
     // What the cookie carries reads this page and is no sign-in for anything else.
     const secret = s.cookie.match(/__Host-hy_s=([^;]+)/)![1]!;

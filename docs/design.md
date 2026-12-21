@@ -348,12 +348,12 @@ line, and asks with ordinary buttons.
 The **Home tab** shows what is waiting on you (with the buttons for anything that needs your yes), your open
 work, your agents, and your sign-ins.
 
-The **pipeline page** (`/hypha pipeline` gives its address) is one read-only board: Needs a person, Queued,
-Working, and Finished in the last seven days (of the 500 tasks changed most recently), with a filter per
-project, what each task cost, the tasks opened under it, what a task is held back for, a link to its thread and the first web address in its
-result (a pull request's, when it gives one), and the hosts at the foot. A browser signs in to it
-with Slack and stays signed in for twelve hours; what that yields reads the page and does nothing else.
-People act in the thread, which each card links to. A basic board is enough for now.
+The **pipeline** (`/hypha pipeline` gives its address) has three read-only pages, each with a project
+picker. Board shows what needs a person, what is queued and what is working. Finished shows the last
+seven days, ten at a time. Both draw from the 500 tasks changed most recently among open and recently
+finished tasks. A task shows its cost, its parts, what holds it back, its thread and the first web address
+in its result. Hosts shows each machine, its release and the work you may see on it. A browser signs in
+with Slack for twelve hours. People act in the thread.
 
 ## Whose host takes whose work
 
@@ -442,7 +442,7 @@ harnesses it leads with and what each one's own program says its version is (`ha
 whether it confines, and what it cannot do now (`cannotPush`). The hub keeps a card whole and gives it back
 whole in `agents`: a field it does not know is neither refused nor dropped, so a host says something new
 without a release of the hub. The hub reads the few fields it routes by, and shows a host's release beside
-its name in Slack and under the pipeline page, marked "older than the hub" or "newer than the hub" when it
+its name in Slack and on the pipeline's Hosts page, marked "older than the hub" or "newer than the hub" when it
 is. A host newer than the hub is how a hub learns that a release is out without asking anything outside
 itself: the Home of that host's owner, and of each operator, then says so in one line, with the two commands
 that update a hub.

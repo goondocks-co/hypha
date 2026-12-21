@@ -384,13 +384,13 @@ export class Hub extends DurableObject<Env> {
     return pipeline.signOut(this.c, secret);
   }
   /** The page for whoever this browser is, or null when it is not signed in. `workspace` is this object's own name. */
-  async pipeline(workspace: string, secret: string, project: string | null): Promise<string | null> {
+  async pipeline(workspace: string, secret: string, search: string): Promise<string | null> {
     const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
     if (!person) return null;
     // Who is in the channels this work was opened in, as Slack says now. Kept briefly; not learned counts as not in.
     for (const ch of pipeline.channelsInView(this.c).slice(0, 20))
       await channels.learn(this.c, this.read, workspace, ch, person).catch(() => {});
-    return pipeline.render(pipeline.board(this.c, person, workspace), project);
+    return pipeline.render(pipeline.board(this.c, person, workspace), new URLSearchParams(search));
   }
   /** No route of the Worker calls this: a task is opened by a tool call or from Slack. */
   async createTask(a: tasks.NewTask) {
