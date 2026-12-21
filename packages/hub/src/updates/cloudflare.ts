@@ -2,6 +2,7 @@ import pin from "../../../../deploy/hub/public-key.json";
 import { discover } from "../../../../deploy/hub/release";
 import { operators } from "../people";
 import { RELEASE } from "../release";
+import { destination, deployDirect } from "./direct";
 import { approved, check, type Journal, type Store } from "./manager";
 
 function validOrigin(origin?: string) {
@@ -10,11 +11,18 @@ function validOrigin(origin?: string) {
 const hookPattern = /^https:\/\/api\.cloudflare\.com\/client\/v4\/workers\/builds\/deploy_hooks\/[a-zA-Z0-9_-]+$/;
 
 export function installation(env: Env) {
+  const direct = !!destination(env);
+  const legacy =
+    !env.HYPHA_ACCOUNT_ID &&
+    !env.HYPHA_WORKER_NAME &&
+    !env.UPDATE_TOKEN &&
+    validOrigin(env.HYPHA_ORIGIN) &&
+    hookPattern.test(env.DEPLOY_HOOK ?? "");
   return {
+    direct,
     release: RELEASE,
     build: env.HYPHA_BUILD,
-    automatic:
-      validOrigin(env.HYPHA_ORIGIN) && hookPattern.test(env.DEPLOY_HOOK ?? "") && (env.AUTO_UPDATE ?? "on") === "on",
+    automatic: (direct || legacy) && (env.AUTO_UPDATE ?? "on") === "on",
   };
 }
 
@@ -56,6 +64,7 @@ async function notify(env: Env, text: string) {
 
 export function updater(env: Env, storage: DurableObjectStorage) {
   const live = installation(env);
+  const target = destination(env);
   const store: Store = {
     read: () => storage.kv.get<Journal>("updates") ?? {},
     save: (j) => storage.kv.put("updates", j),
@@ -76,6 +85,7 @@ export function updater(env: Env, storage: DurableObjectStorage) {
           now: Date.now,
           discover: () => discover(pin),
           trigger: () => trigger(env.DEPLOY_HOOK ?? ""),
+          ...(target && { deploy: (release, id, active) => deployDirect(target, live.release, release, id, active) }),
           healthy: async () => {
             try {
               return (
