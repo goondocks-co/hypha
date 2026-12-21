@@ -52,20 +52,56 @@ Work on a given repository from one workspace only. Task branches use the task n
 so two hubs would use the same names. Each Worker holds one Slack app’s secrets. A second workspace
 needs its own hub.
 
-### Install from a browser (trial)
+### Install from a configuration file
 
-Use a disposable account and workspace for this trial. For an existing hub, continue to use
-the command below. The complete browser setup and automatic update path still need a live trial.
+Use the same commands to create a hub or configure one you already run. You need Git,
+[Node.js](https://nodejs.org) 22.19 or newer with npm, and permission to deploy in your Cloudflare
+account. A new installation also needs permission to create a Worker and its storage. You can run
+the installer without a host, a fork or a Workers Builds connection.
 
-1. Open [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/goondocks-co/hypha/tree/main/deploy/hub).
-   Choose a new Worker name. Keep the repository Cloudflare creates connected to Workers Builds.
-   Use Node.js 22.19 or later and the repository’s `npm run deploy` command. The first build verifies
-   the latest stable release and installs the hub. No host has to be online.
-2. Open the Worker's HTTPS address and append `/setup`. Create and install the Slack app with the first
-   manifest. Enter its four secrets in Cloudflare. Only then save the full manifest in Slack to enable Events.
-   The page shows when a signed challenge arrived. Check the private reply to `/hypha`, mention the app
-   to get a task card, and open `/pipeline` to check browser sign-in.
-3. To enable automatic updates, follow “Keeping the hub current” below. Continue with part 2 for each host.
+    git clone --depth 1 --branch v0.17.0 https://github.com/goondocks-co/hypha.git
+    cd hypha/deploy/hub
+    npm ci
+    npx wrangler login
+
+Set `CLOUDFLARE_ACCOUNT_ID` in this shell to the account ID shown in Cloudflare. Use
+`export CLOUDFLARE_ACCOUNT_ID=your_account_id` in bash or zsh, or
+`$env:CLOUDFLARE_ACCOUNT_ID = "your_account_id"` in PowerShell. For automation use Wrangler's
+[CI authentication](https://developers.cloudflare.com/workers/ci-cd/external-cicd/) in your runner.
+Keep credentials out of the configuration file.
+
+Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changing the name targets
+a different Worker** and can create a second hub. You can keep one file per installation in version
+control and pass its path to both commands.
+
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.17.0" }
+
+    npm run plan -- hub.json
+    npm run apply -- hub.json
+    npm run plan -- hub.json
+
+Check the first plan before applying. If you expected an existing hub and see **Create**, stop and check
+the account and name. The installer reads Cloudflare again at apply time. Avoid concurrent deployments.
+Expect **Unchanged** on the second plan. If the Worker has no update token yet, it reports notices only.
+
+- A new hub gets the latest stable signed release, its own OAuth storage, two Durable Object classes
+  and the daily schedule. Open the Worker's HTTPS address in Cloudflare and append `/setup`.
+  Install the Slack app with the first manifest. Enter the four secrets in Cloudflare, then save
+  the full manifest in Slack to enable Events. Check the signed challenge receipt and continue to part 2.
+- On an existing hub, the installer manages `HYPHA_ACCOUNT_ID`, `HYPHA_WORKER_NAME` and
+  `AUTO_UPDATE`. Settings changes redeploy the signed bundle for the installed release and
+  retain the serving storage, Slack configuration and other bindings. Leave the existing Slack app in place.
+- `minimumRelease` is optional. Use the example above to upgrade a 0.16.0 hub. If the installed
+  version is lower, the installer requires a signed rollback review for that exact upgrade.
+  It leaves newer versions in place. Omit this field for settings-only changes on existing hubs.
+  For older, unstamped or incompatible hubs, follow the manual update instructions below first.
+
+### Install from a browser
+
+[Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/goondocks-co/hypha/tree/main/deploy/hub)
+can also bootstrap a new Worker through Workers Builds. Use Node.js 22.19 or later and
+`npm run deploy`. Finish Slack setup at `/setup`. For the per-Worker updater use the configuration
+file above. Check the permissions Cloudflare requests before connecting a build repository.
 
 ### Install from the command line
 
@@ -167,23 +203,34 @@ A stable hub with the scheduler checks for a signed release every day at 04:17 U
 offline. Open `<hub>/updates` for its public status. Members listed in `OPERATORS` also get Slack notices.
 Only name people you trust to revoke other members’ sign-ins. You can leave the list empty.
 
-**Workers Builds trial.** In the Worker's Settings → Builds, create a Deploy Hook for the production
-branch of the installation repository. Add `HYPHA_ORIGIN` as a text variable with the exact HTTPS origin
-of the hub (no path or trailing slash). Add the hook URL as a Worker secret named `DEPLOY_HOOK`.
-Keep that URL private. Deploy both settings together. Automatic updates default to on with these settings.
-Set the text variable `AUTO_UPDATE` to `off` for notices only. Keep the connected repository and restrict
-write access to it. Anyone who can change its deploy script can change what runs with build permissions.
+**Enable updates for one Worker.** Apply the [configuration file](#install-from-a-configuration-file)
+with `automatic` set to `true`. In Cloudflare, create an account-owned API token with
+[Editor access scoped to this Worker](https://developers.cloudflare.com/workers/authorization/).
+Check that only the intended Worker is selected. Anyone with this token can replace that Worker's
+code and thereby use its bindings. Keep it private.
 
-The hub requests a build only for a release reviewed for rollback to your installed version. The installer
-checks the request and the serving deployment again before it deploys. An ordinary push to the unchanged
-installer cannot approve an update. Check Cloudflare’s build and deployment history if the hub cannot
-confirm a build within 30 minutes. A failed or rolled back release stays paused until a newer eligible
-release or manual intervention. To restore a prior version, use the Worker’s **Deployments** page. Review
-storage compatibility first. This restores the old code, settings and secrets. It leaves stored data in place.
+In the Worker's **Settings → Variables and Secrets**, add a **Secret** named `UPDATE_TOKEN` and
+deploy it. You can also run `npx wrangler secret put UPDATE_TOKEN --name hypha-hub` from
+`deploy/hub` with your Worker name and enter it at the prompt. Keep it out of shell arguments and
+Git. Rerun plan to check for the binding. The setup page reports configuration, and the first eligible
+deployment tests the token's permissions. To pause updates, set `automatic` to `false` and apply.
+To remove deployment access, revoke the token in Cloudflare too.
 
-**Existing and command-line installs.** Run a manual update first to get the scheduler on an older hub.
-That update does not connect a repository or create a Deploy Hook. Keep updating manually until the
-Workers Builds migration has been tested for existing installations. On the deployment machine, run
+The hub checks the signed manifest, the exact installed version's rollback eligibility and the bundle
+checksum. It uploads an inactive Worker version, checks that storage and bindings match and that
+the serving deployment has stayed the same, then switches traffic. It checks the running code and
+a Durable Object after the switch. Check **Deployments** if the hub cannot confirm an update within
+30 minutes. Failed or rolled back releases stay paused. If the latest upload differs from the serving
+version, review the inactive version and redeploy a known good release with the intended settings
+before trying again. A rollback in Cloudflare restores the old code, settings and secrets together.
+Stored data stays in place. Review storage compatibility first.
+
+**Existing Workers Builds installations.** A connected installation repository, a production branch
+Deploy Hook stored as `DEPLOY_HOOK` and the exact HTTPS origin in `HYPHA_ORIGIN` still work together.
+Applying per-Worker settings disables this path, even if the new token is missing. Retire the old
+hook after switching. Restrict write access to any connected installation repository.
+
+**Manual updates.** If you installed with the CLI, run these on the deployment machine.
 
     hypha-host update          # the program first: it carries the hub it deploys
     hypha-host hub status      # the release the hub runs, and this program's

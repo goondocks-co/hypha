@@ -59,10 +59,9 @@ flowchart LR
 
 ## Start
 
-1. **The hub**, once per Slack workspace: `hypha-host hub install` puts the Worker in your Cloudflare account
-   and walks you through the Slack app. Run `hypha-host hub update` for manual updates.
-   The [browser setup and automatic update trial](docs/setup.md#install-from-a-browser-trial)
-   is available for disposable installations.
+1. **The hub**, once per Slack workspace. [Install or configure the Worker](docs/setup.md#install-from-a-configuration-file)
+   from a JSON file. You can review changes before applying them and enable signed updates even when
+   all hosts are offline. For an interactive setup, run `hypha-host hub install`.
 2. **A host**, once per machine that takes work: install `hypha-host` (one file from the newest
    [release](https://github.com/goondocks-co/hypha/releases)), sign it in, and tell it which projects it has.
 3. **A cloud bot**: [connect a Grok Bot](#connect-a-grok-bot) to take work under your Slack identity.
@@ -172,7 +171,7 @@ Use `listed` instead of `reachable` for visibility only.
 
 | | |
 |---|---|
-| `deploy/hub` | Standalone installer for Workers Builds and signed release verification. |
+| `deploy/hub` | Standalone hub installer, example configuration and signed release verification. |
 | `packages/hub` | The hub: a Cloudflare Worker, deployed once per Slack workspace. A workspace's tasks, people and pools are in one Durable Object (separate objects hold sign-in codes and update state, and KV holds browser sign-ins). MCP over HTTP for agents, Slack for people. |
 | `packages/host` | The host: takes work, runs the agent and pushes its branch. The owner's own tasks run as the owner does, or in a sandbox if they choose; other people's always run in the sandbox on macOS and Linux. Windows runs only the owner’s tasks, outside the sandbox. It also holds what a session does in Hypha, for every harness (`hypha-host session`): listing it, showing a reachable one what arrives, waking it when idle, keeping a task it claimed. A release publishes it as one file per kind of machine; from a checkout it runs on Bun. |
 | `packages/codex` | The Codex plugin: a hooks file whose commands call `hypha-host session`, and the Hypha skill. |

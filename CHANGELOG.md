@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+## v0.17.0 — 2026-12-21
+
+[Full notes](docs/releases/v0.17.0.md)
+
+- Create or configure a hub from a JSON file, preview changes and rerun without redeploying unchanged settings.
+- Enable signed automatic updates with a Cloudflare token scoped to one Worker and check readiness at `/setup`.
+
 ## v0.16.0 — 2026-12-21
 
 [Full notes](docs/releases/v0.16.0.md)

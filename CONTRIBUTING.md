@@ -92,6 +92,13 @@ In `scripts/hub-manifest.ts`, map each target version in `rollbackReviewed` to t
 tested for that upgrade. Use versions without the leading v. Include a source only after proving its Worker
 can still read and write data left by the target. An empty list allows fresh installs and manual review only.
 
+Test the standalone installer with `npm ci` and `npm test` in `deploy/hub`. Keep its lockfile and
+Wrangler version together. Exercise create, settings changes and unchanged reruns on a separate Worker.
+Before adding a rollback source, run both bundles against the same persisted storage in upgrade and
+rollback order. Check reads and writes on both sides and review changes to the update journal.
+The release signing key belongs only to the publisher. Each operator supplies their own deployment
+token to their Worker.
+
 The workflow stages all files in a draft. If publication stops, inspect and remove only the unpublished draft
 before retrying. A published release cannot be replaced.
 
