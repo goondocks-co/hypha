@@ -343,7 +343,7 @@ describe("trying ahead of time what a task needs of the machine", () => {
     // Another forge is left alone: nothing is known of how a pull request is opened there.
     expect(m.r.noPullRequest("git@example.test:acme/site.git")).toBeNull();
     expect(m.logs).toEqual([
-      `pull requests: a task of the owner's that runs unconfined opens none from here: ${m.said.gh}`,
+      `pull requests: a task of the owner's that runs outside the sandbox opens none from here: ${m.said.gh}`,
     ]);
     // It asks the network, so one that failed is asked again when the owner saves or in an hour, not every minute.
     m.later(60_000);

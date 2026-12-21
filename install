@@ -35,15 +35,15 @@ else
 fi
 case "$os" in
   Darwin)
-    # Tasks are confined with the system's own sandbox. One small helper is built from source the first time,
+    # The host uses the system's sandbox. One small helper is built from source the first time,
     # and `cc` is there only once Apple's developer tools are: without them it offers to install them.
     /usr/bin/xcode-select -p >/dev/null 2>&1 || need "Apple's command line tools, to build the helper that ends a task's leftover processes" "Run: xcode-select --install"
     ;;
   Linux)
-    have bwrap || need "bubblewrap, which confines a task" "Debian or Ubuntu: sudo apt install bubblewrap. Fedora: sudo dnf install bubblewrap."
+    have bwrap || need "bubblewrap, which runs tasks in a sandbox" "Debian or Ubuntu: sudo apt install bubblewrap. Fedora: sudo dnf install bubblewrap."
     ;;
   *)
-    echo "Hypha's host runs on macOS and Linux. It confines every task with the system's own sandbox, and has none for $os." >&2
+    echo "Hypha has no sandbox for $os. This installer supports macOS and Linux." >&2
     exit 1
     ;;
 esac

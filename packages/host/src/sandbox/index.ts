@@ -1,6 +1,6 @@
-// What confines one task on a host. macOS: Seatbelt. Linux: bubblewrap. One interface over both. Windows has
-// neither, and nothing here stands in for them yet: a host there cannot confine, says so, and so takes only
-// its owner's own work with confinement off (the host decides that; see host.ts).
+// The sandbox for one task on a host. macOS: Seatbelt. Linux: bubblewrap. One interface over both. Windows has
+// neither, and nothing here stands in for them yet: a host there cannot sandbox, says so, and so takes only
+// its owner's own work outside the sandbox (the host decides that; see host.ts).
 //
 // A task reads only what it is given: its work copy, the folders named here, and the system's own paths
 // (programs, libraries, certificates). It does not read the rest of the owner's home folder. It writes only
@@ -52,7 +52,7 @@ export interface Running {
 
 export interface Sandbox {
   name: "seatbelt" | "bubblewrap" | "none";
-  /** Null when this machine can confine a task; otherwise what is missing, in words for the host's owner. */
+  /** Null when this machine can sandbox a task; otherwise what is missing, in words for the host's owner. */
   missing(): Promise<string | null>;
   start(spec: Spec): Promise<Running>;
   /** End what an earlier host process left running when it died. Returns how many processes it killed. Call before any task starts. */
@@ -68,7 +68,7 @@ export function pick(state: string): Sandbox {
 
 /** A machine with no sandbox Hypha knows: it says what is missing, and is never asked to start a task. */
 export function none(system: string): Sandbox {
-  const why = `Hypha has no sandbox for ${system}: it confines tasks on macOS and Linux only.`;
+  const why = `Hypha has no sandbox for ${system}: sandboxed tasks are supported only on macOS and Linux.`;
   return {
     name: "none",
     missing: async () => why,

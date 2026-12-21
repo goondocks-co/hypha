@@ -147,7 +147,7 @@ export function bubblewrap(_state: string): Sandbox {
       if (process.platform !== "linux") return "bubblewrap is the Linux sandbox; this is not Linux.";
       const found = Bun.which("bwrap");
       if (!found)
-        return "bubblewrap is not installed, so tasks cannot be confined. Install it with your system's package manager (the package is `bubblewrap`).";
+        return "bubblewrap is not installed, so tasks cannot run in the sandbox. Install it with your system's package manager (the package is `bubblewrap`).";
       const r = await run([found, "--unshare-pid", "--unshare-net", "--ro-bind", "/", "/", "/bin/true"]);
       return r.code === 0
         ? null

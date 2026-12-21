@@ -1,4 +1,4 @@
-// What a confined lead must be able to read to run at all: the programs on its PATH that live under the home
+// What a sandboxed lead must be able to read to run at all: the programs on its PATH that live under the home
 // folder, which is otherwise closed to it. System paths are open already.
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { delimiter, dirname, join, resolve, sep } from "node:path";

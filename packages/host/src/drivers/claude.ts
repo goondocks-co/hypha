@@ -53,7 +53,7 @@ export const claude: Driver = {
       read: [join(home, "Library/Keychains"), own, ...(dir ? [] : [join(home, ".claude.json")])],
       // Its own sessions: without this folder a run answers and cannot be taken up again.
       write: [sessions],
-      // The sign-in. A confined run cannot write the keychain, and keeps a renewed sign-in in this file
+      // The sign-in. A sandboxed run cannot write the keychain, and keeps a renewed sign-in in this file
       // instead, written beside itself and renamed, under a lock; without it a sign-in renewed during a task
       // would be kept nowhere. The second lock was read in the program and not seen written.
       files: [".credentials.json", ".storage-write.lock", ".oauth_refresh.lock"].map((f) => join(own, f)),

@@ -479,7 +479,7 @@ describe("a host", () => {
     await none.h.take([offer("T-2")]);
     expect(none.started).toHaveLength(0);
     expect(none.declined()[0]).toBe(
-      "`mac` cannot start claude inside its sandbox, so it can lead no confined task: made-up: its program is in a folder the sandbox shuts",
+      "`mac` cannot start claude inside its sandbox, so it can lead no sandboxed task: made-up: its program is in a folder the sandbox shuts",
     );
 
     // The owner's own work, unconfined, starts it outside any sandbox, where it runs: it still leads that.
@@ -606,7 +606,7 @@ describe("a host", () => {
     expect(confined.calls[0]!.args.card.harnesses).toEqual([]);
     await confined.h.take([offer("T-1")]);
     expect(confined.declined()[0]).toBe(
-      "`mac` cannot start opencode inside its sandbox, so it can lead no confined task: Hypha does not start opencode inside a sandbox yet",
+      "`mac` cannot start opencode inside its sandbox, so it can lead no sandboxed task: Hypha does not start opencode inside a sandbox yet",
     );
 
     // And it never leads anyone else's work, which runs only on a key: the host names the keys it could keep.

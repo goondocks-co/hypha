@@ -23,7 +23,7 @@ limits allow.
 
 | | Where it runs | Whose login it uses |
 |---|---|---|
-| **Your own task** (the default) | Not confined. The lead runs as you, with your environment, your files and your network | Your own sign-in |
+| **Your own task** (the default) | Outside the sandbox. The lead runs as you, with your environment, your files and your network | Your own sign-in |
 | **Your own task**, with "Sandbox my own tasks too" ticked | In the sandbox below | Your own Claude Code or Codex sign-in, unless a key for that harness is lent to the project (then the key, as for someone else's task) |
 | **Someone else's task**, and every task on a pool's host, yours included | Always in the sandbox | Only a key lent to the project for that harness. If there is none, the host declines the task |
 
@@ -32,7 +32,7 @@ an agent of the owner's opens for the owner counts as the owner's. If a host can
 missing tool, see the host's page), it takes no task that needs one: only your own, and only with the box
 above unticked.
 
-**Your own task, not confined, has your reach.** This is how a host starts, because it is your machine and
+**Your own task, outside the sandbox, has your reach.** This is how a host starts, because it is your machine and
 your work: the point of a host is that your set-up does the work, with what you have installed, signed in to
 and learned there. Say plainly what that means. The lead is started as you, with the harness's permission
 questions off, in a copy of the project. Nothing of Hypha's stands between it and the rest of the machine:
@@ -44,14 +44,14 @@ the host does. It is started through a small part of the host program that holds
 when the host goes, however it goes (stopped, killed, the machine shutting down), that part ends the lead
 and what the lead started. Tick **Sandbox my own tasks too** when you want your own tasks held
 to the limits below: for work on code you do not trust, or on a machine that holds more than the task
-should see. Nothing changes for other people's tasks either way: they are always confined.
+should see. Nothing changes for other people's tasks either way: they always run in the sandbox.
 
 **Windows hosts run only your own tasks, without a sandbox.** Windows has no sandbox Hypha can use, so nothing on this page about a
-confined task holds there: a lead on Windows runs as you, reads and writes what you can, reaches any place on
+sandboxed task holds there: a lead on Windows runs as you, reads and writes what you can, reaches any place on
 the network, and uses your sign-ins. Such a host takes only your own work, and ticking the box there leaves
 it taking nothing. Run one only on a machine where you would let the agent work unattended anyway.
 
-## What a confined task can reach
+## What a sandboxed task can reach
 
 The limits are built differently on macOS and Linux, and differ where this says so.
 
@@ -123,7 +123,7 @@ runs on. That is fair for work you asked for. It is why other people's tasks nev
 the accounts you ticked, and the harness's own folder is then that account's: `~/.claude-work`, say, in place
 of `~/.claude` and `~/.claude.json`, or `~/.codex-work` in place of `~/.codex`. What follows is the same for
 it, read with that folder for `~/.claude`; Claude Code keeps an account's `.claude.json` inside its folder. A
-confined task is given the folder of the account it runs on and not the folders of your other accounts.
+sandboxed task is given the folder of the account it runs on and not the folders of your other accounts.
 
 **With Claude Code on macOS** the task reads all of `~/.claude` and `~/.claude.json`, and changes almost none
 of it. What it reads is what your own sessions read: your settings, plugins, skills and hooks, the sign-in
@@ -134,7 +134,7 @@ year brings that year to a task; a clean machine brings none. It writes only:
 - `~/.claude/projects/<the task's work folder, each character that is not a letter or digit as a dash>`,
   where Claude Code keeps the task's own sessions. Without it a task answers once and cannot be taken up again.
 - `~/.claude/.credentials.json`, and the names beside it that begin `.credentials.json`,
-  `.storage-write.lock` and `.oauth_refresh.lock`. A confined task cannot write the keychain, so Claude Code
+  `.storage-write.lock` and `.oauth_refresh.lock`. A sandboxed task cannot write the keychain, so Claude Code
   keeps a sign-in it renews during a task in that file, as it did before this.
 
 So a task cannot change your settings, add a hook or a plugin that would run in your later sessions outside
@@ -158,7 +158,7 @@ access to your harness's folders or your keychain folder, and of the harness's s
 is on its list of places, unless you named more under "Filesystem access" or "Network access". It has a stand-in for
 the key (see below).
 
-If you lend a key for a harness to a project, your own confined tasks on that project use the key too, not
+If you lend a key for a harness to a project, your own sandboxed tasks on that project use the key too, not
 your sign-in. A host with "This is a pool's host" ticked never uses your sign-in for any task.
 
 ## Where secrets and sign-ins are kept
@@ -198,23 +198,23 @@ What that does and does not protect:
   GitHub's API (`api.github.com`, or `api.<name>.ghe.com`) is held to that for every project, however the
   project's remote is written: before 0.13.6 a remote that named GitHub by an ssh alias, or by
   `ssh.github.com`, was not recognised, and such a key kept with no limit reached the task with none. Keeping one
-  here for a project is what lets that project's confined tasks open a pull request: there is no setting
+  here for a project is what lets that project's sandboxed tasks open a pull request: there is no setting
   beside it.
 - The reply is not cleaned. If a service echoes the key back in a reply or an error, the task can read it.
   The host removes a partly starred-out key from the task's result, and nothing more: what the lead posts
   or asks on the way is sent as written.
-- A secret lent to a project can be used by every confined task of that project, including other
+- A secret lent to a project can be used by every sandboxed task of that project, including other
   people's.
 - The model key's use is counted from the replies that ride on it, for pools' budgets (see
   [using.md](using.md)). That counts spend; it does not cap it. A key's own limits are the provider's.
 
 **The host's page** (`http://127.0.0.1:7878`) has no password. It answers only to requests addressed to
 `127.0.0.1` or `localhost`, and takes a change only from the page's own origin, so another website cannot drive
-it. Any program on this machine, as any user, can send those, as can an unconfined task of yours.
-A confined task cannot, unless the page's address is among the places a task may reach. The page shows
+it. Any program on this machine, as any user, can send those, as can your own tasks running outside the sandbox.
+A sandboxed task cannot, unless the page's address is among the places a task may reach. The page shows
 secrets' names, hosts and limits, never values, and takes new secrets and changed settings.
 
-**What is put on the project's remote.** A confined task cannot reach the remote, unless you
+**What is put on the project's remote.** A sandboxed task cannot reach the remote, unless you
 put its host among the places a task may reach or lent the project a secret for it. The host
 pushes the task's branch (`hypha/t-n`, and a lead's helpers' `hypha/t-n.<name>`) with your own git access,
 about every 20 seconds while it works, if "Put each task's branch on the project's remote as it grows" is
@@ -293,7 +293,7 @@ By running a host you trust:
 - the model providers, whose services see the work;
 - the sandbox: macOS Seatbelt or Linux bubblewrap and the kernel under it. A flaw in either is a way out;
 - yourself, when you lend a key, and for your own tasks, which run with your reach unless you tick "Sandbox
-  my own tasks too" (on Windows no task can be confined).
+  my own tasks too" (on Windows no task can run in the sandbox).
 
 Not protected against:
 
@@ -309,10 +309,10 @@ Not protected against:
   the budget. Hosts report about once a minute; each running task spends until then and while it stops,
   longer if a report is late or fails.
 - A key's spend that Hypha cannot count (a model with no price).
-- A host that has lost the hub, where the task is not confined. When a host cannot renew its hold on a task
+- A host that has lost the hub, where the task is outside the sandbox. When a host cannot renew its hold on a task
   before the two minutes it was last given run out, the hub may give the task to another host. From then the
-  first host pushes nothing and a confined task reaches only its model provider and the hub, until the hub
+  first host pushes nothing and a sandboxed task reaches only its model provider and the hub, until the hub
   answers again, however long that is: the work goes on meanwhile, and no number of minutes ends it. When the
   hub answers it says whose the task is: still this host's, and what was held back is sent; or another's, and
-  the run is dropped with its folder kept. A task that is not confined has no proxy: its agent can still
+  the run is dropped with its folder kept. A task that is outside the sandbox has no proxy: its agent can still
   write outside the machine with your own sign-ins while the other host works on the same task.

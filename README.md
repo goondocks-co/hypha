@@ -54,7 +54,7 @@ flowchart LR
 - A Slack workspace where you may add an app.
 - A Cloudflare account, for the hub.
 - A Mac, Linux or Windows machine for each host, with Claude Code or Codex installed and signed in. A
-  Windows host confines nothing, so it takes only its owner's own work.
+  Windows host takes only its owner's tasks and runs them outside the sandbox.
 - A model API key from the provider for any work that is not the host owner's own.
 
 ## Start
@@ -78,7 +78,7 @@ sign-in access. A Windows host takes only your own work and cannot serve a pool.
 irm https://raw.githubusercontent.com/goondocks-co/hypha/main/install.ps1 | iex
 ```
 
-**macOS or Linux** — your own tasks need nothing more. To confine a task (someone else’s, a pool’s, or your own when you choose it), a host needs Apple’s command line tools on macOS or bubblewrap on Linux; the script says when one is missing and goes on.
+**macOS or Linux** — your own tasks need nothing more. To sandbox a task (someone else’s, a pool’s, or your own when you choose it), a host needs Apple’s command line tools on macOS or bubblewrap on Linux; the script says when one is missing and goes on.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh
@@ -171,7 +171,7 @@ Use `listed` instead of `reachable` for visibility only.
 | | |
 |---|---|
 | `packages/hub` | The hub: a Cloudflare Worker, deployed once per Slack workspace. A workspace's tasks, people and pools are in one Durable Object (one more holds sign-in codes; a KV namespace, browser sign-ins). MCP over HTTP for agents, Slack for people. |
-| `packages/host` | The host: takes work, runs the agent and pushes its branch. The owner's own tasks run as the owner does, or in a sandbox if they choose; other people's are always confined, on macOS and Linux. Windows runs only the owner’s tasks, without confinement. It also holds what a session does in Hypha, for every harness (`hypha-host session`): listing it, showing a reachable one what arrives, waking it when idle, keeping a task it claimed. A release publishes it as one file per kind of machine; from a checkout it runs on Bun. |
+| `packages/host` | The host: takes work, runs the agent and pushes its branch. The owner's own tasks run as the owner does, or in a sandbox if they choose; other people's always run in the sandbox on macOS and Linux. Windows runs only the owner’s tasks, outside the sandbox. It also holds what a session does in Hypha, for every harness (`hypha-host session`): listing it, showing a reachable one what arrives, waking it when idle, keeping a task it claimed. A release publishes it as one file per kind of machine; from a checkout it runs on Bun. |
 | `packages/codex` | The Codex plugin: a hooks file whose commands call `hypha-host session`, and the Hypha skill. |
 | `packages/plugin` | The Claude Code plugin: a hooks file whose commands call `hypha-host session`, the commands, the Hypha skill and the connector to the hub's tools. |
 | `packages/protocol` | Shared task and inbox types, the MCP tool definitions the hub serves and the host uses to type its calls, and the hook routes a session's hooks call, with the answers the hub gives. |

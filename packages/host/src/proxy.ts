@@ -1,4 +1,4 @@
-// What a confined task's network goes through. One per task, in the host's process, outside the sandbox.
+// What a sandboxed task's network goes through. One per task, in the host's process, outside the sandbox.
 //
 //  1. Egress: an HTTP CONNECT proxy that lets the task reach only the listed hosts.
 //  2. Secrets: the task holds a placeholder, never the value. For a host that has a secret, the proxy ends the

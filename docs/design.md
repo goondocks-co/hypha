@@ -403,7 +403,7 @@ The hub enforces this. A host takes only what it is offered, and checks once mor
 (below).
 
 **When a host says no.** A host that will not take an offer (no checkout of the project, no key it would
-need, it cannot confine) declines with its reason. If the hub chose that host, it offers the task to the next
+need, it cannot sandbox) declines with its reason. If the hub chose that host, it offers the task to the next
 one and says so in the thread. If a person named the host, the task ends there and the thread says why. Once
 an owner has said yes, the work moves only to the asker's own hosts, a pool, or the host already approved,
 never to a third person's.
@@ -427,19 +427,19 @@ that names it. It is listed either way. The settings and the sign-in stay on the
 
 Every minute, and whenever how much it is running changes, the host declares itself to the hub: its projects
 (the checkouts it found, named `owner/name` from the last two parts of their `origin`), the harnesses it can
-lead with, how many tasks it is running and how many wait, and whether it can confine a task. The hub routes by
+lead with, how many tasks it is running and how many wait, and whether it can sandbox a task. The hub routes by
 its projects and how busy it is. A harness is found on the host's own `PATH`, outside any sandbox, and a
-confined lead starts inside one: so a host where some task would be confined (the owner chose that for their
+sandboxed lead starts inside one: so a host where some task would run in the sandbox (the owner chose that for their
 own, it is a pool's host, or it keeps a key other people's work could run on) first starts each harness once
 through the sandbox, with what a task of its owner's would be given, and asks its version. While the owner's
-own tasks are confined, one that cannot answer is not declared, and the host's page says why in the harness's
-or the sandbox's own words. A host that confines nothing tries nothing.
+own tasks run in the sandbox, one that cannot answer is not declared, and the host's page says why in the harness's
+or the sandbox's own words. A host that runs every task outside the sandbox skips this check.
 
 What it declares is its **card**, the one statement of what a host is and can do: the release of
 `hypha-host` it runs (`version`, as an A2A agent card names an agent's own version), its platform, the
 harnesses it leads with and what each one's own program says its version is (`harnessVersions`, asked with
 `--version` when the host starts and again only when a harness has been updated), its projects, its limits,
-whether it confines, and what it cannot do now (`cannotPush`). The hub keeps a card whole and gives it back
+whether it sandboxes its own tasks, and what it cannot do now (`cannotPush`). The hub keeps a card whole and gives it back
 whole in `agents`: a field it does not know is neither refused nor dropped, so a host says something new
 without a release of the hub. The hub reads the few fields it routes by, and shows a host's release beside
 its name in Slack and on the pipeline's Hosts page, marked "older than the hub" or "newer than the hub" when it
@@ -447,7 +447,7 @@ is. A host newer than the hub is how a hub learns that a release is out without 
 itself: the Home of that host's owner, and of each operator, then says so in one line, with the two commands
 that update a hub.
 
-When an offer arrives the host looks at it once more. Work opened by anyone but its owner is always confined,
+When an offer arrives the host looks at it once more. Work opened by anyone but its owner always runs in the sandbox,
 and runs only on a key its owner keeps on the host and lends to the project (below): never on the owner's own
 sign-in. Without such a key the host says no, and says which key would change that. An offer that finds no
 room waits its turn, unread at the hub, so a restart of the host cannot lose it.
@@ -455,7 +455,7 @@ room waits its turn, unread at the hub, so a restart of the host cannot lose it.
 **The lead harness.** The host's owner chooses, on the host's page, which of the installed harnesses leads.
 Version 1 drives Claude Code (`claude -p`), Codex (`codex exec`) and Pi (`pi -p`) on their own commands. Each
 turn is one process, continued by session id (`claude -p --resume`, `codex exec resume`, `pi --session`). The harness's own permission prompts,
-and Codex's own sandbox, are turned off: nobody is at the terminal to answer a prompt, and for a confined task
+and Codex's own sandbox, are turned off: nobody is at the terminal to answer a prompt, and for a sandboxed task
 the sandbox is the boundary. Claude Code as a lead is given only Hypha's MCP server, not the others its owner
 has set up for themselves. Hypha's own instructions tell the lead how to lead; Hypha calls on no other tool to
 do it.
@@ -508,7 +508,7 @@ What has no figure in a usage report (credits, how full the context is) is a lin
 
 These rows run on their owner's sign-in alone and outside the sandbox: each needs folders, places and
 sockets of its own opened there, tried on macOS only, and none was tried on a key. So they lead the owner's
-own unconfined work and nothing else, and the host says so when asked for more. Claude Code, Codex and Pi have
+own work outside the sandbox and nothing else, and the host says so when asked for more. Claude Code, Codex and Pi have
 no ACP of their own, only adapters from others, and stay on drivers of their own; the first two report cost
 and take the owner's accounts. Any of the three could become a row.
 
@@ -541,12 +541,12 @@ Code keeps its sign-in in the login keychain, which an SSH session cannot open.
 ### The copy
 
 Each task has two repositories of its own on the host. `work` is the lead's: it sees and writes it. `host.git`
-is the host's, which a confined lead cannot reach unless a folder the owner grants holds it. Once the lead has
+is the host's, which a sandboxed lead cannot reach unless a folder the owner grants holds it. Once the lead has
 `work`, the host never runs git inside it: a repository's settings can name programs for git to run (hooks,
 helpers, filters), and `work` is in the lead's hands. Instead the host
 fetches from `work` into `host.git`, which is the one thing git is built to do safely with a repository it
 does not trust, and shares with the remote from there, with the owner's own access to it. The lead's copy has
-no credential for the remote, and a confined lead cannot reach the remote unless the owner put its host among
+no credential for the remote, and a sandboxed lead cannot reach the remote unless the owner put its host among
 the places a task may reach or lent the project a secret for it: the host pushes.
 
 Both are copied from the owner's checkout on the machine, which is read and never written, except that at
@@ -614,7 +614,7 @@ on, or one of the same name from somewhere else, is never touched.
 
 A person is brought in for decisions, not for tool calls. The harness's own permission prompts are off, and
 the sandbox bounds what a lead can reach: its network, the secrets it was lent, its files. That is where
-control belongs; an unconfined lead has none but its own judgement. The lead answers for the outcome. The
+control belongs; a lead outside the sandbox has none but its own judgement. The lead answers for the outcome. The
 design once carried a harness's own permission prompt to Slack as an approval; version 1 leaves that out,
 because the sandbox does that job.
 
@@ -659,7 +659,7 @@ that and do not remove it.
 
 The agent doing the work opens the pull request, and the host, not the agent, sends the branch to the forge.
 A lead opens one pull request per run when it judges the work ready for a person and it can. A lead that is
-not confined is its owner's own work and uses the owner's own sign-in for the forge. A confined lead can when
+outside the sandbox is its owner's own work and uses the owner's own sign-in for the forge. A sandboxed lead can when
 the host keeps a key for the forge's API for the project: keeping it there is the owner's permission, and
 there is no setting beside it (there was one; it said the same thing twice). Its instructions say from its own
 branch, and the key's limit holds it to the project's repository, not to a branch. On GitHub the key reaches the
@@ -667,20 +667,17 @@ task, unless its owner limits it otherwise, only for reading the project, its br
 issues, and opening one pull request. The lead looks for an open pull request first; that is all the duplicate
 check there is.
 
-## Confinement
+## Sandbox
 
 Windows runs tasks with the owner’s permissions. The host therefore declines work from other people and
 pools, and uses the owner’s sign-ins. It cannot lend keys to tasks.
 
-**Whose work is confined.** The owner's own work is not, by default. A host is its owner's machine and
+**Which tasks run in the sandbox.** The owner's own tasks run outside it by default. A host is its owner's machine and
 set-up doing the work: what is installed there, signed in there and learned there is what the owner offers a
-task, and a sandbox between the two takes that away to guard the owner from their own work. So confining
-one's own tasks is a choice ("Sandbox my own tasks too"), made for code the owner does not trust or a machine
-that holds more than a task should see. Other people's work, and every task on a pool's host, is always
-confined: there the owner's machine is doing someone else's asking.
+task, and a sandbox between the two takes that away to guard the owner from their own work. An owner can turn on **Sandbox my own tasks too** for code they do not trust or a machine
+that holds more than a task should see. Other people's work and every task on a pool's host always run in the sandbox.
 
-On macOS and Linux the operating system enforces the sandbox for a confined task: Seatbelt on macOS
-(`sandbox-exec`), bubblewrap on Linux. Such a task writes only its copy, a
+The host uses Seatbelt (`sandbox-exec`) on macOS and bubblewrap on Linux to enforce the sandbox. Such a task writes only its copy, a
 temp folder of its own, a folder of its own for what package managers download, its harness's own folders on the owner's sign-in or a home of its own on a lent key,
 folders the owner adds (on Linux, socket folders too), and
 reaches the network only through its own proxy and the local sockets the owner names. Everything it starts
@@ -703,7 +700,7 @@ on the host from its source on first use, asks that question. It is not a docume
 `sandbox-exec` is marked deprecated; both work today. On Linux a task dies with its host; on macOS a host
 that starts again after being killed ends what its tasks left running.
 
-**A lead that is not confined is held to its host by a pipe.** The owner's own work runs outside any sandbox
+**A pipe ties a lead outside the sandbox to its host.** The owner's own work runs outside any sandbox
 unless they choose one, so nothing above ends it. A plain child of a killed program goes on running, and a
 killed program can run nothing to stop it. So the host starts such a lead through itself (`hypha-host
 tether`): one small process between the two that holds the reading end of a pipe whose writing end only the
@@ -712,12 +709,12 @@ and ends the lead, with what the lead started (its process group on macOS and Li
 Windows), then goes too. The same means on all three systems, and nothing that needs building or installing.
 What the lead started in a group or session of its own is beyond it.
 
-**What it protects.** A confined task cannot read the owner's home folder, the projects in it, the host's
+**What it protects.** A sandboxed task cannot read the owner's home folder, the projects in it, the host's
 own sign-in or its secrets file, or another task's files, unless the owner gives it a folder that holds them,
 and cannot reach a place that is not on its list.
 
-**What it does not.** The owner's own tasks run unconfined unless the owner chooses confinement for them;
-other people's never do. A confined task that runs on the owner's own harness sign-in must be able to use that
+**What it does not.** The owner's own tasks run outside the sandbox unless they turn it on. Other people's
+tasks always run in the sandbox. A sandboxed task that runs on the owner's harness sign-in must be able to use that
 sign-in: it can write the harness's own folders, and on macOS read the login keychain where Claude Code keeps
 its sign-in. With Claude Code on macOS it is kept from changing them: it reads all of Claude Code's folder, as
 the owner's own sessions do (settings, plugins, skills, hooks, and what Claude Code has kept of the owner's
@@ -735,21 +732,21 @@ its harness is lent to its project.
 
 A task uses a secret without holding it.
 
-- **Where they are kept:** in one file on the host that only the owner can read and no confined task can unless
+- **Where they are kept:** in one file on the host that only the owner can read and no sandboxed task can unless
   given its folder, set on the
   host's page: a name, the one host the value is sent to, the value, the projects it is for, and optionally
   the requests it may ride on. Secrets live per host; the hub never sees them. There is no system keychain in
   this: the file is protected by its permissions.
 - **What a task gets:** a placeholder under the secret's name in its environment. Tools use it as they would
   the real value.
-- **How the value gets there:** through the task's proxy, which every connection of a confined task already goes
+- **How the value gets there:** through the task's proxy, which every connection of a sandboxed task already goes
   through, but for local sockets the owner names. For a host that has a secret, the proxy ends the task's TLS
   itself, with a certificate from the machine's own authority, replaces the placeholder in the request's headers
   (inside Basic auth too), and forwards over real TLS, following no redirect. Other hosts are passed through
   unread. Only tasks that are lent a secret are told to trust that authority; nothing else on the machine does.
 - **Bounds:** one secret, one host; a placeholder sent anywhere else is worthless. A secret may be limited to
-  methods and paths, and a line may be good for one accepted request per run. Only confined tasks are lent
-  secrets: an unconfined task is the owner's own work in the owner's own environment.
+  methods and paths, and a line may be good for one accepted request per run. Only sandboxed tasks are lent
+  secrets: a task outside the sandbox is the owner's own work in the owner's own environment.
 - **What it does not do:** hide the value from a task when the host it is sent to repeats the request back.
   The promise is that the value goes only to that host, not that the host keeps it.
 - **What cannot be held this way:** a subscription sign-in for a harness, which is the person's own and stays
@@ -783,7 +780,7 @@ days and a share of it per person. Anyone may make one. The people who run it ke
 budget and attach it to channels.
 
 A pool's keys live on each of its hosts, for now. A host joins a pool only if its owner runs the pool and has
-set the host up as a pool's host, which means every task on it, the owner's own included, runs confined and
+set the host up as a pool's host, which means every task on it, the owner's own included, runs in the sandbox and
 only on keys kept there, never on the owner's sign-in. The hub checks that setting when the host is added;
 the host applies it to each offer. A host is in one pool at most, and a host in a pool is offered nowhere
 else: it is reached through the pool, by its owner from anywhere, and always within the pool's list.
@@ -811,8 +808,8 @@ lease lasts as long and both run from the last thing the host said. Only a call 
 from it, not the hub reading its inbox again at the end of a wait. A host the work was taken from for silence
 has not said no to it, and may be given it again if the next host stops in its turn. If the host
 cannot renew before its last confirmed lease runs out, the lead keeps working on this machine. The host starts
-no new push or hand-back, and the confined lead's proxy closes connections to everything except the harness's
-provider and the hub. A push already underway can finish. An unconfined lead can still write outside this
+no new push or hand-back, and the sandboxed lead's proxy closes connections to everything except the harness's
+provider and the hub. A push already underway can finish. A lead outside the sandbox can still write outside this
 machine using the owner's sign-ins.
 If the hub renews the lease again, the proxy restores its usual access and the host retries any skipped push.
 The work goes on for as long as the hub is away: no number of minutes ends it (there was a limit, 15 minutes

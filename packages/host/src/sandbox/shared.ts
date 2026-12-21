@@ -72,7 +72,7 @@ export function environment(spec: Spec, tmp: string): Record<string, string> {
 
 /**
  * Where a task's package managers keep what they download: one folder of the task's own. Left alone they keep
- * it under the home folder, which a confined task on its owner's sign-in may not write (on macOS each fails
+ * it under the home folder, which a sandboxed task on its owner's sign-in may not write (on macOS each fails
  * there; on Linux it lands in the sandbox's own memory and is gone at the end of the turn). The folder is the
  * caller's to make, to give the task to write, and to remove with the task.
  */

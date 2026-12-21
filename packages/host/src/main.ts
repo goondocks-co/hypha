@@ -61,7 +61,7 @@ if (cmd === "relay") {
   relay(rest);
   await new Promise(() => {});
 }
-// What stands between this host and a lead of its owner's that is not confined, so that the lead ends when
+// What stands between this host and a lead of its owner's that is outside the sandbox, so that the lead ends when
 // the host does (tether.ts). Not a command for a person either. It ends with the lead's code.
 if (cmd === "tether") {
   tether(rest);
@@ -456,7 +456,7 @@ if (cmd === "run") {
   mkdirSync(at.tasksDir, { recursive: true, mode: 0o700 });
   const sandbox = pick(state()),
     cannotConfine = await sandbox.missing();
-  if (cannotConfine) log(`This machine cannot confine tasks: ${cannotConfine}`);
+  if (cannotConfine) log(`This machine cannot sandbox tasks: ${cannotConfine}`);
   else {
     const left = await sandbox.reap().catch(() => 0);
     if (left) log(`ended ${left} left running by a host that stopped without warning`);
@@ -486,10 +486,9 @@ if (cmd === "run") {
       process.env[k] ? [[k, process.env[k]!]] : [],
     ),
   );
-  // Where a task would be confined, each harness is started once inside the sandbox before any work is read:
-  // one that cannot start there is not said to lead confined work. Tried again when its program or what a
-  // task is given changes. A host that confines nothing (the owner's own work, unconfined, and no key kept
-  // for anyone else's) tries nothing.
+  // A host that can take sandboxed work tries each harness in the sandbox before reading work.
+  // It offers sandboxed work only to harnesses that start there and tries them again when the program or
+  // task access changes. A host that only takes its owner's work outside the sandbox skips the check.
   // The accounts each harness has here, and which are signed in: asked of each harness now, in the background,
   // and again when the owner saves the page. Until one has answered, a task runs on the default account.
   const leadEnv: Record<string, string> = { ...env, TERM: "dumb" };

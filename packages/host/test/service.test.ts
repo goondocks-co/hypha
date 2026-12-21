@@ -136,7 +136,7 @@ describe("keeping a host going", () => {
     expect(u.text).toContain("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>");
     expect(u.start.map((s) => s.run[1])).toEqual(["/End", "/Create", "/Run"]);
     expect(u.stop.map((s) => s.run[1])).toEqual(["/End", "/Delete"]);
-    expect(u.note).toContain("not confined");
+    expect(u.note).toContain("Windows has no sandbox Hypha can use.");
     // Task Scheduler says a task is absent in the reader's language, so only that the question failed is read.
     const result = (exitCode: number) => ({ exitCode, stdout: Buffer.from(""), stderr: Buffer.from("") });
     expect(stepFailure(u.stop[1]!, result(1), () => result(1))).toBeNull();

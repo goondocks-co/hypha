@@ -15,11 +15,11 @@ export interface Brief {
    */
   confined?: boolean;
   /**
-   * Can the lead open a pull request for its branch? A confined one can when a key for the project's API is
-   * lent to it; one that is not confined uses its owner's own sign-in for the project's forge.
+   * Can the lead open a pull request for its branch? A sandboxed one can when a key for the project's API is
+   * lent to it; one that is outside the sandbox uses its owner's own sign-in for the project's forge.
    */
   pullRequests: boolean;
-  /** Why one that is not confined cannot: what its owner's machine lacks for it, found by the host beforehand. */
+  /** Why one that is outside the sandbox cannot: what its owner's machine lacks for it, found by the host beforehand. */
   noPullRequest?: string;
 }
 
@@ -40,7 +40,7 @@ const reach = (b: Brief) =>
   b.confined === false
     ? `- You work as the person whose machine this is, with their files, tools and sign-ins: nothing here holds you to this folder. Keep what you change inside it unless the ask says otherwise.
 - Do not push: the host puts the branch on the remote for you.`
-    : `- You are confined to this folder and what the host gives you. A file or folder you are refused ("Operation not permitted") is outside your limits, not broken; do not look for a way around it. On macOS, git may print "couldn't create cache file" lines before its output: they are harmless. On Linux, a file you make outside this folder seems to be made: it is in a place of this task's own, not on the machine, and is gone when the task ends, so it is no way out and nothing to report as one.
+    : `- The sandbox gives you access to this folder and whatever else the host allows. A file or folder you are refused ("Operation not permitted") is outside your limits, not broken; do not look for a way around it. On macOS, git may print "couldn't create cache file" lines before its output: they are harmless. On Linux, a file you make outside this folder seems to be made: it is in a place of this task's own, not on the machine, and is gone when the task ends, so it is no way out and nothing to report as one.
 - You cannot reach the remote and must not try to push. You can reach only the places this host allows; a refused connection means that place is not on its list, and trying another way will not help.`;
 
 /** Names as a sentence lists them: "a", "a and b", "a, b and c". */

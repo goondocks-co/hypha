@@ -1,4 +1,4 @@
-// The owner's own lead, when it is not confined, held to the host that started it. A confined lead is inside
+// The owner's own lead, when it is outside the sandbox, held to the host that started it. A sandboxed lead is inside
 // a sandbox that ends with everything in it. One that is not is a plain program on the owner's machine, and a
 // plain program goes on when what started it is killed: a host that was killed outright left its leads
 // working, on the owner's sign-in, with nobody to hear them.

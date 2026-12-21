@@ -122,7 +122,7 @@ export function seatbelt(state: string): Sandbox {
     name: "seatbelt",
     async missing() {
       if (process.platform !== "darwin") return "Seatbelt is the macOS sandbox; this is not macOS.";
-      if (!existsSync(EXEC)) return `${EXEC} is not on this Mac, so tasks cannot be confined.`;
+      if (!existsSync(EXEC)) return `${EXEC} is not on this Mac, so tasks cannot run in the sandbox.`;
       try {
         await helper(state);
         return null;

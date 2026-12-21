@@ -27,7 +27,7 @@ export interface Deps {
   workspace: string;
   /** The person this machine is signed in as. */
   owner: string;
-  /** Null when this machine cannot confine a task; `cannotConfine` then says why. */
+  /** Null when this machine cannot sandbox a task; `cannotConfine` then says why. */
   sandbox: Sandbox | null;
   cannotConfine: string | null;
   projects(): Promise<Project[]>;
@@ -177,12 +177,12 @@ export function host(d: Deps): Host {
   // while that sign-in is: one that says it is signed out, or whose account is not ticked, is not listed.
   const found = (l: Driver) => !!l.key || !d.accounts || d.accounts(l.name).length > 0;
   const usable = () => d.leads().filter((l) => found(l) && (!cfg.harnesses || cfg.harnesses.includes(l.name)));
-  /** Why it cannot lead a confined task: Hypha does not start it inside the sandbox, or it could not start there when tried. Null: it can. */
+  /** Why it cannot lead a sandboxed task: Hypha does not start it inside the sandbox, or it could not start there when tried. Null: it can. */
   const unfit = (l: Driver) =>
     l.open ? `Hypha does not start ${l.name} inside a sandbox yet` : (d.unfit?.(l.name) ?? null);
   const confinable = (l: Driver) => !unfit(l);
-  // What the machine says it leads with. While the owner's own tasks are confined every task here is, so a
-  // harness that cannot start confined leads nothing; with that off it still leads the owner's own.
+  // What the machine says it leads with. While the owner's own tasks run in the sandbox every task here is, so a
+  // harness that cannot start in the sandbox leads nothing; with that off it still leads the owner's own.
   const offered = () => usable().filter((l) => !(cfg.confine.on || cfg.pool) || confinable(l));
   const taken = async () =>
     (await d.projects()).filter(
@@ -397,7 +397,7 @@ export function host(d: Deps): Host {
   }
 
   /**
-   * How a task would run on this machine: on which project, led by what, confined or not. `harness`: the one
+   * How a task would run on this machine: on which project, led by what, in the sandbox or outside it. `harness`: the one
    * that must lead it, for a task taken up again in a session that harness keeps; with `prefer`, the one that
    * leads it if it can, and another does if not. `no`: why it cannot run here.
    */
@@ -427,7 +427,7 @@ export function host(d: Deps): Host {
           : `The task names no project, and \`${cfg.name}\` takes work on ${mine.length ? `more than one: ${mine.map((p) => p.name).join(", ")}` : "none yet"}.`,
       );
 
-    // Work opened by anyone but this machine's owner is always confined, and never runs on the owner's sign-in:
+    // Work opened by anyone but this machine's owner always runs in the sandbox, and never runs on the owner's sign-in:
     // only on a key the owner keeps here for the harness and lends to the project.
     // Work opened under other work is whose the first of it was: a guest's lead that hands a part to this
     // host is still the guest's. A pool's host runs nobody's work as its owner's.
@@ -446,7 +446,7 @@ export function host(d: Deps): Host {
     const confined = cfg.confine.on || !own;
     const kept = own && !confined ? [] : forProject(d.secretsDir, project.name);
     const lent = (l: Driver) => kept.some((x) => x.name === l.key?.secret && x.host === l.key?.host);
-    // The owner's own work runs on an account of theirs that is ticked on the page, or confined on a key lent
+    // The owner's own work runs on an account of theirs that is ticked on the page, or in the sandbox on a key lent
     // to the project. A harness with neither leads none of it.
     const signedIn = (l: Driver) => !d.accounts || d.accounts(l.name).length > 0 || lent(l);
     const all = usable(),
@@ -470,7 +470,7 @@ export function host(d: Deps): Host {
       return no(`\`${cfg.name}\` no longer leads with ${harness}, which this task's session was begun in.`);
     if (!able.length)
       return no(
-        `\`${cfg.name}\` cannot start ${all.map((l) => l.name).join(" or ")} inside its sandbox, so it can lead no confined task: ${unfit(all[0]!) ?? "no reason given"}`,
+        `\`${cfg.name}\` cannot start ${all.map((l) => l.name).join(" or ")} inside its sandbox, so it can lead no sandboxed task: ${unfit(all[0]!) ?? "no reason given"}`,
       );
     if (!driver && own)
       return no(
@@ -482,7 +482,7 @@ export function host(d: Deps): Host {
       );
     if (confined && !d.sandbox)
       return no(
-        `\`${cfg.name}\` cannot confine a task${own ? "" : ", and takes other people's work only confined"}: ${d.cannotConfine ?? "no reason given"}`,
+        `\`${cfg.name}\` cannot sandbox a task${own ? "" : ", and only runs other people's work in the sandbox"}: ${d.cannotConfine ?? "no reason given"}`,
       );
 
     // What the host found of this project's remote may be hours old: only one project per forge is tried

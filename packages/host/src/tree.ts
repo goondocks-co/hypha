@@ -1,6 +1,6 @@
-// Ending a command the host started for a task that is not confined, with what it started.
+// Ending a command the host started for a task that is outside the sandbox, with what it started.
 //
-// A confined task is ended by its sandbox, which knows everything inside it. An unconfined one is a plain
+// A sandboxed task is ended by its sandbox, which knows everything inside it. A task outside the sandbox is a plain
 // child of the host. On macOS and Linux it is sent the signal and nothing more, as it always was. On Windows
 // a signal is not a thing: ending a process ends that one process and leaves what it started running, so the
 // whole tree under it is ended by the system's own `taskkill`.

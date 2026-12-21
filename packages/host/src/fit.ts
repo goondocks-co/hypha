@@ -1,12 +1,12 @@
-// Can a harness start where a confined task would start it? Asked only on a host where some task would be
-// confined: the owner chose that for their own, the host is a pool's, or it keeps a key other people's work
+// Can a harness start where a sandboxed task would start it? Asked only on a host where some task would be
+// run in the sandbox: the owner chose that for their own, the host is a pool's, or it keeps a key other people's work
 // could run on. Elsewhere every task is the owner's own in the owner's own environment, and nothing is tried.
 //
 // The host finds a harness on its own PATH, outside any
-// sandbox. A confined lead starts inside one, where only part of the home folder is open, and how a harness
+// sandbox. A sandboxed lead starts inside one, where only part of the home folder is open, and how a harness
 // is installed decides whether all of it is in that part: a name on PATH may only start a program kept in a
 // folder beside it. So each harness is started once, through the machine's real sandbox, with what a task of
-// the owner's own would be given, and asked its version. One that cannot answer leads no confined task here,
+// the owner's own would be given, and asked its version. One that cannot answer leads no sandboxed task here,
 // and the owner is told why before a task finds out.
 //
 // The same trial settles one more thing for a harness whose own folders a task can be held to part of (see
@@ -35,7 +35,7 @@ export interface Fit {
    * `again`: also try once more those that failed, for when the owner says they have changed something.
    */
   check(again?: boolean): Promise<void>;
-  /** Why a harness cannot lead a confined task here. Null when it can, or when it was never tried. */
+  /** Why a harness cannot lead a sandboxed task here. Null when it can, or when it was never tried. */
   why(harness: string): string | null;
   unfit(): Unfit[];
   /**
@@ -51,7 +51,7 @@ export interface Fit {
 }
 
 export interface Want {
-  /** Null on a machine that cannot confine: nothing is tried, and nothing is held against a harness. */
+  /** Null on a machine that cannot sandbox: nothing is tried, and nothing is held against a harness. */
   sandbox: Sandbox | null;
   cfg: Config;
   /** What a lead is started with (see main.ts): PATH and HOME decide where a harness is found. */
@@ -63,7 +63,7 @@ export interface Want {
   ms?: number;
   /** The folders of the accounts the owner's own tasks with a harness may run on; null is its default one. Left out: the default alone. */
   accounts?(harness: string): (string | null)[];
-  /** Does this host keep a key that other people's work could run on? Such work is always confined. Left out: no. */
+  /** Does this host keep a key that other people's work could run on? Such work always runs in the sandbox. Left out: no. */
   others?(): boolean;
   /** Called when what can lead here has changed. */
   changed?(): void;
@@ -249,7 +249,7 @@ export function fitness(w: Want): Fit {
   async function all(again: boolean): Promise<void> {
     const { sandbox } = w;
     if (!sandbox) return;
-    // Nothing here would be confined: nothing is tried, and what an earlier trial found is held against no harness.
+    // Nothing here would run in the sandbox: nothing is tried, and what an earlier trial found is held against no harness.
     if (!(w.cfg.confine.on || w.cfg.pool || w.others?.())) {
       if (tried.size) {
         tried.clear();
@@ -290,7 +290,7 @@ export function fitness(w: Want): Fit {
         moved = true;
         w.log?.(
           why
-            ? `${d.name} cannot start inside this machine's sandbox, so it leads no confined task: ${why}`
+            ? `${d.name} cannot start inside this machine's sandbox, so it leads no sandboxed task: ${why}`
             : `${d.name} starts inside this machine's sandbox again`,
         );
       }
