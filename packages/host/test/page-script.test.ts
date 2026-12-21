@@ -45,15 +45,17 @@ const server = serve(
   0,
 );
 const at = `http://127.0.0.1:${server.port}`;
-const window = new Window({
-  url: at + "/",
-  settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true },
-});
+const browser = () =>
+  new Window({
+    url: at + "/",
+    settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true },
+  });
+const window = browser();
 // A browser names the page's own origin on what the page sends that is not a GET, and the host takes nothing
 // without it (held by the other page test). This stand-in for a browser leaves it out, so it is put on here.
 // A test can hold one answer back on its way to the page: it is read from the host at once, and handed over later.
 let stall: Promise<void> | null = null;
-(window as unknown as { fetch: (to: unknown, o?: RequestInit) => Promise<Response> }).fetch = async (to, o) => {
+const reach = async (to: unknown, o?: RequestInit) => {
   const held = stall;
   const r = await fetch(new URL(String(to), at), {
     ...o,
@@ -64,6 +66,7 @@ let stall: Promise<void> | null = null;
   await held;
   return new Response(body, { status: r.status, headers: r.headers });
 };
+(window as unknown as { fetch: typeof reach }).fetch = reach;
 afterAll(async () => {
   await window.happyDOM.close();
   server.stop(true);
@@ -159,6 +162,29 @@ describe("the host's own page, as a browser runs it", () => {
     expect([cfg.limits.tasks, $("tasks").value, $("said").textContent]).toEqual([was + 1, next, "Saved."]);
     await look();
     expect($("tasks").value).toBe(next);
+  });
+
+  it("offers Save only once an answer from the host has filled the form", async () => {
+    // A window come back to while its first look is still on its way: two looks, and the first answer overtaken.
+    const other = browser();
+    (other as unknown as { fetch: typeof reach }).fetch = reach;
+    const field = (id: string) => other.document.getElementById(id) as unknown as Field;
+    let first = () => {};
+    let second = () => {};
+    stall = new Promise<void>((r) => (first = r));
+    other.document.write(await (await fetch(at + "/")).text());
+    await new Promise((r) => setTimeout(r, 50));
+    stall = new Promise<void>((r) => (second = r));
+    other.dispatchEvent(new other.Event("focus"));
+    await new Promise((r) => setTimeout(r, 50));
+    stall = null;
+    first(); // the overtaken answer arrives; nothing has filled the form yet
+    await new Promise((r) => setTimeout(r, 50));
+    expect([field("save").disabled, field("tasks").value]).toEqual([true, ""]);
+    second();
+    for (let i = 0; i < 200 && field("save").disabled; i++) await new Promise((r) => setTimeout(r, 10));
+    expect([field("save").disabled, field("tasks").value]).toEqual([false, String(cfg.limits.tasks)]);
+    await other.happyDOM.close();
   });
 
   it("leaves a field or a box alone while a person is in it, and the limit chosen for a secret being typed", async () => {

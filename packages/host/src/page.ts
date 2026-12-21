@@ -254,15 +254,17 @@ $("settings").addEventListener("input", () => edited(true));
 // A box that has the keyboard's place counts too: refilling the lists would take that place away.
 const typing = () => { const a = document.activeElement; return !!a && a.matches("#settings textarea, #settings select, #settings input"); };
 async function load(all) {
-  try { await fill(all); loaded = true; $("save").disabled = false; }
+  // Save sends the whole form, so it is offered only once an answer from the host has filled it.
+  try { if (await fill(all)) { loaded = true; $("save").disabled = false; } }
   catch (e) { if (!loaded) $("warn").textContent = "This page could not read the host's settings, so nothing can be saved from it yet: " + (e && e.message || e) + ". It is tried again every 15 seconds; the host's log may say more."; }
 }
 async function fill(all) {
   const at = rev, mine = ++asked, r = await fetch("/api/state"), got = await r.json().catch(() => null);
-  if (mine !== asked) return; // a later look has been asked for: this answer is the older one, whenever it arrives
+  if (mine !== asked) return false; // a later look has been asked for: this answer is the older one, whenever it arrives
   if (!r.ok || !got || !got.config) throw new Error(got && got.message ? got.message : "the host answered " + r.status + ".");
   state = got;
   show(all && at === rev); // a change made while the host was answering stays
+  return true;
 }
 /** What the host last said, on the page. */
 function show(all) {
