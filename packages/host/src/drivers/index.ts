@@ -81,6 +81,7 @@ export interface ModelList {
   effort?: {
     command?: string[];
     read?(printed: string): string[] | Record<string, string[]> | null;
+    note?: string;
     perModel?: boolean;
     inId?: RegExp;
   };

@@ -172,15 +172,13 @@ export const AGENTS: Agent[] = [
       read: kiroList,
       effort: {
         command: ["kiro-cli", "chat", "--help"],
-        read(text) {
-          const levels = effortsInHelp(text);
-          return levels ? ["auto", ...levels] : null;
-        },
+        read: effortsInHelp,
+        note: "Kiro also uses the level you pick here as its default for this model outside Hypha.",
       },
       open: false,
     },
     speak: ["acp"],
-    effortArgs: (level) => (level === "auto" ? [] : ["--effort", level]),
+    effortArgs: (level) => ["--effort", level],
     signedIn: ["kiro-cli", "whoami"],
     instructions: "file",
     // The preset is a list: a single name is taken and ignored.
@@ -205,7 +203,10 @@ export const AGENTS: Agent[] = [
     models: {
       command: ["grok", "models"],
       read: grokList,
-      effort: { inId: /-(minimal|low|medium|high|xhigh|max)(?:-[a-z0-9]+)?$/ },
+      effort: {
+        note: "Grok Build lists no effort levels. If the model does not take the level you enter, it uses its own default.",
+        inId: /-(minimal|low|medium|high|xhigh|max)(?:-[a-z0-9]+)?$/,
+      },
       open: true,
     },
     speak: ["agent", "stdio"],

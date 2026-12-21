@@ -179,7 +179,9 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
             effortOptions: Object.fromEntries(
               [...Object.keys(facts.harnessDetails), ...other].flatMap((id) => {
                 const effort = driverFor(id)?.models?.effort;
-                return effort ? [[id, { perModel: effort.perModel, inId: effort.inId?.source }]] : [];
+                if (!effort) return [];
+                const { perModel, inId, read, note } = effort;
+                return [[id, { perModel, inId: inId?.source, typed: !read, note }]];
               }),
             ),
             otherProducts: Object.fromEntries(
@@ -389,7 +391,7 @@ input::placeholder{color:var(--muted);opacity:1}
 .reasons{white-space:pre-wrap;max-height:18rem;overflow:auto}
 #savebar:has(#discard[hidden]) button{display:none}
 #pill{font-weight:600;border:1px solid currentColor;border-radius:2rem;padding:.3rem .8rem}
-section,.box,#panels,#issues{display:grid;gap:1.1rem;grid-template-columns:minmax(0,1fr)}
+section,.box,#panels,#issues,.picks{display:grid;gap:1.1rem;grid-template-columns:minmax(0,1fr)}
 .box,summary{padding:1.15rem 1.25rem}
 .lift{box-shadow:6px 7px var(--shadow)}
 .facts,.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:1rem}
@@ -850,7 +852,10 @@ function picker(id, describe) {
   const option = state.effortOptions[id];
   const reason = el("small", "");
   reason.setAttribute("role", "status");
-  const note = () => (option?.perModel && !models[id] ? product(id) + " decides which model to use." : "");
+  const note = () =>
+    option?.perModel && !models[id]
+      ? product(id) + " picks the model, so this list includes levels from every model it lists."
+      : option?.note || "";
   reason.textContent = note();
   function levels(reply) {
     if (option?.inId && new RegExp(option.inId).test(models[id])) return [];
@@ -863,7 +868,7 @@ function picker(id, describe) {
   const model = field("Model", models, "m");
   if (!effort) return model.box;
   effort.box.append(reason);
-  return el("div", "field", model.box, effort.box);
+  return el("div", "picks", model.box, effort.box);
 
   function field(label, values, prefix) {
     const isEffort = values === efforts;
@@ -918,7 +923,21 @@ function picker(id, describe) {
           }
           if (isEffort) {
             const choices = levels(reply);
-            if (!choices) hint.textContent = "Could not read the effort levels from " + product(id) + ".";
+            if (option.typed && !choices) {
+              const input = el("input");
+              input.type = "text";
+              input.id = "etype-" + id;
+              input.value = values[id];
+              input.placeholder = "Enter a level";
+              input.setAttribute("aria-label", "Effort for " + product(id));
+              const apply = button("Use", () => use(input.value.trim()), "Use typed effort for " + product(id));
+              input.oninput = () => {
+                apply.disabled = !input.value.trim();
+              };
+              input.oninput();
+              panel.replaceChildren(own, el("div", "row", input, apply));
+              if (document.activeElement === change) input.focus();
+            } else if (!choices) hint.textContent = "Could not read the effort levels from " + product(id) + ".";
             else if (!choices.length) hint.textContent = "This model takes no separate effort.";
             else panel.replaceChildren(own, ...choices.map((level) => row(level, level)));
             return;

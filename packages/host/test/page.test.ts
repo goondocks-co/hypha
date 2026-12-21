@@ -432,7 +432,26 @@ describe("model discovery on the host's own page", () => {
       `if(process.argv.includes("--help"))console.log("--effort <level> (e.g. low, high)");
     if(process.argv.includes("--list-models"))console.log(JSON.stringify({models:[{model_id:"first"}]}))`,
     );
-    expect((await (await m.get("kiro")).json()).efforts).toEqual(["auto", "low", "high"]);
+    expect((await (await m.get("kiro")).json()).efforts).toEqual(["low", "high"]);
+    expect((await m.save(undefined, { kiro: "auto" })).status).toBe(400);
+  });
+  it("accepts a typed level for a harness that lists none unless the model carries one", async () => {
+    const m = modelPage();
+    m.standIn("grok", 'if(process.argv.includes("models"))console.log("  - example")');
+    expect(await (await m.get("grok")).json()).toEqual({
+      ok: true,
+      asked: "grok models",
+      open: true,
+      ids: ["example"],
+    });
+    expect((await m.state()).effortOptions.grok.typed).toBeTrue();
+    expect((await m.save(undefined, { grok: " high " })).ok).toBeTrue();
+    expect(JSON.parse(m.disk()).efforts).toEqual({ grok: "high" });
+    const before = m.disk();
+    const refused = await m.save({ grok: "example-high" });
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).message).toContain("example-high does not take high");
+    expect(m.disk()).toBe(before);
   });
   it("checks effort against the pending or saved model before writing any settings", async () => {
     const m = modelPage(),

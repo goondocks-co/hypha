@@ -46,7 +46,6 @@ it("passes effort only to ACP agents that take it", () => {
     d.prepare({ ...s, effort: "high" });
     if (a.name === "kiro") {
       expect(a.effortArgs!(conf().effort)).toEqual(["--effort", "high"]);
-      expect(a.effortArgs!("auto")).toEqual([]);
     } else if (a.name === "grok")
       expect(a.env!(conf(), {})).toEqual({ GROK_CONFIG: '{"models":{"default_reasoning_effort":"high"}}' });
     else expect(conf().effort).toBeUndefined();

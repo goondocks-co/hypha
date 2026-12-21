@@ -299,6 +299,45 @@ describe("the host's own page, as a browser runs it", () => {
     );
     expect(asked.at(-1)).toBe("/api/models?harness=" + id);
   }
+  it("offers one Kiro default, explains what Kiro keeps and distinguishes failed help", async () => {
+    await look();
+    const levels = () => first("#panel-kiro .efforts");
+    expect($("panel-kiro").textContent).toContain("default for this model outside Hypha");
+    reply = { ok: true, ids: ["first"], efforts: ["low", "high"] };
+    $("echange-kiro").click();
+    await until(() => !!levels().textContent?.includes("high"), "Kiro levels");
+    expect(levels().textContent).toBe("Its own defaultIn uselowUsehighUse");
+    $("echange-kiro").click();
+    reply = { ok: true, ids: ["first"] };
+    $("echange-kiro").click();
+    await until(() => !!levels().textContent?.includes("Could not read the effort levels from Kiro."), "failed help");
+    expect($("etype-kiro")).toBeNull();
+    $("echange-kiro").click();
+  });
+  it("takes a typed Grok effort and lets the owner return to the default", async () => {
+    await look();
+    reply = { ok: true, ids: ["example"], open: true };
+    const openEffort = async () => {
+      $("echange-grok").click();
+      await until(() => !!$("etype-grok"), "typed effort");
+    };
+    await openEffort();
+    expect($("panel-grok").textContent).toContain("Grok Build lists no effort levels");
+    expect(first("#panel-grok .efforts").textContent).toStartWith("Its own defaultIn use");
+    const apply = first("#panel-grok .efforts button");
+    type("etype-grok", "  ");
+    expect(apply.disabled).toBeTrue();
+    type("etype-grok", " high ");
+    apply.click();
+    await save();
+    expect(sent).toEqual({ efforts: { grok: "high" } });
+    expect(JSON.parse(read()).efforts.grok).toBe("high");
+    await openEffort();
+    expect($("etype-grok").value).toBe("high");
+    first("#panel-grok .efforts .row button").click();
+    await save();
+    expect(sent).toEqual({ efforts: { grok: "" } });
+  });
   it("offers the union then follows the unsaved model and explains a reset", async () => {
     await look();
     expect($("echange-pi")).toBeNull();
@@ -310,7 +349,9 @@ describe("the host's own page, as a browser runs it", () => {
     await until(() => !!levels().textContent?.includes("xhigh"), "union");
     expect(levels().children).toHaveLength(3);
     expect(levels().textContent).toStartWith("Its own defaultIn use");
-    expect($("panel-codex").textContent).toContain("decides which model");
+    expect($("panel-codex").textContent).toContain(
+      "Codex picks the model, so this list includes levels from every model it lists.",
+    );
     first(panel + ".efforts .row:last-child button").click();
     expect($("changed").textContent).toBe("1 setting");
     expect(first(panel + "summary").textContent).toContain(" · xhigh");
