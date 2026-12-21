@@ -76,18 +76,26 @@ export const isMode = (s: unknown): s is Mode => (MODES as readonly unknown[]).i
 
 const projects = () => join(home(), "projects");
 /** Where the Codex plugin of 0.4.0 kept a choice of its own. Still read, so that nobody chooses again. */
-const earlier = (name: string) => join(home(), "codex", encodeURIComponent(name));
+function earlier(name: string): string[] {
+  const dir = join(home(), "codex");
+  if (!existsSync(dir)) return [];
+  const encoded = encodeURIComponent(name).toLowerCase();
+  return readdirSync(dir)
+    .filter((file) => file.toLowerCase() === encoded)
+    .map((file) => join(dir, file));
+}
 
-/** An old "asked" meant only that the plugin had said something once. It cannot override a choice. */
+/** A clone can spell the same remote differently. Keep the most private choice
+ * across both stores until the person replaces it. An old "asked" chose nothing. */
 export function chosen(name: string): Mode | null {
-  let found: string | null = null;
+  const project = name.toLowerCase();
+  const choices = new Set<string>();
   for (const line of read(projects()).split("\n")) {
     const [p, m] = line.split("\t");
-    if (p === name && m) found = m.trim();
+    if (p?.toLowerCase() === project && m) choices.add(m.trim());
   }
-  if (isMode(found)) return found;
-  const before = read(earlier(name));
-  return isMode(before) ? before : null;
+  for (const file of earlier(name)) choices.add(read(file));
+  return choices.has("off") ? "off" : choices.has("listed") ? "listed" : choices.has("reachable") ? "reachable" : null;
 }
 
 const every = () => join(home(), "session-default");
@@ -101,9 +109,9 @@ export function choose(name: string | null, mode: Mode): void {
   if (!name) return write(every(), mode + "\n");
   const others = read(projects())
     .split("\n")
-    .filter((l) => l && l.split("\t")[0] !== name);
+    .filter((l) => l && l.split("\t")[0]?.toLowerCase() !== name.toLowerCase());
   write(projects(), [...others, `${name}\t${mode}`].join("\n") + "\n");
-  rmSync(earlier(name), { force: true });
+  for (const file of earlier(name)) rmSync(file, { force: true });
 }
 
 /** Two sessions may be the first on this machine at once. Only one can make the file. */
@@ -169,8 +177,15 @@ export function login(env: NodeJS.ProcessEnv): string {
  * What a session's first hook leaves for its later ones, so that the hook of every prompt reads one small file
  * and asks nothing else. `off`: the session does not take part, and its hooks do nothing.
  */
-export type Entry = { headless?: true } & (
-  | { off: true; project: string }
+export type Entry = {
+  /** False is positive evidence of an interactive session, even for a later
+   * hook that was given no rollout to read. */
+  headless?: boolean;
+  /** A worker keeps its launcher even after the harness installs the worker's own baggage.
+   * An empty name is a worker whose launcher was not known. */
+  lead?: string;
+} & (
+  | { off: true; project: string; provisional?: true }
   | {
       off?: never;
       /** The name the hub gave. */
@@ -244,6 +259,14 @@ export function entries(): { k: string; entry: Entry }[] {
 export function forget(k: string): void {
   for (const f of existsSync(folder()) ? readdirSync(folder()) : [])
     if (f.startsWith(`${k}.`)) rmSync(join(folder(), f), { force: true });
+}
+
+/** A resumed worker may have no baggage at all. Retain only its origin, never
+ * a live registration, until the ordinary sweep or an uninstall. */
+export function finish(k: string, e: Entry | null) {
+  forget(k);
+  if (e && (e.lead !== undefined || (!e.off && e.kind === "worker")))
+    record(k, { off: true, project: e.project, lead: e.lead ?? "" });
 }
 
 /** Records of sessions that never said they ended (a crash, a closed terminal) leave after a week. */

@@ -86,9 +86,8 @@ async function nudge(
  * the thread. Look only for session metadata and keep none of it. Ephemeral exec gives a null
  * path, and a rollout that is not readable yet is no grounds for publishing the session.
  */
-function headless(path: unknown): boolean {
-  if (path === undefined) return false;
-  if (typeof path !== "string" || !path.endsWith(".jsonl")) return true;
+function headless(path: unknown): boolean | "unknown" {
+  if (typeof path !== "string" || !path.endsWith(".jsonl")) return "unknown";
   try {
     const fd = openSync(path, "r");
     try {
@@ -96,12 +95,15 @@ function headless(path: unknown): boolean {
       const bytes = b.subarray(0, readSync(fd, b));
       const end = bytes.indexOf(10);
       const row = JSON.parse(bytes.subarray(0, end < 0 ? bytes.length : end).toString());
-      return row.type !== "session_meta" || row.payload.source === "exec" || row.payload.originator === "codex_exec";
+      if (row.type !== "session_meta") return "unknown";
+      const { source, originator } = row.payload;
+      if (source === "exec" || originator === "codex_exec") return true;
+      return source === "cli" || source === "vscode" ? false : "unknown";
     } finally {
       closeSync(fd);
     }
   } catch {
-    return true;
+    return "unknown";
   }
 }
 

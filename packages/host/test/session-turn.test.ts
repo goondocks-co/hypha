@@ -1,7 +1,7 @@
 // Run the shipped lines against a changing inbox. Unlike a single recorded exchange,
 // the next poll can see an old item and a new one together, before an ack arrives.
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GIVEN_NAME, TO_ACK, HOOK, HOOK_EXCHANGES } from "@hypha/protocol";
 import { machine, SHELLS } from "./standin";
@@ -73,10 +73,99 @@ it("tells just one of two projects starting together how to turn off the default
   expect(inbox.calls.map((c) => c.available)).toEqual(["1", "1"]);
 });
 
+it("keeps the most private spelling until a new choice replaces every spelling", async () => {
+  const projects = join(m.top, "home", "projects"),
+    old = join(m.top, "home", "codex");
+  mkdirSync(old);
+  writeFileSync(projects, "Acme/App\toff\nacme/app\treachable\n");
+  expect((await m.run(shell, declare)).out).toBe("");
+  expect(inbox.calls).toEqual([]);
+  writeFileSync(projects, "ACME/app\tlisted\nacme/App\tasked\n");
+  await m.run(shell, declare);
+  expect(inbox.calls.at(-1)?.available).toBe("0");
+  writeFileSync(join(old, "aCme%2fAPP"), "off\n");
+  expect((await m.run(shell, declare, { session_id: "legacy" })).out).toBe("");
+  expect(inbox.calls).toHaveLength(1);
+  const choose = await m.run(shell, "hypha-host session join reachable");
+  expect(choose.code).toBe(0);
+  expect(readFileSync(projects, "utf8")).toBe("acme/app\treachable\n");
+  await m.run(shell, declare, { session_id: "chosen" });
+  expect(inbox.calls.at(-1)?.available).toBe("1");
+  expect(inbox.calls).toHaveLength(2);
+});
+
+it("keeps the parent after Claude installs its own baggage, through resume and opting out", async () => {
+  const envFile = join(m.top, "exports");
+  const parent = { BAGGAGE: "hypha.agent=parent,hypha.sid=9999", CLAUDE_ENV_FILE: envFile };
+  await m.run(shell, declare, {}, parent);
+  const own = { BAGGAGE: readFileSync(envFile, "utf8").split('"')[1]! };
+  expect(own.BAGGAGE).toContain("hypha.sid=0a1b");
+  await m.run(shell, prompt, {}, own);
+  expect(inbox.calls).toHaveLength(1);
+  await m.run(shell, declare, { source: "compact" }, own);
+  await m.run(shell, claude.hooks.SessionEnd[0]!.hooks[0]!.command, {}, own);
+  await m.run(shell, declare, { source: "resume" });
+  const starts = inbox.calls.filter((x) => !x.ended);
+  expect(starts).toHaveLength(3);
+  for (const start of starts) expect(start).toMatchObject({ kind: "worker", lead: "parent", available: "0" });
+  writeFileSync(join(m.top, "home", "projects"), "acme/app\toff\n");
+  expect((await m.run(shell, prompt, {}, own)).out).toBe("");
+  expect(inbox.calls.at(-1)).toMatchObject({ ended: "1", kind: "worker" });
+});
+
+it("keeps an unnamed launcher when its worker resumes without baggage", async () => {
+  await m.run(shell, declare, {}, { BAGGAGE: "gen_ai.conversation.id=missing" });
+  await m.run(shell, declare, { source: "resume" });
+  expect(inbox.calls.at(-1)).toMatchObject({ kind: "worker", available: "0" });
+  expect(inbox.calls.at(-1)?.lead).toBeUndefined();
+});
+
+it("waits for positive Codex metadata, then retries only a provisional exclusion", async () => {
+  const projects = join(m.top, "home", "projects");
+  rmSync(projects);
+  const first = codex.hooks.SessionStart[0]!.hooks[0]!.command,
+    submit = codex.hooks.UserPromptSubmit[0]!.hooks[0]!.command;
+  const transcript_path = join(m.top, "late.jsonl");
+  const meta = (source: string) =>
+    writeFileSync(transcript_path, JSON.stringify({ type: "session_meta", payload: { source } }) + "\n");
+  const input = { transcript_path };
+  await m.run(shell, first, input);
+  await m.run(shell, submit, input);
+  meta("cli");
+  expect((await m.run(shell, submit, input)).out).toContain("You are in Hypha");
+  expect(inbox.calls).toHaveLength(1);
+  // An explicit opt-in was enough to participate without a rollout. It was
+  // never evidence that the machine default should also allow the session.
+  const opted = { session_id: "opted" };
+  await m.run(shell, first, opted, { HYPHA_MODE: "listed" });
+  await m.run(shell, submit, opted);
+  expect(inbox.calls.slice(1).map((x) => x.available)).toEqual(["0", "0"]);
+  expect(inbox.calls.at(-1)?.ended).toBe("1");
+  inbox.calls.splice(1);
+  const another = { ...input, session_id: "another" };
+  meta("unknown");
+  await m.run(shell, first, another);
+  await m.run(shell, submit, { session_id: "another" });
+  expect(inbox.calls).toHaveLength(1);
+  meta("exec");
+  await m.run(shell, submit, another);
+  expect(inbox.calls).toHaveLength(1);
+  writeFileSync(projects, "acme/app\toff\n");
+  rmSync(transcript_path);
+  const off = { ...input, session_id: "off" };
+  await m.run(shell, first, off);
+  meta("cli");
+  await m.run(shell, submit, off);
+  rmSync(projects);
+  await m.run(shell, submit, off);
+  expect(inbox.calls).toHaveLength(1);
+});
+
 it("finds a launcher across harnesses, leaves an unknown worker unnamed by its launcher and ignores self and malformed ids", async () => {
   await m.run(shell, codex.hooks.SessionStart[0]!.hooks[0]!.command, { session_id: "parent:one" });
-  const launch = async (BAGGAGE: string) => {
-    await m.run(shell, declare, {}, { BAGGAGE });
+  // Each launcher starts a distinct session. Resuming one retains its first launcher.
+  const launch = async (BAGGAGE: string, id = "worker-" + inbox.calls.length) => {
+    await m.run(shell, declare, { session_id: id }, { BAGGAGE });
     return inbox.calls.at(-1)!;
   };
   expect(await launch("gen_ai.conversation.id=parent%3Aone;foo=bar")).toMatchObject({
@@ -90,7 +179,10 @@ it("finds a launcher across harnesses, leaves an unknown worker unnamed by its l
   expect(unknown.agent).toBeUndefined();
   expect((await launch("gen_ai.conversation.id=another,hypha.agent=first,hypha.sid=1234")).lead).toBe("first");
   for (const id of [session, "bad%zz", "bad%0Aname", ""]) {
-    expect(await launch("gen_ai.conversation.id=" + id)).toMatchObject({ kind: "session", available: "1" });
+    expect(await launch("gen_ai.conversation.id=" + id, id === session ? session : undefined)).toMatchObject({
+      kind: "session",
+      available: "1",
+    });
   }
 });
 
