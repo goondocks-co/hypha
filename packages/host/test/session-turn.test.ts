@@ -173,7 +173,7 @@ it.skipIf(process.platform === "win32")(
     try {
       await m.run(shell, hooks.SessionStart[0]!.hooks[0]!.command, {}, env);
       inbox.pending.set("1", message(1));
-      const waiter = m.start(shell, hooks.SessionStart[0]!.hooks[1]!.command, {}, env);
+      expect(hooks.SessionStart[0]!.hooks).toHaveLength(1);
       await m.until(() => actions.length === 1, 5000);
       expect(inbox.read).toEqual([]);
       const show = async (n: number, words: string) => {
@@ -197,7 +197,9 @@ it.skipIf(process.platform === "win32")(
       expect(JSON.stringify(params)).not.toContain("Question");
       expect(inbox.read).toEqual(["1", "2", "3", "4"]);
       await m.run(shell, hooks.SessionEnd[0]!.hooks[0]!.command, {}, env);
-      expect((await waiter.done).code).toBe(0);
+      inbox.pending.set("5", stop);
+      await Bun.sleep(2500);
+      expect(actions).toHaveLength(5);
     } finally {
       server.stop(true);
       rmSync(temp, { recursive: true, force: true });

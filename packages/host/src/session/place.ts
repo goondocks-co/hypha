@@ -257,9 +257,8 @@ export function sweep(now = Date.now()): void {
  * the turn, and one that finds the turn is no longer its own ends. Nothing is locked and no process is ended
  * by another, so a turn left by a process that died holds nobody up.
  */
-export const turn = (k: string, what: string) => {
-  const path = join(folder(), `${k}.${what.replace(/[^A-Za-z0-9-]/g, "")}`),
-    mine = crypto.randomUUID();
+export const turn = (k: string, what: string, mine: string = crypto.randomUUID()) => {
+  const path = join(folder(), `${k}.${what.replace(/[^A-Za-z0-9-]/g, "")}`);
   return {
     take: () => {
       mkdirSync(folder(), { recursive: true, mode: 0o700 });

@@ -20,6 +20,7 @@
 // Nothing here may stop or fail a session: a hook that cannot do its work says so in one line or says
 // nothing, and ends with 0. (The one other code is the waiter's, when it has woken an idle session: see WOKE.)
 // And it does nothing at all inside a task a host is running: there the host speaks for the session.
+import { resolve } from "node:path";
 import { hostname } from "node:os";
 import {
   CORE_AGENT,
@@ -374,7 +375,43 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
         ? ` Tell the person once: the plugin's Hub address is ${differs}, but this machine is signed in to ${at.hub}, so Hypha's tools are not signed in here. Set the plugin's Hub address to ${at.hub}, or sign in to the other hub with ${d.words.link}.`
         : ""),
   );
+  if (r.entry.mode === "reachable" && "nudge" in d.wake && d.wakes(io.env)) startWaiter(d, input, io, k);
   return r.entry;
+}
+
+/**
+ * Codex asks for trust again for each new hook. Start the first waiter from the already trusted
+ * declaration. It has no output for the hook and inherits none of its pipes. Take its turn here
+ * so a slow start cannot displace a later Stop hook or undo a SessionEnd.
+ */
+function startWaiter(d: SessionDriver, input: Input, io: Io, k: string) {
+  const id = crypto.randomUUID();
+  const mine = place.turn(k, "wait", id);
+  mine.take();
+  try {
+    const command = [
+      process.execPath,
+      ...(BUILT ? [] : [resolve(import.meta.dir, "../main.ts")]),
+      "session",
+      "wake",
+      "--harness",
+      d.name,
+    ];
+    Bun.spawn(command, {
+      detached: true,
+      windowsHide: true,
+      env: {
+        ...io.env,
+        HYPHA_SESSION_WAITER: id,
+        HYPHA_SESSION_INPUT: JSON.stringify({ session_id: input.session, cwd: input.cwd }),
+      },
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    }).unref();
+  } catch {
+    mine.leave();
+  }
 }
 
 async function context(d: SessionDriver, input: Input, io: Io): Promise<void> {
@@ -491,6 +528,8 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
   if (!d.wakes(io.env)) return 0;
   // The session's first hook and this one start together, and only that one learns the name.
   let here = listed(d, input, io);
+  const detached = io.env.HYPHA_SESSION_WAITER;
+  if (detached && !here.entry) return 0;
   for (let i = 0; !here.entry && i < 30; i++) {
     await Bun.sleep(500);
     here = listed(d, input, io);
@@ -503,9 +542,13 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
   };
   if (!now()) return 0;
   // One waiter for a session: this one, from now. An earlier one sees that and ends without showing anything.
-  const mine = place.turn(k, "wait"),
-    there = watch(k);
-  mine.take();
+  // A detached waiter has no chain of parents back to Codex. Its declaration kept the
+  // server's pid. SessionEnd removes the record even when that server keeps running.
+  const mine = place.turn(k, "wait", detached),
+    pid = here.entry && !here.entry.off ? here.entry.pid : undefined,
+    same = program(),
+    there = detached ? () => same() && (!pid || exists(pid)) : watch(k);
+  if (!detached) mine.take();
   const end = Date.now() + minutes(io.env, "HYPHA_WAKE_MIN", 120) * 60_000;
   let asked = "",
     stop = new AbortController();
@@ -849,7 +892,8 @@ export async function session(argv: string[], io: Io): Promise<number> {
   if (!EVENTS.includes(what as Event) || args.length) return 0;
   try {
     if (io.env.HYPHA_TASK_ID) return 0;
-    const input = d.read(what as Event, await io.stdin(), io.env);
+    const data = what === "wake" && io.env.HYPHA_SESSION_WAITER ? io.env.HYPHA_SESSION_INPUT : undefined;
+    const input = d.read(what as Event, data ?? (await io.stdin()), io.env);
     if (what === "skill") return (skill(d, input, io), 0);
     if (!input.session || input.helper) return 0;
     if (what === "declare") await declare(d, input, io);

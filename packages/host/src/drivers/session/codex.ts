@@ -146,7 +146,7 @@ export const codex: SessionDriver = {
     });
     return {
       hooks: {
-        SessionStart: [{ hooks: [run("declare", { timeout: 15 }), run("wake", { timeout: 7500, async: true })] }],
+        SessionStart: [{ hooks: [run("declare", { timeout: 15 })] }],
         UserPromptSubmit: [{ hooks: [run("context", { timeout: 15 })] }],
         Stop: [{ hooks: [run("wake", { timeout: 7500, async: true })] }],
         PostToolUse: [{ hooks: [run("keep", { timeout: 7500, async: true })], matcher: "^mcp__hypha__claim$" }],
