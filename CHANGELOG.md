@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.15.0 — 2026-12-20
+
+[Full notes](docs/releases/v0.15.0.md)
+
 - A host's own page is rebuilt as five pages behind a menu, in the look the hub's pages have: Overview (what
   the machine is doing and what needs attention), Harnesses (the default, and a panel of settings for each),
   Projects, Sandbox (which tasks, filesystem access, network access, secrets) and General.
@@ -28,6 +32,8 @@ release they lead to.
   state). One project picker applies to all three, and every view is an address, with no script.
 - The hub's sign-in pages take the same look, and the button that grants access is the filled one.
 - A shared package holds the header, the menu and the style, for the hub's pages and the host's own page.
+- Slack messages, thread texts, the host's log, the installers and the guides say "sandbox" where they
+  said "confine". The settings file's `confine` key and the fields on a host's card keep their names.
 
 ## v0.14.0 — 2026-12-20
 
