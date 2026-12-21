@@ -98,7 +98,7 @@ export function table(
         return t.thread ? `<a href="${esc(t.thread)}" rel="noreferrer">${names}</a>` : names;
       })
       .join("<br>");
-    return `<div class="entry"><div><strong>${esc(a.name)}</strong>${workers}<small>${esc(a.whose)}</small></div>
+    return `<div class="entry"><div><strong>${esc(a.name)}</strong>${workers}<small>${esc(a.whose === "yours" ? "Yours" : a.whose)}</small></div>
 <div>${state}${a.state === "here" ? "" : `<small>Last seen ${age(a.heard)}</small>`}</div>
 <div data-label="Project">${esc(a.project || "—")}</div><div data-label="Working on">${activity}</div>
 <div data-label="Tasks">${work(a.name) || "—"}</div><div data-label="Talking with">${talking || "—"}</div></div>`;

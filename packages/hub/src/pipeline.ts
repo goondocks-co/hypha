@@ -383,11 +383,20 @@ function filters(
 }
 
 const pageSize = 10;
-function paginate<T>(matches: T[], filter: string, page: string, link: (state: string, page: number) => string) {
+function paginate<T>(
+  matches: T[],
+  filter: string,
+  page: string,
+  link: (state: string, page: number) => string,
+  [back, on] = ["Newer", "Older"],
+) {
   const n = /^[1-9]\d*$/.test(page) ? Math.min(Number(page), Math.ceil(matches.length / pageSize)) : 1;
   const start = (n - 1) * pageSize,
     end = Math.min(matches.length, start + pageSize);
-  const pages = `<div class="row pages">${n > 1 ? `<a class="button" href="${link(filter, n - 1)}">← Newer</a>` : "<small>← Newer</small>"}<small>${start + 1}–${end} of ${matches.length}</small>${end < matches.length ? `<a class="button" href="${link(filter, n + 1)}">Older →</a>` : "<small>Older →</small>"}</div>`;
+  const pages =
+    matches.length <= pageSize
+      ? ""
+      : `<div class="row pages">${n > 1 ? `<a class="button" href="${link(filter, n - 1)}">← ${back}</a>` : `<small>← ${back}</small>`}<small>${start + 1}–${end} of ${matches.length}</small>${end < matches.length ? `<a class="button" href="${link(filter, n + 1)}">${on} →</a>` : `<small>${on} →</small>`}</div>`;
   return { pages, items: matches.slice(start, end) };
 }
 
@@ -545,7 +554,7 @@ export function render(b: Board, q = new URLSearchParams()): string {
     );
     const matches = filter ? roster.filter((a) => a.state === filter) : recent;
     if (!matches.length) return page(top + blank(filter ? "No leads in this state" : "No leads in the last day"));
-    const { pages, items } = paginate(matches, filter, q.get("page") ?? "", link);
+    const { pages, items } = paginate(matches, filter, q.get("page") ?? "", link, ["Previous", "Next"]);
     const table = leads.table(
       items,
       (at) => ago(b.at, at),
