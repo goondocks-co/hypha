@@ -26,7 +26,7 @@ import {
   type ThreadTask,
 } from "@hypha/protocol";
 import { first, rows, type Ctx, type Row } from "./db";
-import { revokeForTask } from "./people";
+import { revokeForTask } from "./token-revocation";
 
 const fail = (error: ErrorCode, message: string): { ok: false; error: ErrorCode; message: string } => ({
   ok: false,

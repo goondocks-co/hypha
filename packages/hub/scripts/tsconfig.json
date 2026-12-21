@@ -1,5 +1,5 @@
 {
   "extends": "../../../tsconfig.base.json",
-  "compilerOptions": { "types": ["bun"], "typeRoots": ["../../host/node_modules/@types"] },
+  "compilerOptions": { "types": ["bun"] },
   "include": ["*.ts"]
 }

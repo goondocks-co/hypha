@@ -5,7 +5,8 @@
 import { appendFileSync } from "node:fs";
 import main from "./guide/claude.md" with { type: "text" };
 import tools from "./guide/claude-tools.md" with { type: "text" };
-import { either, headers, type Input, type SessionDriver } from "./index";
+import { either, headers } from "./hook-command";
+import type { Input, SessionDriver } from "./index";
 
 /** The text of a tool's answer. Claude Code gives an MCP tool's answer as its list of parts, or as one string. */
 function text(response: unknown): string | undefined {
