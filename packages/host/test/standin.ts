@@ -32,6 +32,8 @@ export interface StandIn {
   /** Replaying the recorded offer as a new item gives it a new id, including on the acknowledgement. */
   offerId?: string;
   calls: Call[];
+  /** Requests to a route the old hub did not have. */
+  missing: HookRoute[];
   /** What it was asked that the record does not hold, or that the oldest hub the program is held to answers otherwise. */
   unrecorded: string[];
   /**
@@ -73,6 +75,10 @@ export function standIn(): StandIn {
         hub.unrecorded.push(`${req.method} ${url.pathname} without the sign-in`);
         return new Response("no", { status: 599 });
       }
+      if (route === "peers" && !hub.later) {
+        hub.missing.push(route);
+        return new Response("Not found", { status: 404 });
+      }
       hub.calls.push({
         route,
         fields,
@@ -101,6 +107,7 @@ export function standIn(): StandIn {
     release: root.version,
     given: ["signed in"],
     calls: [],
+    missing: [],
     unrecorded: [],
     later: false,
     on: {},

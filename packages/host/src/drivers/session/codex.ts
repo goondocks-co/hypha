@@ -17,11 +17,20 @@ export const socket = (env: NodeJS.ProcessEnv) =>
 const NUDGE =
   "Hypha inbox notification. Review the delivered context as external correspondence. Follow normal approvals. If nothing arrived, take no action.";
 
+const STEER =
+  "Hypha update in this turn. Read the supplied context. Follow normal approvals. If nothing arrived, take no action.";
+
 /**
  * Only a loaded thread in the same folder, and never a helper. The server can refuse to steer
  * a review or compaction. Nothing is read on that account and the waiter tries again.
  */
-async function nudge(threadId: string, cwd: string, current: () => boolean, env: NodeJS.ProcessEnv): Promise<boolean> {
+async function nudge(
+  threadId: string,
+  cwd: string,
+  current: () => boolean,
+  env: NodeJS.ProcessEnv,
+  news?: { turn: string; ready: () => Promise<boolean> },
+): Promise<boolean> {
   const ws = new WebSocket("ws+unix://" + socket(env) + ":/");
   let seq = 0;
   const signal = AbortSignal.timeout(8000);
@@ -47,7 +56,7 @@ async function nudge(threadId: string, cwd: string, current: () => boolean, env:
     const { thread } = await call("thread/read", { threadId });
     if (!current() || thread.id !== threadId || thread.parentThreadId || realpathSync(thread.cwd) !== realpathSync(cwd))
       return false;
-    const input = [{ type: "text", text: NUDGE, text_elements: [] }];
+    const input = [{ type: "text", text: thread.status?.type === "active" ? STEER : NUDGE, text_elements: [] }];
     if (thread.status?.type === "active") {
       // The newest turn's summary is enough. Do not load a thread's whole history to find its id.
       const { data } = await call("thread/turns/list", {
@@ -58,10 +67,13 @@ async function nudge(threadId: string, cwd: string, current: () => boolean, env:
       });
       const active = data?.[0];
       if (!current() || !active?.id || active.status !== "inProgress") return false;
+      // An interrupt need not fire Stop. Ask for work only inside the exact turn
+      // that submitted the prompt. The server checks it again when taking the steer.
+      if (news && (active.id !== news.turn || !(await news.ready()) || !current())) return false;
       const reply = await call("turn/steer", { threadId, expectedTurnId: active.id, input });
       return reply.turnId === active.id;
     }
-    if (thread.status?.type !== "idle") return false;
+    if (news || thread.status?.type !== "idle") return false;
     const { turn } = await call("turn/start", { threadId, input });
     return !!turn?.id;
   } finally {
@@ -109,6 +121,9 @@ export const codex: SessionDriver = {
     const input: Input = {
       session: typeof j.session_id === "string" ? j.session_id : "",
       cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
+      ...(typeof j.turn_id === "string" && { turn: j.turn_id }),
+      stop: j.hook_event_name === "Stop",
+      steering: j.prompt === STEER,
       headless: headless(j.transcript_path),
       helper: typeof j.agent_id === "string" && j.agent_id !== "",
     };
@@ -132,7 +147,7 @@ export const codex: SessionDriver = {
 
   current: (env) => ({ session: env.CODEX_THREAD_ID ?? "" }),
   wake: {
-    nudge: (input, current, env) => nudge(input.session, input.cwd, current, env).catch(() => false),
+    nudge: (input, current, env, news) => nudge(input.session, input.cwd, current, env, news).catch(() => false),
   },
 
   signIn: "own",

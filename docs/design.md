@@ -954,12 +954,20 @@ without asking has to be allowed itself before it loads. A hook needs neither.
 
 Claude Code wakes when a background hook writes what arrived and ends with code 2. That leaves a
 mark for the next tool call to start another waiter. Without the mark the shell has nothing else to do.
-Codex waits from the start of the session. Its local server takes a fixed
+Codex's existing declaration hook starts a waiter with no pipes back to the hook. Its local server takes a fixed
 notification in the active turn or starts a turn in an idle thread. Only the prompt hook shows the words.
 A refused steer leaves them waiting. Interruptions are spaced about twenty seconds apart unless a stop
 arrives. A prompt and a waiter may see the same inbox. They keep the last id shown locally and acknowledge
 only after giving the words to the harness. Claude Code's connection is given this machine's sign-in.
 Codex keeps its own.
+
+A reachable lead hears about its peers after its name, then alongside its inbox at each prompt. Only
+giving the words to the harness advances the mark. During a turn the waiter checks for changed work
+every thirty seconds and leaves two minutes between updates. A prompt begins a turn and Stop ends it,
+but an interruption can skip Stop. Codex must still have that exact turn in progress to take a steer.
+In Claude Code the waiter leaves a flag for a synchronous hook after a tool call. Only that hook asks
+for the news, so a turn with no more tool results hears nothing until the next prompt. Neither path
+wakes an idle session for news.
 
 The hub's hook routes are written once, in the protocol package, with the answers the hub gives recorded
 beside them: the hub's tests prove it gives them, and the program is tested against a stand-in that can give

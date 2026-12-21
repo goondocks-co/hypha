@@ -16,6 +16,11 @@ export interface Input {
   helper: boolean;
   /** A run with nobody at the terminal never inherits the machine default. */
   headless?: boolean;
+  /** A prompt names its turn when the harness can steer that particular turn. */
+  turn?: string;
+  stop?: boolean;
+  /** The prompt came from the waiter steering an existing turn. */
+  steering?: boolean;
   /** After the claim tool: who claimed what, and the hub's answer as the text it sent. Absent when the call failed. */
   claim?: { agent: string; task: string; answer: string };
   /** After the harness loaded a skill: which one, as the harness names it. */
@@ -23,7 +28,7 @@ export interface Input {
 }
 
 /** The events a harness's hooks call the core for. */
-export const EVENTS = ["declare", "context", "wake", "rearm", "keep", "end", "skill"] as const;
+export const EVENTS = ["declare", "context", "wake", "rearm", "news", "keep", "end", "skill"] as const;
 export type Event = (typeof EVENTS)[number];
 
 export interface SessionDriver {
@@ -47,7 +52,12 @@ export interface SessionDriver {
   wake:
     | { show(text: string): Promise<void> }
     | {
-        nudge(input: Input, current: () => boolean, env: NodeJS.ProcessEnv): Promise<boolean>;
+        nudge(
+          input: Input,
+          current: () => boolean,
+          env: NodeJS.ProcessEnv,
+          news?: { turn: string; ready: () => Promise<boolean> },
+        ): Promise<boolean>;
       };
   /**
    * How the harness's connection to the hub's tools signs in. `machine`: with this machine's sign-in, which

@@ -35,6 +35,7 @@ export const claude: SessionDriver = {
     const input: Input = {
       session: typeof j.session_id === "string" ? j.session_id : "",
       cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
+      stop: j.hook_event_name === "Stop",
       headless: this.current(env).headless === true,
       helper: typeof j.agent_id === "string" && j.agent_id !== "",
     };
@@ -112,6 +113,8 @@ export const claude: SessionDriver = {
           { matcher: "mcp__.*hypha__claim", hooks: [run("keep", { async: true })] },
           // Every skill the session loads comes by here; the program answers for Hypha's own and no other.
           { matcher: "Skill", hooks: [run("skill", { timeout: 10 })] },
+          // Context on a real tool result can never start a turn, even after an interrupt.
+          { hooks: [run("news", { timeout: 5 })] },
         ],
         Stop: [{ hooks: [wait] }],
         SessionEnd: [{ hooks: [run("end", { timeout: 3 })] }],

@@ -963,7 +963,7 @@ it("prints each harness's hooks file, every command one call of this program for
     expect(commands.length).toBeGreaterThanOrEqual(5);
     for (const c of commands) {
       expect(c).toMatch(
-        new RegExp(`hypha-host session (declare|context|wake|rearm|keep|end|skill) --harness ${name}\\b`),
+        new RegExp(`hypha-host session (declare|context|wake|rearm|news|keep|end|skill) --harness ${name}\\b`),
       );
       expect(c).toEndWith("; exit 0");
       expect(c).not.toMatch(/\bbash\b|\bcurl\b|\bbun\b/);

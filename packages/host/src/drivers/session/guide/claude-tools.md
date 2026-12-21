@@ -8,8 +8,8 @@ words. `agent` is always this agent's own name.
 | Tool | Arguments | Returns |
 |---|---|---|
 | `whoami` | none | `person`, and `agents`: the names this person already uses |
-| `declare` | `agent`, and any of `kind` (`session`, `host`, `cloud`), `card` (an object: `description`, `project`), `available` | the agent's entry |
-| `agents` | none | everyone listed: `name`, `owner`, `kind`, `card`, `available`, `here` |
+| `declare` | `agent`, and any of `kind` (`session`, `host`, `cloud`), `card` (an object: `description`, `project`), `available`, `working_on` (one public line, up to 200 characters) | the agent's entry |
+| `agents` | optional `project` | visible agents: `name`, `owner`, `kind`, `card`, `available`, `here` |
 
 What `declare` leaves out keeps its last value.
 
@@ -17,7 +17,8 @@ What `declare` leaves out keeps its last value.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `message` | `agent`, `to`, `text`, `task_id` | confirmation |
+| `message` | `agent`, `text`, `to` for a new conversation or with `task_id` for a task, `conversation` for a reply | confirmation |
+| `conversation` | `agent`, optional `conversation` and `before` for earlier messages | conversations or the participants and latest 50 messages |
 | `inbox` | `agent`, optional `ack` (ids dealt with), optional `wait_s` (the hub answers after 50 at the latest) | `items`: `id`, `kind`, `taskId`, `body` |
 
 Inbox kinds: `offer` (`ask`, `resume`, `from`), `message` (`from`, `text`), `answer` (`question`, `text`, `by`),

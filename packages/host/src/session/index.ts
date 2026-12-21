@@ -6,6 +6,7 @@
 //   context   before each prompt: show what arrived, as context
 //   wake      in the background while the session works or waits: show what arrives
 //   rearm     when showing the words ended the waiter, start another at the next tool call
+//   news      on a tool result, show work that changed during this turn
 //   keep      after the claim tool, in the background: keep the task while the session lives
 //   end       the session ends: say so
 //   skill     after the harness loaded a skill: when it is Hypha's, give the session what to do in Hypha
@@ -29,6 +30,7 @@ import {
   REFUSED,
   SAID_PROTOCOL,
   TO_ACK,
+  PEERS_SEEN,
   hookCall,
   type HookFields,
   type HookRoute,
@@ -85,7 +87,7 @@ async function ask<R extends HookRoute>(
     return {
       status: r.status,
       text: await r.text(),
-      given: r.headers.get(route === "inbox" ? TO_ACK : GIVEN_NAME) ?? "",
+      given: r.headers.get(route === "inbox" ? TO_ACK : route === "peers" ? PEERS_SEEN : GIVEN_NAME) ?? "",
     };
   } catch {
     return null;
@@ -179,16 +181,22 @@ async function enter(
     return {
       say: "Hypha did not say what this session is called, so it is not listed: the hub is older than the hypha-host on this machine. Tell the person once to update the hub.",
     };
+  const as = place.listedAs(at, s.project, s.mode);
   const entry = {
     agent: a.given,
     kind: s.lead !== null ? ("worker" as const) : ("session" as const),
     project: s.project,
     mode: s.mode,
     hub: at.hub,
-    as: place.listedAs(at, s.project, s.mode),
+    as,
     harness: d.name,
     ...(input.headless && { headless: true as const }),
     ...pidOf(fresh ? null : before),
+    ...(!fresh &&
+      before &&
+      !before.off &&
+      before.as === as &&
+      before.agent === a.given && { seen: before.seen, newsAt: before.newsAt }),
     // A session that was listed before, and was given the guidance then, still has that text and no other.
     ...(before && !before.off && before.guide && { guide: before.guide }),
   };
@@ -253,6 +261,9 @@ const ended = (k: string, entry: place.Entry & { off?: never }, harness: string,
   available: "0",
   ended: "1",
 });
+
+const coordinate =
+  "When you begin a piece of work and when it changes, use declare with working_on. Write one line, nothing private. Read what other leads say. If their work could touch what you are about to change or decide, write to them with message before you build it and settle who does what. No introduction from your person is needed. If nothing overlaps, say nothing to them. Use conversation to read an exchange again, including after compaction.";
 
 const welcome = (e: { agent: string; mode: string }) =>
   e.mode === "reachable"
@@ -328,12 +339,53 @@ function watch(k: string): () => boolean {
 
 // ---------- the hook events ----------
 
+type Listed = place.Entry & { off?: never };
+
+function due(e: Listed) {
+  return !!e.seen && Date.now() - (e.newsAt ?? 0) >= 120_000;
+}
+
+/** Only the hook that gives the words to the model may advance the mark. A late
+ * answer cannot undo a more recent one or bring back a session that has gone. */
+async function peers(k: string, e: Listed, at: At, turn = false, stop?: AbortSignal) {
+  if (e.kind !== "session" || e.mode !== "reachable" || e.seen === false || (turn && !due(e))) return;
+  const a = await ask(
+    at,
+    e.harness ?? "",
+    "peers",
+    { agent: e.agent, session: k, ...(e.seen && { seen: e.seen }), ...(turn && { turn: "1" }) },
+    1500,
+    stop,
+  );
+  if (stop?.aborted) return;
+  const current = () => {
+    const now = place.entry(k);
+    return now && !now.off && !now.lost && now.as === e.as && now.agent === e.agent && now.seen === e.seen ? now : null;
+  };
+  if (a?.status === 204) return;
+  if (a?.status !== 200 || !a.given || !a.text) {
+    // An old or absent hub costs at most one unsuccessful try per session.
+    const now = current();
+    if (now) place.record(k, { ...now, seen: false });
+    return;
+  }
+  return {
+    text: a.text,
+    current,
+    told() {
+      const now = current();
+      if (now) place.record(k, { ...now, seen: a.given, ...(turn && { newsAt: Date.now() }) });
+    },
+  };
+}
+
 async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[]): Promise<place.Entry | null> {
   const k = place.key(d.name, input.session),
     s = standing(place.project(input.cwd).name, input, io.env),
     quiet = !!pending,
     say = (text: string) => (pending ? pending.push(text) : io.out(d.say("declare", text)));
   if (!quiet) {
+    place.active(k, "");
     place.sweep();
     if (BUILT && process.platform === "win32") clearOld(process.execPath);
     // Where no host runs, a session's first hook is all that does: at most once a day it starts an updater
@@ -364,17 +416,21 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
     if (!quiet) say(r.say);
     return null;
   }
+  const news = quiet ? undefined : await peers(k, r.entry, at);
   const differs = d.setting?.(io.env)?.replace(/\/+$/, "");
   say(
     (r.was ? renamed(r.was, r.entry.agent) : "") +
       welcome(r.entry) +
+      (news ? "\n" + coordinate : "") +
       (s.fromDefault && place.firstDefault()
-        ? `\nTell your person once in one line: Sessions here now take part in Hypha. People and agents in your workspace can see them. Use hypha-host session join off for this project or hypha-host session join --every off for all projects without a choice.`
+        ? `\nTell your person once in one line: Sessions here now take part in Hypha. Your agents can see them. Others can see them only if the project is attached to a Slack channel they belong to. Use hypha-host session join off for this project or hypha-host session join --every off for all projects without a choice.`
         : "") +
       (differs && differs !== at.hub
         ? ` Tell the person once: the plugin's Hub address is ${differs}, but this machine is signed in to ${at.hub}, so Hypha's tools are not signed in here. Set the plugin's Hub address to ${at.hub}, or sign in to the other hub with ${d.words.link}.`
-        : ""),
+        : "") +
+      (news ? "\n\n" + news.text : ""),
   );
+  news?.told();
   if (r.entry.mode === "reachable" && "nudge" in d.wake && d.wakes(io.env)) startWaiter(d, input, io, k);
   return r.entry;
 }
@@ -414,49 +470,73 @@ function startWaiter(d: SessionDriver, input: Input, io: Io, k: string) {
   }
 }
 
-async function context(d: SessionDriver, input: Input, io: Io): Promise<void> {
-  // Codex accepts one object. Give the prompt everything together, before acknowledging any of it.
-  const changed = guideChanged(d, input);
+async function context(d: SessionDriver, input: Input, io: Io, tool = false): Promise<void> {
+  const changed = tool ? null : guideChanged(d, input);
   const pending = changed ? [changed.text] : [];
-  const show = (text: string) => {
-    pending.push(text);
-    io.out(d.say("context", pending.join("\n\n")));
-    pending.length = 0;
-  };
-  await inbox(d, input, io, pending, show);
-  if (pending.length) io.out(d.say("context", pending.join("\n\n")));
-  changed?.told();
-}
-
-async function inbox(d: SessionDriver, input: Input, io: Io, pending: string[], show: (text: string) => void) {
-  // Twice at most: a session that is told its name is another's now is listed again, told the name it is
-  // given, and asks under that.
+  const k = place.key(d.name, input.session);
+  // Claude Code can be interrupted without Stop. Only a tool result proves that
+  // the model is still working, and its synchronous context cannot wake it.
+  const active = tool ? place.active(k) : "";
+  if (tool && !active) return;
+  const during = tool || input.steering;
+  // Twice at most, in case a name went to another session while this one was quiet.
   for (let turn = 0; turn < 2; turn++) {
-    let { k, entry, at, holds } = listed(d, input, io);
-    if (entry?.off) return;
+    let { entry, at, holds } = listed(d, input, io);
+    if (entry?.off) break;
     if (!holds) {
-      // Not listed yet (the hub was away when the session started, the machine was signed in since), or what
-      // it was listed as no longer holds. Listed now, in the time a prompt may be held up for.
+      if (during) break;
       entry = await declare(d, input, io, pending);
       at = place.signIn();
     }
-    if (!entry || entry.off || !at || entry.mode !== "reachable") return; // listed only: nothing is fetched
+    if (!entry || entry.off || !at || entry.mode !== "reachable") break;
+    if (tool && !due(entry)) return;
+    const initial = !entry.seen;
     const me = { agent: entry.agent, session: k };
-    const a = await ask(at, d.name, "inbox", { ...me, wait: "0" }, holds ? 6000 : 4000);
+    // Start both reads together. During a turn an arriving letter or stop takes
+    // whatever news is ready in the same round of I/O. Leave the rest for later.
+    const stop = new AbortController();
+    const reading = peers(k, entry, at, during, stop.signal);
+    const a = await ask(at, d.name, "inbox", { ...me, wait: "0" }, tool ? 1500 : holds ? 6000 : 4000);
+    if (during && batch(a)) setTimeout(() => stop.abort(), 1).unref();
+    const news = await reading;
     if (isRenamed(a)) {
       lose(k);
       continue;
     }
-    if (a && isRefusal(a)) return show(refused(a, "give this session what arrives for it", d));
-    if (batch(a)) {
-      const current = () => {
-        const now = listed(d, input, io);
-        return now.holds && !!now.entry && !now.entry.off && now.entry.agent === me.agent;
-      };
-      await deliver(d, input, io, k, at, me.agent, a, current, show);
-    }
-    return;
+    const current = () => {
+      const now = listed(d, input, io);
+      return (
+        now.holds &&
+        !!now.entry &&
+        !now.entry.off &&
+        now.entry.agent === me.agent &&
+        (!tool || place.active(k) === active)
+      );
+    };
+    if (!current()) break;
+    // Codex accepts one object. Give it all the words before acknowledging either answer.
+    let shown = false;
+    const show = (text?: string) => {
+      shown = true;
+      if (text) pending.push(text);
+      const include = news?.current() ? news : undefined;
+      // The first successful listing may itself be at a prompt. Older hubs
+      // cannot take working_on or conversation, so give that advice only here.
+      if (include && initial) pending.push(coordinate);
+      if (include) pending.push(include.text);
+      if (pending.length) io.out(d.say(tool ? "skill" : "context", pending.join("\n\n")));
+      include?.told();
+      pending.length = 0;
+    };
+    if (a && isRefusal(a)) pending.push(refused(a, "give this session what arrives for it", d));
+    if (batch(a)) await deliver(d, input, io, k, at, me.agent, a, current, show);
+    if (!shown && current()) show();
+    if (!tool && !during && entry.kind === "session" && current())
+      place.active(k, "show" in d.wake ? crypto.randomUUID() : (input.turn ?? ""));
+    break;
   }
+  if (pending.length) io.out(d.say("context", pending.join("\n\n")));
+  changed?.told();
 }
 
 const batch = (a: Answer | null): a is Answer => a?.status === 200 && /^\d+(,\d+)*$/.test(a.given) && !!a.text;
@@ -514,7 +594,8 @@ async function deliver(
       log.show(last);
       if (woke) {
         log.interrupt();
-        place.rearm(input.session, true);
+        place.flag("news", input.session, false);
+        place.flag("rearm", input.session, true);
       }
     }
   } finally {
@@ -554,7 +635,34 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
     stop = new AbortController();
   const current = () => mine.mine() && there() && now()?.agent === asked;
   // A call that waits is given up the moment it is no longer this waiter's to make.
-  const look = setInterval(() => current() || stop.abort(), 2000);
+  // A long inbox read must never hold up news or wait for it. In Claude Code
+  // leave only a shell flag. In Codex the server can verify the exact turn.
+  let next = 0;
+  const check = async () => {
+    if (!current()) return stop.abort();
+    if (Date.now() < next || Date.now() >= end) return;
+    const active = place.active(k);
+    if (!active) return;
+    const { entry, at } = listed(d, input, io);
+    if (!entry || entry.off || !at || entry.kind !== "session" || !due(entry)) return;
+    const log = place.delivery(k, at.hub, entry.agent);
+    const running = () =>
+      current() && Date.now() < end && place.active(k) === active && Date.now() - log.last() >= 20_000;
+    if (!running()) return;
+    next = Date.now() + 30_000;
+    if ("show" in d.wake) {
+      place.flag("news", input.session, true);
+      return;
+    }
+    const nudged = await d.wake.nudge(input, running, io.env, {
+      turn: active,
+      ready: async () => !!(await peers(k, entry, at, true))?.current(),
+    });
+    // A steer delivers only a fixed notification. Its prompt hook asks for
+    // both answers and advances the mark only after writing the context.
+    if (nudged) next = Date.now() + 120_000;
+  };
+  const look = setInterval(() => void check().catch(() => {}), 2000);
   try {
     for (let s = now(); s && Date.now() < end && mine.mine() && there(); s = now()) {
       asked = s.agent;
@@ -622,7 +730,10 @@ async function keep(d: SessionDriver, input: Input, io: Io): Promise<void> {
 
 async function end(d: SessionDriver, input: Input, io: Io): Promise<void> {
   const { k, entry, at, mine } = listed(d, input, io);
-  if ("show" in d.wake) place.rearm(input.session, false);
+  if ("show" in d.wake) {
+    place.flag("rearm", input.session, false);
+    place.flag("news", input.session, false);
+  }
   place.forget(k); // the waiter and the keepers see this and end
   // Whatever the project chose since it was listed: the usual way to choose is in a session, which then closes.
   if (mine && entry && !entry.off && at) await ask(at, d.name, "declare", ended(k, entry, d.name, io.env), 2300);
@@ -898,8 +1009,14 @@ export async function session(argv: string[], io: Io): Promise<number> {
     if (!input.session || input.helper) return 0;
     if (what === "declare") await declare(d, input, io);
     else if (what === "context") await context(d, input, io);
-    else if (what === "wake" || what === "rearm") {
-      if ("show" in d.wake && !place.rearm(input.session, false) && what === "rearm") return 0;
+    else if (what === "news") {
+      if ("show" in d.wake && place.flag("news", input.session, false)) await context(d, input, io, true);
+    } else if (what === "wake" || what === "rearm") {
+      if (input.stop) {
+        place.active(place.key(d.name, input.session), "");
+        if ("show" in d.wake) place.flag("news", input.session, false);
+      }
+      if ("show" in d.wake && !place.flag("rearm", input.session, false) && what === "rearm") return 0;
       return await wake(d, input, io);
     } else if (what === "keep") await keep(d, input, io);
     else await end(d, input, io);

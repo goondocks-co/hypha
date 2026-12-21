@@ -198,6 +198,10 @@ export type Entry = { headless?: true } & (
        * given any.
        */
       guide?: string;
+      /** The last news given to this session. False means the hub could not answer. */
+      seen?: string | false;
+      /** When work was last shown during a turn, across waiter changes. */
+      newsAt?: number;
     }
 );
 
@@ -271,10 +275,20 @@ export const turn = (k: string, what: string, mine: string = crypto.randomUUID()
   };
 };
 
+/** A prompt begins a turn. Stop ends it, but an interruption can skip Stop, so this
+ * alone never entitles a waiter to interrupt a session. */
+export function active(k: string, id?: string) {
+  const path = join(folder(), k + ".active");
+  if (id === undefined) return read(path);
+  if (id) write(path, id);
+  else rmSync(path, { force: true });
+  return id;
+}
+
 /** Only the shell needs the literal id. It has no way to hash it without starting a program. */
-export function rearm(session: string, needed: boolean): boolean {
+export function flag(event: "rearm" | "news", session: string, needed: boolean): boolean {
   if (!/^[\w-]{1,128}$/.test(session)) return false;
-  const path = join(folder(), `rearm-${session}`);
+  const path = join(folder(), `${event}-${session}`);
   if (needed) write(path, "");
   else {
     try {
