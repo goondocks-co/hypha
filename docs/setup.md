@@ -143,18 +143,21 @@ only the ones with that label), and can do nothing else: no reading anyone's wor
 It keeps nobody out: someone still in the workspace can sign in again, so a person who should not come back
 is removed from the Slack workspace, which is where Hypha learns who anyone is. Until the setting names
 someone, nobody can take back another person's sign-ins. The hub keeps it the way it keeps the app's
-secrets, so setting it deploys nothing. A hub that serves more
-than one workspace writes `T….U…`, the workspace's ID before the member's.
+secrets, so setting it deploys nothing. `hypha-host hub set OPERATORS none` names nobody again. A hub that
+serves more than one workspace writes `T….U…`, the workspace's ID before the member's.
 
 To update the hub to a newer release, on the machine it was installed from:
 
-    hypha-host hub status      # the release the hub runs, and whether this program has a newer one
+    hypha-host update          # the program first: it carries the hub it deploys
+    hypha-host hub status      # the release the hub runs, and this program's
     hypha-host hub update
 
-The program keeps itself current (see "Updating a host"), so `hub update` deploys the newest release, and
-does nothing when the hub is already there. The hub's data is kept and brought up to date when the
-workspace's object starts. A call that fails at the restart is made again by the host's next poll or renewal.
-Each release's notes say when hosts or the plugin must be updated with it.
+`hub update` deploys the hub of the program's own release, and does nothing when the hub is already there.
+On a machine that runs a host or sessions the program has kept itself current (see "Updating a host") and
+the first line finds nothing to do; a machine that only deploys the hub updates its program with that
+line. The hub's data is kept and brought up to date when the workspace's object starts. A call that fails
+at the restart is made again by the host's next poll or renewal. Each release's notes say when hosts or
+the plugin must be updated with it.
 
 `hypha-host hub rollback` puts back the version that was serving before the last deploy from this machine.
 It moves the hub's code back and not its data, so it is for a deploy that does not start or answer, used
@@ -167,11 +170,13 @@ host's page and a session's status (`/hypha:status`) show it. When it is older t
 both say so, with the command to run.
 
 To remove the hub: take every host off first (see "Removing a host"). Then `hypha-host hub remove`. It asks
-you to type the Worker's name (`--yes` does not stand in for it), then deletes the Worker with its Durable Objects, the KV namespace that was
-made for it (named after the Worker and ending `-oauth-kv`; no other is touched), and what the command kept
-on the machine: `hub.json` and the Wrangler it installed. Your Cloudflare sign-in is Wrangler's and not
-Hypha's: `hypha-host hub logout`, run before `hub remove`, ends it. Delete the app in Slack at
-https://api.slack.com/apps: the app, Basic Information, Delete App at the foot of the page.
+you to type the Worker's name (`--yes` does not stand in for it), then deletes the Worker with its Durable
+Objects, its KV namespace, and what the command kept on the machine: `hub.json` and the Wrangler it
+installed. The namespace is deleted only when it is the one the Worker was bound to and is named after the
+Worker (ending `-oauth-kv`), as the one `hub install` made is; any other is named and left to you. Your
+Cloudflare sign-in is Wrangler's, shared with any other Wrangler on the machine, and stays:
+`hypha-host hub remove --logout` ends it too. Delete the app in Slack at https://api.slack.com/apps: the
+app, Basic Information, Delete App at the foot of the page.
 
 ## 2. A host, once per machine that takes work
 

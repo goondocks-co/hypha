@@ -40,10 +40,13 @@ export interface HubRecord {
   url: string;
   /** The operator's own domain, when the hub is served from one. */
   domain?: string;
-  release: string;
-  /** Cloudflare's id of the version now serving, and of the one before it. */
+  /** The release of the version below. Left out when it is not known: after going back to a version nobody stamped. */
+  release?: string;
+  /** Cloudflare's id of the version this machine last put in place, and of the one serving before it. */
   version: string;
   previous?: string;
+  /** While a removal is under way: the storage namespace the Worker was bound to, so that a second run can finish. */
+  storage?: string;
   deployedAt: string;
 }
 
@@ -72,10 +75,16 @@ export const SETTINGS: Record<string, { takes: RegExp; says: string; unset: stri
   },
 };
 
+/** All that Wrangler said, for a person to read or to look for a refusal in: what it printed, then what it complained of. */
+const all = (r: { out: string; err?: string }): string => `${r.out}\n${r.err ?? ""}`.trim();
+
 /** What the tool needs of the world, so that a test can stand in for Cloudflare, the keyboard and the disk. */
 export interface World {
   /** Run Wrangler in the tool's own folder. `input` is written to its stdin, and is how a secret travels. */
-  wrangler(args: string[], o?: { account?: string; input?: string }): Promise<{ code: number; out: string }>;
+  wrangler(
+    args: string[],
+    o?: { account?: string; input?: string },
+  ): Promise<{ code: number; out: string; err?: string }>;
   /** Ask the person. A hidden answer is not shown as it is typed. Null when there is nobody to ask. */
   ask(question: string, hidden?: boolean): Promise<string | null>;
   say(line: string): void;
@@ -97,8 +106,9 @@ export const readRecord = (file: string): HubRecord | null => {
   }
 };
 const writeRecord = (file: string, r: HubRecord): void => {
-  mkdirSync(dirname(file), { recursive: true });
-  const next = `${file}.next`;
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  // Its own temporary file: two commands writing at once each rename a whole record, and the later one stays.
+  const next = `${file}.${process.pid}.next`;
   writeFileSync(next, JSON.stringify(r, null, 2) + "\n", { mode: 0o600 });
   renameSync(next, file);
 };
@@ -150,6 +160,9 @@ const plain = (release: string): string => release.replace(/\+.*$/, "");
 /** Are the two one release? A release and its own pre-release are not. */
 const same = (a: string, b: string): boolean => !newer(plain(a), plain(b)) && !newer(plain(b), plain(a));
 
+/** The plain value of the Worker's in which a deploy by this command writes its release. */
+const STAMP = "HYPHA_RELEASE";
+
 /** Lay out the folder Wrangler deploys from. Emptied first: a file left from an earlier release would be served. */
 async function lay(
   w: World,
@@ -159,7 +172,11 @@ async function lay(
   rmSync(w.stage, { recursive: true, force: true });
   mkdirSync(join(w.stage, "worker"), { recursive: true });
   writeFileSync(join(w.stage, "worker", "index.js"), await w.bundle());
-  writeFileSync(join(w.stage, "wrangler.json"), JSON.stringify(config(r, vars), null, 2) + "\n");
+  // Every deploy writes the release it deploys into a plain value of the Worker's own, which is how a hub is
+  // asked its release from any machine. A value and not the deploy's message: setting a secret makes a new
+  // version, which keeps the Worker's values and not the message.
+  const stamped = { [STAMP]: w.release, ...vars };
+  writeFileSync(join(w.stage, "wrangler.json"), JSON.stringify(config(r, stamped), null, 2) + "\n");
 }
 
 /** What a deploy said: the version now serving, and the Worker's own address when it printed one. */
@@ -182,7 +199,7 @@ type Serving = { id: string } | "absent" | "split" | "unknown";
 async function serving(w: World, account: string, name: string): Promise<Serving> {
   const r = await w.wrangler(["deployments", "status", "--name", name, "--json"], { account });
   // Only Cloudflare saying so makes a Worker absent: a call that failed for another reason says nothing.
-  if (r.code !== 0) return NO_WORKER.test(r.out) ? "absent" : "unknown";
+  if (r.code !== 0) return NO_WORKER.test(all(r)) ? "absent" : "unknown";
   try {
     const versions =
       (JSON.parse(r.out.slice(r.out.indexOf("{"))) as { versions?: { version_id: string; percentage: number }[] })
@@ -203,26 +220,33 @@ const unsure = (s: "absent" | "split" | "unknown", name: string): string =>
       : `Cloudflare did not say what the Worker ${name} is serving. Is Wrangler signed in (hypha-host hub login)? Nothing was done.`;
 
 /**
- * What a version of the Worker holds: its plain values, the names of its secrets, and the release it was
- * stamped with when this command deployed it, from whichever machine. Null when it cannot be read.
+ * What a version of the Worker holds: its plain values, the names of its secrets, the storage it is bound
+ * to, and the release this command stamped it with at its deploy, from whichever machine. Null when it
+ * cannot be read.
  */
 async function version(
   w: World,
   r: Pick<HubRecord, "account" | "name">,
   id: string,
-): Promise<{ vars: Record<string, string>; secrets: string[]; release: string | null } | null> {
+): Promise<{
+  vars: Record<string, string>;
+  secrets: string[];
+  release: string | null;
+  storage: string | null;
+} | null> {
   const v = await w.wrangler(["versions", "view", id, "--name", r.name, "--json"], { account: r.account });
   if (v.code !== 0) return null;
   try {
     const d = JSON.parse(v.out.slice(v.out.indexOf("{"))) as {
-      annotations?: Record<string, string>;
-      resources?: { bindings?: { name: string; type: string; text?: string }[] };
+      resources?: { bindings?: { name: string; type: string; text?: string; namespace_id?: string }[] };
     };
     const bindings = d.resources?.bindings ?? [];
+    const vars = Object.fromEntries(bindings.filter((b) => b.type === "plain_text").map((b) => [b.name, b.text ?? ""]));
     return {
-      vars: Object.fromEntries(bindings.filter((b) => b.type === "plain_text").map((b) => [b.name, b.text ?? ""])),
+      vars,
       secrets: bindings.filter((b) => b.type === "secret_text").map((b) => b.name),
-      release: /^Hypha hub (\S+)$/.exec(d.annotations?.["workers/message"] ?? "")?.[1] ?? null,
+      release: vars[STAMP] || null,
+      storage: bindings.find((b) => b.type === "kv_namespace" && b.name === "OAUTH_KV")?.namespace_id ?? null,
     };
   } catch {
     return null;
@@ -231,16 +255,21 @@ async function version(
 
 /**
  * The release a hub runs, by the best that can be learned: its own answer; else the stamp on the version
- * that is serving; else what this machine last deployed. Null when nothing says.
+ * that is serving; else what this machine wrote down, when that version is the one it deployed. Null when
+ * nothing says.
  */
 async function runs(
   w: World,
-  r: Pick<HubRecord, "account" | "name"> & { url?: string | undefined; release?: string | undefined },
+  r: Pick<HubRecord, "account" | "name"> & {
+    url?: string | undefined;
+    release?: string | undefined;
+    version?: string | undefined;
+  },
   id: string,
-  asked?: { release?: string } | null,
 ): Promise<string | null> {
-  const h = asked === undefined ? (r.url ? await w.health(r.url) : null) : asked;
-  return h?.release ?? (await version(w, r, id))?.release ?? r.release ?? null;
+  const h = r.url ? await w.health(r.url) : null;
+  // What this machine wrote down is of the version it deployed, which another machine may since have replaced.
+  return h?.release ?? (await version(w, r, id))?.release ?? (r.version === id ? r.release : null) ?? null;
 }
 
 /**
@@ -285,6 +314,9 @@ const flag = (rest: string[], name: string): string | undefined => {
   const at = rest.indexOf(name);
   return at < 0 ? undefined : rest[at + 1];
 };
+/** An option that was given without its value: named, so that nothing falls back to what was meant to be replaced. */
+const bare = (rest: string[], names: string[]): string | undefined =>
+  names.find((n) => rest.includes(n) && (flag(rest, n) === undefined || flag(rest, n)!.startsWith("--")));
 
 const USAGE = `hypha-host hub <what>
 
@@ -298,13 +330,15 @@ const USAGE = `hypha-host hub <what>
                  give the hub its Slack app's four values; --all asks again for those it already has
   set [<NAME> <value>]
                  show the hub's settings, or change one: ${Object.keys(SETTINGS).join(", ")}
+                 (OPERATORS none names nobody)
   status         which release the hub runs, and whether this program has a newer one
   update [--yes] [--force]
                  move that hub to this program's release; --force deploys it again though it is already there
   rollback       go back to the version that was serving before the last deploy
   log            show the hub's log as it is written, until Ctrl-C
-  remove [<worker>]
-                 delete the hub, its data and what this command keeps on this machine, once its name is given`;
+  remove [<worker>] [--logout]
+                 delete the hub, its data and what this command keeps on this machine, once its name is given;
+                 --logout also signs Wrangler out of Cloudflare`;
 
 /** One deploy, from laying out the folder to hearing the hub say its release. */
 async function deploy(
@@ -319,9 +353,9 @@ async function deploy(
     ["deploy", "--config", "wrangler.json", "--keep-vars", "--message", `Hypha hub ${w.release}`],
     { account: r.account },
   );
-  const got = deployed(d.out);
+  const got = deployed(all(d));
   if (d.code !== 0 || !got.version) {
-    w.say(d.out.trim());
+    w.say(all(d));
     w.say(
       "The deploy did not go through. Nothing was changed on this machine; the hub is as it was unless the lines above say otherwise.",
     );
@@ -381,15 +415,21 @@ export async function hub(rest: string[], w: World): Promise<number> {
           ? "It answers, but does not say its release: it is older than Hypha 0.14.0."
           : "It did not answer.",
     );
-    w.say(`Last deployed from this machine: Hypha ${had.release}, ${had.deployedAt}.`);
-    const live = h?.release ?? had.release;
-    if (!same(live, w.release))
-      w.say(`This program is Hypha ${w.release}. To move the hub to it: hypha-host hub update`);
-    else w.say("That is this program's release.");
+    w.say(
+      `Last deployed from this machine: ${had.release ? `Hypha ${had.release}` : "a version whose release is not known"}, ${had.deployedAt}.`,
+    );
+    // Only what the hub itself says is compared: what this machine wrote down may be of a version since replaced.
+    if (!h?.release) w.say(`This program is Hypha ${w.release}.`);
+    else if (same(h.release, w.release)) w.say("That is this program's release.");
+    else if (newer(plain(h.release), plain(w.release)))
+      w.say(`This program is Hypha ${w.release}, older than the hub. To move the program there: hypha-host update`);
+    else w.say(`This program is Hypha ${w.release}. To move the hub to it: hypha-host hub update`);
     return h?.ok ? 0 : 1;
   }
 
   if (what === "install") {
+    const lacks = bare(args, ["--name", "--account", "--domain"]);
+    if (lacks) return (w.say(`${lacks} needs a value after it. Nothing was done.`), 2);
     const name = flag(args, "--name") ?? had?.name ?? "hypha-hub";
     const asked = flag(args, "--domain")
       ?.replace(/^https?:\/\//, "")
@@ -423,7 +463,13 @@ export async function hub(rest: string[], w: World): Promise<number> {
         ? null
         : await runs(
             w,
-            { account, name, url: mine?.url || (domain && `https://${domain}`) || undefined, release: mine?.release },
+            {
+              account,
+              name,
+              url: mine?.url || (domain && `https://${domain}`) || undefined,
+              release: mine?.release,
+              version: mine?.version,
+            },
             at.id,
           );
     if (!args.includes("--force") && older(w, name, live)) return 1;
@@ -486,22 +532,27 @@ export async function hub(rest: string[], w: World): Promise<number> {
       `${had.name} goes back to version ${had.previous}, the one serving before the last deploy from this machine.`,
     );
     if (!yes && !/^y(es)?$/i.test((await w.ask("Go on? (y/n) ")) ?? "")) return (w.say("Nothing was done."), 1);
+    // What is serving now, asked and not remembered: another machine may have deployed since.
+    const at = await serving(w, had.account, had.name);
+    if (typeof at === "string") return (w.say(unsure(at, had.name)), 1);
+    if (at.id === had.previous) return (w.say(`${had.name} is serving that version already.`), 0);
     const r = await w.wrangler(
       ["rollback", had.previous, "--name", had.name, "--yes", "--message", "hypha-host hub rollback"],
-      {
-        account: had.account,
-      },
+      { account: had.account },
     );
-    if (r.code !== 0) return (w.say(r.out.trim()), w.say("The hub was not moved back."), 1);
-    const h = had.url ? await w.health(had.url) : null;
+    if (r.code !== 0) return (w.say(all(r)), w.say("The hub was not moved back."), 1);
+    // Its release is the one it was stamped with at its deploy. The hub's own answer may for a moment still be
+    // the other version's, so it is not what is written down.
+    const { release: _, previous: __, ...kept } = had;
+    const release = (await version(w, had, had.previous))?.release;
     writeRecord(w.recordFile, {
-      ...had,
+      ...kept,
       version: had.previous,
-      previous: had.version,
-      release: h?.release ?? "the release before",
+      previous: at.id,
+      ...(release && { release }),
       deployedAt: new Date().toISOString(),
     });
-    w.say(h?.release ? `${had.url} is Hypha ${h.release}.` : "Moved back.");
+    w.say(release ? `${had.name} is back on Hypha ${release}.` : `${had.name} is back on that version.`);
     return 0;
   }
 
@@ -509,16 +560,16 @@ export async function hub(rest: string[], w: World): Promise<number> {
     if (!had) return none();
     const have = await secrets(w, had);
     if (!have) return (w.say("The hub's secrets could not be listed. Is Wrangler signed in?"), 1);
-    const all = args.includes("--all");
+    const every = args.includes("--all");
     const give: Record<string, string> = {};
     for (const [name, where] of SECRETS) {
-      if (have.includes(name) && !all) continue;
+      if (have.includes(name) && !every) continue;
       const v = await w.ask(`${name}  (${where}): `, true);
       // Nobody to ask, or Ctrl-C: nothing is given, the ones already typed included.
       if (v === null) return (w.say("Nothing was given, so nothing changed."), 1);
       if (v.trim()) give[name] = v.trim();
     }
-    if (!SECRETS.some(([name]) => !have.includes(name)) && !all)
+    if (!SECRETS.some(([name]) => !have.includes(name)) && !every)
       return (w.say("The hub already has all four. To give them again: hypha-host hub secrets --all"), 0);
     if (!Object.keys(give).length) return (w.say("Nothing was given, so nothing changed."), 1);
     // All in one request, on stdin: never in the command's arguments, and never a client id without its secret.
@@ -526,7 +577,7 @@ export async function hub(rest: string[], w: World): Promise<number> {
       account: had.account,
       input: JSON.stringify(give),
     });
-    if (r.code !== 0) return (w.say(refused(r.out)), 1);
+    if (r.code !== 0) return (w.say(refused(all(r))), 1);
     w.say(`The hub has ${Object.keys(give).join(", ")}.`);
     return 0;
   }
@@ -546,14 +597,17 @@ export async function hub(rest: string[], w: World): Promise<number> {
     }
     const setting = SETTINGS[name];
     if (!setting) return (w.say(`There is no setting ${name}. There are: ${Object.keys(SETTINGS).join(", ")}.`), 2);
-    if (!setting.takes.test(value)) return (w.say(`${name} takes ${setting.says}.`), 2);
+    // A secret is taken away with the word for it: a value left out by mistake clears nothing.
+    const clear = !!setting.secret && value === "none";
+    if (!clear && !setting.takes.test(value))
+      return (w.say(`${name} takes ${setting.says}${setting.secret ? ", or none to name nobody" : ""}.`), 2);
     if (setting.secret) {
       const r = await w.wrangler(["secret", "bulk", "--name", had.name], {
         account: had.account,
-        input: JSON.stringify({ [name]: value }),
+        input: JSON.stringify({ [name]: clear ? null : value }),
       });
-      if (r.code !== 0) return (w.say(refused(r.out)), 1);
-      w.say(`${name} is set.`);
+      if (r.code !== 0) return (w.say(refused(all(r))), 1);
+      w.say(clear ? `${name} names nobody now.` : `${name} is set.`);
       return 0;
     }
     // A plain value of a Worker's changes only with a deploy, and what this program deploys is its own release.
@@ -582,36 +636,52 @@ export async function hub(rest: string[], w: World): Promise<number> {
     // Its name, given with the command or typed now, and nothing less: --yes is not a word for this.
     const given = args.find((a) => !a.startsWith("--")) ?? (await w.ask(`Type the Worker's name to delete it: `));
     if (given?.trim() !== had.name) return (w.say("Nothing was done."), 1);
+    // Which storage is the hub's is asked of the Worker while it is still there, and written down before it goes,
+    // so that a second run can finish what a first one could not.
+    const at = await serving(w, had.account, had.name);
+    const bound = typeof at === "string" ? null : ((await version(w, had, at.id))?.storage ?? null);
+    const storage = bound ?? had.storage;
+    if (storage && storage !== had.storage) writeRecord(w.recordFile, { ...had, storage });
     // The name is Wrangler's own argument here; no file in the folder it runs in names a Worker.
     rmSync(w.stage, { recursive: true, force: true });
     mkdirSync(w.stage, { recursive: true });
     const gone = await w.wrangler(["delete", had.name, "--force"], { account: had.account });
     // A Worker already deleted, by hand or by a run of this that stopped part-way, is gone all the same; any
     // other refusal leaves everything as it is.
-    if (gone.code !== 0 && !NO_WORKER.test(gone.out))
-      return (w.say(gone.out.trim()), w.say("The Worker was not deleted. Nothing was changed on this machine."), 1);
-    // Its sign-in storage is a namespace of its own, which deleting a Worker leaves. Only the one named for this
-    // Worker is touched. Until it is gone this machine keeps what it knows of the hub, so the command can be run again.
+    if (gone.code !== 0 && !NO_WORKER.test(all(gone)))
+      return (w.say(all(gone)), w.say("The Worker was not deleted. Nothing was changed on this machine."), 1);
+    // Its sign-in storage is a namespace of its own, which deleting a Worker leaves. It is deleted only when it
+    // is both the one the Worker was bound to and named for this Worker: a namespace an operator bound by
+    // hand, or one that merely has the name, is theirs to delete. Until it is gone this machine keeps what it
+    // knows of the hub, so the command can be run again.
     const title = `${had.name}-oauth-kv`;
     const again = `The Worker is deleted; its storage namespace, ${title}, is not yet. Run this again, or delete it in Cloudflare's dashboard, under KV.`;
-    const list = await w.wrangler(["kv", "namespace", "list"], { account: had.account });
-    let all: { id: string; title: string }[];
-    try {
-      if (list.code !== 0) throw new Error();
-      all = JSON.parse(list.out.slice(list.out.indexOf("["))) as { id: string; title: string }[];
-    } catch {
-      return (w.say(again), 1);
-    }
-    const kv = all.find((n) => n.title === title);
-    if (kv) {
-      const d = await w.wrangler(["kv", "namespace", "delete", "--namespace-id", kv.id, "--skip-confirmation"], {
-        account: had.account,
-      });
-      if (d.code !== 0) return (w.say(again), 1);
+    let left = "";
+    if (!storage)
+      left = `Which storage namespace was this Worker's could not be read, so none was deleted: look under KV in Cloudflare's dashboard for ${title}.`;
+    else {
+      const list = await w.wrangler(["kv", "namespace", "list"], { account: had.account });
+      let spaces: { id: string; title: string }[];
+      try {
+        if (list.code !== 0) throw new Error();
+        spaces = JSON.parse(list.out.slice(list.out.indexOf("["))) as { id: string; title: string }[];
+      } catch {
+        return (w.say(again), 1);
+      }
+      const kv = spaces.find((n) => n.id === storage);
+      if (kv && kv.title !== title)
+        left = `Its storage namespace is ${kv.title}, which is not one this command made, so it is left: delete it under KV in Cloudflare's dashboard.`;
+      else if (kv) {
+        const d = await w.wrangler(["kv", "namespace", "delete", "--namespace-id", kv.id, "--skip-confirmation"], {
+          account: had.account,
+        });
+        if (d.code !== 0) return (w.say(again), 1);
+      }
     }
     rmSync(w.recordFile, { force: true });
     rmSync(w.stage, { recursive: true, force: true });
     w.say(`The hub ${had.name} is deleted.`);
+    if (left) w.say(left);
     return 0;
   }
 
@@ -705,9 +775,10 @@ async function tool(version: string, ask: World["ask"], say: World["say"]): Prom
       say("npm was not found. It comes with Node.js: install Node from https://nodejs.org and run this again."),
       null
     );
-  const stage = `${dir}.new`;
-  rmSync(stage, { recursive: true, force: true });
-  mkdirSync(stage, { recursive: true });
+  // Installed beside where it will be and moved into place whole. The folder is this run's own: two first
+  // runs at once each install theirs, and the second to finish finds the first's in place and keeps it.
+  mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+  const stage = mkdtempSync(`${dir}.new-`);
   // No Cloudflare value goes to npm: it is given a short list of what it needs.
   const {
     CLOUDFLARE_API_TOKEN: _a,
@@ -736,11 +807,16 @@ async function tool(version: string, ask: World["ask"], say: World["say"]): Prom
     rmSync(stage, { recursive: true, force: true });
     return null;
   }
-  rmSync(dir, { recursive: true, force: true });
-  renameSync(stage, dir);
+  try {
+    if (!existsSync(entry)) (rmSync(dir, { recursive: true, force: true }), renameSync(stage, dir));
+  } catch {
+    // Another run put its own in place between the look and the move: that one serves.
+  }
+  rmSync(stage, { recursive: true, force: true });
+  if (!existsSync(entry)) return (say("Wrangler could not be put in place."), null);
   // One Wrangler is kept: the one of an earlier release is of no use to this one.
   for (const old of readdirSync(dirname(dir)))
-    if (old.startsWith("wrangler-") && old !== `wrangler-${version}`)
+    if (old.startsWith("wrangler-") && !old.startsWith(`wrangler-${version}`))
       rmSync(join(dirname(dir), old), { recursive: true, force: true });
   return entry;
 }
@@ -778,7 +854,7 @@ export async function main(rest: string[]): Promise<number> {
   const say = (line: string) => void process.stderr.write(line + "\n");
   const recordFile = join(home(), "hub.json");
   // The folder Wrangler runs in is this run's alone, so two commands at once cannot deploy each other's files.
-  mkdirSync(state(), { recursive: true });
+  mkdirSync(state(), { recursive: true, mode: 0o700 });
   const stage = mkdtempSync(join(state(), "hub-deploy-"));
   try {
     return await run(rest, recordFile, stage, say);
@@ -799,7 +875,23 @@ async function run(rest: string[], recordFile: string, stage: string, say: World
     stage,
     release: VERSION,
   };
-  if (!rest[0] || rest[0] === "-h" || rest[0] === "--help" || rest[0] === "manifest") return hub(rest, quiet);
+  // So is a word that is no command, and any command but these three when no hub was installed from here: a
+  // slip of the keyboard installs nothing.
+  const known = [
+    "login",
+    "logout",
+    "install",
+    "manifest",
+    "secrets",
+    "set",
+    "status",
+    "update",
+    "rollback",
+    "log",
+    "remove",
+  ];
+  if (!rest[0] || !known.includes(rest[0]) || rest[0] === "manifest") return hub(rest, quiet);
+  if (!["login", "logout", "install"].includes(rest[0]) && !readRecord(recordFile)) return hub(["status"], quiet);
   let made: Awaited<ReturnType<typeof built>> | null = null;
   const get = async () => (made ??= await built());
   const health: World["health"] = async (url) => {
@@ -860,13 +952,14 @@ async function run(rest: string[], recordFile: string, stage: string, say: World
       new Response(p.stderr).text(),
       p.exited,
     ]);
-    // Wrangler colours what it prints whatever it is told; what is shown of it here is plain text.
-    return { code, out: (out + err).replace(/\x1b\[[0-9;]*m/g, "") };
+    // Wrangler colours what it prints whatever it is told; what is shown of it here is plain text. The two
+    // are kept apart: a warning on the one must not spoil what is read from the other.
+    const plainly = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
+    return { code, out: plainly(out), err: plainly(err) };
   };
   // What is Wrangler's own, with the terminal handed to it: its sign-in, and the hub's log.
   if (rest[0] === "login" || rest[0] === "logout" || rest[0] === "log") {
     const had = readRecord(recordFile);
-    if (rest[0] === "log" && !had) return hub(["status"], { ...quiet, health });
     const p = Bun.spawn([nodeAt, entry, ...(had && rest[0] === "log" ? ["tail", had.name] : [rest[0]])], {
       cwd: stage,
       stdin: "inherit",
@@ -890,8 +983,13 @@ async function run(rest: string[], recordFile: string, stage: string, say: World
     stage,
     release: info.release,
   });
-  // A hub removed leaves nothing of this command's on the machine: the Wrangler it installed goes too.
-  if (rest[0] === "remove" && code === 0 && !readRecord(recordFile))
+  // A hub removed leaves nothing of this command's on the machine: the Wrangler it installed goes too. Asked
+  // to, it signs out of Cloudflare first, while there is still a Wrangler to do it with.
+  if (rest[0] === "remove" && code === 0 && !readRecord(recordFile)) {
+    if (rest.includes("--logout"))
+      await Bun.spawn([nodeAt, entry, "logout"], { cwd: stage, stdin: "ignore", stdout: "inherit", stderr: "inherit" })
+        .exited;
     rmSync(join(state(), "tools"), { recursive: true, force: true });
+  }
   return code;
 }
