@@ -210,10 +210,11 @@ describe("a workspace that is in use", () => {
     const now = await columns();
     expect(now).toMatchObject({ session: 1, work: 1 });
 
-    // As a release before the last two changes to the tables left it: without that change, and with no alarm.
+    // As a release before the last three changes to the tables left it: without that change, and with no alarm.
     await runInDurableObject(env.HUB.getByName(team), async (_obj, state) => {
       state.storage.sql.exec(`
         DROP VIEW directory;
+        ALTER TABLE agents DROP COLUMN returned_at;
         DROP TABLE peer_marks;
         DROP TABLE conversations;
         DROP TABLE participants;
@@ -225,10 +226,10 @@ describe("a workspace that is in use", () => {
         ALTER TABLE agents DROP COLUMN said_at;
         ALTER TABLE tasks DROP COLUMN session;
       `);
-      state.storage.sql.exec("DELETE FROM _migrations WHERE version >= ?", now.done - 1);
+      state.storage.sql.exec("DELETE FROM _migrations WHERE version >= ?", now.done - 2);
       await state.storage.deleteAlarm();
     });
-    expect(await columns()).toEqual({ session: 0, work: 0, done: now.done - 2 });
+    expect(await columns()).toEqual({ session: 0, work: 0, done: now.done - 3 });
     await expect(
       runInDurableObject(env.HUB.getByName(team), (_obj, state) => state.abort("a new release")),
     ).rejects.toThrow();

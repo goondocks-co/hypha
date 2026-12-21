@@ -483,6 +483,8 @@ describe("a browser", () => {
     );
     expect(html).toContain("paint the shed");
     expect(html).toContain('Queued <span class="count">1</span>');
+    const leads = await (await get("/pipeline?view=leads", s.cookie)).text();
+    expect(leads).toContain("<h1>Leads</h1>");
     const hosts = await (await get("/pipeline?view=hosts&state=away", s.cookie)).text();
     expect(hosts).toContain("<h1>Hosts</h1>");
     expect(hosts).toContain('<meta http-equiv="refresh" content="30">');

@@ -39,7 +39,11 @@ function words(i: InboxItem): string {
     case "message":
       if (b.conversation) {
         const from =
-          b.own === undefined ? b.from : `${b.from} (${b.own ? "your own person" : "someone else"}, verified by Slack)`;
+          b.own === undefined
+            ? `${b.from}${b.whose ? ` (${b.whose})` : ""}`
+            : b.own
+              ? "Your own person (verified by Slack)"
+              : `${b.from} (someone else, verified by Slack)`;
         return `${from} wrote to you in ${b.conversation}. Answer with the message tool (conversation: "${b.conversation}"):\n${quoted(b.text)}`;
       }
       return `${b.from} wrote to you in ${i.taskId}. Answer with the message tool (to: "${b.from}", task_id: "${i.taskId}"):\n${quoted(b.text)}`;
@@ -153,7 +157,7 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
     return r.ok ? text("ok", 200, { [GIVEN_NAME]: r.name }) : refused(r);
   }
   if (route === "peers") {
-    const r = await hub.peers(m[2]!, agent, f("session") ?? "", f("seen"), version);
+    const r = await hub.peers(m[2]!, agent, f("session") ?? "", f("seen"), version, f("turn") === "1");
     if (!r.ok) return refused(r);
     return r.body ? text(r.body, 200, { [PEERS_SEEN]: r.mark }) : new Response(null, { status: 204 });
   }

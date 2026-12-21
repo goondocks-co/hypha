@@ -11,6 +11,10 @@ export { keepBrowser, revoke, revokeForTask } from "./token-revocation";
 
 /** An agent not heard from for this long is not here. */
 export const PRESENT_MS = 120_000;
+/** A lead away this long leaves the ordinary list until it is heard from again. */
+export const QUIET_MS = 24 * 60 * 60 * 1000;
+const heard = (now: string) =>
+  `returned_at = CASE WHEN ${now} - seen_at >= ${QUIET_MS} THEN ${now} ELSE returned_at END, seen_at = ${now}`;
 
 export const sha256 = async (s: string) =>
   hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))));
@@ -24,6 +28,11 @@ export function sawPerson(c: Ctx, id: string, name?: string): void {
     c.now(),
   );
 }
+
+export const nameOf = (c: Ctx, person: string): string =>
+  (first(c, "SELECT name FROM people WHERE id = ?", person)?.name as string | null) || person;
+
+export const whose = (c: Ctx, viewer: string, person: string) => (viewer === person ? "yours" : nameOf(c, person));
 
 // ---------- tokens ----------
 
@@ -138,7 +147,7 @@ export function declare(
   prune(c); // as one arrives, those long gone leave
   c.sql.exec(
     `INSERT INTO agents (name, owner, kind, card, available, seen_at) VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, card = excluded.card, available = excluded.available, seen_at = excluded.seen_at`,
+     ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, card = excluded.card, available = excluded.available, ${heard("excluded.seen_at")}`,
     a.name,
     person,
     a.kind ?? (was?.kind as string | undefined) ?? "session",
@@ -280,7 +289,8 @@ export function mayActAs(c: Ctx, who: Who, name: string): boolean {
 
 /** An agent that makes a call is here. */
 export function touch(c: Ctx, name: string): void {
-  c.sql.exec("UPDATE agents SET seen_at = ? WHERE name = ?", c.now(), name);
+  const at = c.now();
+  c.sql.exec(`UPDATE agents SET ${heard("?")} WHERE name = ?`, at, at, at, name);
 }
 
 /** How long an agent made for one session's side work stays listed after it was last heard from. Its name is made anew each time, so it never comes back. */

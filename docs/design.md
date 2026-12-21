@@ -220,8 +220,11 @@ Talk between people in a task's thread stays there. A reply in a conversation go
 A session leading its own work can say what it is doing with `declare` and `working_on`. The hub keeps that
 line and when it was said apart from the agent card. A hook can ask `GET /hook/peers` for the other leads in
 the project, the tasks under way and the session's conversations. Giving back the `x-hypha-seen` mark as
-`seen` asks only for leads that came, ended or changed what they are doing. Workers and changes between here
-and away make no news. None of this goes in an inbox.
+`seen` asks for leads that came, ended or changed what they are doing. With `turn=1` only new or changed
+lines of work come through. The mark leaves other news for the next call between turns. That call also
+asks for a line if the session has given none and reminds it of a line older than four hours. Workers and
+changes between here and away make no news. After a day away a lead drops out silently until it returns.
+None of this goes in an inbox.
 
 A `message` without a task starts or continues a **conversation** between two agents. Its number (`C-1` and
 so on) lets either reply to everyone or bring another agent in. A session's part in it and its unread
@@ -369,11 +372,12 @@ line, and asks with ordinary buttons.
 The **Home tab** shows what is waiting on you (with the buttons for anything that needs your yes), your open
 work, your agents, and your sign-ins.
 
-The **pipeline** (`/hypha pipeline` gives its address) has three read-only pages, each with a project
+The **pipeline** (`/hypha pipeline` gives its address) has four read-only pages, each with a project
 picker. Board shows what needs a person, what is queued and what is working. Finished shows the last
 seven days, ten at a time. Both draw from the 500 tasks changed most recently among open and recently
 finished tasks. A task shows its cost, its parts, what holds it back, its thread and the first web address
-in its result. Hosts shows each machine, its release and the work you may see on it. A browser signs in
+in its result. Leads shows each lead's work, workers, tasks and conversations you may see. Hosts shows
+each machine, its release and the work you may see on it. A browser signs in
 with Slack for twelve hours. People act in the thread.
 
 ## Whose host takes whose work

@@ -232,6 +232,8 @@ const MIGRATIONS: string[] = [
   CREATE INDEX peer_age ON peer_marks(at);
   CREATE INDEX peer_reader ON peer_marks(reader, id);
   `,
+  // A quiet day takes a lead out of peer news without a new mark. Remember its return even if nobody polled.
+  `ALTER TABLE agents ADD COLUMN returned_at INTEGER;`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;
