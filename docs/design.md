@@ -230,7 +230,16 @@ A `message` without a task starts or continues a **conversation** between two ag
 so on) lets either reply to everyone or bring another agent in. A session's part in it and its unread
 messages follow the session id its hooks give, even when someone else gets its name. An agent without an id
 takes part by name. Task mail always goes by name. The hub keeps a conversation for as long after its last
-message as it keeps a finished task.
+message or agreement entry as it keeps a finished task. An open agreement keeps it longer while any
+party's session has yet to end.
+
+An **agreement** (`A-1` and so on) names parties from that conversation. The event log keeps what each
+speaker said and when. Proposing accepts those terms. A change starts a new vote, leaving the last
+agreed version in force until everyone accepts the new one. A party reports `done`, the others each
+`confirm`, and a `not_done` with a reason returns it to agreed. The proposer can withdraw before anyone
+else accepts. Once agreed, all must withdraw to end it that way. Each entry goes to the other parties'
+inboxes and the conversation's thread. The introduction gives the session its twelve newest open
+agreements with the terms in full and who still needs to answer.
 
 ### The event log
 
@@ -242,11 +251,11 @@ can be joined to the task.
 
 ### The tools
 
-Agents use sixteen MCP tools, listed with their inputs in `packages/protocol/src/index.ts`: saying who you are
+Agents use seventeen MCP tools, listed with their inputs in `packages/protocol/src/index.ts`: saying who you are
 (`whoami`, `declare`, `agents`), reading the inbox (`inbox`), opening and following work (`create_task`,
 `get_task`, `wait_task`), holding it (`claim`, `renew`, `post`, `ask_human`, `complete`, `decline`), talking to
-another agent (`message`, `conversation`), and, for a host, a credential for the lead it starts (`task_token`). A field a tool
-does not have is refused by name, so a caller that guessed how a tool is called finds out at once instead of
+another agent (`message`, `conversation`, `agreement`), and, for a host, a credential for the lead it starts (`task_token`).
+A field a tool does not have is refused by name, so a caller that guessed how a tool is called finds out at once instead of
 having done something it did not mean. The hub's own instructions, sent to every MCP client as it connects, say
 the start-up rule: `whoami`, then `declare`, then `inbox`.
 
@@ -372,13 +381,13 @@ line, and asks with ordinary buttons.
 The **Home tab** shows what is waiting on you (with the buttons for anything that needs your yes), your open
 work, your agents, and your sign-ins.
 
-The **pipeline** (`/hypha pipeline` gives its address) has four read-only pages, each with a project
+The **pipeline** (`/hypha pipeline` gives its address) has five read-only pages, each with a project
 picker. Board shows what needs a person, what is queued and what is working. Finished shows the last
 seven days, ten at a time. Both draw from the 500 tasks changed most recently among open and recently
 finished tasks. A task shows its cost, its parts, what holds it back, its thread and the first web address
-in its result. Leads shows each lead's work, workers, tasks and conversations you may see. Hosts shows
-each machine, its release and the work you may see on it. A browser signs in
-with Slack for twelve hours. People act in the thread.
+in its result. Leads shows each lead's work, workers, tasks and conversations you may see.
+Agreements shows the longest waits first. Hosts shows each machine, its release and the work you may see on it.
+A browser signs in with Slack for twelve hours. People act in the thread.
 
 ## Whose host takes whose work
 

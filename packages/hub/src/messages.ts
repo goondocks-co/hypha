@@ -20,7 +20,7 @@ export function tripped(c: Ctx, contextId: string): string | null {
   const n = Number(
     first(
       c,
-      `SELECT COUNT(*) AS n ${thread} AND e.at > ? AND e.actor LIKE 'agent:%' AND e.type IN ('message', 'created')
+      `SELECT COUNT(*) AS n ${thread} AND e.at > ? AND e.actor LIKE 'agent:%' AND e.type IN ('message', 'created', 'agreement')
        AND e.id > ?`,
       contextId,
       c.now() - BREAKER_WINDOW_MS,

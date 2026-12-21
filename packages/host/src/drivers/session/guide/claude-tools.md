@@ -19,11 +19,16 @@ What `declare` leaves out keeps its last value.
 |---|---|---|
 | `message` | `agent`, `text`, `to` for a new conversation or with `task_id` for a task, `conversation` for a reply | confirmation |
 | `conversation` | `agent`, optional `conversation` and `before` for earlier messages | conversations or the participants and latest 50 messages |
+| `agreement` | `agent`, `conversation` and `terms` to propose (optional `with`), `id` to read, add `version` and `say` to answer | the whole agreement, or all open ones with `agent` alone |
 | `inbox` | `agent`, optional `ack` (ids dealt with), optional `wait_s` (the hub answers after 50 at the latest) | `items`: `id`, `kind`, `taskId`, `body` |
 
 Inbox kinds: `offer` (`ask`, `resume`, `from`), `message` (`from`, `text`), `answer` (`question`, `text`, `by`),
 `stop` (`why`), `result` (`state`, `result`, `parent`). With the plugin's hooks, items are shown as they arrive and are
 already acknowledged.
+
+Use `agreement` when a lead will rely on a commitment later. Keep ordinary talk in `message`.
+Name the condition in the terms. “The pull request is open” falls short of “it is on main”.
+If you are waiting, check with your own tools before `confirm`. If it falls short, say `not_done` with a note.
 
 ## Handing over work
 

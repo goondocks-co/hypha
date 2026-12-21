@@ -1,5 +1,6 @@
 // Peer news is asked for at a turn. Nothing here delivers an item or asks an idle session to run.
 import { PROTOCOL_VERSION, type Result } from "@hypha/protocol";
+import * as agreements from "./agreements";
 import type { Read } from "./channels";
 import { mine } from "./conversations";
 import { first, rows, type Ctx } from "./db";
@@ -9,7 +10,7 @@ import * as pipeline from "./pipeline";
 import * as tasks from "./tasks";
 
 type Lead = { name: string; owner: string; address: string; work?: string; returned: number };
-type Mark = { leads: Lead[]; initial: boolean; asked?: number };
+type Mark = { leads: Lead[]; initial: boolean; ended?: string[]; asked?: number };
 const LIMIT = 12;
 const HOUR = 3600000;
 
@@ -99,12 +100,38 @@ export async function peers(
   }
   const lines: string[] = [];
   let asked = Array.isArray(saved) ? undefined : saved?.asked;
+  const involved = turn ? [] : [...agreements.entries(c, who.person, String(address))];
+  const ended = new Set(Array.isArray(saved) ? [] : saved?.ended);
   if (!turn) {
     const shared = absent.size && directory.shared(c, project, [who.person]);
+    // A party may be outside this project's directory. Its presence in the agreement
+    // lets us report its ending and return, without showing its other work.
+    const parties = new Map(involved.flatMap((e) => e.parties.map((p) => [p.address, p] as const)));
+    for (const key of ended) if (!parties.has(key)) ended.delete(key);
     for (const old of absent.values()) {
-      if (old.owner !== who.person && !shared) continue;
+      if (old.owner !== who.person && !shared && !parties.has(old.address)) continue;
       next.delete(old.address);
-      news.push(`Ended: ${old.name} (${people.whose(c, who.person, old.owner)}).`);
+      if (!parties.has(old.address)) news.push(`Ended: ${old.name} (${people.whose(c, who.person, old.owner)}).`);
+    }
+    for (const [key, p] of parties) {
+      if (p.info.ended === ended.has(key)) continue;
+      const name = `${p.info.name} (${people.whose(c, who.person, p.info.owner)})`;
+      if (!p.info.ended) {
+        ended.delete(key);
+        if (!next.has(key)) news.push(`Joined: ${name}.`);
+        continue;
+      }
+      ended.add(key);
+      if (initial) continue;
+      const touched = involved.filter((e) => e.parties.some((p) => p.address === key));
+      const waits = touched.slice(0, LIMIT).map(({ agreement: a }) => {
+        const terms = a.terms;
+        const first = terms.split(/[\n\r\u2028\u2029]/, 1)[0]!.slice(0, 120);
+        return `${a.id} v${a.version} in ${a.conversation} remains open. ${a.waiting} ${JSON.stringify(first + (first.length < terms.length ? "…" : ""))}`;
+      });
+      if (touched.length > LIMIT)
+        waits.push(`${touched.length - LIMIT} more. Call agreement with agent "${me}" alone.`);
+      news.unshift([`Ended: ${name}.`, ...waits].join("\n"));
     }
     const self = people.agent(c, me)!;
     const age = c.now() - (self.said_at ?? c.now());
@@ -140,9 +167,17 @@ export async function peers(
           .join(", ")}`,
     );
     lines.push(`Open conversations: ${open.join(", ") || "none"}.`);
+    lines.push(...involved.slice(0, LIMIT).map((e) => agreements.introduction(e.agreement)));
+    if (involved.length > LIMIT)
+      lines.push(`${involved.length - LIMIT} more. Call agreement with agent "${me}" alone to list them.`);
   }
   if (!lines.length) return { ok: true, body: "", mark: seen ?? "" };
-  const snapshot = JSON.stringify({ leads: [...next.values()], initial: turn && initial, ...(asked && { asked }) });
+  const snapshot = JSON.stringify({
+    leads: [...next.values()],
+    initial: turn && initial,
+    ...(ended.size && { ended: [...ended] }),
+    ...(asked && { asked }),
+  });
   const latest = first(c, "SELECT id,roster FROM peer_marks WHERE reader=? ORDER BY id DESC LIMIT 1", reader);
   const mark =
     latest?.roster === snapshot

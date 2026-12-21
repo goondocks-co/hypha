@@ -8,7 +8,7 @@ import { tripped } from "./messages";
 import * as people from "./people";
 import { deliver, record } from "./tasks";
 
-function participants(c: Ctx, id: string) {
+export function participants(c: Ctx, id: string) {
   return rows(
     c,
     `SELECT p.member, p.address, p.name, p.owner, a.name AS current
@@ -56,6 +56,29 @@ export function mine(c: Ctx, address: string, viewer: string) {
   }));
 }
 
+export function audience(c: Ctx, viewer: string, channel: string | undefined, mine: boolean, firstOwner: string) {
+  const shared = channels.isChannel(channel) && channels.inChannel(c, channel, viewer);
+  return { visible: mine || shared, link: shared || (!channels.isChannel(channel) && firstOwner === viewer) };
+}
+
+export async function readable(c: Ctx, person: string, me: string, id: string, address: string, slack?: channels.Read) {
+  const channel = first(c, "SELECT channel FROM slack_threads WHERE context_id=?", id)?.channel as string | undefined;
+  if (slack && channels.isChannel(channel) && !participants(c, id).some((p) => p.info.owner === person))
+    await channels.learnMembers(c, slack, channel);
+  const all = participants(c, id);
+  if (!all.length || directory.address(c, me) !== address) return [];
+  // A new session under a participant's former name cannot use that name to recover the old exchange.
+  if (!all.some((p) => p.address === address)) {
+    if (all.some((p) => p.original === me)) return [];
+    // The person's sign-in can read on their behalf. A named session belonging to that same person
+    // only speaks for itself, even if it has since traded the freed name for another.
+    const mine = all.some((p) => p.info.owner === person);
+    if (mine && first(c, "SELECT session FROM agents WHERE name=?", me)?.session) return [];
+    if (!audience(c, person, channel, mine, all[0]!.info.owner).visible) return [];
+  }
+  return all;
+}
+
 export async function read(
   c: Ctx,
   person: string,
@@ -70,24 +93,8 @@ export async function read(
     return d.before
       ? { ok: false, error: "invalid", message: "Give the conversation to read before that message." }
       : { ok: true, conversations: mine(c, address, person) };
-  const channel = first(c, "SELECT channel FROM slack_threads WHERE context_id=?", id)?.channel as string | undefined;
-  if (slack && channels.isChannel(channel) && !participants(c, id).some((p) => p.info.owner === person))
-    await channels.learnMembers(c, slack, channel);
-  const all = participants(c, id);
-  if (!all.length || directory.address(c, me) !== address) return missing(id);
-  // A new session under a participant's former name cannot use that name to recover the old exchange.
-  if (!all.some((p) => p.address === address)) {
-    if (all.some((p) => p.original === me)) return missing(id);
-    // The person's sign-in can read on their behalf. A named session belonging to that same person
-    // only speaks for itself, even if it has since traded the freed name for another.
-    if (all.some((p) => p.info.owner === person) && first(c, "SELECT session FROM agents WHERE name=?", me)?.session)
-      return missing(id);
-    if (
-      !all.some((p) => p.info.owner === person) &&
-      !(channels.isChannel(channel) && channels.inChannel(c, channel, person))
-    )
-      return missing(id);
-  }
+  const all = await readable(c, person, me, id, address, slack);
+  if (!all.length) return missing(id);
   const page = rows(
     c,
     `SELECT id,at,actor,data FROM events WHERE conversation=? AND type='message'

@@ -1,7 +1,7 @@
 // The Leads page starts with the same directory as peer news. A conversation can be private even
 // when the viewer can see both agents, and the channel for a project can change after it was opened.
 import { esc } from "@hypha/ui";
-import * as channels from "./channels";
+import { audience } from "./conversations";
 import { rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as people from "./people";
@@ -70,10 +70,9 @@ export function roster(
   }
   for (const g of groups.values()) {
     if (g.members.length < 2) continue;
-    const shared = channels.isChannel(g.channel) && channels.inChannel(c, g.channel, viewer);
-    if (!g.mine && !shared) continue;
-    const link =
-      g.ts && (shared || (!channels.isChannel(g.channel) && g.owner === viewer)) ? thread(g.channel, g.ts) : null;
+    const access = audience(c, viewer, g.channel, g.mine, g.owner);
+    if (!access.visible) continue;
+    const link = g.ts && access.link ? thread(g.channel, g.ts) : null;
     for (const lead of g.members)
       lead.talking.push({ names: g.members.filter((a) => a !== lead).map((a) => a.name), thread: link });
   }
@@ -84,9 +83,14 @@ export function table(
   list: Lead[],
   age: (at: number) => string,
   work: (name: string) => string,
+  count: (name: string) => number,
   tag: (label: string, color: string) => string,
 ) {
   const entries = list.map((a) => {
+    const n = count(a.name);
+    const agreements = n
+      ? `<small><a href="/pipeline?view=agreements&amp;lead=${encodeURIComponent(a.name)}">${n} open agreement${n === 1 ? "" : "s"}</a></small>`
+      : "";
     const workers = a.workers ? ` <span class="count">${a.workers} worker${a.workers === 1 ? "" : "s"}</span>` : "";
     const state = tag(a.state === "here" ? "Here" : "Away", a.state === "here" ? "ok" : "warn");
     const activity = a.work
@@ -98,7 +102,7 @@ export function table(
         return t.thread ? `<a href="${esc(t.thread)}" rel="noreferrer">${names}</a>` : names;
       })
       .join("<br>");
-    return `<div class="entry"><div><strong>${esc(a.name)}</strong>${workers}<small>${esc(a.whose === "yours" ? "Yours" : a.whose)}</small></div>
+    return `<div class="entry"><div><strong>${esc(a.name)}</strong>${workers}<small>${esc(a.whose === "yours" ? "Yours" : a.whose)}</small>${agreements}</div>
 <div>${state}${a.state === "here" ? "" : `<small>Last seen ${age(a.heard)}</small>`}</div>
 <div data-label="Project">${esc(a.project || "—")}</div><div data-label="Working on">${activity}</div>
 <div data-label="Tasks">${work(a.name) || "—"}</div><div data-label="Talking with">${talking || "—"}</div></div>`;

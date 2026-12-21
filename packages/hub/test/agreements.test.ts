@@ -1,0 +1,347 @@
+import { PROTOCOL_VERSION } from "@hypha/protocol";
+import { expect, it } from "vitest";
+import * as api from "../src/api";
+import { first } from "../src/db";
+import { peers } from "../src/peers";
+import * as people from "../src/people";
+import { board, render } from "../src/pipeline";
+import * as retention from "../src/retention";
+import * as slack from "../src/slack";
+import { PROJECT, world, type World } from "./sharing";
+
+const id = "A-1",
+  conversation = "C-1",
+  terms = "Storage lands on main before search integrates.";
+const proposal = { agent: "alpha", conversation, terms };
+const page = (w: World, user: string, q = "view=agreements") => render(board(w.c, user, "T0"), new URLSearchParams(q));
+
+async function pair(w: World, shared = true) {
+  w.cmd("U1", "C1", "project add acme/app");
+  w.slackSays.members.C1 = shared ? ["U1", "U2", "U3"] : ["U1", "U3"];
+  const lead = async (person: string, agent: string) => {
+    const who = (await people.whoIs(w.c, await people.issue(w.c, person, "test")))!;
+    const session = agent + "-session";
+    const enter = (ended = false, wish = agent, key = session) =>
+      api.enter(w.c, who, {
+        session: key,
+        wish,
+        kind: "session",
+        available: !ended,
+        card: { project: PROJECT, ended },
+      });
+    enter();
+    const call = await w.as(person);
+    const poll = async (seen?: string, name = agent) => {
+      const r = await peers(w.c, who, name, session, seen, PROTOCOL_VERSION, async () => ({
+        ok: true,
+        members: w.slackSays.members.C1 ?? [],
+      }));
+      if (!r.ok) throw Error(r.message);
+      return r;
+    };
+    const read = async () => (await call("agreement", { agent, id })).agreement;
+    const answer = (say: string, version = 1, extra = {}) => call("agreement", { agent, id, say, version, ...extra });
+    return { enter, call, poll, read, answer };
+  };
+  const a = await lead("U1", "alpha"),
+    b = await lead("U2", "beta");
+  const to = "beta";
+  expect(await a.call("message", { agent: "alpha", to, text: "Can we agree on the order?" })).toMatchObject({
+    conversation,
+  });
+  return { a, b, lead };
+}
+
+it("replays a dropped invitation without accepting, and restores both sides after compaction", () =>
+  world(async (w) => {
+    const { a, b } = await pair(w);
+    await a.call("agreement", proposal);
+    await a.call("agreement", proposal);
+    const inbox = () => b.call("inbox", { agent: "beta" });
+    const delivery = await inbox();
+    expect(delivery.items).toHaveLength(2);
+    expect(await inbox()).toEqual(delivery);
+    await b.call("inbox", { agent: "beta", ack: delivery.items.map((i: any) => i.id) });
+    expect((await inbox()).items).toEqual([]);
+    await b.call("message", { agent: "beta", conversation, text: "I accept" });
+    await w.shown();
+    const th = first(w.c, "SELECT channel,thread_ts FROM slack_threads WHERE context_id=?", conversation)!;
+    for (const text of ["yes", "I accept"])
+      slack.onEvent(w.c, { event_id: text, event: { ...th, user: "U2", type: "message", text, ts: text } });
+    for (const [who, user] of [
+      [a, "U1"],
+      [b, "U2"],
+    ] as const) {
+      expect(await who.read()).toMatchObject({
+        status: "waiting",
+        waiting: "Waiting for acceptance from beta.",
+        terms,
+      });
+      expect((await who.poll()).body).toContain("Nothing agreed yet. Waiting for acceptance from beta.");
+      expect(page(w, user)).toContain(terms);
+      expect(page(w, user)).toContain("thread/C1-");
+      expect(page(w, user, "view=leads")).toContain("1 open agreement");
+    }
+    expect((await b.read()).history).toHaveLength(1);
+    await b.answer("accept");
+    const next = "Search may ship\nafter the rollout.";
+    await b.answer("change", 1, { terms: next });
+    for (const who of [a, b]) {
+      const { body } = await who.poll();
+      expect(body).toContain("A-1 in C-1");
+      expect(body).toContain("Proposed v2 by beta. Waiting for acceptance from alpha.");
+      expect(body).toContain("> Search may ship\n> after the rollout.");
+      expect(body).toContain("Agreed v1 still stands.\n> " + terms);
+    }
+    expect(page(w, "U1")).toContain("Still agreed v1");
+    expect(await a.answer("accept")).toMatchObject({ ok: false, message: expect.stringContaining("Search may ship") });
+    const decline = await a.answer("decline", 2);
+    expect(decline.agreement).toMatchObject({ status: "agreed", version: 1, terms });
+    const notice = (await b.call("inbox", { agent: "beta" })).items.at(-1).body.text;
+    expect(notice).toContain("Agreed v1 still stands.");
+    expect(notice).toContain(terms);
+    expect((await b.answer("change", 1, { terms: "Only after the release." })).agreement.version).toBe(3);
+  }));
+
+it("keeps a report separate from a check and clears it when new terms stand", () =>
+  world(async (w) => {
+    const { a, b } = await pair(w);
+    await a.call("agreement", proposal);
+    expect((await a.answer("done")).ok).toBe(false);
+    await b.answer("accept");
+    const first = await a.answer("done", 1, { note: "The pull request is open." });
+    expect(first.agreement.status).toBe("reported");
+    expect((await a.answer("confirm")).ok).toBe(false);
+    expect((await b.answer("not_done")).ok).toBe(false);
+    expect((await b.answer("not_done", 1, { note: "Still missing on main." })).agreement.status).toBe("agreed");
+    expect((await b.answer("confirm")).ok).toBe(false);
+    await a.answer("done");
+    expect((await b.answer("confirm")).agreement.status).toBe("settled");
+    expect((await a.call("agreement", { agent: "alpha" })).agreements).toEqual([]);
+    expect(page(w, "U1", "view=agreements&state=closed")).toContain("Settled.");
+    expect(page(w, "U1", "view=leads")).not.toContain("open agreement");
+    const second = await a.call("agreement", { ...proposal, terms: "Release first." });
+    const answer = (agent: string, say: string, version = 1, extra = {}) =>
+      (agent === "alpha" ? a : b).call("agreement", { agent, id: second.agreement.id, say, version, ...extra });
+    await answer("beta", "accept");
+    await answer("alpha", "done");
+    await answer("beta", "change", 1, { terms: "Release and announce." });
+    expect((await answer("alpha", "accept", 2)).agreement.status).toBe("agreed");
+    expect((await answer("beta", "confirm", 2)).ok).toBe(false);
+  }));
+
+it("requires every acceptance and every other confirmation even for simultaneous and repeated calls", () =>
+  world(async (w) => {
+    const { a, b, lead } = await pair(w);
+    const third = await lead("U3", "gamma");
+    await a.call("message", { agent: "alpha", conversation, to: "gamma", text: "Join us." });
+    await a.call("agreement", proposal);
+    await Promise.all([b.answer("accept"), b.answer("accept")]);
+    expect(await a.read()).toMatchObject({ status: "waiting", waiting: "Waiting for acceptance from gamma." });
+    expect((await a.answer("withdraw")).ok).toBe(false);
+    expect((await third.answer("accept")).agreement.status).toBe("agreed");
+    const reports = await Promise.all([a.answer("done"), b.answer("done")]);
+    expect(reports.map((r) => r.ok)).toEqual([true, false]);
+    expect((await b.answer("confirm")).agreement.status).toBe("reported");
+    expect((await b.answer("confirm")).agreement.waiting).toContain("confirmation from gamma");
+    const final = await third.answer("confirm");
+    expect(final.agreement.status).toBe("settled");
+    expect(final.agreement.history).toHaveLength(6);
+    expect((await a.call("inbox", { agent: "alpha" })).items).toHaveLength(4);
+    const two = await a.call("agreement", { ...proposal, with: ["gamma"] });
+    expect(two.agreement.parties.map((p: any) => p.name)).toEqual(["alpha", "gamma"]);
+    expect((await b.call("agreement", { agent: "beta", id: two.agreement.id })).ok).toBe(true);
+    expect((await b.answer("accept", 1, { id: two.agreement.id })).ok).toBe(false);
+  }));
+
+it("withdraws an unanswered proposal and requires both parties to end agreed terms", () =>
+  world(async (w) => {
+    const { a, b } = await pair(w);
+    await a.call("agreement", proposal);
+    expect((await b.answer("withdraw")).ok).toBe(false);
+    expect((await a.answer("withdraw")).agreement.status).toBe("ended");
+    const second = await a.call("agreement", proposal);
+    const key = { id: second.agreement.id };
+    await b.answer("accept", 1, key);
+    expect((await a.answer("withdraw", 1, key)).agreement.waiting).toContain(
+      "alpha asked to end v1. Waiting for withdrawal from beta.",
+    );
+    expect((await b.poll()).body).toContain("alpha asked to end");
+    expect((await b.answer("withdraw", 1, key)).agreement.status).toBe("ended");
+  }));
+
+it("keeps a party through absence, an ending, name reuse and a return", () =>
+  world(async (w) => {
+    const { a, b } = await pair(w);
+    await a.call("agreement", proposal);
+    const initial = await a.poll();
+    w.clock.at += people.PRESENT_MS + 1;
+    expect((await a.read()).parties[1].state).toBe("away");
+    b.enter(true);
+    expect((await a.poll(initial.mark)).body).toContain(
+      "A-1 v1 in C-1 remains open. Waiting for acceptance from beta.",
+    );
+    b.enter(false, "beta", "next-session");
+    expect((await a.read()).parties[1].state).toBe("ended");
+    expect((await b.answer("accept")).ok).toBe(false);
+    expect(await b.read()).toBeUndefined();
+    expect((await b.call("inbox", { agent: "beta" })).items).toEqual([]);
+    expect((await b.call("agreement", { agent: "beta" })).agreements).toEqual([]);
+    expect(page(w, "U2", "view=leads")).not.toContain("lead=beta");
+    b.enter(false, "returned");
+    expect((await b.poll(undefined, "returned")).body).toContain("acceptance from returned");
+    expect((await b.call("inbox", { agent: "returned" })).items[1].body.text).toContain('"agent":"returned"');
+    const accepted = await b.answer("accept", 1, { agent: "returned" });
+    expect(accepted.agreement.status).toBe("agreed");
+    b.enter(false, "later");
+    const restored = await a.read();
+    expect(restored.parties[1].name).toBe("later");
+    expect(restored.history[1].speaker).toBe("returned");
+  }));
+
+it.each([true, false])("uses the conversation's readers and thread with a shared channel: %s", (shared) =>
+  world(async (w) => {
+    const { a, b, lead } = await pair(w, shared);
+    await a.call("agreement", proposal);
+    await w.shown();
+    const visitor = await lead("U3", "visitor");
+    expect(!!(await visitor.read())).toBe(shared);
+    expect((await visitor.answer("accept")).ok).toBe(false);
+    expect(page(w, "U3").includes(terms)).toBe(shared);
+    expect(page(w, "U4")).not.toContain(terms);
+    for (const owner of ["U1", "U2"]) {
+      expect(page(w, owner)).toContain(terms);
+      expect(page(w, owner).includes("thread/C1-")).toBe(shared);
+    }
+    expect((await b.read()).status).toBe("waiting");
+    const start = await b.poll();
+    expect(start.body).toContain(terms);
+    a.enter(true);
+    const end = await b.poll(start.mark);
+    expect(end.body).toContain("Ended: alpha");
+    expect(end.body).toContain("A-1 v1 in C-1 remains open");
+    expect((await b.poll(end.mark)).body).not.toContain("A-1");
+    a.enter();
+    expect((await b.poll(end.mark)).body).toContain("alpha");
+  }),
+);
+
+it("retains an old conversation for an away party until both sessions end", () =>
+  world(async (w) => {
+    const { a, b } = await pair(w);
+    retention.nextDue(w.c);
+    await a.call("agreement", proposal);
+    b.enter(true);
+    w.clock.at += 2 * retention.DAY_MS;
+    retention.sweep(w.c, retention.DAY_MS, null);
+    expect((await a.read()).status).toBe("waiting");
+    a.enter(true);
+    w.clock.at += retention.DAY_MS;
+    retention.sweep(w.c, retention.DAY_MS, null);
+    expect(await a.read()).toBeUndefined();
+    expect((await a.call("conversation", { agent: "alpha", conversation })).ok).toBe(false);
+  }));
+
+it("reconciles a lost Slack receipt and posts each answer once, in order", () =>
+  world(async (w) => {
+    const { a, b } = await pair(w);
+    await a.call("agreement", proposal);
+    await b.answer("accept");
+    await b.answer("accept");
+    await b.answer("change", 1, { terms: "After shipping." });
+    const posts: any[] = [];
+    const send: slack.Send = async (method, body) => {
+      if (method === "conversations.replies") return { ok: true, messages: posts };
+      posts.push({ ...body, ts: String(posts.length + 1) });
+      if (posts.length === 3) throw Error("Receipt lost");
+      return { ok: true, ts: String(posts.length), channel: "C1" };
+    };
+    await slack.project(w.c, send);
+    w.clock.at += 60000;
+    await slack.project(w.c, send);
+    expect(posts.slice(2).map((p) => p.text)).toEqual([
+      "`alpha` proposed A-1 v1\n> " + terms,
+      "`beta` accepted A-1 v1",
+      "`beta` proposed a change to A-1 v2\n> After shipping.",
+    ]);
+  }));
+
+it("rejects mixed forms and bad bounds and tells a returning lead how to list the rest", () =>
+  world(async (w) => {
+    const { a } = await pair(w);
+    for (const extra of [
+      { terms: " " },
+      { terms: "a".repeat(1001) },
+      { with: ["alpha"] },
+      { with: ["beta", "beta"] },
+      { with: ["stranger"] },
+      { version: 1 },
+      { note: "Yes" },
+      { id },
+      { unexpected: true },
+    ])
+      expect((await a.call("agreement", { ...proposal, ...extra })).ok).toBe(false);
+    for (let i = 1; i <= 13; i++) await a.call("agreement", { ...proposal, terms: String(i).padEnd(1000, ".") });
+    expect((await a.call("agreement", { ...proposal, terms: "1".padEnd(1000, ".") })).agreement.id).toBe("A-1");
+    const { body } = await a.poll();
+    expect(body).toContain('1 more. Call agreement with agent "alpha" alone');
+    expect(body).not.toContain("A-1 in");
+    expect((await a.call("agreement", { agent: "alpha" })).agreements[0].id).toBe("A-13");
+    expect(page(w, "U1")).toContain("1–10 of 13");
+    expect(page(w, "U1", "view=agreements&page=2")).toContain("11–13 of 13");
+  }));
+
+it("keeps a done report when its proposed replacement is withdrawn, and never reuses a version", () =>
+  world(async (w) => {
+    const { a, b } = await pair(w);
+    await a.call("agreement", proposal);
+    await b.answer("accept");
+    await a.answer("done");
+    const change = { terms: "Check the release as well." };
+    const changed = await b.answer("change", 1, change);
+    expect(await b.answer("change", 1, change)).toEqual(changed);
+    expect((await a.answer("done", 2)).ok).toBe(false);
+    const restored = await b.answer("withdraw", 2);
+    expect(restored.agreement).toMatchObject({
+      status: "reported",
+      version: 1,
+      terms,
+      waiting: expect.stringContaining("confirmation from beta"),
+    });
+    expect((await a.answer("change", 1, change)).agreement.version).toBe(3);
+    expect((await b.answer("accept", 2)).ok).toBe(false);
+    expect((await b.answer("decline", 3)).agreement.status).toBe("reported");
+    expect((await b.answer("confirm")).agreement.status).toBe("settled");
+  }));
+
+it("orders open waits by age and keeps private terms and notes as text", () =>
+  world(async (w) => {
+    const { a, b } = await pair(w);
+    await a.call("agreement", proposal);
+    w.clock.at += 1000;
+    await a.call("agreement", { ...proposal, terms: "<b>Only on main</b>" });
+    w.clock.at += 1000;
+    await a.call("agreement", { ...proposal, terms: "Ship after that." });
+    expect((await b.answer("accept", 1, { note: "a".repeat(501) })).ok).toBe(false);
+    expect((await b.answer("accept", 1, { note: "a".repeat(500) })).ok).toBe(true);
+    const html = page(w, "U1");
+    expect(html).toContain("&#60;b&#62;Only on main");
+    expect(html.indexOf("A-2")).toBeLessThan(html.indexOf("A-3"));
+    expect(html.indexOf("A-3")).toBeLessThan(html.indexOf("A-1"));
+    expect(page(w, "U1", "view=agreements&state=agreed")).not.toContain("Ship after that.");
+    expect(page(w, "U1", "view=agreements&state=waiting")).not.toContain(terms);
+  }));
+
+it("keeps task credentials out of agreement reads, lists and answers", () =>
+  world(async (w) => {
+    const { a } = await pair(w);
+    await a.call("agreement", proposal);
+    await a.call("create_task", { agent: "alpha", ask: "Check it." });
+    const task = { agent: "alpha", task_id: "T-1" };
+    const { epoch } = await a.call("claim", task);
+    const agent = "task-lead";
+    const { token } = await a.call("task_token", { ...task, epoch, lead: agent });
+    const who = (await people.whoIs(w.c, token))!;
+    for (const args of [{ agent }, { agent, id }, { agent, id, say: "accept", version: 1 }, { ...proposal, agent }])
+      expect(await api.call(w.c, who, "agreement", args)).toMatchObject({ error: "not_yours" });
+  }));

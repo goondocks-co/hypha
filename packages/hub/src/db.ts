@@ -234,6 +234,12 @@ const MIGRATIONS: string[] = [
   `,
   // A quiet day takes a lead out of peer news without a new mark. Remember its return even if nobody polled.
   `ALTER TABLE agents ADD COLUMN returned_at INTEGER;`,
+  // Party seats point to conversation members. The words and the speakers stay in the event log.
+  `
+  CREATE TABLE agreements (number INTEGER PRIMARY KEY AUTOINCREMENT, conversation TEXT NOT NULL, members TEXT NOT NULL, closed INTEGER NOT NULL DEFAULT 0);
+  CREATE INDEX by_conversation ON agreements(conversation, closed);
+  CREATE INDEX agreement_events ON events(json_extract(data,'$.agreement'), id) WHERE type='agreement';
+  `,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

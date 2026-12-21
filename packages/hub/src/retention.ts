@@ -94,7 +94,14 @@ function dropTasks(c: Ctx, cutoff: number, projectingThread: string | null): boo
 }
 
 function dropConversations(c: Ctx, cutoff: number, projectingThread: string | null): boolean {
-  const old = rows(c, `SELECT id FROM conversations WHERE last_at < ? ORDER BY last_at LIMIT ${BATCH}`, cutoff);
+  const old = rows(
+    c,
+    `SELECT id FROM conversations WHERE last_at < ? AND (closing=1 OR NOT EXISTS (
+    SELECT 1 FROM agreements a JOIN json_each(a.members) m JOIN participants p ON p.member=m.value
+    JOIN directory d ON d.address=p.address WHERE a.conversation=conversations.id AND a.closed=0
+    AND (d.available OR json_type(d.card,'$.ended') IS NOT 'true'))) ORDER BY last_at LIMIT ${BATCH}`,
+    cutoff,
+  );
   let more = old.length === BATCH;
   for (const { id } of old) {
     if (id === projectingThread) {
@@ -114,11 +121,15 @@ function dropConversations(c: Ctx, cutoff: number, projectingThread: string | nu
     ).rowsWritten;
     c.sql.exec("DELETE FROM slack_threads WHERE context_id=?", id!);
     c.sql.exec("DELETE FROM slack_posts WHERE id='root:' || ?", id!);
+    const agreements = c.sql.exec(
+      `DELETE FROM agreements WHERE number IN (SELECT number FROM agreements WHERE conversation=? LIMIT ${BATCH})`,
+      id!,
+    ).rowsWritten;
     const members = c.sql.exec(
       `DELETE FROM participants WHERE rowid IN (SELECT rowid FROM participants WHERE conversation=? LIMIT ${BATCH})`,
       id!,
     ).rowsWritten;
-    if (events === BATCH || mail === BATCH || members === BATCH) more = true;
+    if (agreements === BATCH || events === BATCH || mail === BATCH || members === BATCH) more = true;
     else c.sql.exec("DELETE FROM conversations WHERE id=?", id!);
   }
   return more;

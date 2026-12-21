@@ -15,6 +15,7 @@ import {
 } from "@hypha/protocol";
 import type { Read } from "./channels";
 import type { Ctx } from "./db";
+import * as agreements from "./agreements";
 import * as conversations from "./conversations";
 import * as directory from "./directory";
 import * as messages from "./messages";
@@ -144,13 +145,14 @@ export async function call(
     return no("invalid", parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "));
   const a = parsed.data;
 
-  if (who.taskId && (tool === "conversation" || (tool === "message" && !("task_id" in a && a.task_id !== undefined))))
+  const reading = tool === "conversation" || tool === "agreement";
+  if (who.taskId && (reading || (tool === "message" && !("task_id" in a && a.task_id !== undefined))))
     return no("not_yours", "A task's own token may only talk in its task thread.");
   let me = "";
   if ("agent" in a && typeof a.agent === "string") {
-    if (tool === "conversation" && !people.mayActAs(c, who, a.agent.toLowerCase()))
+    if (reading && !people.mayActAs(c, who, a.agent.toLowerCase()))
       return no("not_yours", "Use one of your own agents.");
-    const as = actAs(c, who, a.agent, heard && tool !== "conversation");
+    const as = actAs(c, who, a.agent, heard && !reading);
     if (!as.ok) return as;
     me = as.agent;
   }
@@ -197,6 +199,8 @@ export async function call(
       await directory.learn(c, read);
       if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
       return { ok: true, agents: directory.visible(c, who.person, (a as ToolArgs<"agents">).project) };
+    case "agreement":
+      return agreements.call(c, who.person, me, a as ToolArgs<"agreement">, read);
     case "conversation":
       return conversations.read(c, who.person, me, a as ToolArgs<"conversation">, read);
     case "inbox": {

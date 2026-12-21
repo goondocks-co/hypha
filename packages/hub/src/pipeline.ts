@@ -1,4 +1,4 @@
-// The pipeline shows what Hypha is doing on four read-only pages.
+// The pipeline shows what Hypha is doing on read-only pages.
 //
 // Hypha keeps no backlog. Its pipeline starts when someone opens a task and ends when the task has a result.
 // In between a task waits for a person, waits for a host, or is being worked on. The page shows that, and
@@ -10,6 +10,7 @@
 // with Slack; what that yields reads this page and does nothing else.
 import { harnessProduct, ICON, isTerminal, type Actor, type Task, type TerminalState } from "@hypha/protocol";
 import { esc, frame, header, menu, notice, STYLE } from "@hypha/ui";
+import * as agreements from "./agreements";
 import * as channels from "./channels";
 import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
@@ -70,13 +71,19 @@ const inView = (c: Ctx): Task[] =>
     c.now() - FINISHED_MS,
   ).map((r) => tasks.get(c, r.id as string)!);
 
-/** The channels whose people decide what this page shows: those the tasks in view were opened in. */
+/** A conversation may still have its thread in a channel the project has since left. */
 export const channelsInView = (c: Ctx): string[] => [
-  ...new Set(
-    inView(c)
+  ...new Set([
+    ...inView(c)
       .map((t) => t.channel)
       .filter((ch): ch is string => !!ch),
-  ),
+    ...rows(
+      c,
+      "SELECT DISTINCT channel FROM slack_threads WHERE context_id IN (SELECT id FROM conversations WHERE closing=0)",
+    )
+      .map((r) => String(r.channel))
+      .filter((ch) => channels.isChannel(ch)),
+  ]),
 ];
 
 const ownerOf = (c: Ctx, agent: string | null | undefined): string | null =>
@@ -141,6 +148,7 @@ export interface Board {
   viewer: string;
   cards: Card[];
   leads: leads.Lead[];
+  agreements: AgreementRow[];
   hosts: {
     name: string;
     whose: string;
@@ -230,6 +238,19 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
     at: c.now(),
     viewer: people.nameOf(c, viewer),
     cards: roots.filter((r) => sees(c, viewer, r)).map(card),
+    agreements: Array.from(agreements.entries(c, viewer), ({ agreement: a, thread: t, project }) => ({
+      id: a.id,
+      conversation: a.conversation,
+      project,
+      terms: a.terms,
+      version: a.version,
+      standing: a.status === "waiting" ? a.agreed : undefined,
+      status: a.status,
+      waiting: a.waiting,
+      since: a.since,
+      parties: a.parties.map(({ name, state, owner }) => ({ name, state, owner })),
+      thread: t ? thread(t.channel, t.ts) : null,
+    })),
     leads: leads.roster(c, viewer, agents, thread),
     hosts: agents
       .filter((a) => a.kind === "host")
@@ -258,13 +279,16 @@ article summary,.log summary{color:var(--muted);font-size:13px;margin-top:6px}
 footer,.extra{border-top:1px solid var(--line);padding-top:9px;margin-top:9px}
 .more{display:block;text-align:center;padding:6px;font-size:14px}
 .leads .entry{grid-template-columns:1.25fr .85fr 1fr 1.8fr .7fr 1.15fr}
+.agreements .entry{grid-template-columns:95px 1fr 1.2fr 2fr 1.7fr}
+.agreements .terms{white-space:pre-wrap}
+.agreements .party+.party,.agreements .terms+.terms{margin-top:8px}
 .leads .count{margin:3px 0 0}
 .host .entry{grid-template-columns:1.1fr 1fr 1.3fr 1fr 1.5fr}
 .history .entry{grid-template-columns:85px 95px 1fr 140px 55px}
 .pages{justify-content:space-between;margin-top:14px}
 @media(max-width:890px){
 .grid{grid-template-columns:1fr;gap:26px}.entry.cap{display:none}
-.leads .entry,.host .entry,.history .entry{grid-template-columns:1fr auto;gap:8px}
+.agreements .entry,.leads .entry,.host .entry,.history .entry{grid-template-columns:1fr auto;gap:8px}
 .entry>div:nth-child(n+3){grid-column:1/-1}.entry time{grid-area:1/2}
 .history .entry{grid-template-columns:auto 1fr auto}.history time{grid-area:1/3}
 .entry [data-label]:before{content:attr(data-label) "  ";color:var(--muted);font-weight:600;margin-right:6px}
@@ -275,7 +299,7 @@ footer,.extra{border-top:1px solid var(--line);padding-top:9px;margin-top:9px}
 nav{display:grid;grid-template-columns:1fr 1fr;overflow:visible}
 .leads .entry>div:nth-child(2){text-align:right}
 .leads .entry .unsaid{display:inline}
-.filters{display:grid;grid-template-columns:1fr 1fr}.filters b{margin-left:auto}
+.filters{display:grid;grid-template-columns:1fr 1fr}.filters b{margin-left:auto;white-space:nowrap}
 }
 `;
 
@@ -310,7 +334,7 @@ const MARK: Record<TerminalState, string> = {
 };
 const STAGES = { needs: "Needs a person", queued: "Queued", working: "Working", finished: "Finished" };
 const STATES = { taking: "Taking work", away: "Away", paused: "Not taking work" };
-const VIEWS = { board: "Board", leads: "Leads", finished: "Finished", hosts: "Hosts" };
+const VIEWS = { board: "Board", leads: "Leads", agreements: "Agreements", finished: "Finished", hosts: "Hosts" };
 type View = keyof typeof VIEWS;
 
 const taskNumber = (t: Card) =>
@@ -400,6 +424,47 @@ function paginate<T>(
   return { pages, items: matches.slice(start, end) };
 }
 
+type AgreementRow = Pick<
+  agreements.Agreement,
+  "id" | "conversation" | "version" | "terms" | "since" | "waiting" | "status"
+> & {
+  parties: Pick<agreements.Agreement["parties"][number], "state" | "name" | "owner">[];
+  standing: agreements.Agreement["agreed"];
+  project: string;
+  thread: string | null;
+};
+const agreementStates = {
+  waiting: "Waiting for an answer",
+  agreed: "Agreed",
+  reported: "Reported done",
+  closed: "Settled or ended",
+};
+const closed = (a: AgreementRow) => a.status === "settled" || a.status === "ended";
+const includesLead = (a: AgreementRow, name: string) => a.parties.some((p) => p.name === name && p.state !== "ended");
+
+function agreementTable(items: AgreementRow[], at: number) {
+  const entries = items.map((a) => {
+    const link = a.thread ? `<a href="${esc(a.thread)}" rel="noreferrer">${a.conversation} ↗</a>` : a.conversation;
+    const parties = a.parties
+      .map((p) => `<div class="party"><strong>${esc(p.name)}</strong><small>${esc(p.owner)} · ${p.state}</small></div>`)
+      .join("");
+    const terms = (label: string, v: number, text: string) =>
+      `<div class="terms"><small>${label} v${v}</small>${esc(text)}</div>`;
+    const standing = a.standing ? terms("Still agreed", a.standing.version, a.standing.terms) : "";
+    const label =
+      a.status === "reported"
+        ? "Reported done"
+        : a.status === "waiting"
+          ? "Waiting"
+          : a.status[0]!.toUpperCase() + a.status.slice(1);
+    return `<div class="entry"><div><strong>${a.id}</strong><small>${link}</small></div>
+    <div>${tag(label, closed(a) ? "" : a.status === "agreed" ? "ok" : "warn")}<small>${ago(at, a.since)}</small></div>
+    <div data-label="Parties">${parties}</div><div>${standing}${terms(a.status === "waiting" ? "Proposed" : "Terms", a.version, a.terms)}</div>
+    <div data-label="Next">${esc(a.waiting)}</div></div>`;
+  });
+  return `<div class="card log agreements"><div class="entry cap"><div>Number</div><div>State</div><div>Parties</div><div>Terms</div><div>Next</div></div>${entries.join("")}</div>`;
+}
+
 function history(
   cards: Card[],
   at: number,
@@ -470,24 +535,36 @@ export function render(b: Board, q = new URLSearchParams()): string {
     ...visible.map((t) => t.project),
     ...b.hosts.flatMap((h) => h.projects),
     ...b.leads.map((a) => a.project),
+    ...b.agreements.map((a) => a.project),
   ];
   const projects = [...new Map(names.filter((p): p is string => !!p).map((p) => [p.toLowerCase(), p])).values()].sort();
   const project = projects.find((p) => p.toLowerCase() === q.get("project")?.toLowerCase()) ?? "";
   const picked = (p: string | null) => !project || project.toLowerCase() === p?.toLowerCase();
-  const key = view === "hosts" || view === "leads" ? "state" : view === "finished" ? "result" : "more";
+  const lead =
+    view === "agreements"
+      ? choice(
+          "lead",
+          b.leads.map((a) => a.name),
+        )
+      : "";
+  const key =
+    view === "agreements" || view === "hosts" || view === "leads" ? "state" : view === "finished" ? "result" : "more";
   const filter = choice(
     key,
-    view === "leads"
-      ? Object.keys(leads.states)
-      : view === "hosts"
-        ? Object.keys(STATES)
-        : view === "finished"
-          ? Object.keys(MARK)
-          : ["needs", "queued", "working"],
+    view === "agreements"
+      ? Object.keys(agreementStates)
+      : view === "leads"
+        ? Object.keys(leads.states)
+        : view === "hosts"
+          ? Object.keys(STATES)
+          : view === "finished"
+            ? Object.keys(MARK)
+            : ["needs", "queued", "working"],
   );
   const address = (to: View, value = "", page = 1, p = project) => {
     const params = new URLSearchParams({ view: to });
     if (p) params.set("project", p);
+    if (to === "agreements" && lead) params.set("lead", lead);
     if (value) params.set(key, value);
     if (page > 1) params.set("page", String(page));
     return "/pipeline?" + params;
@@ -509,6 +586,7 @@ export function render(b: Board, q = new URLSearchParams()): string {
     }
   }
   const hosts = b.hosts.filter((h) => !project || h.projects.some(picked) || held.has(h.name));
+  const records = b.agreements.filter((a) => picked(a.project));
   const roster = b.leads.filter((a) => picked(a.project));
   const recent = roster.filter((a) => a.state !== "quiet");
   const top = header(
@@ -531,6 +609,7 @@ export function render(b: Board, q = new URLSearchParams()): string {
         recent.length,
         "M16 21v-2a6 6 0 0 0-12 0v2 M14 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 4a4 4 0 0 1 0 7 M18 14q4 1 4 7",
       ),
+      item("agreements", records.filter((a) => !closed(a)).length, "M5 3h14v18H5z M8 8h8 M8 12h8 M8 16l2 2 5-4"),
       item("finished", finished.length, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12l3 3 5-6"),
       item("hosts", hosts.length, "M3 4h18v6H3zM3 14h18v6H3zM6 7h3M6 17h3"),
     ],
@@ -541,6 +620,30 @@ export function render(b: Board, q = new URLSearchParams()): string {
     ? `<details class="picker"><summary aria-label="Project, ${selected}">${selected}</summary><div class="choices">${["", ...projects].map((p) => `<a href="${esc(address(view, filter, 1, p))}"${current(p === project)}>${esc(p || "All projects")}</a>`).join("")}</div></details>`
     : "";
   const page = (body: string) => frame(top, nav, `<div class="top"><h1>${VIEWS[view]}</h1>${picker}</div>${body}`);
+  if (view === "agreements") {
+    const list = records.filter((a) => !lead || (includesLead(a, lead) && !closed(a)));
+    const heading = lead
+      ? `<p>Open for <strong>${esc(lead)}</strong> · <a href="/pipeline?view=agreements">Show all</a></p>`
+      : "";
+    if (!list.length)
+      return page(
+        heading + blank("No agreements yet", "When leads make a commitment in a conversation, it appears here."),
+      );
+    const top =
+      heading +
+      filters(
+        agreementStates,
+        list.map((a) => (closed(a) ? "closed" : a.status)),
+        filter,
+        link,
+      );
+    const matches = list
+      .filter((a) => !filter || (filter === "closed" ? closed(a) : a.status === filter))
+      .sort((a, b) => Number(closed(a)) - Number(closed(b)) || (closed(a) ? b.since - a.since : a.since - b.since));
+    if (!matches.length) return page(top + blank("No agreements in this state"));
+    const { pages, items } = paginate(matches, filter, q.get("page") ?? "", link, ["Previous", "Next"]);
+    return page(top + pages + agreementTable(items, b.at) + pages);
+  }
   if (view === "leads") {
     if (!roster.length)
       return page(blank("No leads yet", "Sessions appear here when they join a project you can see."));
@@ -559,6 +662,7 @@ export function render(b: Board, q = new URLSearchParams()): string {
       items,
       (at) => ago(b.at, at),
       (name) => held.get(name)?.map(taskNumber).join("<br>") ?? "",
+      (name) => b.agreements.filter((a) => !closed(a) && includesLead(a, name)).length,
       tag,
     );
     return page(top + pages + table + pages);

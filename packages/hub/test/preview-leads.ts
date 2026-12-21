@@ -65,9 +65,67 @@ for (const [file, count, query] of [
     viewer: "Ann",
     cards: count ? [task] : [],
     hosts: [],
+    agreements: [],
     leads: count === 1 ? [{ ...leads[0]!, talking: [] }] : leads.slice(0, count),
   };
   const path = new URL(file + ".html", output);
   writeFileSync(path, doc("Hypha pipeline", render(board, new URLSearchParams("view=leads" + query)), true));
+  console.log(path.pathname);
+}
+// Keep the examples independent of the hub so every filter opens from disk.
+const agreements: Board["agreements"] = Array.from({ length: 120 }, (_, i) => {
+  const status = (["waiting", "agreed", "reported", "settled", "ended"] as const)[i % 5]!;
+  return {
+    status,
+    id: "A-" + (i + 1),
+    conversation: "C-" + (i + 1),
+    project: "example/app",
+    since: at - (120 - i) * minute,
+    version: i % 5 === 0 ? 2 : 1,
+    terms: "Search can integrate once storage is on main and the migration has run.",
+    standing: i % 5 === 0 ? { version: 1, terms: "Wait for storage on main.", by: "app-ann" } : undefined,
+    waiting: {
+      waiting: "Waiting for acceptance from app-robin. Waiting for a done report from any party.",
+      agreed: "Waiting for a done report from any party.",
+      reported: "app-robin reported v1 done. Waiting for confirmation from app-ann.",
+      settled: "Settled.",
+      ended: "Ended.",
+    }[status],
+    parties: [
+      { name: "app-ann", owner: "yours", state: "here" },
+      { name: "app-robin", owner: "Robin", state: i % 3 === 2 ? "ended" : i % 3 === 1 ? "away" : "here" },
+    ],
+    thread: i % 2 === 0 ? "https://app.slack.com/client/T0/C0/thread/C0-1.0" : null,
+  };
+});
+for (const [file, count, query] of [
+  ["none", 0, ""],
+  ["one", 1, ""],
+  ["many", 120, ""],
+  ["second", 120, "&page=2"],
+  ["waiting", 120, "&state=waiting"],
+  ["agreed", 120, "&state=agreed"],
+  ["reported", 120, "&state=reported"],
+  ["closed", 120, "&state=closed"],
+  ["lead", 120, "&lead=app-ann"],
+  ["links", 120, "&view=leads"],
+] as const) {
+  const board: Board = {
+    at,
+    viewer: "Ann",
+    cards: [],
+    hosts: [],
+    leads: leads.slice(0, 2),
+    agreements: agreements.slice(0, count),
+  };
+  const path = new URL("agreements-" + file + ".html", output);
+  writeFileSync(
+    path,
+    doc(
+      "Hypha pipeline",
+      render(board, new URLSearchParams(file === "links" ? query : "view=agreements" + query)),
+      true,
+    ),
+  );
   console.log(path.pathname);
 }

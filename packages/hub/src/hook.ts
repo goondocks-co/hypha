@@ -37,6 +37,7 @@ function words(i: InboxItem): string {
         .join("\n");
   switch (i.kind) {
     case "message":
+      if (b.agreement) return String(b.text);
       if (b.conversation) {
         const from =
           b.own === undefined
