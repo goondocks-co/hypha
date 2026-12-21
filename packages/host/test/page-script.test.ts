@@ -6,12 +6,17 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaults } from "../src/config";
+import { models } from "../src/models";
 import { serve } from "../src/page";
 
 const cfg = { ...defaults(), name: "mac", hub: "https://hub.example.test" };
 const facts = {
   signedInAs: "U1",
   projects: ["acme/app", "acme/site"],
+  folders: [],
+  harnessDetails: {},
+  harnessVersions: {},
+  waitingTasks: [],
   unread: [],
   harnesses: ["claude", "codex"],
   accounts: [{ harness: "claude", name: "default", key: "default", folder: null, ticked: true, signedIn: true }],
@@ -37,6 +42,7 @@ const facts = {
 const server = serve(
   {
     cfg,
+    models: models({}),
     save: () => {},
     secretsDir: join(mkdtempSync(join(tmpdir(), "hypha-page-script-")), "secrets"),
     changed: () => {},

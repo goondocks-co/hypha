@@ -19,7 +19,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BUILT } from "../version";
-import type { Driver, Setup, Step, Turn, Usage } from "./index";
+import { agyList, grokList, kiroList, opencodeList } from "./model-lists";
+import type { Driver, ModelList, Setup, Step, Turn, Usage } from "./index";
 
 /** What a turn's client is told, in a file in the task's own folder (never in the harness's). */
 export interface Conf {
@@ -60,6 +61,7 @@ export interface Agent {
   speak: string[];
   /** Asks it whether it is signed in: ends with 0 only when it is. Left out: it works with no sign-in, and is not asked. */
   signedIn?: string[];
+  models?: ModelList;
   /**
    * How it takes standing instructions. `env`: a setting in its environment. `session`: a field of its own on
    * the request that opens a session. `file`: only as `AGENTS.md` in the folder it works in.
@@ -107,6 +109,7 @@ export const AGENTS: Agent[] = [
     // Tried with 1.18.21. It works with no sign-in on its own free models, so it is not asked for one.
     name: "opencode",
     bin: "opencode",
+    models: { command: ["opencode", "models"], read: opencodeList, open: true },
     speak: ["acp"],
     instructions: "env",
     // Its settings can be given whole in a variable, laid over the owner's own: only the instructions are added.
@@ -138,6 +141,7 @@ export const AGENTS: Agent[] = [
     // Tried with 1.6.1.
     name: "antigravity",
     bin: "agy",
+    models: { command: ["agy", "models"], read: agyList, open: false },
     speak: ["acp"],
     signedIn: ["agy", "login", "--status"],
     instructions: "session",
@@ -156,6 +160,7 @@ export const AGENTS: Agent[] = [
     // Tried with 3.0.0. It counts credits, not tokens or money.
     name: "kiro",
     bin: "kiro-cli",
+    models: { command: ["kiro-cli", "chat", "--list-models", "--format", "json"], read: kiroList, open: false },
     speak: ["acp"],
     signedIn: ["kiro-cli", "whoami"],
     instructions: "file",
@@ -177,6 +182,7 @@ export const AGENTS: Agent[] = [
     // Tried with 2.0.25.
     name: "grok",
     bin: "grok",
+    models: { command: ["grok", "models"], read: grokList, open: true },
     speak: ["agent", "stdio"],
     // Asked as JSON, which ends with 1 when nobody is signed in; as text it ends with 0 either way. Not
     // `grok agent status`: that is a prompt to the agent, and begins a session each time it is asked.
@@ -243,6 +249,7 @@ export function acp(a: Agent, client: string[] = CLIENT): Driver {
     bin: a.bin,
     // The client hands on each turn's own figures, whatever the agent counts by.
     reports: { cost: a.cost, running: false },
+    ...(a.models && { models: a.models }),
     ...(a.signedIn && { signedIn: a.signedIn }),
     // Not started inside the sandbox yet: each agent needs folders, places and sockets of its own opened
     // there, which were tried on macOS alone.

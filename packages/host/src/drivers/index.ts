@@ -74,10 +74,20 @@ export interface Home {
  */
 export type Step = { kind: "tools"; missing: string[] } | { kind: "said"; text: string };
 
+export interface ModelList {
+  command: string[];
+  /** Null when the harness did not print a readable list. */
+  read(printed: string): string[] | null;
+  /** A name the list did not mention may still be used. */
+  open: boolean;
+}
+
 export interface Driver {
   name: string;
   /** The command the harness is started with, looked up on PATH. */
   bin: string;
+  /** Left out when the harness has no command to ask for its models and any name may be used. */
+  models?: ModelList;
   /** What this harness cannot do is said, not papered over. */
   reports: {
     cost: boolean;
@@ -141,5 +151,23 @@ export interface Driver {
 // (acp.ts). One that does not has a driver of its own, on the harness's own commands: Claude Code, Codex, Pi.
 const DRIVERS: Record<string, Driver> = { claude, codex, ...acpDrivers, pi };
 
+/** A driver by its harness id, even when its command is not installed. */
+export const driverFor = (id: string): Driver | undefined => (Object.hasOwn(DRIVERS, id) ? DRIVERS[id] : undefined);
+
 /** The harnesses this machine can lead with: a driver exists and its command is installed. */
 export const installed = (): Driver[] => Object.values(DRIVERS).filter((d) => program(d.bin) !== null);
+
+/** What the page can say about installed harnesses without asking them to start. */
+export function harnessFacts(path: string | undefined, version: (harness: string) => string | null) {
+  const harnessDetails: Record<string, { path: string; canConfine: boolean; reportsCost: boolean }> = {},
+    harnessVersions: Record<string, string> = {};
+  for (const d of Object.values(DRIVERS)) {
+    if (!program(d.bin, path)) continue;
+    const at = Bun.which(d.bin, path === undefined ? {} : { PATH: path });
+    if (!at) continue;
+    harnessDetails[d.name] = { path: at, canConfine: !d.open, reportsCost: d.reports.cost };
+    const v = version(d.name);
+    if (v) harnessVersions[d.name] = v;
+  }
+  return { harnessDetails, harnessVersions };
+}

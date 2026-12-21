@@ -786,6 +786,29 @@ describe("a host", () => {
     expect(told.calls[0]!.args.card.harnessVersions).toEqual({ claude: "2.1.339" });
   });
 
+  it("keeps a short ask and project while a task runs, waits for room, or parks", async () => {
+    const ask = "a".repeat(199) + "🌱",
+      s = setup(
+        {},
+        { limits: { ...defaults().limits, tasks: 1 } },
+        {
+          "T-1": { ask: ask + " Leave this part out." },
+          "T-2": { ask: "Review the docs." },
+        },
+      );
+    await s.h.take([offer("T-1", 1), offer("T-2", 2)]);
+    expect(s.h.tasks()).toMatchObject([{ task: "T-1", parked: false, project: "acme/app", ask }]);
+    expect(s.h.waitingTasks()).toEqual([{ task: "T-2", project: "acme/app", ask: "Review the docs." }]);
+    const second = s.whenStarted("T-2");
+    s.started[0]!.settings.place.leave();
+    await second;
+    expect(s.h.tasks()).toMatchObject([
+      { task: "T-1", parked: true, project: "acme/app", ask },
+      { task: "T-2", parked: false, project: "acme/app", ask: "Review the docs." },
+    ]);
+    expect(s.h.waitingTasks()).toEqual([]);
+  });
+
   it("gives a parked run's place to work that was held, and lets the run back before what is still held", async () => {
     const s = setup({}, { limits: { ...defaults().limits, tasks: 1 } });
     const load = () => {
@@ -922,7 +945,7 @@ describe("a host", () => {
     expect([s.d.cfg.lead, s.started[0]!.settings.driver.name]).toEqual(["claude", "codex"]);
     // It takes no place and holds nothing up: an offer starts beside it, and the host could stop.
     expect([s.h.running(), s.h.parked(), s.h.quiet()]).toEqual([["T-9"], ["T-9"], true]);
-    expect(s.h.tasks()).toEqual([{ task: "T-9", parked: true, harness: "codex" }]);
+    expect(s.h.tasks()).toEqual([{ task: "T-9", parked: true, harness: "codex", project: "acme/app" }]);
     expect(await s.h.take([answerFor("T-9", 5), offer("T-1", 6)])).toEqual([5, 6]);
     expect([s.started[0]!.got.map((i) => i.id), s.h.running()]).toEqual([[5], ["T-9", "T-1"]]);
     // Asked again, it leaves alone what it has already taken up.
@@ -955,7 +978,7 @@ describe("a host", () => {
     await both.s.h.restore();
     expect(both.asked()).toBe(1); // only the default account is known until each harness has been asked
     expect(both.s.started[0]).toMatchObject({ settings: { account: on }, waited: { session: "s-9", account: on } });
-    expect(both.s.h.tasks()).toEqual([{ task: "T-9", parked: true, harness: "codex" }]);
+    expect(both.s.h.tasks()).toEqual([{ task: "T-9", parked: true, harness: "codex", project: "acme/app" }]);
     // It counts as that account's: the next task of the owner's begins on the other, though the work one is
     // the first found and nothing else is on either.
     const counted = kept([work, first], { lead: "codex" });

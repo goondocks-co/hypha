@@ -5,7 +5,7 @@ import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { PROTOCOL_VERSION, isTerminal, type Task } from "@hypha/protocol";
 import { home, isToken, load, save, saveToken, signedInAt, state, token } from "./config";
-import { installed } from "./drivers";
+import { harnessFacts, installed } from "./drivers";
 import { fitness } from "./fit";
 import { accounts as findAccounts, keyOf, shown as folderShown, ticked } from "./accounts";
 import { found, projects, pushable, runs, sweep } from "./git";
@@ -29,6 +29,7 @@ import { background, begin, end, files, holder as updating, locked, mover, stand
 import { clearOld, isChannel, update } from "./update";
 import { BUILT, VERSION } from "./version";
 import { versions } from "./harness-version";
+import { models } from "./models";
 
 const log = (text: string) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${text}`);
 const windows = process.platform === "win32";
@@ -491,12 +492,13 @@ if (cmd === "run") {
   // for anyone else's) tries nothing.
   // The accounts each harness has here, and which are signed in: asked of each harness now, in the background,
   // and again when the owner saves the page. Until one has answered, a task runs on the default account.
+  const leadEnv: Record<string, string> = { ...env, TERM: "dumb" };
   const acct = findAccounts({
     cfg,
     installed,
     home: env.HOME ?? env.USERPROFILE ?? "",
     env: process.env,
-    leadEnv: { ...env, TERM: "dumb" },
+    leadEnv,
     changed: () => void fit.check(),
     log,
   });
@@ -589,6 +591,7 @@ if (cmd === "run") {
         cfg,
         save: (c) => save({ ...c, channel: wish().channel }),
         secretsDir: at.secretsDir,
+        models: models(leadEnv),
         changed: () => {
           h.changed();
           // A save is also how the owner says "look again".
@@ -609,6 +612,8 @@ if (cmd === "run") {
             signedInAs: me.person,
             projects: here.projects.map((p) => p.name),
             unread: here.unread,
+            folders: here.folders,
+            ...harnessFacts(leadEnv.PATH, harnessVersions.of),
             harnesses: h.harnesses(),
             accounts: acct.listed().map((a) => ({
               harness: a.harness,
@@ -628,6 +633,7 @@ if (cmd === "run") {
             unlisted: h.unlisted(),
             running: h.running().filter((task) => !h.parked().includes(task)),
             waiting: h.waiting(),
+            waitingTasks: h.waitingTasks(),
             parked: h.parked(),
             tasks: h.tasks().map(({ account, ...t }) => {
               const driver = installed().find((l) => l.name === t.harness),

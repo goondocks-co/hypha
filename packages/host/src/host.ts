@@ -67,6 +67,16 @@ export interface Deps {
   log(text: string): void;
 }
 
+export interface TaskPreview {
+  project: string;
+  ask?: string;
+}
+
+const preview = (s: Settings): TaskPreview => ({
+  project: s.project.name,
+  ...(s.askPreview !== undefined && { ask: s.askPreview }),
+});
+
 export interface Host {
   /** Say to the hub what this machine is and takes. Repeat to stay listed. */
   declare(): Promise<void>;
@@ -84,7 +94,9 @@ export interface Host {
   /** Those of the running that are parked: waiting for a person's answer or for other tasks, their place free for another meanwhile. */
   parked(): string[];
   /** Each task begun here: what leads it, on which account, the harness's own id for its session, and the folder it works in. */
-  tasks(): ({ task: string; parked: boolean } & ReturnType<Run["info"]>)[];
+  tasks(): ({ task: string; parked: boolean } & TaskPreview & ReturnType<Run["info"]>)[];
+  /** Offers already read here but still waiting for a place. */
+  waitingTasks(): ({ task: string } & TaskPreview)[];
   /**
    * Take up again the tasks that waited here when this host last stopped, or lost the hub: each is written
    * down in its folder (waiting.ts). Then ask for the tasks it was cut off from at work and still holds
@@ -110,7 +122,7 @@ export const leadName = (host: string) => `${host}-lead`.slice(0, 40);
 
 export function host(d: Deps): Host {
   const { cfg } = d,
-    runs = new Map<string, Run>(),
+    runs = new Map<string, { run: Run; preview: TaskPreview }>(),
     // `id`: the offer it came by. Null: work this host was cut off from and asked for itself (`takeUp`).
     // `again`: how a task that waits for a place is given its lead anew, when what was known of the harnesses
     // has changed since. Left out for one taken up again in the session it was cut off in.
@@ -311,7 +323,7 @@ export function host(d: Deps): Host {
     // A task taken up again has its account already: the one its session was begun on (see `restore`).
     if (!waited) account(taskId, settings);
     const r = d.start(settings, taskId, waited);
-    runs.set(taskId, r);
+    runs.set(taskId, { run: r, preview: preview(settings) });
     if (id !== null) offers.set(id, r.acknowledged);
     void r.done.then((o: Outcome) => {
       d.log(`${taskId} ${o.ended}: ${o.detail.split("\n")[0]!.slice(0, 160)}`);
@@ -492,6 +504,7 @@ export function host(d: Deps): Host {
       sandbox: confined ? d.sandbox : null,
       guest: !own,
       project,
+      ...(typeof task.ask === "string" && { askPreview: Array.from(task.ask.slice(0, 400)).slice(0, 200).join("") }),
       tasksDir: d.tasksDir,
       secretsDir: d.secretsDir,
       reach: cfg.confine.reach,
@@ -626,7 +639,9 @@ export function host(d: Deps): Host {
     running: () => [...runs.keys()],
     waiting: () => queue.map((q) => q.taskId),
     parked: () => [...parked],
-    tasks: () => [...runs].map(([task, r]) => ({ task, parked: parked.has(task), ...r.info() })),
+    tasks: () =>
+      [...runs].map(([task, { run, preview }]) => ({ task, parked: parked.has(task), ...run.info(), ...preview })),
+    waitingTasks: () => queue.map(({ taskId, settings }) => ({ task: taskId, ...preview(settings) })),
     restore,
     // A parked run is not in the way of a stop: it is written down, and this host takes it up again.
     quiet: () => !busy() && !queue.length && !taking,
@@ -634,7 +649,7 @@ export function host(d: Deps): Host {
 
     async leave(why) {
       queue.length = returning.length = 0;
-      const all = [...runs.values()];
+      const all = [...runs.values()].map(({ run }) => run);
       for (const r of all) r.abandon(why);
       await Promise.all(all.map((r) => r.done));
     },
@@ -658,7 +673,7 @@ export function host(d: Deps): Host {
             else {
               const about = item.kind === "result" ? item.body.parent : item.taskId;
               if (typeof about === "string") {
-                const r = runs.get(about);
+                const r = runs.get(about)?.run;
                 // A task that waits here and has not been taken up again yet (the host has just started, or
                 // the hub could not be reached): what arrives for it stays unread at the hub until it has.
                 if (!r && waiting.waits(d.tasksDir, about)) {

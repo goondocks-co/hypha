@@ -1,8 +1,10 @@
-import { afterAll, describe, expect, it } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaults } from "../src/config";
+import { harnessFacts } from "../src/drivers";
+import { models } from "../src/models";
 import { serve } from "../src/page";
 import { read } from "../src/secrets";
 
@@ -14,6 +16,7 @@ let saved = 0,
 const server = serve(
   {
     cfg,
+    models: models({}),
     save: () => {
       saved++;
     },
@@ -31,6 +34,13 @@ const server = serve(
 const facts = {
   signedInAs: "U1",
   projects: ["acme/app", "acme/site"],
+  folders: [
+    { folder: "/code", projects: 2 },
+    { folder: "/code/notes.txt", why: "it is a file, not a folder" },
+  ],
+  harnessDetails: { claude: { path: "/bin/claude", canConfine: true, reportsCost: true } },
+  harnessVersions: { claude: "2.1.339" },
+  waitingTasks: [{ task: "T-2", project: "acme/site", ask: "Update the site." }],
   unread: [{ folder: "/code/notes.txt", why: "it is a file, not a folder" }],
   harnesses: ["claude"],
   accounts: [
@@ -59,11 +69,13 @@ const facts = {
   hub: "0.5.0",
   hubOld: null,
   running: ["T-1"],
-  waiting: [],
+  waiting: ["T-2"],
   parked: [],
   tasks: [
     {
       task: "T-1",
+      project: "acme/app",
+      ask: "Update the app.",
       parked: false,
       harness: "claude",
       account: "work",
@@ -105,7 +117,14 @@ describe("the host's own page", () => {
     const shown = await page.text();
     expect(shown).not.toContain("made-up-value");
     // Tasks that wait for an answer or for other tasks are listed apart from those running, and the setting says why.
-    expect(JSON.parse(state)).toMatchObject({ waiting: [], parked: [] });
+    expect(JSON.parse(state)).toMatchObject({
+      waiting: ["T-2"],
+      parked: [],
+      waitingTasks: facts.waitingTasks,
+      folders: facts.folders,
+      harnessDetails: facts.harnessDetails,
+      harnessVersions: facts.harnessVersions,
+    });
     expect(shown).toContain('". Parked, waiting for an answer or for other tasks: " + state.parked.join(", ")');
     expect(shown).toContain("waits for the answer as long as it takes");
     expect(shown).not.toContain("Minutes a question waits");
@@ -269,5 +288,185 @@ describe("the host's own page", () => {
       ).json(),
     ).toEqual({ ok: true });
     expect(read(secretsDir).map((s) => s.name)).toEqual(["EXAMPLE_KEY"]);
+  });
+});
+
+const modelPages: (() => void)[] = [];
+afterEach(() => {
+  for (const close of modelPages.splice(0)) close();
+});
+
+function modelPage(ms = 15_000) {
+  const dir = mkdtempSync(join(tmpdir(), "hypha-model-page-")),
+    log = join(dir, "starts"),
+    savedFile = join(dir, "host.json"),
+    config = defaults();
+  let time = 0,
+    changes = 0;
+  const env = { PATH: dir, HOME: dir, TERM: "dumb", CODEX_HOME: join(dir, "other-account"), STARTS: log };
+  function codex(reply: string, signedIn = true) {
+    // Both commands have to use the same environment and the unnamed account.
+    writeFileSync(
+      join(dir, "codex"),
+      `#!/bin/sh
+[ -z "$CODEX_HOME" ] && [ "$TERM" = dumb ] || exit 99
+case "$*" in
+  "login status") exit ${signedIn ? 0 : 1} ;;
+  "debug models") printf '%s\\n' codex >> "$STARTS"; ${reply} ;;
+  *) exit 98 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+  }
+  writeFileSync(
+    join(dir, "claude"),
+    `#!/bin/sh
+case "$*" in
+  "auth status") exit 0 ;;
+  "--help") printf '%s\\n' "  --model <model>  an alias for the latest model (e.g. 'sonnet')" ;;
+  *) exit 98 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const good = () => codex(`printf '%s\\n' '{"models":[{"slug":"example"},{"slug":"hidden","visibility":"hide"}]}'`);
+  good();
+  const server = serve(
+    {
+      cfg: config,
+      save: (c) => writeFileSync(savedFile, JSON.stringify(c)),
+      secretsDir: join(dir, "secrets"),
+      models: models(env, ms, () => time),
+      changed: () => changes++,
+      facts: async () => ({ ...facts, ...harnessFacts(env.PATH, (h) => (h === "codex" ? "1.2.3" : null)) }),
+    },
+    0,
+  );
+  modelPages.push(() => {
+    server.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const at = `http://127.0.0.1:${server.port}`;
+  return {
+    dir,
+    config,
+    changes: () => changes,
+    good,
+    codex,
+    after: (ms: number) => (time += ms),
+    starts: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []),
+    disk: () => readFileSync(savedFile, "utf8"),
+    get: (harness: string, headers?: Record<string, string>) =>
+      fetch(`${at}/api/models?harness=${encodeURIComponent(harness)}`, headers && { headers }),
+    state: () => fetch(at + "/api/state").then((r) => r.json()),
+    save: (models: Record<string, string>) =>
+      fetch(at + "/api/config", {
+        method: "POST",
+        headers: { origin: at, "content-type": "application/json" },
+        body: JSON.stringify({ models }),
+      }),
+  };
+}
+
+describe.skipIf(process.platform === "win32")("model discovery on the host's own page", () => {
+  it("asks on demand, coalesces concurrent requests, and keeps a list for ten minutes", async () => {
+    const m = modelPage();
+    expect(await m.state()).toMatchObject({
+      harnessDetails: {
+        claude: { path: join(m.dir, "claude"), canConfine: true, reportsCost: true },
+        codex: { path: join(m.dir, "codex"), canConfine: true, reportsCost: false },
+      },
+      harnessVersions: { codex: "1.2.3" },
+    });
+    expect(m.starts()).toEqual([]);
+    const expected = { ok: true, asked: "codex debug models", open: false, ids: ["example"] };
+    expect(await Promise.all([m.get("codex").then((r) => r.json()), m.get("codex").then((r) => r.json())])).toEqual([
+      expected,
+      expected,
+    ]);
+    m.after(599_999);
+    expect(await (await m.get("codex")).json()).toEqual(expected);
+    expect(m.starts()).toEqual(["codex"]);
+    m.after(1);
+    expect(await (await m.get("codex")).json()).toEqual(expected);
+    expect(m.starts()).toEqual(["codex", "codex"]);
+  });
+
+  it("checks the default account and skips the list when it is signed out", async () => {
+    const m = modelPage();
+    m.codex("exit 99", false);
+    expect(await (await m.get("codex")).json()).toEqual({
+      ok: false,
+      asked: "codex debug models",
+      message: "Sign in to Codex's default account and try again.",
+    });
+    expect(m.starts()).toEqual([]);
+    m.good();
+    expect(await (await m.get("codex")).json()).toMatchObject({ ok: true });
+  });
+
+  it("reports a command failure without its diagnostics and retries on the next read", async () => {
+    const m = modelPage();
+    m.codex("printf '%s' made-up-stdout-key; printf '%s' made-up-stderr-key >&2; exit 7");
+    expect(await (await m.get("codex")).json()).toEqual({
+      ok: false,
+      asked: "codex debug models",
+      message: "The model list command failed with exit code 7.",
+    });
+    m.good();
+    expect(await (await m.get("codex")).json()).toMatchObject({ ok: true, ids: ["example"] });
+    expect(m.starts()).toEqual(["codex", "codex"]);
+  });
+
+  it("ends a model command that hangs past the limit", async () => {
+    const m = modelPage(250);
+    m.codex("exec /bin/sleep 30");
+    expect(await (await m.get("codex")).json()).toEqual({
+      ok: false,
+      asked: "codex debug models",
+      message: "The model list command did not answer within 0.25 seconds.",
+    });
+    expect(m.starts()).toEqual(["codex"]);
+  });
+
+  it("keeps the host guard and refuses unknown or missing harnesses without starting them", async () => {
+    const m = modelPage();
+    expect((await m.get("codex", { host: "evil.example.test" })).status).toBe(403);
+    for (const bad of ["constructor", "codex; echo wrong", ""]) {
+      expect(await (await m.get(bad)).json()).toEqual({
+        ok: false,
+        asked: "",
+        message: "Choose a harness this host knows.",
+      });
+    }
+    expect(await (await m.get("kiro")).json()).toEqual({
+      ok: false,
+      asked: "kiro-cli chat --list-models --format json",
+      message: "Kiro is not installed. Install it and try again.",
+    });
+    expect(m.starts()).toEqual([]);
+  });
+
+  it("refuses only an unlisted non-empty name on a fresh closed list, before changing memory or disk", async () => {
+    const m = modelPage();
+    expect(await (await m.save({ codex: "unlisted-before-read" })).json()).toEqual({ ok: true });
+    expect(m.starts()).toEqual([]);
+    await m.get("codex");
+    expect(await (await m.save({ codex: "example" })).json()).toEqual({ ok: true });
+    const kept = m.disk();
+    const refused = await m.save({ claude: "otherwise-valid", codex: "unlisted" });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ ok: false, message: "Codex lists no model named unlisted." });
+    expect(m.disk()).toBe(kept);
+    expect(m.config.models).toEqual({ codex: "example" });
+    expect(m.changes()).toBe(2);
+    expect(await (await m.get("claude")).json()).toMatchObject({ ok: true, open: true, ids: ["sonnet"] });
+    expect(await (await m.save({ claude: "full-name", codex: "" })).json()).toEqual({ ok: true });
+    expect(JSON.parse(m.disk()).models).toEqual({ claude: "full-name", codex: "" });
+    m.after(600_000);
+    expect(await (await m.save({ codex: "unlisted-after-expiry" })).json()).toEqual({ ok: true });
+    expect(JSON.parse(m.disk()).models).toEqual({ claude: "full-name", codex: "unlisted-after-expiry" });
+    expect(m.starts()).toEqual(["codex"]);
   });
 });

@@ -1,4 +1,5 @@
 // Codex as a lead: `codex exec --json`, continued with `codex exec resume`.
+import { codexList } from "./model-lists";
 import { join } from "node:path";
 import type { Driver, Setup, Turn, Step } from "./index";
 
@@ -8,6 +9,7 @@ const toml = (v: string) => JSON.stringify(v);
 export const codex: Driver = {
   name: "codex",
   bin: "codex",
+  models: { command: ["codex", "debug", "models"], read: codexList, open: false },
   reports: { cost: false, running: false },
 
   // Its docs: it keeps its state under `CODEX_HOME`, `~/.codex` when that is unset. `codex login status` ends
