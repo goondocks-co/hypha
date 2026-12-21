@@ -17,8 +17,13 @@ const release: Release = {
 };
 
 async function fixture(fault = "") {
-  const initial = crypto.randomUUID(),
+  let initial = crypto.randomUUID(),
     uploaded = crypto.randomUUID();
+  let storedBuild = "",
+    storedRelease = "",
+    next = release.release;
+  let j: Journal = {};
+  const notices: string[] = [];
   let attempt: string = crypto.randomUUID();
   const bundle = "export default {};";
   const sha256 = Array.from(
@@ -36,7 +41,7 @@ async function fixture(fault = "") {
     const headers = new Headers(init?.headers);
     if (url.startsWith("https://github.com/")) {
       expect(headers.has("authorization")).toBe(false);
-      expect(url.endsWith("/download/v0.17.1/hub.bundle")).toBe(true);
+      expect(url.endsWith("/download/v" + next + "/hub.bundle")).toBe(true);
       return new Response(fault === "digest" ? "different" : bundle);
     }
     expect(url.startsWith(api + "/")).toBe(true);
@@ -58,7 +63,12 @@ async function fixture(fault = "") {
         expect(metadata.bindings).toContainEqual({ name: "OAUTH_KV", type: "kv_namespace", namespace_id: "keep" });
         expect(metadata.bindings).toContainEqual({ name: "HYPHA_BUILD", type: "plain_text", text: attempt });
         expect(JSON.stringify(metadata)).not.toContain(target.token);
+        if (fault === "failed replacement") throw new Error(target.token);
+        uploaded = crypto.randomUUID();
         latest = uploaded;
+        storedBuild = attempt;
+        storedRelease = next;
+        if (fault === "lost upload") throw new Error(target.token);
         if (fault === "expired") active = false;
         return result({ id: uploaded });
       }
@@ -88,36 +98,44 @@ async function fixture(fault = "") {
     if (path === "/versions" && staged && (fault === "stale" || (fault === "lag" && !reads++)))
       return result({ items: [{ id: initial }] });
     if (path === "/versions") return result({ items: [{ id: fault === "unpublished" ? "unpublished" : latest }] });
-    expect(path).toBe("/versions/" + latest);
-    if (staged && (fault === "unreadable" || (fault === "propagating" && !reads++)))
+    const version = path.slice("/versions/".length);
+    expect([initial, uploaded]).toContain(version);
+    const inactive = version !== initial;
+    if (inactive && storedBuild === attempt && fault === "stop") return new Response(null, { status: 503 });
+    if (inactive && (fault === "unreadable" || (fault === "propagating" && !reads++)))
       return new Response(null, { status: 404 });
     const vars = {
       HYPHA_ACCOUNT_ID: target.account,
       HYPHA_WORKER_NAME: target.name,
-      HYPHA_RELEASE: staged ? release.release : from,
+      HYPHA_RELEASE: inactive ? storedRelease : from,
       AUTO_UPDATE: fault === "off" ? "off" : "on",
-      ...(staged ? { HYPHA_BUILD: attempt } : {}),
+      ...(inactive ? { HYPHA_BUILD: storedBuild } : {}),
     };
     return result({
-      id: latest,
+      id: version,
       resources: {
         bindings: [
-          { name: "OPTIONS", type: "json", json: staged && fault === "json order" ? { b: 2, a: 1 } : { a: 1, b: 2 } },
+          { name: "OPTIONS", type: "json", json: inactive && fault === "json order" ? { b: 2, a: 1 } : { a: 1, b: 2 } },
           ...Object.entries(vars).map(([name, text]) => ({ name, type: "plain_text", text })),
           { name: "HUB", type: "durable_object_namespace", class_name: "Hub", namespace_id: "hub" },
           { name: "LINKS", type: "durable_object_namespace", class_name: "Links", namespace_id: "links" },
-          { name: "UPDATE_TOKEN", type: "secret_text", ...(staged && fault === "form" ? { text: null } : {}) },
-          { name: "OAUTH_KV", type: "kv_namespace", namespace_id: staged && fault === "drift" ? "changed" : "keep" },
-          ...(staged && fault === "lost-secret" ? [] : [{ name: "SLACK_BOT_TOKEN", type: "secret_text" }]),
-        ].sort((a, b) => (staged && fault === "form" ? a.name.localeCompare(b.name) : 0)),
+          { name: "UPDATE_TOKEN", type: "secret_text", ...(inactive && fault === "form" ? { text: null } : {}) },
+          { name: "OAUTH_KV", type: "kv_namespace", namespace_id: inactive && fault === "drift" ? "changed" : "keep" },
+          ...(inactive && fault === "lost-secret" ? [] : [{ name: "SLACK_BOT_TOKEN", type: "secret_text" }]),
+        ].sort((a, b) => (inactive && fault === "form" ? a.name.localeCompare(b.name) : 0)),
       },
     });
   };
   return {
     changes,
     readsAfterUpload,
-    async update() {
-      let j: Journal = {};
+    notices,
+    async update(state = fault, version = next) {
+      next = version;
+      fault = state;
+      if (state === "changed serving") initial = crypto.randomUUID();
+      if (state === "other upload") latest = crypto.randomUUID();
+      if (state === "wrong stamp") storedBuild = crypto.randomUUID();
       const store = {
         read: () => structuredClone(j),
         save: (next: Journal) => {
@@ -127,23 +145,33 @@ async function fixture(fault = "") {
       };
       await check(
         store,
-        { direct: true, automatic: true, release: from },
+        {
+          direct: true,
+          automatic: true,
+          release: state === "serving" ? storedRelease : from,
+          build: state === "serving" ? storedBuild : undefined,
+        },
         {
           now: () => (active ? 0 : 31 * 60000),
-          discover: async () => ({ ...release, sha256 }),
+          discover: async () => ({ ...release, release: next, sha256 }),
           trigger: async () => "",
-          healthy: async () => false,
-          notify: async () => false,
-          deploy: (m, id, valid, progress) => {
+          healthy: async () => state === "serving",
+          notify: async (message) => {
+            notices.push(message);
+            return true;
+          },
+          deploy: (m, id, valid, progress, prior) => {
             attempt = id;
-            return deployDirect(target, from, m, id, valid, transport as typeof fetch, progress);
+            return deployDirect(target, from, m, id, valid, transport as typeof fetch, progress, prior);
           },
         },
         true,
       );
       expect(JSON.stringify(j)).not.toContain(target.token);
       expect(JSON.stringify(j)).not.toContain(target.account);
-      expect(j.message).not.toContain(uploaded);
+      for (const value of [initial, uploaded, storedBuild].filter(Boolean)) {
+        expect(JSON.stringify([j.message, ...notices])).not.toContain(value);
+      }
       return j;
     },
     run: () => deployDirect(target, from, { ...release, sha256 }, attempt, () => active, transport as typeof fetch),
@@ -195,4 +223,53 @@ it.each([
   expect(f.changes).toEqual(
     step === "switch" ? ["/versions?bindings_inherit=strict", "/deployments"] : ["/versions?bindings_inherit=strict"],
   );
+});
+
+const upload = "/versions?bindings_inherit=strict";
+it.each(["stop", "lost upload"])("recovers after %s on the next daily check", async (fault) => {
+  const f = await fixture(fault);
+  const first = await f.update();
+  expect(first.message).toContain("next daily check");
+  expect(first.message).not.toContain("Check Worker");
+  expect(f.notices).toEqual([]);
+  expect(f.changes).toEqual([upload]);
+  expect((await f.update("ready")).progress?.step).toBe("health");
+  expect((await f.update("serving")).serving).toBe(release.release);
+  expect(f.notices).toEqual(["Hypha updated the hub to 0.17.1."]);
+  expect(f.changes).toEqual([upload, upload, "/deployments"]);
+});
+it.each(["other upload", "changed serving", "drift", "wrong stamp"])("refuses to inherit after %s", async (fault) => {
+  const f = await fixture(fault === "wrong stamp" ? "lost upload" : "stop");
+  await f.update();
+  const second = await f.update(fault);
+  expect(second.progress?.step).toBe("check latest version");
+  expect(second.message).toContain("next daily check");
+  const held = await f.update();
+  expect(held.held).toBe(release.release);
+  expect(held.message).toContain("newest upload");
+  expect(held.message).toContain("redeploy");
+  expect(f.changes).toEqual([upload]);
+  expect(f.notices).toEqual([held.message]);
+});
+it("holds after three stops and starts a fresh count for a newer release", async () => {
+  const f = await fixture("stop");
+  await f.update();
+  await f.update();
+  expect(f.notices).toEqual([]);
+  const held = await f.update();
+  expect(held.held).toBe(release.release);
+  await f.update();
+  expect(f.notices).toEqual([held.message]);
+  expect(f.changes).toEqual([upload, upload, upload]);
+  expect((await f.update("stop", "0.17.2")).message).toContain("next daily check");
+  expect((await f.update("ready")).progress?.step).toBe("health");
+  expect(f.changes).toEqual([upload, upload, upload, upload, upload, "/deployments"]);
+});
+
+it("keeps the previous verified upload when the replacement request never arrives", async () => {
+  const f = await fixture("stop");
+  await f.update();
+  await f.update("failed replacement");
+  expect((await f.update("ready")).progress?.step).toBe("health");
+  expect(f.changes).toEqual([upload, upload, upload, "/deployments"]);
 });

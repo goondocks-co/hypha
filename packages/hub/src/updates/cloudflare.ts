@@ -86,8 +86,8 @@ export function updater(env: Env, storage: DurableObjectStorage) {
           discover: () => discover(pin),
           trigger: () => trigger(env.DEPLOY_HOOK ?? ""),
           ...(target && {
-            deploy: (release, id, active, progress) =>
-              deployDirect(target, live.release, release, id, active, fetch, progress),
+            deploy: (release, id, active, progress, prior) =>
+              deployDirect(target, live.release, release, id, active, fetch, progress, prior),
           }),
           healthy: async () => {
             try {

@@ -268,12 +268,12 @@ it.each(["read upload", "switch"] as const)("keeps the last checkpoint after int
   restarted.store.save(snapshot);
   restarted.advance();
   await check(restarted.store, restarted.live, { ...restarted.io, deploy }, false);
-  await check(restarted.store, restarted.live, { ...restarted.io, deploy }, true);
   const j = restarted.store.read();
   expect(j.progress).toEqual({ ...snapshot.progress, code: "interrupted" });
   expect(j.message).toContain(step === "switch" ? "unconfirmed" : "No switch requested");
-  expect(j.held).toBe(release.release);
-  expect(deploy).toHaveBeenCalledTimes(1);
+  expect(j.held).toBe(step === "switch" ? release.release : undefined);
+  await check(restarted.store, restarted.live, { ...restarted.io, deploy }, true);
+  expect(deploy).toHaveBeenCalledTimes(step === "switch" ? 1 : 2);
 });
 
 it("reports health after the running stamp settles a lost response", async () => {
@@ -298,4 +298,43 @@ it("reports health after the running stamp settles a lost response", async () =>
   await f.run(false);
   expect(f.store.read().progress).toEqual({ last: "switch", step: "health", code: "expired" });
   expect(f.store.read().message).toContain("Stopped at health");
+});
+
+it("retries a failed first read from a 0.17.1 journal without losing the older hold", async () => {
+  const f = fixture();
+  f.live.direct = true;
+  f.store.save({ serving: f.live.release, held: "0.15.9", newest: f.live.release });
+  const deploy = vi.fn(async () => {
+    throw new Error("private");
+  });
+  const daily = () => check(f.store, f.live, { ...f.io, deploy }, true);
+  await daily();
+  await daily();
+  expect(f.store.read().held).toBe("0.15.9");
+  expect(f.io.notify).not.toHaveBeenCalled();
+  await daily();
+  await daily();
+  expect(deploy).toHaveBeenCalledTimes(3);
+  expect(f.io.notify).toHaveBeenCalledTimes(1);
+});
+
+it("a slow overlapping daily check cannot consume tomorrow's attempt", async () => {
+  const f = fixture();
+  f.live.direct = true;
+  const deploy = vi.fn(async () => {
+    throw new Error("private");
+  });
+  let resume!: (m: Release) => void;
+  f.io.discover.mockReturnValueOnce(
+    new Promise<Release>((resolve) => {
+      resume = resolve;
+    }),
+  );
+  const daily = () => check(f.store, f.live, { ...f.io, deploy }, true);
+  const slow = daily();
+  await daily();
+  resume(release);
+  await slow;
+  expect(deploy).toHaveBeenCalledTimes(1);
+  expect(f.store.read().message).toContain("next daily check");
 });

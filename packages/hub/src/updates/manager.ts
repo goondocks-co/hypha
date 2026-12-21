@@ -1,4 +1,4 @@
-import { DeploymentError, type Step } from "./direct";
+import { DeploymentError, type Step, type Checkpoint, type Uploads } from "./direct";
 import { compatible, isStable, newer, type Release, type Target } from "../../../../deploy/hub/release";
 
 const MINUTE = 60000;
@@ -14,6 +14,8 @@ type Progress = {
 };
 export type Journal = {
   progress?: Progress;
+  uploads?: Uploads;
+  tries?: { release: string; count: number };
   serving?: string;
   newest?: string;
   attempt?: Attempt;
@@ -31,7 +33,7 @@ export type Services = {
   now(): number;
   discover(): Promise<Release>;
   trigger(): Promise<string>;
-  deploy?(release: Release, id: string, active: () => boolean, progress: (step: Step) => void): Promise<void>;
+  deploy?(release: Release, id: string, active: () => boolean, progress: Checkpoint, prior?: Uploads): Promise<void>;
   healthy(): Promise<boolean>;
   notify(message: string): Promise<boolean>;
 };
@@ -39,7 +41,7 @@ export type Services = {
 function refused(code: Progress["code"]) {
   return code === "refused" || (typeof code === "number" && code >= 400 && code < 500 && code !== 408);
 }
-function status(release: string, p: Progress) {
+function status(release: string, p: Progress, retry = false) {
   const stopped = p.code !== undefined;
   const detail =
     "Hypha " +
@@ -60,6 +62,13 @@ function status(release: string, p: Progress) {
         : "The switch is unconfirmed. Check the serving release and Cloudflare deployments before retrying.")
     );
   }
+  if (retry) return detail + "No switch requested. Hypha will retry at the next daily check.";
+  if (!stopped) return detail + "No switch requested.";
+  if (p.step === "check latest version" && p.code === "mismatch")
+    return (
+      detail +
+      "No switch requested. The newest upload is not the serving version. Review Cloudflare deployments and redeploy a known good release with the intended settings and secrets."
+    );
   return detail + "No switch requested. Check Worker permissions, bindings and deployment history.";
 }
 
@@ -93,6 +102,15 @@ export async function check(store: Store, live: Installation, io: Services, dail
     if (current.message === message) store.save({ ...current, notified: message });
   };
   const report = (j: Journal, message: string) => finish({ ...j, outcome: message }, message);
+  const stop = (j: Journal, a: Attempt, p: Progress) => {
+    delete j.attempt;
+    if (p.step !== "switch" && p.step !== "health" && live.release === a.from && (j.tries?.count ?? 1) < 3) {
+      store.save({ ...j, message: status(a.release, p, true) });
+      return;
+    }
+    hold(j, a.release);
+    return report(j, status(a.release, p) + " Automatic retries for this release are paused.");
+  };
   let j = store.read();
   if (!isStable(live.release)) return;
   const pending = j.attempt;
@@ -109,6 +127,8 @@ export async function check(store: Store, live: Installation, io: Services, dail
       if (healthy) {
         delete j.attempt;
         delete j.progress;
+        delete j.uploads;
+        delete j.tries;
         j.serving = live.release;
         return report(j, updated(live.release));
       }
@@ -117,13 +137,13 @@ export async function check(store: Store, live: Installation, io: Services, dail
       await store.wake(io.now() + 2 * MINUTE);
       return;
     }
-    delete j.attempt;
-    hold(j, pending.release);
     j.serving = live.release;
     if (j.progress) {
       j.progress.code ??= j.progress.step === "health" ? "expired" : "interrupted";
-      return report(j, status(pending.release, j.progress) + " Automatic retries for this release are paused.");
+      return stop(j, pending, j.progress);
     }
+    delete j.attempt;
+    hold(j, pending.release);
     return report(
       j,
       "Hypha could not confirm the update to " +
@@ -146,6 +166,8 @@ export async function check(store: Store, live: Installation, io: Services, dail
     j = store.read();
     if (j.attempt || j.serving !== live.release) return;
   }
+  // An overlapping check may finish a failed attempt while we are still reading the manifest.
+  const tries = j.tries;
   let m: Release;
   try {
     m = await io.discover();
@@ -159,6 +181,7 @@ export async function check(store: Store, live: Installation, io: Services, dail
     return;
   }
   j = store.read();
+  if (j.tries?.count !== tries?.count || j.tries?.release !== tries?.release) return;
   if (j.attempt || j.serving !== live.release || (j.newest && newer(j.newest, m.release))) return;
   j.newest = m.release;
   if (!newer(m.release, live.release)) {
@@ -186,6 +209,7 @@ export async function check(store: Store, live: Installation, io: Services, dail
   // stamp first. The alarm, even after an ambiguous response, decides what actually took traffic.
   delete j.progress;
   if (live.direct) {
+    j.tries = { release: a.release, count: j.tries?.release === a.release ? j.tries.count + 1 : 1 };
     a.build = a.id;
     j.progress = { step: "preflight" };
   }
@@ -197,16 +221,19 @@ export async function check(store: Store, live: Installation, io: Services, dail
   await store.wake(a.started + 2 * MINUTE);
   if (live.direct) {
     const active = () => store.read().attempt?.id === a.id && io.now() < a.started + WINDOW;
-    const progress = (step: Step) => {
+    const progress: Checkpoint = (step, upload) => {
       const current = store.read();
-      if (current.attempt?.id !== a.id) throw new DeploymentError("expired");
-      const last = current.progress?.step;
-      if (!last || last === step) return;
-      current.progress = { last, step };
+      if (current.attempt?.id !== a.id || !current.progress) throw new DeploymentError("expired");
+      const last = current.progress.step;
+      if (upload) {
+        if (upload.id) current.uploads = { confirmed: upload };
+        else current.uploads = { ...current.uploads, pending: upload };
+      }
+      if (last !== step) current.progress = { last, step };
       store.save({ ...current, message: status(a.release, current.progress) });
     };
     try {
-      await io.deploy!(m, a.id, active, progress);
+      await io.deploy!(m, a.id, active, progress, j.uploads);
     } catch (error) {
       const current = store.read();
       if (current.attempt?.id !== a.id || !current.progress) return;
@@ -219,9 +246,7 @@ export async function check(store: Store, live: Installation, io: Services, dail
         store.save({ ...current, message });
         return;
       }
-      delete current.attempt;
-      hold(current, a.release);
-      await report(current, message + " Automatic retries for this release are paused.");
+      await stop(current, a, p);
     }
     return;
   }

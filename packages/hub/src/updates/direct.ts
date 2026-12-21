@@ -40,6 +40,11 @@ export type Step =
   | "switch"
   | "health";
 
+type Upload = { serving: string; build: string; release: string; id?: string };
+// Keep the last confirmed upload until we know whether its replacement was created.
+export type Uploads = { confirmed?: Upload; pending?: Upload };
+export type Checkpoint = (step: Step, upload?: Upload) => void;
+
 export class DeploymentError extends Error {
   constructor(readonly code: number | "mismatch" | "expired" | "refused") {
     super("Cannot confirm the hub deployment.");
@@ -80,16 +85,17 @@ export async function deployDirect(
   attempt: string,
   active: () => boolean,
   get = fetch,
-  progress: (step: Step) => void = () => {},
+  progress: Checkpoint = () => {},
+  prior: Uploads = {},
 ) {
   const { account, name, token } = target;
   const root = "https://api.cloudflare.com/client/v4/accounts/" + account + "/workers/scripts/" + name;
-  function begin(step: Step) {
+  function begin(step: Step, upload?: Upload) {
     // Record the boundary before I/O can interrupt this invocation.
     // Do not mark a write as requested if its deadline has already passed.
     const write = step === "switch" || step === "upload";
     if (write) requireActive();
-    progress(step);
+    progress(step, upload);
     if (!write) requireActive();
   }
   function requireActive() {
@@ -130,15 +136,21 @@ export async function deployDirect(
     requireState(version.id === id);
     return version.resources.bindings;
   }
-  async function latest(id: string, previous?: string, retries = 2): Promise<void> {
+  async function newest() {
     const { items } = await api<{ items: { id: string }[] }>("/versions");
+    const id = items[0]?.id;
+    requireState(id);
+    return id;
+  }
+  async function latest(id: string, previous?: string, retries = 2): Promise<void> {
+    const head = await newest();
     // Only the known predecessor can be a lagging list. Another upload is a conflict.
-    if (previous && items[0]?.id === previous && retries > 0) {
+    if (previous && head === previous && retries > 0) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
       requireActive();
       return latest(id, previous, retries - 1);
     }
-    requireState(items[0]?.id === id);
+    requireState(head === id);
   }
 
   begin("preflight");
@@ -191,13 +203,27 @@ export async function deployDirect(
   form.set("index.js", new File([bytes], "index.js", { type: "application/javascript+module" }));
   // Inheritance uses the latest upload, which may differ from the serving Worker after a rollback.
   begin("check latest version");
-  await latest(before.version);
+  const source = await newest();
+  if (source !== before.version) {
+    // A lost upload response leaves only the private build stamp to identify the new version.
+    const receipt = prior.confirmed?.id === source ? prior.confirmed : prior.pending;
+    requireState(receipt && receipt.serving === before.version && (!receipt.id || receipt.id === source));
+    const leftover = await bindings(source);
+    requireState(
+      variable(leftover, "HYPHA_BUILD") === receipt.build &&
+        variable(leftover, "HYPHA_RELEASE") === receipt.release &&
+        unchanged(leftover) === unchanged(rows),
+    );
+    if (!receipt.id) progress("check latest version", { ...receipt, id: source });
+    await latest(source);
+  }
   begin("recheck deployment");
   await recheck();
-  begin("upload");
+  const receipt = { serving: before.version, build: attempt, release: release.release };
+  begin("upload", receipt);
   const uploaded = await api<{ id: string }>("/versions?bindings_inherit=strict", form);
   requireState(uploaded.id && uploaded.id !== before.version);
-  begin("read upload");
+  begin("read upload", { ...receipt, id: uploaded.id });
   const staged = await bindings(uploaded.id, 2);
   begin("check bindings");
   requireState(
@@ -206,7 +232,7 @@ export async function deployDirect(
       variable(staged, "HYPHA_BUILD") === attempt,
   );
   begin("check latest upload");
-  await latest(uploaded.id, before.version);
+  await latest(uploaded.id, source);
   begin("check deployment");
   await recheck();
   begin("switch");
