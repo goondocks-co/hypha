@@ -34,6 +34,15 @@ const SETUP_STYLE = `
 .setup textarea{display:block;width:100%;padding:.75rem;border:1px solid var(--edge);border-radius:6px;background:var(--well);color:inherit;resize:vertical;font:13px/1.55 ui-monospace,monospace}
 `;
 
+function updateReadiness(env: Env): string {
+  if ((env.AUTO_UPDATE ?? "on") !== "on") return "Automatic updates are off. The hub still checks for releases.";
+  if (!installation(env).automatic) return "Per-Worker automatic update configuration is missing or incomplete.";
+  // Check per-Worker readiness separately when a legacy hook could also enable updates.
+  if (env.DEPLOY_HOOK && !installation({ ...env, DEPLOY_HOOK: "" }).automatic)
+    return "Automatic updates are configured through a legacy Workers Builds Deploy Hook.";
+  return "Per-Worker automatic updates are enabled. Deployment permissions still need verification.";
+}
+
 export async function setup(env: Env, url: URL): Promise<Response> {
   const first = slackManifest(url.href, true);
   const create = new URL("https://api.slack.com/apps");
@@ -87,9 +96,11 @@ export async function setup(env: Env, url: URL): Promise<Response> {
 </section>
 <section class="card">
   <h2>5. Keep the hub up to date</h2>
-  <p>${installation(env).automatic ? "Automatic updates are enabled." : "Automatic updates are off or waiting for configuration."} <a href="/updates">Check the latest status</a>.</p>
-  <p>For a hub installed with Workers Builds, keep the installation repository connected. In the Worker’s Settings → Builds, create a Deploy Hook for the production branch.</p>
-  <p>In Variables and Secrets, add <code>HYPHA_ORIGIN</code> as text with the value <code>${esc(url.origin)}</code>. Store the hook URL as the secret <code>DEPLOY_HOOK</code>. Deploy the settings together. Set <code>AUTO_UPDATE</code> to <code>off</code> to receive notices only.</p>
+  <p>${updateReadiness(env)} <a href="/updates">Check the latest status</a>.</p>
+  <p>Follow the <a href="https://hypha.build/setup/#keeping-the-hub-current">setup guide</a> to configure updates for the existing Worker. In <code>deploy/hub</code>, save <code>{"name":"hypha-hub","automatic":true}</code> as <code>path.json</code>, replacing <code>hypha-hub</code> with the Worker’s name. Set <code>CLOUDFLARE_ACCOUNT_ID</code> in your local environment. Run <code>npm run plan -- path.json</code> to review the changes, then <code>npm run apply -- path.json</code> to apply them.</p>
+  <p>Create a Cloudflare account-owned API token with Editor access limited to this Worker. Store the token only as the Worker secret <code>UPDATE_TOKEN</code> in Variables and Secrets.</p>
+  <p>Per-Worker automatic updates require <code>HYPHA_ACCOUNT_ID</code> (32 lowercase hexadecimal characters), a valid <code>HYPHA_WORKER_NAME</code>, and <code>UPDATE_TOKEN</code>. <code>AUTO_UPDATE</code> defaults to <code>on</code>. Without an update token or a legacy hook, the hub sends notices only. Set <code>AUTO_UPDATE</code> to <code>off</code> to receive notices only with either method.</p>
+  <p>Existing Workers Builds installations can still use the <code>DEPLOY_HOOK</code> secret with the hub’s exact HTTPS origin in <code>HYPHA_ORIGIN</code>. Keep the installation repository connected for this method.</p>
   <p>Slack notices go to members named in <code>OPERATORS</code>. Naming someone also lets them revoke other members’ sign-ins. Leave this empty if nobody should have that permission.</p>
 </section>
 </div>`;

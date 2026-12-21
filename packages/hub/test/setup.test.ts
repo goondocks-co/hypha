@@ -1,5 +1,5 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { RELEASE } from "../src/release";
 
@@ -11,6 +11,34 @@ const credentials = {
   SLACK_CLIENT_SECRET: "synthetic-client-value",
   SLACK_BOT_TOKEN: "synthetic-bot-value",
 };
+const workerUpdate = {
+  HYPHA_ACCOUNT_ID: "a04d953ce8a2469893960858a2351fca",
+  HYPHA_WORKER_NAME: "synthetic-worker-name",
+  UPDATE_TOKEN: "synthetic-update-token",
+};
+const legacyUpdate = {
+  HYPHA_ORIGIN: "https://synthetic-update-origin.test",
+  DEPLOY_HOOK: "https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/synthetic-hook",
+};
+type SetupEnv = Env & Partial<typeof workerUpdate>;
+
+// The per-Worker readiness implementation lands separately. Keep the real legacy check.
+vi.mock(import("../src/updates/cloudflare"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    installation(bindings: SetupEnv) {
+      const live = actual.installation(bindings);
+      const workerReady =
+        (bindings.AUTO_UPDATE ?? "on") === "on" &&
+        bindings.HYPHA_ACCOUNT_ID === workerUpdate.HYPHA_ACCOUNT_ID &&
+        bindings.HYPHA_WORKER_NAME === workerUpdate.HYPHA_WORKER_NAME &&
+        bindings.UPDATE_TOKEN === workerUpdate.UPDATE_TOKEN;
+      return { ...live, automatic: live.automatic || workerReady };
+    },
+  };
+});
+
 const fresh: Env = { ...env };
 delete fresh.SLACK_SIGNING_SECRET;
 delete fresh.SLACK_CLIENT_ID;
@@ -73,6 +101,55 @@ it("keeps setup available for partial and complete configuration and preserves a
   expect(full).toContain("All four Slack values are present");
   expect(full).toContain(pending);
   expect(full).not.toMatch(/synthetic-|UPRIVATE|private-api|private-command|<input|<form/);
+});
+
+it("guides an operator through planning and applying automatic updates to the existing Worker", async () => {
+  const html = await (await get("/setup")).text();
+  expect(html).toContain('href="https://hypha.build/setup/#keeping-the-hub-current"');
+  expect(html).toContain("<code>deploy/hub</code>");
+  expect(html).toContain('{"name":"hypha-hub","automatic":true}');
+  expect(html).toContain("replacing <code>hypha-hub</code> with the Worker’s name");
+  expect(html).toContain("<code>CLOUDFLARE_ACCOUNT_ID</code> in your local environment");
+  expect(html).toMatch(/npm run plan -- path\.json.*npm run apply -- path\.json/);
+  expect(html).toContain("Cloudflare account-owned API token with Editor access limited to this Worker");
+  expect(html).toContain("only as the Worker secret <code>UPDATE_TOKEN</code>");
+  expect(html).toContain("<code>HYPHA_ACCOUNT_ID</code> (32 lowercase hexadecimal characters)");
+  expect(html).toContain("a valid <code>HYPHA_WORKER_NAME</code>");
+  expect(html).toContain("<code>AUTO_UPDATE</code> defaults to <code>on</code>");
+  expect(html).toContain("Without an update token or a legacy hook, the hub sends notices only.");
+  expect(html).toContain(
+    "<code>DEPLOY_HOOK</code> secret with the hub’s exact HTTPS origin in <code>HYPHA_ORIGIN</code>",
+  );
+  expect(html).toContain("Naming someone also lets them revoke other members’ sign-ins.");
+});
+
+const missing = "Per-Worker automatic update configuration is missing or incomplete.";
+const configured = "Per-Worker automatic updates are enabled. Deployment permissions still need verification.";
+const off = "Automatic updates are off. The hub still checks for releases.";
+const legacy = "Automatic updates are configured through a legacy Workers Builds Deploy Hook.";
+
+it.each<[string, Partial<SetupEnv>, string]>([
+  ["unconfigured", {}, missing],
+  ["missing token", { ...workerUpdate, UPDATE_TOKEN: "" }, missing],
+  ["invalid account", { ...workerUpdate, HYPHA_ACCOUNT_ID: "synthetic-invalid-account" }, missing],
+  ["invalid Worker name", { ...workerUpdate, HYPHA_WORKER_NAME: "synthetic/invalid-worker" }, missing],
+  ["configured by default", workerUpdate, configured],
+  ["explicitly enabled", { ...workerUpdate, AUTO_UPDATE: "on" }, configured],
+  ["disabled", { ...workerUpdate, ...legacyUpdate, AUTO_UPDATE: "off" }, off],
+  ["legacy", legacyUpdate, legacy],
+  ["legacy hook without an origin", { DEPLOY_HOOK: legacyUpdate.DEPLOY_HOOK }, missing],
+  ["per-Worker and legacy configured", { ...workerUpdate, ...legacyUpdate }, configured],
+])("shows update readiness without exposing values when %s", async (_state, configuration, status) => {
+  const bindings = { ...fresh, ...credentials, ...configuration, OPERATORS: "UPRIVATE" };
+  const response = await get("/setup", bindings);
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  expect(html).toContain(`${status} <a href="/updates">Check the latest status</a>`);
+  for (const other of [missing, configured, off, legacy]) {
+    if (other !== status) expect(html).not.toContain(other);
+  }
+  expect(html).not.toContain(workerUpdate.HYPHA_ACCOUNT_ID);
+  expect(html).not.toMatch(/synthetic-|synthetic\/|UPRIVATE|<input|<form/);
 });
 
 const unescapeHtml = (s: string): string => s.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
