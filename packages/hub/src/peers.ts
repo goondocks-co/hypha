@@ -9,8 +9,9 @@ import * as pipeline from "./pipeline";
 import * as tasks from "./tasks";
 
 type Lead = { name: string; owner: string; address: string; work?: string; returned: number };
-type Mark = { leads: Lead[]; initial: boolean };
+type Mark = { leads: Lead[]; initial: boolean; asked?: number };
 const LIMIT = 12;
+const HOUR = 3600000;
 
 function working(c: Ctx, project: string) {
   return rows(
@@ -97,6 +98,7 @@ export async function peers(
     );
   }
   const lines: string[] = [];
+  let asked = Array.isArray(saved) ? undefined : saved?.asked;
   if (!turn) {
     const shared = absent.size && directory.shared(c, project, [who.person]);
     for (const old of absent.values()) {
@@ -106,10 +108,14 @@ export async function peers(
     }
     const self = people.agent(c, me)!;
     const age = c.now() - (self.said_at ?? c.now());
-    if (!self.working_on) lines.push("You have not said what you are working on. Use declare with working_on.");
-    else if (age > 4 * 3600000)
+    // Asked at the start and at the first prompt after it, which usually brings the work. Then only now and then.
+    const wait = self.working_on ? 4 * HOUR : HOUR / 2;
+    const ask = (!self.working_on || age > wait) && c.now() - (asked ?? 0) >= wait;
+    if (ask && !initial) asked = c.now();
+    if (ask && !self.working_on) lines.push("You have not said what you are working on. Use declare with working_on.");
+    else if (ask)
       lines.push(
-        `You said what you were working on ${Math.floor(age / 3600000)} hours ago. If it has changed, use declare with working_on.\n> ${self.working_on}`,
+        `You said what you were working on ${Math.floor(age / HOUR)} hours ago. If it has changed, use declare with working_on.\n> ${self.working_on}`,
       );
     else if (initial) lines.push(`You said you are working on:\n> ${self.working_on}`);
   }
@@ -136,7 +142,7 @@ export async function peers(
     lines.push(`Open conversations: ${open.join(", ") || "none"}.`);
   }
   if (!lines.length) return { ok: true, body: "", mark: seen ?? "" };
-  const snapshot = JSON.stringify({ leads: [...next.values()], initial: turn && initial });
+  const snapshot = JSON.stringify({ leads: [...next.values()], initial: turn && initial, ...(asked && { asked }) });
   const latest = first(c, "SELECT id,roster FROM peer_marks WHERE reader=? ORDER BY id DESC LIMIT 1", reader);
   const mark =
     latest?.roster === snapshot

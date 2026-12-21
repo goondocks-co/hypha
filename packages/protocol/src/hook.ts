@@ -31,7 +31,8 @@ export const HOOK = {
   renew: { method: "POST", path: "/hook/renew", fields: ["agent", "session", "task", "epoch"] },
   /** News of the other leads. Pass the last PEERS_SEEN mark as seen. No news answers 204.
    * With turn=1 only new or changed work is told. Save that mark too. Other news waits for a call
-   * without turn, including a request to say what you are doing if you have not or it has been four hours. */
+   * without turn, including a request to say what you are doing: at the start and the first call after it, then at most every half
+   * hour, or every four hours when what you said has only grown old. */
   peers: { method: "GET", path: "/hook/peers", fields: ["agent", "session", "seen", "turn"] },
   /** Where to call an agent that runs only when called. No address takes the calling away. */
   wake: { method: "POST", path: "/hook/wake", fields: ["agent", "url", "key"] },
@@ -184,7 +185,7 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     fields: { ...mine, seen: "1" },
     status: 200,
     body: "You have not said what you are working on. Use declare with working_on.",
-    headers: { [PEERS_SEEN]: "1" },
+    headers: { [PEERS_SEEN]: "2" },
   },
   {
     shows: "another lead came",
@@ -201,7 +202,7 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     route: "peers",
     fields: { ...mine, seen: "2" },
     status: 200,
-    body: "You have not said what you are working on. Use declare with working_on.\nEnded: app-ann-2 (yours).",
+    body: "Ended: app-ann-2 (yours).",
     headers: { [PEERS_SEEN]: "3" },
   },
   {

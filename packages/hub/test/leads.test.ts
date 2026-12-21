@@ -51,9 +51,13 @@ it("advances a mark in a turn only for work it told, leaving silent arrivals, en
     expect(later.body).toContain("Ended: departing");
     expect(later.body).toContain("Use declare with working_on");
     expect(later.body).not.toContain("changing");
-    expect((await poll(later.mark)).body).toBe(
-      "You have not said what you are working on. Use declare with working_on.",
-    );
+    // Not at every prompt: again after half an hour.
+    const quiet = await poll(later.mark);
+    expect(quiet.body).toBe("");
+    w.clock.at += 1800000;
+    const again = await poll(later.mark);
+    expect(again.body).toBe("You have not said what you are working on. Use declare with working_on.");
+    expect((await poll(again.mark)).body).toBe("");
   }));
 
 it("reminds after four hours and accepts the same line as fresh", () =>
@@ -70,6 +74,7 @@ it("reminds after four hours and accepts the same line as fresh", () =>
     expect(reminder.body).toContain("4 hours ago");
     expect(reminder.body).toContain("If it has changed");
     expect(reminder.body).toContain("> Checking the build");
+    expect((await poll(reminder.mark)).body).toBe("");
     await ann("declare", update);
     expect((await poll(reminder.mark)).body).toBe("");
   }));

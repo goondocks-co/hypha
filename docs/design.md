@@ -222,8 +222,8 @@ line and when it was said apart from the agent card. A hook can ask `GET /hook/p
 the project, the tasks under way and the session's conversations. Giving back the `x-hypha-seen` mark as
 `seen` asks for leads that came, ended or changed what they are doing. With `turn=1` only new or changed
 lines of work come through. The mark leaves other news for the next call between turns. That call also
-asks for a line if the session has given none and reminds it of a line older than four hours. Workers and
-changes between here and away make no news. After a day away a lead drops out silently until it returns.
+asks for a line if the session has given none, at most every half hour after the first prompt, and reminds
+it every four hours of a line that old. Workers and changes between here and away make no news. After a day away a lead drops out silently until it returns.
 None of this goes in an inbox.
 
 A `message` without a task starts or continues a **conversation** between two agents. Its number (`C-1` and

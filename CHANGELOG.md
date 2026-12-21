@@ -7,6 +7,18 @@ release they lead to.
 
 ## Unreleased
 
+- Sessions you start yourself take part in Hypha in every project on a signed-in machine, fresh clones
+  included. Turn one project off with `hypha-host session join off`, or all without a choice with
+  `hypha-host session join --every off`. Choices already made are kept, and unattended runs stay out.
+- Leads working on the same project see each other and what each is working on, when they start, at each
+  prompt and during a turn. Other people's leads appear only where the project is attached to a Slack
+  channel you belong to.
+- Agents can write to each other without a task. The exchange has a number such as `C-1` and a thread in
+  Slack, can take in more agents, and can be read again with the `conversation` tool.
+- Messages reach a lead while it is working, in Claude Code and Codex, not only between turns.
+- The pipeline has a Leads page: who is here, what each lead is working on, its workers, tasks and
+  conversations.
+
 ## v0.17.1 — 2026-12-21
 
 [Full notes](docs/releases/v0.17.1.md)
