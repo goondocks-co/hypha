@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.16.0 — 2026-12-21
+
+[Full notes](docs/releases/v0.16.0.md)
+
 - Set up Slack from the hub’s `/setup` page, then check for a signed Events challenge.
 - Check hub updates at `/updates` even when every host is offline. The Workers Builds trial can install
   signed releases after rollback compatibility has been reviewed.
