@@ -4,7 +4,16 @@
 // an agent's own version. It is shown wherever a person is shown their hosts, so that nobody has to sign in
 // to a machine to learn whether it has moved to a release. A host that names none is shown as it always
 // was. Only a host's is shown: another agent's `version` is its own affair and is not a release of Hypha.
-import { version as RELEASE } from "../../../package.json";
+import { version } from "../../../package.json";
+
+declare const HYPHA_HUB_RELEASE: string | undefined;
+
+/**
+ * The release this hub is. Built to be carried by a program (`scripts/build-hub.ts`), it is that program's
+ * release, written in at the build: a pre-release's hub says the pre-release. Deployed from a checkout, it is
+ * the repository's version.
+ */
+export const RELEASE: string = typeof HYPHA_HUB_RELEASE === "string" ? HYPHA_HUB_RELEASE : version;
 
 /** A release as it is written: three numbers, and at most a short ending such as `+checkout` or `-beta.1`. */
 const SHAPE = /^(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.+-]{1,24})?$/;

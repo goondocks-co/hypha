@@ -7,6 +7,15 @@ release they lead to.
 
 ## Unreleased
 
+- `hypha-host hub install` puts a hub in your own Cloudflare account, and `hypha-host hub update` moves it
+  to the program's release: the program carries the hub, already built, so there is no checkout and no
+  build. It installs the one Wrangler it needs in a folder of its own, asks which account, and takes over a
+  hub that was deployed from a checkout.
+- With it: `hub status`, `hub rollback`, `hub secrets` (the Slack app's four values, typed unseen),
+  `hub manifest` (the app's manifest with your hub's address filled in), `hub set` (the hub's optional
+  settings and its operators), `hub log` and `hub remove`.
+- A hub's `/health` says which release it runs.
+
 ## v0.13.9 — 2026-12-20
 
 [Full notes](docs/releases/v0.13.9.md)

@@ -47,72 +47,87 @@ Before you let anyone else's work run on a host, read [safety.md](safety.md).
 
 ## 1. The hub, once per Slack workspace
 
-The hub is a Cloudflare Worker, deployed from a checkout of this repository at a release. It needs a
-Cloudflare account, git, [Bun](https://bun.sh) 1.4.0 or newer, and [Node.js](https://nodejs.org) 22.12 or
-newer with npm (`npx` comes with it): Wrangler, the tool that deploys the Worker, runs on Node.js.
+The hub is a Cloudflare Worker in your own Cloudflare account. `hypha-host`, the program that also runs a
+host, puts it there and keeps it on the program's release: it carries the hub of its own release, already
+built, so there is no checkout and nothing to build. It needs a Cloudflare account and
+[Node.js](https://nodejs.org) with npm, 22.19 or newer at the time of writing: Wrangler, Cloudflare's tool
+that deploys a Worker, runs on Node.js. The command says so when the Node.js it finds is too old.
 
 One hub serves one Slack workspace. Work on one repository from one workspace only: task branches are named by
 the task's number (`hypha/t-12`), and two hubs would both use the same names. The Worker holds one set of the app's secrets (bot token for Slack's API,
 client ID and secret for signing in, signing secret), so a second workspace needs its own.
 
-    git clone https://github.com/goondocks-co/hypha.git hypha && cd hypha
-    git checkout "$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-*' origin/main)"
-    bun install
-    cd packages/hub
-    npx wrangler --version          # prints a version: Node.js and npm are in order
-    npx wrangler login              # opens a browser to sign in to Cloudflare
-    npx wrangler deploy
+Install the program on the machine you will deploy from, with the install line of part 2
+([macOS and Linux](#on-macos-and-linux), [Windows](#on-windows)). That line only puts the program on the
+machine; the machine need not take work. Then:
 
-The second line moves the checkout to the newest release: `main` also holds work that no release has yet.
-(`--exclude '*-*'` leaves pre-releases out; without it the line gives the newest tag of any kind.) Git says
-"detached HEAD", which is what is meant: the checkout is at that release and not on a branch.
+    hypha-host hub login       # opens a browser to sign in to Cloudflare
+    hypha-host hub install
 
-`npx wrangler login` can be left out if `CLOUDFLARE_API_TOKEN` holds an API token for your account. Not run:
-`wrangler login`.
+`hub install` says what it is about to do and waits for your yes:
 
-`wrangler deploy` prints the hub's address, such as `https://hypha-hub.you.workers.dev`. That is `<hub>`
-below, and its domain name (`hypha-hub.you.workers.dev`) is `<hub-domain>`. `<hub>/health` answers
-`{"ok":true}` when the Worker is up.
+- The first time, it installs Wrangler with npm into a folder of Hypha's own
+  (`~/.local/state/hypha/tools`): the one version this release's hub was built with. It uses no Wrangler
+  that is already on the machine and installs nothing anywhere else. npm and Wrangler keep what they
+  always keep in folders of their own: npm its cache, Wrangler its log and your Cloudflare sign-in.
+- When your sign-in reaches more than one Cloudflare account it lists them and asks which. `--account <id>`
+  names it instead.
+- It names the Worker it will create, `hypha-hub` unless `--name <worker>` gives another, and deploys it with
+  its Durable Objects and one KV namespace.
+
+`hub login` can be left out if `CLOUDFLARE_API_TOKEN` holds an API token for your account. `--domain <host>`
+serves the hub from a domain of yours that Cloudflare manages, in place of the Worker's own address. Not run:
+the API token and `--domain`.
+
+It ends with the hub's address, such as `https://hypha-hub.you.workers.dev`. That is `<hub>` below.
+`<hub>/health` answers `{"ok":true,"release":"…"}` when the Worker is up, with the release it runs.
+
+On the machine, the command keeps one small file, `~/.config/hypha/hub.json`, readable only by you: the
+account's ID, the Worker's name, its address and what was last deployed. It holds no secret. The hub is
+updated from the machine that has that file. On any other machine, `hypha-host hub install` with the same
+account and name finds the Worker and takes it over: it deploys over it, and the hub's data, settings and
+secrets stay. A hub that was deployed from a checkout of this repository is taken over the same way. No command
+here puts an older hub over a newer one: when the hub runs a newer release than the program, it says so and
+stops (`--force` deploys all the same).
 
 Then the Slack app. The order matters: Slack shows the app's secrets only once the app exists, and the hub
 answers Slack's check of the Events address only once it has the app's signing secret. So the app is made
 without its events first, and gets them once the hub has the secrets.
 
-1. Copy `packages/hub/slack-manifest.json`. In every place it says `YOUR-HUB-ADDRESS` (five), put the
-   `<hub-domain>` alone, without `https://`: the line already has it. The Events line then reads
-   `"request_url": "https://hypha-hub.you.workers.dev/slack/events"`. In this first copy, also leave out
-   the `"event_subscriptions": { … },` block. It comes back in step 4.
+1. `hypha-host hub manifest --first` prints the app's manifest with your hub's address in it and without its
+   events. Copy what it prints (on macOS, `hypha-host hub manifest --first | pbcopy`).
 2. https://api.slack.com/apps → Create New App → Paste a manifest. Paste the copy over the sample, choose
    your workspace under it, Next, then Create and Install. Slack makes the app and installs it to the
    workspace in that one step. Go to App Settings.
-3. From `packages/hub`, give the hub four of the app's values. Each command asks for the value and shows
-   nothing:
+3. `hypha-host hub secrets` asks for four of the app's values, one at a time. Nothing you paste is shown, and
+   the four go to Cloudflare together, not through a command line:
 
-       npx wrangler secret put SLACK_SIGNING_SECRET     # Basic Information → App Credentials → Signing Secret
-       npx wrangler secret put SLACK_CLIENT_ID          # Basic Information → App Credentials → Client ID
-       npx wrangler secret put SLACK_CLIENT_SECRET      # Basic Information → App Credentials → Client Secret
-       npx wrangler secret put SLACK_BOT_TOKEN          # Install App → Bot User OAuth Token
+   - `SLACK_SIGNING_SECRET`: Basic Information → App Credentials → Signing Secret
+   - `SLACK_CLIENT_ID`: Basic Information → App Credentials → Client ID
+   - `SLACK_CLIENT_SECRET`: Basic Information → App Credentials → Client Secret
+   - `SLACK_BOT_TOKEN`: Install App → Bot User OAuth Token
 
-   If Install App shows no token, the app is not installed yet: press Install to Workspace there first.
-4. Give the app its events. In the app's settings, App Manifest (under Features): paste the whole manifest,
-   with the `event_subscriptions` block this time and the same domain name, and Save Changes. Slack asks the
-   hub at `/slack/events` to answer a challenge, and the hub does now that it has the signing secret; Slack
-   then says "Changes saved". If Slack says the address did not answer, check the domain name and that step 3
-   ran, then save again.
+   If Install App shows no token, the app is not installed yet: press Install to Workspace there first. Run
+   again, it asks only for the ones the hub does not have; `--all` asks for all four.
+4. Give the app its events. `hypha-host hub manifest` prints the whole manifest. In the app's settings, App
+   Manifest (under Features): paste it over what is there and Save Changes. Slack asks the hub at
+   `/slack/events` to answer a challenge, and the hub does now that it has the signing secret; Slack then
+   says "Changes saved". If Slack says the address did not answer, check that step 3 ran, then save again.
 5. In Slack, invite the app to a channel: `/invite @Hypha`.
 
 `/hypha` with nothing after it answers "Nobody is connected right now." The hub is up. Without
 `SLACK_BOT_TOKEN` the hub answers commands, but what it would have shown in threads is dropped, and is not
 shown later when you set the token.
 
-Optional settings in `packages/hub/wrangler.jsonc` under `vars`:
+Optional settings. `hypha-host hub set` shows them; `hypha-host hub set RETAIN_DAYS 30` changes one. The
+Worker itself keeps them, through every later deploy. Changing one of these three deploys the hub again, at
+this program's release, and the command says so first when that also moves the hub to a newer release:
 
 - `CLOSE_AFTER_HOURS`: how long a task may wait for someone to take it or approve it before the hub
   closes it. 24 unless set; 1 to 720. It is for tasks nobody holds. A task that an agent holds and that
   has asked a person a question is not closed by it: it waits until it is answered, or a person stops it.
 - `RETAIN_DAYS` sets how long the hub keeps a finished task and its events and inbox items after the
-  task's last change. The default is 90 days. Both time settings use their default when missing or
-  invalid and keep positive values within 1 to 720. The hub keeps usage for this long or 30 days,
+  task's last change. The default is 90 days; 1 to 720. The hub keeps usage for this long or 30 days,
   whichever is longer. The hub clears its own records and the messages stay in Slack.
 - `SLASH_COMMAND`: the command's name when it is not `/hypha` (a second app beside a first). Change the
   manifest's command to match.
@@ -120,34 +135,50 @@ Optional settings in `packages/hub/wrangler.jsonc` under `vars`:
 **Operators.** Each person takes back their own sign-ins. For the times they cannot (they have left, or the
 machine is lost and they are away), name one or two people who can do it for them:
 
-    npx wrangler secret put OPERATORS      # Slack member IDs, separated by commas or spaces: U012AB3CD, U045EF6GH
+    hypha-host hub set OPERATORS "U012AB3CD, U045EF6GH"      # Slack member IDs, separated by commas or spaces
 
 A member ID is in a person's Slack profile, under the three dots: Copy member ID. An operator types
 `/hypha unlink @person`, which takes back every sign-in of that person's (`/hypha unlink @person <label>`
 only the ones with that label), and can do nothing else: no reading anyone's work, no settings. The person's Home tab says who did it, and the hub keeps a line of it.
 It keeps nobody out: someone still in the workspace can sign in again, so a person who should not come back
 is removed from the Slack workspace, which is where Hypha learns who anyone is. Until the setting names
-someone, nobody can take back another person's sign-ins. It is set the way the secrets are, not in
-`wrangler.jsonc`, so that it stays out of the file and holds through every deploy. A hub that serves more
-than one workspace writes `T….U…`, the workspace's ID before the member's.
+someone, nobody can take back another person's sign-ins. The hub keeps it the way it keeps the app's
+secrets, so setting it deploys nothing. `hypha-host hub set OPERATORS none` names nobody again. A hub that
+serves more than one workspace writes `T….U…`, the workspace's ID before the member's.
 
-To update the hub to a newer release: from the top of the checkout, `git fetch --tags origin`, the
-`git checkout` line above again, `bun install`, then from `packages/hub` run `npx wrangler deploy` again. Its
-data is kept and brought up to date when the workspace's object starts. A call that fails at the restart is
-made again by the host's next poll or renewal. Each release's notes say when hosts or the plugin must be
-updated with it.
+To update the hub to a newer release, on the machine it was installed from:
 
-Hosts and sessions update their program by themselves (see "Updating a host"), so a hub is often the older
-of the two, and each release's program works with the hub of the release before it. A hub says which release
-it was deployed from, and a host's page and a session's status (`/hypha:status`) show it. When it is older
-than the program works with, both say so, with these lines to run. A hub deployed from a checkout that is
-between two releases gives the earlier one's number: deploy from a release's tag.
+    hypha-host update          # the program first: it carries the hub it deploys
+    hypha-host hub status      # the release the hub runs, and this program's
+    hypha-host hub update
 
-To remove the hub: take every host off first (see "Removing a host"). Then from `packages/hub` run
-`npx wrangler delete` and say yes. That removes the Worker and its Durable Objects, and leaves the KV
-namespace: `npx wrangler kv namespace list` shows it, named after the Worker and ending `-oauth-kv`, and
-`npx wrangler kv namespace delete --namespace-id <its id>` removes it. Delete the app in Slack at
-https://api.slack.com/apps: the app, Basic Information, Delete App at the foot of the page.
+`hub update` deploys the hub of the program's own release, and does nothing when the hub is already there.
+On a machine that runs a host or sessions the program has kept itself current (see "Updating a host") and
+the first line finds nothing to do; a machine that only deploys the hub updates its program with that
+line. The hub's data is kept and brought up to date when the workspace's object starts. A call that fails
+at the restart is made again by the host's next poll or renewal. Each release's notes say when hosts or
+the plugin must be updated with it.
+
+`hypha-host hub rollback` puts back the version that was serving before the last deploy from this machine.
+It moves the hub's code back and not its data, so it is for a deploy that does not start or answer, used
+soon after. A version of a Worker holds its settings and secrets beside its code, so those come back as they
+were too: an operator named or a Slack secret changed since that version is the older one again, and the
+command says so before it asks. Cloudflare takes no secret for a Worker that has been moved back: deploy again
+(`hypha-host hub update --force`) before `hub secrets` or `hub set OPERATORS`.
+
+Hosts and sessions update their program by themselves, so a hub is often the older of the two, and each
+release's program works with the hub of the release before it. A hub says which release it runs, and a
+host's page and a session's status (`/hypha:status`) show it. When it is older than the program works with,
+both say so, with the command to run.
+
+To remove the hub: take every host off first (see "Removing a host"). Then `hypha-host hub remove`. It asks
+you to type the Worker's name (`--yes` does not stand in for it), then deletes the Worker with its Durable
+Objects, its KV namespace, and what the command kept on the machine: `hub.json` and the Wrangler it
+installed. The namespace is deleted only when it is the one the Worker was bound to and is named after the
+Worker (ending `-oauth-kv`), as the one `hub install` made is; any other is named and left to you. Your
+Cloudflare sign-in is Wrangler's, shared with any other Wrangler on the machine, and stays:
+`hypha-host hub remove --logout` ends it too. Delete the app in Slack at https://api.slack.com/apps: the
+app, Basic Information, Delete App at the foot of the page.
 
 ## 2. A host, once per machine that takes work
 
@@ -1187,7 +1218,7 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 
 - `/hypha` itself does not answer, or Slack says the app did not respond: the hub's address in the manifest is wrong,
   the hub is down, or `SLACK_SIGNING_SECRET` is not the app's (the hub then refuses Slack). Check the five addresses
-  in the app's manifest, then `curl <hub>/health`. `npx wrangler tail`, run in `packages/hub`, shows the hub's log live.
+  in the app's manifest, then `curl <hub>/health`. `hypha-host hub log`, on the machine the hub was installed from, shows the hub's log live.
 - `/hypha` answers but a mention opens nothing: the app is not in the channel (`/invite @Hypha`), or Event
   Subscriptions were not set in step 4.
 - Tasks open but threads stay empty: `SLACK_BOT_TOKEN` is not set on the Worker (step 5), or was replaced.

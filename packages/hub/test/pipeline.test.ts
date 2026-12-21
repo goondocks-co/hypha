@@ -261,6 +261,8 @@ describe("a browser", () => {
     // The hub's address alone leads here: it is what someone given only that address opens.
     const root = await get("/");
     expect([root.status, root.headers.get("location")]).toEqual([302, "/pipeline"]);
+    // And it says, to anyone, that it is up and which release it runs: what `hypha-host hub status` reads.
+    expect(await (await get("/health")).json()).toEqual({ ok: true, release: RELEASE });
 
     const s = await signIn({ workspace: "TPIPE", person: "UPIPE", name: "Pat" });
     expect(s.toSlack.origin + s.toSlack.pathname).toBe("https://slack.com/openid/connect/authorize");

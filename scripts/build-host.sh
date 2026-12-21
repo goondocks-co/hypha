@@ -9,6 +9,10 @@ set -eu
 version=$1 out=$2 target=${3:-}
 case $0 in */*) dir=${0%/*} ;; *) dir=. ;; esac
 root=$(cd "$dir/.." && pwd)
+# The host carries the hub, built: what `hypha-host hub install` and `hub update` deploy. A compile does not
+# fail for a file that is not there, so it is built first and looked for.
+bun "$root/scripts/build-hub.ts" "$version"
+[ -s "$root/packages/hub/dist/hub.bundle" ] || { echo "the hub was not built" >&2; exit 1; }
 # The two --no-compile flags: the file must not read a .env or a bunfig.toml from whatever folder it is run in.
 exec bun build --compile --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
   ${target:+"--target=bun-$target"} --define "HYPHA_BUILD_VERSION=\"$version\"" \

@@ -54,6 +54,18 @@ jobs:
           "$RUNNER_TEMP/hypha-host" relay 18999 "$RUNNER_TEMP/none" -- true
           # The client for a turn over the Agent Client Protocol is in the file, with the protocol's library.
           test "$("$RUNNER_TEMP/hypha-host" acp-turn || true)" = '{"t":"error","message":"usage: acp-turn <settings file> <prompt> [session]"}'
+      # The file carries the hub and can deploy it: it installs the Wrangler that built the hub into a folder
+      # of its own and asks Cloudflare who is signed in. Nobody is, here, and that is as far as it goes.
+      - name: The compiled host installs its Wrangler and reaches Cloudflare's sign-in
+        env:
+          HYPHA_HOME: ${{ runner.temp }}/hub-home
+          HYPHA_STATE: ${{ runner.temp }}/hub-state
+        run: |
+          "$RUNNER_TEMP/hypha-host" hub install --yes > "$RUNNER_TEMP/hub.out" 2>&1 || true
+          cat "$RUNNER_TEMP/hub.out"
+          grep -q "Wrangler is not signed in to Cloudflare" "$RUNNER_TEMP/hub.out"
+          ls "$HYPHA_STATE"/tools/wrangler-*/node_modules/wrangler/bin/wrangler.js
+          test ! -e "$HYPHA_HOME/hub.json"
 
   # Windows, on both of its processors: the host, and the plugins' hooks in the shell Git brings and in
   # both PowerShells. A
@@ -80,6 +92,18 @@ jobs:
           scripts/build-host.sh 0.0.0-rc.0 "$RUNNER_TEMP/hypha-host.exe"
           test "$("$RUNNER_TEMP/hypha-host.exe" --version | tr -d '\r')" = 0.0.0-rc.0
           test "$("$RUNNER_TEMP/hypha-host.exe" acp-turn | tr -d '\r' || true)" = '{"t":"error","message":"usage: acp-turn <settings file> <prompt> [session]"}'
+      # The file carries the hub and can deploy it: it installs the Wrangler that built the hub into a folder
+      # of its own and asks Cloudflare who is signed in. Nobody is, here, and that is as far as it goes.
+      - name: The compiled host installs its Wrangler and reaches Cloudflare's sign-in
+        env:
+          HYPHA_HOME: ${{ runner.temp }}/hub-home
+          HYPHA_STATE: ${{ runner.temp }}/hub-state
+        run: |
+          "$RUNNER_TEMP/hypha-host.exe" hub install --yes > "$RUNNER_TEMP/hub.out" 2>&1 || true
+          cat "$RUNNER_TEMP/hub.out"
+          grep -q "Wrangler is not signed in to Cloudflare" "$RUNNER_TEMP/hub.out"
+          ls "$HYPHA_STATE"/tools/wrangler-*/node_modules/wrangler/bin/wrangler.js
+          test ! -e "$HYPHA_HOME/hub.json"
       # Against that file served from this machine: it is installed when it is the one the checksums list,
       # and nothing is when it is not.
       - name: The install script installs a release's file, and refuses one that is not the release's
