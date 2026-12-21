@@ -206,3 +206,29 @@ it("shows leads, workers, tasks and thread links only in the viewer's own scope"
     await w.shown();
     expect(page(w, "U2")).toMatch(/thread\/C1-.*?gamma<\/a>/);
   }));
+
+it("keeps changed lines and endings beyond twelve for the next ordinary poll", () =>
+  world(async (w) => {
+    const { ann, agent, poll } = await reader(w);
+    await ann("declare", { agent, working_on: "Following" });
+    for (let i = 0; i < 28; i++) await ann("declare", lead("peer-" + i));
+    const first = await poll();
+    expect((await poll(first.mark)).body).toBe("");
+    for (let i = 0; i < 28; i++)
+      await ann(
+        "declare",
+        i < 14
+          ? { agent: "peer-" + i, working_on: "Build " + i }
+          : { agent: "peer-" + i, available: false, card: { project: PROJECT, ended: true } },
+      );
+    const one = await poll(first.mark);
+    const two = await poll(one.mark);
+    const three = await poll(two.mark);
+    expect(one.body).toMatch(/16 more.*follow/i);
+    expect(two.body).toMatch(/4 more.*follow/i);
+    expect(three.body).not.toContain("more");
+    const names = [one, two, three].flatMap((r) => r.body.match(/peer-\d+/g) ?? []);
+    expect(names).toHaveLength(28);
+    expect(new Set(names).size).toBe(28);
+    expect((await poll(three.mark)).body).toBe("");
+  }));

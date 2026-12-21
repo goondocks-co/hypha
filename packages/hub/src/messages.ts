@@ -7,7 +7,7 @@ import { deliver, get, record } from "./tasks";
 /** Why this thread takes no more from agents now, if it does not. */
 export function tripped(c: Ctx, contextId: string): string | null {
   const conversation = contextId.startsWith("C-");
-  const why = `The thread of ${contextId} has been paused: its agents sent more than ${BREAKER_COUNT} messages in ${BREAKER_WINDOW_MS / 60_000} minutes. ${conversation ? "A person must reply in its thread." : "A person must say go on."}`;
+  const why = `The thread of ${contextId} has been paused: its agents sent more than ${BREAKER_COUNT} messages in ${BREAKER_WINDOW_MS / 60_000} minutes. ${conversation ? `An owner of a participant can say /hypha go ${contextId} in Slack.` : "A person must say go on."}`;
   const thread = conversation
     ? "FROM events e WHERE e.conversation = ?"
     : "FROM events e JOIN tasks t ON t.id = e.task_id WHERE t.context_id = ?";
@@ -48,6 +48,21 @@ function threadAnchor(c: Ctx, contextId: string) {
 }
 
 export function reset(c: Ctx, contextId: string, by: Actor): Result {
+  if (contextId.startsWith("C-")) {
+    if (
+      !by.startsWith("person:") ||
+      !first(
+        c,
+        `SELECT 1 FROM participants p JOIN conversations c ON c.id=p.conversation
+         WHERE p.conversation=? AND p.owner=? AND c.closing=0`,
+        contextId,
+        by.slice(7),
+      )
+    )
+      return { ok: false, error: "not_found", message: "That conversation is not yours to continue." };
+    record(c, null, "breaker_reset", by, {}, contextId);
+    return { ok: true };
+  }
   const anchor = threadAnchor(c, contextId);
   if (!anchor) return { ok: false, error: "not_found", message: `There is no task ${contextId}.` };
   record(c, anchor, "breaker_reset", by, {});

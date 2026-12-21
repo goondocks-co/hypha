@@ -1,5 +1,6 @@
 // The routes a harness's hooks call: forms in, plain words out, and nothing a tool call could not do.
-import { env, SELF } from "cloudflare:test";
+import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { PROJECT, shareProject } from "./sharing";
 import {
   CORE_AGENT,
   GIVEN_NAME,
@@ -36,6 +37,7 @@ async function world() {
   });
   const ann = await signIn("U1");
   return {
+    share: () => runInDurableObject(hub, (_, state) => shareProject({ sql: state.storage.sql, now: Date.now })),
     ann: as(ann),
     annBearer: ann,
     bob: as(await signIn("U2")),
@@ -77,8 +79,9 @@ describe("what hooks call", () => {
   });
 
   it("gives what arrived as words, and again until the hook says it was read", async () => {
-    const { ann, bob } = await world();
-    await ann.post("/hook/declare", { agent: "lead-app", kind: "session", available: "1" });
+    const { ann, bob, share } = await world();
+    await share();
+    await ann.post("/hook/declare", { agent: "lead-app", kind: "session", project: PROJECT, available: "1" });
     expect((await ann.get("/hook/inbox?agent=lead-app")).status).toBe(204);
     await bob.call("declare", { agent: "bob-session", kind: "session" });
     const made = await bob.call("create_task", {
@@ -98,8 +101,9 @@ describe("what hooks call", () => {
   });
 
   it("says where work that builds on other tasks' work begins, in the words of its offer", async () => {
-    const { ann, bob } = await world();
-    await ann.post("/hook/declare", { agent: "lead-app", kind: "session", available: "1" });
+    const { ann, bob, share } = await world();
+    await share();
+    await ann.post("/hook/declare", { agent: "lead-app", kind: "session", project: PROJECT, available: "1" });
     await bob.call("declare", { agent: "bob-session", kind: "session" });
     for (const ask of ["One part", "Other part"]) {
       const { task } = await bob.call("create_task", { agent: "bob-session", ask, assignee: "bob-session" });
@@ -232,6 +236,7 @@ describe("the recorded exchanges", () => {
     const { ann, bob } = w;
     const session = () => ann.post("/hook/declare", listed);
     const offer = async () => {
+      await w.share();
       await session();
       await bob.call("declare", { agent: "bob-session", kind: "session" });
       await bob.call("create_task", { agent: "bob-session", ask: "Is the build green?", assignee: "app-ann" });
@@ -326,7 +331,8 @@ describe("a name that went to another session", () => {
     two = { ...one, session: SESSION_TWO };
 
   it("is the second session's alone: the first is refused under it, reads and acknowledges nothing, and is named anew", async () => {
-    const { ann, bob } = await world();
+    const { ann, bob, share } = await world();
+    await share();
     await ann.post("/hook/declare", { ...one, available: "1" });
     await ann.post("/hook/declare", { ...one, available: "0", ended: "1" });
     expect((await ann.post("/hook/declare", { ...two, available: "1" })).headers.get(GIVEN_NAME)).toBe("app-ann");
@@ -355,7 +361,8 @@ describe("a name that went to another session", () => {
   });
 
   it("is found out by a hook that was waiting under it when it went, which is given nothing", async () => {
-    const { ann, bob } = await world();
+    const { ann, bob, share } = await world();
+    await share();
     await ann.post("/hook/declare", { ...one, available: "1" });
     const waiting = ann.get(`/hook/inbox?agent=app-ann&session=${SESSION_ONE}&wait=20`);
     // The machine saw the session's process go and said so, while a hook of it was still waiting; the next
@@ -456,4 +463,14 @@ it("refuses peer news under a name that changed hands, and gives the new holder 
   const next = await ann.get(path(SESSION_TWO) + "&seen=" + seen);
   expect(next.status).toBe(200);
   expect(next.headers.get(PEERS_SEEN)).not.toBe(seen);
+});
+
+it("answers a wake change for a hidden session just as for a missing name", async () => {
+  const { ann, bob } = await world();
+  await ann.post("/hook/declare", { agent: "private-session", kind: "session", project: PROJECT });
+  const attempt = async (agent: string) => {
+    const r = await bob.post("/hook/wake", { agent });
+    return [r.status, (await r.text()).replace(agent, "name")];
+  };
+  expect(await attempt("private-session")).toEqual(await attempt("missing-session"));
 });

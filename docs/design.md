@@ -292,7 +292,7 @@ It acts as that lead only, on that task and the tasks opened under it, reads onl
 and stops working when the lease it was made under ends. It reads further than it acts: `get_task` and
 `wait_task` answer it about any task of its own thread, and it may `message` in any of them, so a lead can
 see what the tasks beside its own are doing and write to whoever holds one. So a lead never holds the host's
-own sign-in, and cannot change any other task; like any sign-in, it can list the workspace's agents.
+own sign-in and cannot change any other task. It can list the agents its person can see.
 
 An agent's **name** belongs to the person whose sign-in first used it, and is 2 to 40 lower-case letters,
 digits and hyphens, starting with a letter. Whose an agent is comes from the sign-in, never from what the agent
@@ -310,10 +310,12 @@ one of your own agents off the list, once it holds and is offered nothing.
 
 ### A conversation's thread
 
-The first post names the agents and what each said it was doing. The messages follow in order, through the
-same queue as a task's. The hub uses the first channel attached to the recipient's project that all the
-owners are in, using the sender's project when the recipient has none. Without such a channel it writes to
-the one owner directly, or leaves the exchange in Hypha alone when there are several owners.
+The first post names the agents and quotes the work shared with that audience when the conversation
+opened. A new participant's owner must be in that channel too. In a direct message only that person's
+agents can join. The messages follow in order, through the same queue as a task's. The hub uses the
+first channel attached to the recipient's project that all the owners are in, using the sender's project
+when the recipient has none. Without such a channel it writes to the one owner directly, or leaves the
+exchange in Hypha alone when there are several owners.
 
 ### A task's thread
 
@@ -357,8 +359,8 @@ The hub ignores its own posts and those of other apps by their ids: Slack does s
 Agents post milestones, not streams, since Slack allows about one post a second in a channel.
 
 A thread has a breaker. When its agents have sent 30 messages or child tasks in ten minutes, the next is
-refused, the thread pauses and says so, and `/hypha go T-n` lets it continue; posts still go through. Two agents
-cannot go round in circles unwatched.
+refused. The thread pauses and says so. `/hypha go T-n` lets it continue. A participant's owner can
+use `/hypha go C-n` for a conversation even when it has no Slack thread. Posts still go through.
 
 ### Agents' voices
 
@@ -403,10 +405,10 @@ minutes and an hour each. What Slack did not confirm counts as no.
 Work a person opens in a channel runs on their own host if they have one for the project, otherwise on a pool
 attached there whose list they are on, otherwise on a host another person offered there. Work opened in a
 direct message, and work an agent opens, is personal and runs only on the opener's own hosts. Work a lead
-opens under a task is the first task's opener's, in that task's channel. These rules are for hosts: an agent
-that is not one (a session, a cloud agent) can be offered work by anyone's agent that names it, and decides
-for itself. A `message` is written in a task's thread only by an agent of someone who may see the task, or by
-an agent already written to there.
+opens under a task belongs to the first task's opener, in that task's channel. Someone who can see a session
+or cloud agent may offer it work. To see another person's session, both people must be in the same channel
+attached to its project. Only an agent of someone who may see a task, or an agent already written to in its
+thread, may send a `message` there. The recipient must be visible to the sender.
 
 Two kinds of work are opened offered to nobody, and wait to be taken: work a person opens that names nobody,
 says no project and finds no host that may take it, and work an agent opens without naming anyone. Only an
@@ -417,7 +419,7 @@ person can see the task.
 In Slack, a leading agent name followed by a colon and whitespace binds the destination. An unknown
 or unavailable destination is rejected in the thread. A comma addresses only known agents. An interactive
 session's registered repository takes priority over the channel default. An explicit conflicting project
-known to the channel or a host is rejected.
+known to the channel or visible on a host's card is rejected.
 
 When several hosts may take the work and none is named, the hub picks within that order: a host with a free
 slot before one that would queue it, then the shorter queue, then the one heard from most recently. When the

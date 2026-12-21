@@ -25,35 +25,59 @@ export async function learn(c: Ctx, read?: channels.Read, project?: string) {
   for (const channel of new Set(needed.map((a) => a.channel))) await channels.learnMembers(c, read, channel);
 }
 
+export async function learnFor(c: Ctx, read: channels.Read | undefined, person: string, name: string) {
+  const a = agent(c, name);
+  if (a && a.owner !== person && projectOf(a)) await learn(c, read, projectOf(a));
+}
+
 export function shared(c: Ctx, project: string, owners: string[]) {
   return attached(c).find(
     (a) => a.project === project.toLowerCase() && owners.every((o) => channels.inChannel(c, a.channel, o)),
   )?.channel;
 }
 
+/** The viewer and the owner must be together in one channel. Two separate attachments do not count. */
+export function knows(c: Ctx, person: string, owner: string, project: string) {
+  return person === owner || !!shared(c, project, [person, owner]);
+}
+
 /** The same view for a directory, peer news and the choice of whom to write to. Filter by project last,
  * so even asking about one particular project cannot give away a hidden one on a host. */
 export function visible(c: Ctx, person: string, project?: string, name?: string) {
-  const allowed = new Set(
-    attached(c)
-      .filter((a) => channels.inChannel(c, a.channel, person))
-      .map((a) => a.project),
-  );
-  const known = (p: string) => allowed.has(p.toLowerCase());
+  const seen = new Map<string, boolean>();
   function show(a: Agent): Agent[] {
     if (a.owner === person) return [a];
-    if (a.kind === "session" || a.kind === "worker") return known(projectOf(a)) ? [a] : [];
+    const known = (p: string) => {
+      const key = JSON.stringify([a.owner, p.toLowerCase()]);
+      if (!seen.has(key)) seen.set(key, knows(c, person, a.owner, p));
+      return seen.get(key)!;
+    };
+    const live = known(projectOf(a));
     const card = { ...a.card };
+    if (a.kind === "session" || a.kind === "worker") {
+      if (!live) return [];
+      // Hooks include the machine's name in this line. The harness has a field of its own.
+      delete card.description;
+      if (a.kind === "worker" && typeof card.lead === "string") {
+        const parent = agent(c, card.lead.toLowerCase());
+        if (!parent || parent.owner !== a.owner || !known(projectOf(parent))) delete card.lead;
+      }
+    }
     const hidden = [projectOf(a), ...list(card.projects), ...list(card.cannotPush)].filter((p) => p && !known(p));
     for (const key of ["projects", "cannotPush"]) if (key in card) card[key] = list(card[key]).filter(known);
-    if (!known(projectOf(a))) delete card.project;
+    const result = { ...a, card };
+    if (!live) {
+      delete card.project;
+      delete result.working_on;
+      delete result.said_at;
+    }
     if (typeof card.description === "string") {
       let description = card.description;
       for (const p of hidden.sort((a, b) => b.length - a.length))
         description = description.replace(new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[private]");
       card.description = description;
     }
-    return [{ ...a, card }];
+    return [result];
   }
   const one = name === undefined ? undefined : agent(c, name);
   return (name === undefined ? agents(c) : one ? [one] : [])

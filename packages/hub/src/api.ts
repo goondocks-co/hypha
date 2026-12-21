@@ -205,6 +205,11 @@ export async function call(
     }
     case "create_task": {
       const d = a as ToolArgs<"create_task">;
+      if (d.assignee) {
+        await directory.learnFor(c, read, who.person, d.assignee.toLowerCase());
+        if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
+        if (!people.mayActAs(c, who, me)) return no("not_yours", "Your agent changed. Check whoami.");
+      }
       if (who.taskId && !d.parent_id) d.parent_id = who.taskId;
       if (d.parent_id) {
         if (!inScope(c, who, d.parent_id)) return no("not_yours", `This token is for ${who.taskId} only.`);
@@ -301,12 +306,18 @@ export async function call(
       if (d.task_id === undefined) return conversations.send(c, who.person, me, d, read);
       if (d.conversation !== undefined) return no("invalid", "Give task_id or conversation, never both.");
       if (d.to === undefined) return no("invalid", "Give to with task_id.");
+      const to = d.to.toLowerCase();
+      await directory.learnFor(c, read, who.person, to);
       // A thread is written in by those with a part in it: who may see the task, and an agent already written to there.
       const t = tasks.get(c, d.task_id);
       if (!who.taskId && t && read) await pipeline.learnVisibility(c, read, who.person, t);
       if (!t || (!who.taskId && !pipeline.sees(c, who.person, t) && !tasks.addressed(c, me, t.contextId)))
         return no("not_found", `There is no task ${d.task_id}.`);
-      return messages.message(c, me, d.to.toLowerCase(), d.text, d.task_id);
+      if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
+      if (!people.mayActAs(c, who, me)) return no("not_yours", "Your agent changed. Check whoami.");
+      if (!directory.visible(c, who.person, undefined, to).length)
+        return no("not_found", `There is no agent named ${to}.`);
+      return messages.message(c, me, to, d.text, d.task_id);
     }
     case "task_token": {
       const d = a as ToolArgs<"task_token">;

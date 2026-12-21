@@ -1,6 +1,7 @@
 // What a signed-in caller may and may not do, through the same door every tool call uses.
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { used } from "./used";
+import { PROJECT, shareProject } from "./sharing";
 import { describe, expect, it } from "vitest";
 import { BREAKER_COUNT, LEASE_MS } from "@hypha/protocol";
 import root from "../../../package.json";
@@ -46,11 +47,12 @@ describe("who may do what", () => {
     }));
 
   it("lets only those with a part in a thread write in it", () =>
-    world(async ({ as }) => {
+    world(async ({ as, c }) => {
+      await shareProject(c);
       const ann = await as("U1"),
         bob = await as("U2");
-      await ann("declare", { agent: "ann-s", kind: "session" });
-      await bob("declare", { agent: "bob-s", kind: "session" });
+      await ann("declare", { agent: "ann-s", kind: "session", card: { project: PROJECT } });
+      await bob("declare", { agent: "bob-s", kind: "session", card: { project: PROJECT } });
       expect(await ann("create_task", { agent: "ann-s", ask: "Something of Ann's own" })).toMatchObject({
         ok: true,
         task: { id: "T-1" },
@@ -168,7 +170,8 @@ describe("who may do what", () => {
       expect(await ann("create_task", { agent: "claude-ann", ask: "Fix the build", assignee: "host-b" })).toMatchObject(
         { ok: false, error: "not_yours" },
       );
-      await bob("declare", { agent: "claude-bob", available: true });
+      await shareProject(c);
+      await bob("declare", { agent: "claude-bob", available: true, card: { project: PROJECT } });
       expect(
         await ann("create_task", { agent: "claude-ann", ask: "Fix the build", assignee: "claude-bob" }),
       ).toMatchObject({ ok: true, task: { id: "T-1", createdBy: "agent:claude-ann" } });
@@ -228,9 +231,11 @@ describe("who may do what", () => {
     }));
 
   it("lets only the holder of a task open one under it", () =>
-    world(async ({ as }) => {
+    world(async ({ as, c }) => {
+      await shareProject(c);
       const ann = await as("U1"),
         bob = await as("U2");
+      await bob("declare", { agent: "host-b", card: { project: PROJECT } });
       await ann("create_task", { agent: "host-a", ask: "Whole" });
       await ann("claim", { agent: "host-a", task_id: "T-1" });
       expect(await bob("create_task", { agent: "host-b", ask: "Part", parent_id: "T-1" })).toMatchObject({
@@ -393,12 +398,13 @@ describe("a task taken up again by its holder", () => {
 
 describe("the tasks of one thread", () => {
   it("are listed by get_task, oldest first and cut short, to whoever may see the task", () =>
-    world(async ({ as }) => {
+    world(async ({ as, c }) => {
+      await shareProject(c);
       const ann = await as("U1"),
         bob = await as("U2"),
         cat = await as("U3");
       await ann("declare", { agent: "ann-s", kind: "session" });
-      await bob("declare", { agent: "bob-s", kind: "session", available: true });
+      await bob("declare", { agent: "bob-s", kind: "session", available: true, card: { project: PROJECT } });
       await ann("create_task", { agent: "ann-s", ask: "Whole. ".repeat(100), assignee: "ann-s" });
       await ann("claim", { agent: "ann-s", task_id: "T-1" });
       await ann("create_task", { agent: "ann-s", ask: "Part", parent_id: "T-1", assignee: "bob-s" });
@@ -679,6 +685,7 @@ describe("the breaker", () => {
   it("pauses a thread whose agents will not stop talking, until a person says go on", () =>
     world(async ({ c, as }) => {
       const ann = await as("U1");
+      await ann("declare", { agent: "host-b", kind: "host" });
       await ann("create_task", { agent: "host-a", ask: "Whole" });
       for (let i = 0; i < BREAKER_COUNT - 1; i++)
         expect(await ann("message", { agent: "host-a", to: "host-b", text: `ping ${i}`, task_id: "T-1" })).toEqual({
@@ -855,7 +862,8 @@ describe("over HTTP", () => {
     const hub = env.HUB.getByName("T0WAIT");
     const a = await hub.issue("U1", "mac"),
       b = await hub.issue("U2", "vm");
-    await hub.call(b, "declare", { agent: "claude-bob" });
+    await runInDurableObject(hub, (_, state) => shareProject({ sql: state.storage.sql, now: Date.now }));
+    await hub.call(b, "declare", { agent: "claude-bob", card: { project: PROJECT } });
     const started = Date.now();
     const waiting = hub.call(b, "inbox", { agent: "claude-bob", wait_s: 20 });
     await hub.call(a, "create_task", { agent: "claude-ann", ask: "Fix the build", assignee: "claude-bob" });

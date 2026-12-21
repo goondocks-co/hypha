@@ -20,6 +20,12 @@ export const WAKE_TRIES = 3;
 /** POST to an address with a key. Resolves to the HTTP status; throws when the address cannot be reached. */
 export type Post = (url: string, key: string, body: unknown) => Promise<number>;
 
+export const missing = (name: string) => ({
+  ok: false as const,
+  error: "not_found" as const,
+  message: `There is no agent named ${name}. It must say what it is first (declare).`,
+});
+
 /** Set, change or (with no address) remove where an agent is called. Only its own person may. Set again, it is called for what is still waiting. */
 export function set(
   c: Ctx,
@@ -30,12 +36,7 @@ export function set(
 ): Result<{ agent: string; woken: boolean }> {
   name = name.toLowerCase();
   const a = first(c, "SELECT owner FROM agents WHERE name = ?", name);
-  if (!a)
-    return {
-      ok: false,
-      error: "not_found",
-      message: `There is no agent named ${name}. It must say what it is first (declare).`,
-    };
+  if (!a) return missing(name);
   if (a.owner !== person)
     return { ok: false, error: "not_yours", message: `The name ${name} belongs to someone else's agent.` };
   if (url && !/^https:\/\/[^\s/]+\S*$/.test(url))

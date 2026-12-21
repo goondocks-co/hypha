@@ -496,8 +496,7 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, t?: Task)
         ? { channel: th.channel as string, text: `${front.id}: ${front.ask.slice(0, 200)}`, blocks: card(c, front) }
         : {
             channel: String(th.channel),
-            text: conversations
-              .introduction(c, context)
+            text: String(e.data.introduction ?? context)
               .replaceAll("&", "&amp;")
               .replaceAll("<", "&lt;")
               .replaceAll(">", "&gt;"),
@@ -788,6 +787,12 @@ function seen(c: Ctx, id: string): boolean {
   ).rowsWritten;
 }
 
+const requestText = (ev: Record<string, any>) =>
+  String(ev.text ?? "")
+    .replace(/<@[A-Z0-9]+>/g, "")
+    .trim();
+const destination = (text: string) => text.match(/^([a-z][a-z0-9-]{1,39})\s*([:,])\s+([\s\S]+)$/i);
+
 /** One delivery from Slack's Events API. Slack sends again when it gets no quick answer, so each is handled once. */
 export function onEvent(
   c: Ctx,
@@ -799,9 +804,7 @@ export function onEvent(
   // Hypha's own posts come back as events, and so do other apps'. Only people open or steer work here.
   if (ev.bot_id || ev.subtype || !ev.user || (ev.app_id && ev.app_id === envelope.api_app_id)) return;
   const by: Actor = `person:${ev.user}`,
-    text = String(ev.text ?? "")
-      .replace(/<@[A-Z0-9]+>/g, "")
-      .trim();
+    text = requestText(ev);
   people.sawPerson(c, ev.user);
   if ((ev.channel_type === "im" || ev.type === "app_home_opened") && typeof ev.channel === "string")
     rememberDM(c, ev.user, ev.channel);
@@ -860,11 +863,12 @@ export function onEvent(
     if (seen(c, key)) return;
     // A colon explicitly addresses an agent even when the name is wrong. A comma also
     // works for known names, while "please, ..." remains ordinary text.
-    const m = text.match(/^([a-z][a-z0-9-]{1,39})\s*([:,])\s+([\s\S]+)$/i);
+    const m = destination(text);
     const name = m?.[1]?.toLowerCase();
-    const named = name && (m?.[2] === ":" || people.agent(c, name)) ? name : null;
+    const recipient = name ? directory.visible(c, ev.user, undefined, name)[0] : undefined;
+    const named = name && (m?.[2] === ":" || recipient) ? name : null;
     const ask = named ? m![3]!.trim() : text;
-    const project = routing.projectIn(c, ev.channel, ask, named);
+    const project = routing.projectIn(c, ev.user, ev.channel, ask, recipient);
     let made = routing.open(c, { ask, createdBy: by, channel: ev.channel, assignee: named, project });
     // Work that may not be opened is still shown where the person asked: closed, with the reason.
     if (!made.ok) {
@@ -889,8 +893,8 @@ export function onEvent(
 }
 
 /**
- * What must be read from Slack before an event is acted on. A mention in a channel where someone else's host
- * is offered: who is in that channel, and what kind of person this is. Kept briefly, so most mentions read nothing.
+ * Before looking up a named session or project, learn who shares it, even for a direct message.
+ * A mention where someone else's host is offered also needs to know what kind of person this is.
  */
 export async function before(
   c: Ctx,
@@ -898,16 +902,15 @@ export async function before(
   envelope: { team_id?: string; event?: Record<string, any> },
 ): Promise<void> {
   const ev = envelope.event;
-  if (!ev || ev.bot_id || ev.subtype || !ev.user || !channels.isChannel(ev.channel)) return;
-  if (
-    ev.thread_ts &&
-    (ev.type === "message" || ev.type === "app_mention") &&
-    stopSaid(
-      String(ev.text ?? "")
-        .replace(/<@[A-Z0-9]+>/g, "")
-        .trim(),
-    )
-  ) {
+  if (!ev || ev.bot_id || ev.subtype || !ev.user) return;
+  if (!ev.thread_ts && (ev.type === "app_mention" || (ev.type === "message" && ev.channel_type === "im"))) {
+    const text = requestText(ev);
+    const name = destination(text)?.[1]?.toLowerCase();
+    if (text.includes("/")) await directory.learn(c, read);
+    else if (name) await directory.learnFor(c, read, ev.user, name);
+  }
+  if (!channels.isChannel(ev.channel)) return;
+  if (ev.thread_ts && (ev.type === "message" || ev.type === "app_mention") && stopSaid(requestText(ev))) {
     const task = threadTask(c, ev.channel, ev.thread_ts);
     if (task) await pipeline.learnVisibility(c, read, ev.user, task);
     return;
@@ -944,7 +947,7 @@ export const renamed = (text: string, command?: string): string =>
   command && command !== "/hypha" ? text.replace(/(?<![\w/])\/hypha\b(?!-)/g, command) : text;
 
 const HELP = [
-  "`/hypha` who is here · `/hypha link <code>` sign a machine in as you · `/hypha unlink <label>` take a sign-in back (with no label: every sign-in of yours) · `/hypha forget <agent>` take an agent of yours off the list · `/hypha cancel T-n` stop a task · `/hypha go T-n` let a paused thread continue",
+  "`/hypha` who is here · `/hypha link <code>` sign a machine in as you · `/hypha unlink <label>` take a sign-in back (with no label: every sign-in of yours) · `/hypha forget <agent>` take an agent of yours off the list · `/hypha cancel T-n` stop a task · `/hypha go T-n` or `/hypha go C-n` let a paused thread continue",
   "`/hypha pipeline` the page that shows what Hypha is doing · `/hypha pool` shared hosts · `/hypha usage` who used what · `/hypha price` the price list",
   "In a channel: `/hypha here` what is attached · `/hypha project add|remove owner/name` · `/hypha offer|withdraw <host>` let the people here ask your host · `/hypha pool attach|detach <name>` let the people here use a pool",
 ].join("\n");
@@ -991,7 +994,7 @@ function stopTask(c: Ctx, user: string, task: Task | undefined, why: string) {
 
 export async function beforeCommand(c: Ctx, read: channels.Read, user: string, typed: string): Promise<void> {
   const [verb = "", arg = ""] = plain(typed).trim().split(/\s+/, 2);
-  if (!verb) return directory.learn(c, read);
+  if (!verb || verb.toLowerCase() === "forget") return directory.learn(c, read);
   if (verb.toLowerCase() !== "cancel" && verb.toLowerCase() !== "go") return;
   const task = tasks.get(c, arg.toUpperCase());
   if (task) await pipeline.learnVisibility(c, read, user, task);
@@ -1063,7 +1066,14 @@ export function onCommand(
       };
     }
     case "forget":
-      return { text: people.forget(c, user, rest.split(/[\s,]+/).filter(Boolean)) };
+      return {
+        text: people.forget(
+          c,
+          user,
+          rest.split(/[\s,]+/).filter(Boolean),
+          (name) => directory.visible(c, user, undefined, name)[0],
+        ),
+      };
     case "cancel": {
       const r = stopTask(c, user, tasks.get(c, arg.toUpperCase()), `Cancelled by <@${user}>.`);
       return {
@@ -1073,6 +1083,11 @@ export function onCommand(
       };
     }
     case "go": {
+      const id = arg.toUpperCase();
+      if (id.startsWith("C-")) {
+        const r = messages.reset(c, id, `person:${user}`);
+        return { text: r.ok ? `${id} may continue.` : r.message };
+      }
       const task = tasks.get(c, arg.toUpperCase());
       if (!task || !pipeline.sees(c, user, task)) return { text: "That task is not yours to continue." };
       const r = messages.reset(c, task.contextId, `person:${user}`);

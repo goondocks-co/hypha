@@ -69,7 +69,15 @@ export async function peers(
         .leads(directory.visible(c, who.person, project))
         .filter((a) => a.name !== me && directory.projectOf(a).toLowerCase() === project.toLowerCase())
     : [];
-  const addresses = new Map(rows(c, "SELECT name,address,returned_at FROM directory").map((r) => [String(r.name), r]));
+  const addresses = new Map(
+    rows(c, "SELECT name,address,returned_at,json_extract(card,'$.project') AS project FROM directory").map((r) => [
+      String(r.name),
+      r,
+    ]),
+  );
+  const projects = new Map(
+    [...addresses.values()].map((a) => [String(a.address), String(a.project ?? "").toLowerCase()]),
+  );
   const next = new Map(previous?.map((a) => [a.address, a]));
   const absent = new Map(next);
   const news: string[] = [];
@@ -90,7 +98,7 @@ export async function peers(
     if (turn && (!lead.work || old?.work === lead.work || news.length === LIMIT)) continue;
     const joined = !old || (old.returned ?? 0) !== lead.returned;
     if (!joined && old.name === lead.name && old.work === lead.work) continue;
-    next.set(lead.address, lead);
+    if (initial || news.length < LIMIT) next.set(lead.address, lead);
     const label = previous ? (joined ? "Joined: " : "Changed: ") : "";
     news.push(
       `${label}${a.name} (${people.whose(c, who.person, a.owner)}, ${a.here ? "here" : "away"}, ${a.available ? "reachable" : "not reachable"})` +
@@ -100,10 +108,12 @@ export async function peers(
   const lines: string[] = [];
   let asked = Array.isArray(saved) ? undefined : saved?.asked;
   if (!turn) {
-    const shared = absent.size && directory.shared(c, project, [who.person]);
     for (const old of absent.values()) {
-      if (old.owner !== who.person && !shared) continue;
-      next.delete(old.address);
+      if (!directory.knows(c, who.person, old.owner, project)) continue;
+      // A move to a private project is not an ending.
+      const current = projects.get(old.address);
+      if (old.owner !== who.person && current !== undefined && current !== project.toLowerCase()) continue;
+      if (initial || news.length < LIMIT) next.delete(old.address);
       news.push(`Ended: ${old.name} (${people.whose(c, who.person, old.owner)}).`);
     }
     const self = people.agent(c, me)!;
@@ -121,7 +131,11 @@ export async function peers(
   }
   lines.push(...news.slice(0, LIMIT));
   if (news.length > LIMIT)
-    lines.push(`${news.length - LIMIT} more. Call agents with project ${JSON.stringify(project)}.`);
+    lines.push(
+      initial
+        ? `${news.length - LIMIT} more. Call agents with project ${JSON.stringify(project)}.`
+        : `${news.length - LIMIT} more. The rest follows on the next call.`,
+    );
   if (initial && !turn) {
     if (!news.length && !previous) lines.push("Other leads: none.");
     const held = working(c, project).filter((t) => pipeline.sees(c, who.person, t));

@@ -45,6 +45,12 @@ let n = 0;
 export const WORKSPACE = "T0";
 export const PROJECT = "acme/app";
 
+/** Two people can offer work to one another's sessions in this project. */
+export async function shareProject(c: Ctx) {
+  slack.onCommand(c, "U1", "project add " + PROJECT, "C1");
+  await channels.learnMembers(c, async () => ({ ok: true, members: ["U1", "U2"] }), "C1");
+}
+
 export async function world<T>(fn: (w: World) => Promise<T>): Promise<T> {
   const stub = await used(env.HUB.getByName(`sharing-${++n}`));
   return runInDurableObject(stub, (_obj, state) => {
