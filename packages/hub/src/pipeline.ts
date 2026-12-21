@@ -233,7 +233,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
 export const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 const STYLE = `
-:root{--bg:#f6f5f2;--card:#fff;--ink:#1f1d1a;--dim:#6b665e;--line:#dedad2;--wait:#b26a00;--work:#1d5fb8;--ok:#2c7a4b;--bad:#b3261e}
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1f1d1a;--dim:#6b665e;--line:#dedad2;--wait:#9a5b00;--work:#1d5fb8;--ok:#2c7a4b;--bad:#b3261e}
 @media (prefers-color-scheme:dark){:root{--bg:#161513;--card:#211f1c;--ink:#ece9e3;--dim:#a39d92;--line:#35322d;--wait:#e3a44b;--work:#7fb0f0;--ok:#72c492;--bad:#f08a80}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif;padding:16px}
 h1{font-size:18px;margin:0 0 4px}.top{color:var(--dim);margin:0 0 12px;display:flex;gap:12px;flex-wrap:wrap;align-items:baseline}.top form{margin:0}.top button{font:inherit;color:inherit;background:none;border:0;padding:0;text-decoration:underline;cursor:pointer}footer a{color:inherit}
@@ -261,7 +261,7 @@ const HEADERS = {
 };
 /** A whole document around a page's body. */
 const doc = (title: string, body: string, refresh = false): string =>
-  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="30">' : ""}<title>${esc(title)}</title>${ICON}<style>${STYLE}</style>${body}`;
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="30">' : ""}<title>${esc(title)}</title>${ICON}<style>${STYLE}</style>${body}`;
 const html = (title: string, body: string, status = 200, more: [string, string][] = [], refresh = false): Response => {
   const headers = new Headers(HEADERS);
   for (const [k, v] of more) headers.append(k, v);

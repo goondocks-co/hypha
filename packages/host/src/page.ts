@@ -193,7 +193,8 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
 
 const HTML = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hypha host</title>${ICON}
 <style>
-:root{color-scheme:light dark;--line:color-mix(in srgb,currentColor 18%,transparent);--soft:color-mix(in srgb,currentColor 60%,transparent)}
+:root{color-scheme:light dark;--line:color-mix(in srgb,currentColor 18%,transparent);--soft:color-mix(in srgb,currentColor 60%,transparent);--warn:#b3261e}
+@media (prefers-color-scheme:dark){:root{--warn:#f08a80}}
 body{font:15px/1.5 system-ui,sans-serif;max-width:46rem;margin:2.5rem auto;padding:0 1rem}
 h1{font-size:1.4rem;margin:0}h2{font-size:1.05rem;margin:2rem 0 .5rem;padding-top:1rem;border-top:1px solid var(--line)}
 .note,small{color:var(--soft)}label{display:block;margin:.7rem 0 .2rem;font-weight:600}
@@ -204,11 +205,11 @@ label.check{font-weight:400;display:flex;gap:.5rem;align-items:baseline}
 button{font:inherit;padding:.4rem .9rem;border-radius:6px;border:1px solid var(--line);background:transparent;color:inherit;cursor:pointer}
 button.main{background:currentColor}button.main span{filter:invert(1)}button:disabled{opacity:.4;cursor:default}
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.35rem .5rem .35rem 0;border-bottom:1px solid var(--line);vertical-align:top}
-code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;color:var(--soft)}.warn{color:#b3261e}
+code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;color:var(--soft)}.warn{color:var(--warn)}
 </style>
 <h1>Hypha host <code id="name"></code></h1><p class="note" id="status"></p><div class="note" id="begun"></div><p class="note" id="updates"></p><p class="warn" id="warn"></p>
 
-<h2>What this machine takes</h2>
+<div id="settings"><h2>What this machine takes</h2>
 <label class="check"><input type="checkbox" id="available"> Take work. Unticked, the machine is listed and given nothing.</label>
 <label for="folders">Folders to look in for projects</label><textarea id="folders" placeholder="/Users/you/code"></textarea><small>One per line. A project is a checkout with a remote, in the folder or one level down.</small><div class="warn" id="unread"></div>
 <div class="warn" id="unreached"></div>
@@ -221,14 +222,14 @@ code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;c
 <div class="warn" id="wide"></div>
 <small>A task whose lead has asked a person a question waits for the answer as long as it takes. It keeps its work, gives up its place among the tasks at once so another can run, and goes on when the answer comes, also after this host has been stopped and started or the machine has been off. A host that cannot reach the hub keeps its tasks working here for as long as that lasts, and nothing they made leaves this machine until the hub answers again.</small>
 <label class="check"><input type="checkbox" id="pool"> This is a pool's host. Every task, mine included, runs confined and only on a key kept here; never on my sign-in. A pool takes only a host that says this.</label>
-<label class="check"><input type="checkbox" id="auto"> Keep hypha-host current by itself. It looks for a newer release at most once a day, and this host moves to it when no task is running or waiting. Unticked, it changes only when you run <code>hypha-host update</code>.</label>
+<label class="check"><input type="checkbox" id="auto"> <span>Keep hypha-host current by itself. It looks for a newer release at most once a day, and this host moves to it when no task is running or waiting. Unticked, it changes only when you run <code>hypha-host update</code>.</span></label>
 
 <h2>What a task can touch</h2>
 <label class="check"><input type="checkbox" id="confine"> Confine my own tasks too. Unticked, a task of mine runs as I do: with my files, my sign-ins, my settings and my network. Other people's tasks are always confined, and what follows is for confined tasks.</label>
 <label for="reach">More places a task may reach</label><textarea id="reach" placeholder="registry.npmjs.org&#10;*.example.com"></textarea><small>One host per line. A task can always reach its harness's own service, this Hypha, and the host of each secret it is lent.</small>
 <label for="read">More folders a task may read</label><textarea id="read"></textarea>
 <label for="write">More folders a task may write</label><textarea id="write"></textarea>
-<p><button class="main" id="save" disabled><span>Save</span></button> <span id="said"></span></p>
+<p><button class="main" id="save" disabled><span>Save</span></button> <button id="discard" hidden>Discard changes</button> <span id="said"></span></p></div>
 
 <h2>Secrets this machine lends</h2>
 <p class="note">A task never holds a value. It is given a stand-in, and this machine puts the value on requests to the one host it is for. Values are kept in a file only you can read, and are never shown again. A secret for a project's API host (<code>api.github.com</code>) is what lets a confined task open a pull request for its branch: limit it to "reading the project and opening pull requests". A task of yours that is not confined opens one with your own sign-in.</p>
@@ -244,61 +245,90 @@ const send = async (method, path, body) => (await fetch(path, { method, headers:
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); if (text != null) e.textContent = text; for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 // Save sends the whole form. Until the form has been filled from the host's settings it holds nothing of them,
 // and saving it would replace them with blanks, so Save stays shut until a load has worked.
-let state, loaded = false;
-async function load() {
-  try { await fill(); loaded = true; $("save").disabled = false; }
+let state, loaded = false, dirty = false, rev = 0, asked = 0, listed = "";
+// The form is the person's from their first change until they save or discard it: the look every 15 seconds
+// brings what the host knows up to date around it and leaves what they ticked and typed alone.
+// Each change is counted, so that an answer from the host is known to be older than the form it comes back to.
+const edited = (yes) => { dirty = yes; if (yes) rev++; $("discard").hidden = !yes; if (yes) $("said").textContent = "Changes not saved yet."; };
+$("settings").addEventListener("input", () => edited(true));
+// A box that has the keyboard's place counts too: refilling the lists would take that place away.
+const typing = () => { const a = document.activeElement; return !!a && a.matches("#settings textarea, #settings select, #settings input"); };
+async function load(all) {
+  // Save sends the whole form, so it is offered only once an answer from the host has filled it.
+  try { if (await fill(all)) { loaded = true; $("save").disabled = false; } }
   catch (e) { if (!loaded) $("warn").textContent = "This page could not read the host's settings, so nothing can be saved from it yet: " + (e && e.message || e) + ". It is tried again every 15 seconds; the host's log may say more."; }
 }
-async function fill() {
-  const r = await fetch("/api/state"), got = await r.json().catch(() => null);
+async function fill(all) {
+  const at = rev, mine = ++asked, r = await fetch("/api/state"), got = await r.json().catch(() => null);
+  if (mine !== asked) return false; // a later look has been asked for: this answer is the older one, whenever it arrives
   if (!r.ok || !got || !got.config) throw new Error(got && got.message ? got.message : "the host answered " + r.status + ".");
   state = got;
+  show(all && at === rev); // a change made while the host was answering stays
+  return true;
+}
+/** What the host last said, on the page. */
+function show(all) {
   const c = state.config;
   $("name").textContent = c.name;
   $("status").textContent = "Signed in as " + state.signedInAs + " at " + c.hub + (state.hub ? " (Hypha " + state.hub + ")" : "") + ". Running: " + (state.running.join(", ") || "nothing") + (state.parked.length ? ". Parked, waiting for an answer or for other tasks: " + state.parked.join(", ") : "") + (state.waiting.length ? ". Waiting: " + state.waiting.join(", ") : "") + ".";
   $("begun").replaceChildren(...state.tasks.map((t) => el("div", t.task + (t.parked ? ", waiting" : "") + ": led by " + t.harness + (t.account ? " on its " + t.account + " account" : "") + (t.session ? ", session " + t.session : ", no session yet") + (t.dir ? ", in " + t.dir : "") + (t.byHand && t.dir ? ". To take it up by hand: " + t.byHand + " in that folder." : "."))));
   $("updates").textContent = "This host is hypha-host " + state.version + ". " + state.updates + (state.newer ? " " + state.newer : "");
   $("warn").textContent = [state.noGit ? "This machine cannot run git, so it takes no work: " + state.noGit + ". Install git, or put it on the PATH this host is started with; the host looks again every minute." : "", state.unlisted, state.hubOld, state.updateFailed ? "The last update of hypha-host could not be made: " + state.updateFailed : "", state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work, unconfined: " + state.cannotConfine : ""].filter(Boolean).join(" ");
-  $("available").checked = c.available; $("folders").value = c.folders.join("\\n");
   $("unread").replaceChildren(...state.unread.map((x) => el("div", "Not looked in: " + x.folder + " (" + x.why + ")")));
   $("unreached").replaceChildren(...state.unreached.map((x) => el("div", x.project + ": this machine could not read its remote with nobody at the keyboard, so a task for it would fail. git said: " + x.why)));
-  $("projects").replaceChildren(...(state.projects.length ? state.projects.map((p) => { const l = el("label", null, { class: "check" }), i = el("input", null, { type: "checkbox", value: p }); i.checked = !c.projects || c.projects.some((name) => name.toLowerCase() === p.toLowerCase()); l.append(i, el("code", p)); return l; }) : [el("small", "None found yet. Add a folder above and save.")]));
+  // The limit chosen for a secret being typed in stays chosen.
+  const lim = $("sonly").value;
+  $("sonly").replaceChildren(el("option", "any request to that host", { value: "" }), ...state.presets.map((p) => el("option", p === "pr" ? "reading the project and opening pull requests" : p, { value: p })));
+  $("sonly").value = lim;
   $("unpushed").replaceChildren(...state.unpushed.map((x) => el("div", x.project + ": this machine cannot push to its remote with nobody at the keyboard. A task for it still runs, but what it commits stays on this machine only, and no other machine can start from it. Give git a sign-in here that asks nothing (for GitHub: gh auth login, then gh auth setup-git; or an ssh key with no passphrase to type), then Save to look again. git said: " + x.why)));
   $("nopr").replaceChildren(...(state.noPullRequest ? [el("div", "Pull requests: " + state.noPullRequest + ". A task of yours that runs unconfined opens none on GitHub from here; its branch still goes to the remote. Install gh and run gh auth login, then Save to look again.")] : []));
-  $("accounts").replaceChildren(...(state.accounts.length ? state.accounts.map((a) => { const l = el("label", null, { class: "check" }), i = el("input", null, { type: "checkbox", value: a.key, "data-harness": a.harness }); i.checked = a.ticked; l.append(i, el("span", a.harness + ": " + a.name + " "), el("code", a.folder || "its own folder"), el("span", a.signedIn === false ? " (not signed in: no task runs on it)" : "")); return l; }) : [el("small", "No harness that Hypha can lead with is installed here.")]));
   $("unfit").replaceChildren(...state.unfit.map((x) => el("div", x.harness + " could not start inside this machine's sandbox, so it leads no confined task: " + x.why)));
   $("wide").replaceChildren(...state.wide.map((x) => el("div", "A task with " + x.harness + " can read and write all of " + x.harness + "'s own folders on this machine, as before: " + x.why)));
-  // The harness chosen stays the choice while it cannot lead here (not installed, or shut out by the sandbox): shown as such, so a save does not quietly choose another.
-  $("lead").replaceChildren(...(state.harnesses.includes(c.lead) ? state.harnesses : [c.lead, ...state.harnesses]).map((h) => { const o = el("option", state.harnesses.includes(h) ? h : h + " (cannot lead here now)", { value: h }); o.selected = h === c.lead; return o; }));
-  $("tasks").value = c.limits.tasks;
-  $("pool").checked = c.pool; $("auto").checked = c.autoUpdate; $("confine").checked = c.confine.on;
-  $("reach").value = c.confine.reach.join("\\n"); $("read").value = c.confine.read.join("\\n"); $("write").value = c.confine.write.join("\\n");
-  $("sonly").replaceChildren(el("option", "any request to that host", { value: "" }), ...state.presets.map((p) => el("option", p === "pr" ? "reading the project and opening pull requests" : p, { value: p })));
-  $("secrets").replaceChildren(...(state.secrets.length ? state.secrets.map((s) => {
+  // Drawn again only when the list changed: a Remove button with the keyboard's place keeps it.
+  const now = JSON.stringify(state.secrets);
+  if (now !== listed) $("secrets").replaceChildren(...(state.secrets.length ? state.secrets.map((s) => {
     const tr = el("tr"), b = el("button", "Remove");
     b.onclick = async () => { await send("DELETE", "/api/secrets", { name: s.name, projects: s.projects || [] }); load(); };
     const last = el("td"); last.append(b);
     tr.append(el("td", s.name), el("td", s.host), el("td", s.projects ? s.projects.join(", ") : "all"), el("td", s.only ? s.only.join("\\n") : "any request"), last);
     return tr;
   }) : [(() => { const tr = el("tr"); tr.append(el("td", "None yet.", { colspan: "5" })); return tr; })()]));
+  listed = now;
+  // From here on, the form. Once it has been filled it is refilled only when asked for whole (after a save or a discard),
+  // or when nothing in it has been changed and no field of it is being typed in.
+  if (loaded && !all && (dirty || typing())) return;
+  $("available").checked = c.available; $("folders").value = c.folders.join("\\n");
+  $("projects").replaceChildren(...(state.projects.length ? state.projects.map((p) => { const l = el("label", null, { class: "check" }), i = el("input", null, { type: "checkbox", value: p }); i.checked = !c.projects || c.projects.some((name) => name.toLowerCase() === p.toLowerCase()); l.append(i, el("code", p)); return l; }) : [el("small", "None found yet. Add a folder above and save.")]));
+  $("accounts").replaceChildren(...(state.accounts.length ? state.accounts.map((a) => { const l = el("label", null, { class: "check" }), i = el("input", null, { type: "checkbox", value: a.key, "data-harness": a.harness }); i.checked = a.ticked; l.append(i, el("span", a.harness + ": " + a.name + " "), el("code", a.folder || "its own folder"), el("span", a.signedIn === false ? " (not signed in: no task runs on it)" : "")); return l; }) : [el("small", "No harness that Hypha can lead with is installed here.")]));
+  // The harness chosen stays the choice while it cannot lead here (not installed, or shut out by the sandbox): shown as such, so a save does not quietly choose another.
+  $("lead").replaceChildren(...(state.harnesses.includes(c.lead) ? state.harnesses : [c.lead, ...state.harnesses]).map((h) => { const o = el("option", state.harnesses.includes(h) ? h : h + " (cannot lead here now)", { value: h }); o.selected = h === c.lead; return o; }));
+  $("tasks").value = c.limits.tasks;
+  $("pool").checked = c.pool; $("auto").checked = c.autoUpdate; $("confine").checked = c.confine.on;
+  $("reach").value = c.confine.reach.join("\\n"); $("read").value = c.confine.read.join("\\n"); $("write").value = c.confine.write.join("\\n");
 }
 $("save").onclick = async () => {
   const boxes = [...$("projects").querySelectorAll("input")], ticked = boxes.filter((b) => b.checked).map((b) => b.value);
   const accounts = {};
   for (const b of $("accounts").querySelectorAll("input")) { const h = b.getAttribute("data-harness"); accounts[h] = accounts[h] || []; if (b.checked) accounts[h].push(b.value); }
-  const r = await send("POST", "/api/config", {
+  const at = rev, r = await send("POST", "/api/config", {
     accounts,
     available: $("available").checked, folders: lines("folders"), projects: boxes.length && ticked.length < boxes.length ? ticked : null, lead: $("lead").value,
     pool: $("pool").checked, autoUpdate: $("auto").checked,
     limits: { tasks: +$("tasks").value },
     confine: { on: $("confine").checked, reach: lines("reach"), read: lines("read"), write: lines("write") },
   });
-  $("said").textContent = r.ok ? "Saved." : r.message; load();
+  // What was sent is saved. A change made while it was being sent is not, and stays in the form saying so.
+  const whole = r.ok && at === rev;
+  if (whole) edited(false);
+  $("said").textContent = !r.ok ? r.message : whole ? "Saved." : "Saved. What you changed since is not saved yet."; load(whole);
 };
+// At once, from what the host last said: a discard does not wait for the host's next answer.
+$("discard").onclick = () => { edited(false); $("said").textContent = ""; show(true); };
 $("add").onclick = async () => {
   const r = await send("POST", "/api/secrets", { name: $("sname").value, host: $("shost").value, value: $("svalue").value, projects: $("sprojects").value, only: $("sonly").value });
   $("ssaid").textContent = r.ok ? "Added." : r.message;
   if (r.ok) { for (const id of ["sname", "shost", "svalue", "sprojects"]) $(id).value = ""; load(); }
 };
-load(); setInterval(() => { if (!loaded || !document.activeElement || document.activeElement === document.body) load(); }, 15000);
+// Looked at again every 15 seconds, and when the person comes back to the window.
+load(); setInterval(() => load(), 15000); addEventListener("focus", () => load());
 </script></html>`;

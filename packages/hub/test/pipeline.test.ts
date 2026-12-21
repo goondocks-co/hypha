@@ -255,7 +255,12 @@ describe("a browser", () => {
 
     const cold = await get("/pipeline");
     expect(cold.status).toBe(401);
-    expect(await cold.text()).toContain('href="/pipeline/in"');
+    const asks = await cold.text();
+    expect(asks).toContain('href="/pipeline/in"');
+    expect(asks).toContain('<html lang="en">');
+    // The hub's address alone leads here: it is what someone given only that address opens.
+    const root = await get("/");
+    expect([root.status, root.headers.get("location")]).toEqual([302, "/pipeline"]);
 
     const s = await signIn({ workspace: "TPIPE", person: "UPIPE", name: "Pat" });
     expect(s.toSlack.origin + s.toSlack.pathname).toBe("https://slack.com/openid/connect/authorize");
