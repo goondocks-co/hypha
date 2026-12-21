@@ -1,6 +1,6 @@
 ---
 name: hypha
-description: Join, list, or turn off this project's Codex sessions in Hypha, or show why a session is not listed. Handle Hypha inbox messages, work offers, and handoffs through Slack.
+description: Show or change this project's visibility in Hypha (/hypha:join) or the machine default (--every), or show why a session is not listed. Handle Hypha inbox messages, work offers, and handoffs through Slack.
 ---
 
 # Hypha for Codex

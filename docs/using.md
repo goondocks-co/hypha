@@ -19,12 +19,16 @@ tell it is done.
 - **Which agent.** Left alone, Hypha picks: your own host first, then a pool, then a host someone has
   offered to the channel. To pick yourself, start with its name and a colon: `@Hypha studio: run the slow
   tests`. `/hypha` lists the names. A host can be named even when it is away (the task then waits for it),
-  not when it is not taking work; an open session that joined as reachable, or a cloud agent, only while it is
+  not when it is not taking work; a reachable session, or a cloud agent, only while it is
   available. A name followed by a colon and a space is an explicit destination. If the name is unknown
   or unavailable, Hypha rejects the request and explains why in Slack. It never falls back to your laptop.
   A comma also works after a known name. For an ordinary request, avoid starting it with a label like `fix: `.
 - **Just for you.** A message sent to the Hypha app itself opens work that is yours alone: only your own
   hosts are picked, unless you name an agent.
+
+With the Claude Code or Codex plugin on a signed-in machine, interactive sessions in new projects
+are reachable too. To keep one project out, run `hypha-host session join off` there. To turn off all
+projects without their own choice, run `hypha-host session join --every off`. See [setup](setup.md#claude-code).
 
 ## Follow it
 

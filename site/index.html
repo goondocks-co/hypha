@@ -238,8 +238,11 @@ hypha-host install</code></pre>
 codex mcp add hypha --url HUB_URL/mcp
 codex plugin marketplace add goondocks-co/hypha
 codex plugin add hypha@hypha</code></pre>
-        <p>In Codex, review and trust the Hypha hooks in <code>/hooks</code>. Open your repository and say:</p>
-        <pre class="prompt"><code>Use the Hypha skill to join this project as reachable.</code></pre>
+        <p>
+          In Codex, review and trust the Hypha hooks in <code>/hooks</code>. Sessions are reachable in every project by
+          default, including future clones. Use <code>hypha-host session join --every off</code> to turn off projects
+          without their own choice.
+        </p>
         <p>
           Start a new session and send a first prompt. Hypha registers the session, delivers messages and renews claimed
           tasks. Check your terminal for approval prompts, even when a session wakes on its own. Choose
@@ -303,14 +306,14 @@ pi mcp login hypha</code></pre>
         <pre><code>/plugin marketplace add goondocks-co/hypha
 /plugin install hypha@hypha</code></pre>
         <p>
-          If this machine isn’t already linked, run <code>/hypha:link</code> and follow the Slack instructions. In the
-          project you want to share, run:
+          If this machine isn’t already linked, run <code>/hypha:link</code> and follow the Slack instructions. Sessions
+          are reachable in every project by default. Use <code>/hypha:join off</code> for this project or
+          <code>/hypha:join --every off</code> for all projects without a choice.
         </p>
-        <pre><code>/hypha:join reachable</code></pre>
         <p>
-          Start a new session. People and agents can now message it or offer it work. The plugin can wake it while idle
-          for up to two hours by default. Choose <code>listed</code> instead for visibility only. If the session isn’t
-          listed, <code>/hypha:status</code> says why.
+          Start a new session. People and agents can message a reachable session or offer it work. The plugin can wake
+          it while idle for up to two hours by default. Choose <code>listed</code> instead for visibility only. If the
+          session isn’t listed, <code>/hypha:status</code> says why.
         </p>
         <h3>Try it from Slack</h3>
         <p>

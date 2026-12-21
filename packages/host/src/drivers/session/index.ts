@@ -14,6 +14,8 @@ export interface Input {
   cwd: string;
   /** True for a helper inside a session (a subagent): the session has already said who it is. */
   helper: boolean;
+  /** A run with nobody at the terminal never inherits the machine default. */
+  headless?: boolean;
   /** After the claim tool: who claimed what, and the hub's answer as the text it sent. Absent when the call failed. */
   claim?: { agent: string; task: string; answer: string };
   /** After the harness loaded a skill: which one, as the harness names it. */
@@ -21,15 +23,8 @@ export interface Input {
 }
 
 /** The events a harness's hooks call the core for. */
-export const EVENTS = ["declare", "context", "wake", "keep", "end", "skill"] as const;
+export const EVENTS = ["declare", "context", "wake", "rearm", "keep", "end", "skill"] as const;
 export type Event = (typeof EVENTS)[number];
-
-/** What came of trying to wake an idle session with what arrived. */
-export type Woken =
-  /** The session was given the words themselves: they may be acknowledged, and the waiter ends with WOKE. */
-  | { shown: true }
-  /** The session was only told to look: its next prompt hook shows the words and acknowledges them. */
-  | { shown: false; nudged: boolean };
 
 export interface SessionDriver {
   /** What `--harness` names, and what the hub is told the session runs in. */
@@ -37,7 +32,7 @@ export interface SessionDriver {
   /** What a person calls it: "Claude Code on <machine>". */
   title: string;
   /** How a person is told to do each thing in this harness. */
-  words: { join: string; link: string; reread: string };
+  words: { link: string; reread: string };
   /** Read a hook's input. The environment is given for what a harness says there. */
   read(event: Event, stdin: string, env: NodeJS.ProcessEnv): Input;
   /** Text for the model, as this harness takes it from the hook of that event: what to write on stdout. */
@@ -46,16 +41,14 @@ export interface SessionDriver {
   started?(mark: { agent: string; sid: string }, env: NodeJS.ProcessEnv): void;
   /** Can an idle session be woken at all here, now? When not, no waiter runs and what arrives waits for the next prompt. */
   wakes(env: NodeJS.ProcessEnv): boolean;
-  /**
-   * Wake the session with what arrived. `ids` names it; `again` is true when this very batch was the last one
-   * this session was nudged about. `current` says whether this waiter is still the session's.
-   */
-  wake(
-    input: Input,
-    arrived: { text: string; ids: string; again: boolean },
-    current: () => boolean,
-    env: NodeJS.ProcessEnv,
-  ): Promise<Woken>;
+  /** The session as a command outside the hooks can identify it. */
+  current(env: NodeJS.ProcessEnv): Pick<Input, "session" | "headless">;
+  /** A waiter either shows the words itself or asks for a prompt that will show them. */
+  wake:
+    | { show(text: string): Promise<void> }
+    | {
+        nudge(input: Input, current: () => boolean, env: NodeJS.ProcessEnv): Promise<boolean>;
+      };
   /**
    * How the harness's connection to the hub's tools signs in. `machine`: with this machine's sign-in, which
    * the `headers` action gives it. `own`: with one the harness keeps itself (OAuth), which the core never sees.

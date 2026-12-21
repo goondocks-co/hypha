@@ -8,6 +8,13 @@
             "command": "PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 || { echo 'The Hypha plugin is here but its program, hypha-host, is not, so this session is not in Hypha. Tell the person once: install it (https://hypha.build), then start a new session.'; exit 0; }; hypha-host session declare --harness codex || echo 'The hypha-host here is older than the Hypha plugin, so this session is not in Hypha. Tell the person once: run hypha-host update, then start a new session.'; exit 0",
             "commandWindows": "$env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session declare --harness codex; if ($LASTEXITCODE) { 'The hypha-host here is older than the Hypha plugin, so this session is not in Hypha. Tell the person once: run hypha-host update, then start a new session.' } } else { 'The Hypha plugin is here but its program, hypha-host, is not, so this session is not in Hypha. Tell the person once: install it (https://hypha.build), then start a new session.' }; exit 0",
             "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 && hypha-host session wake --harness codex; exit 0",
+            "commandWindows": "$env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session wake --harness codex }; exit 0",
+            "timeout": 7500,
+            "async": true
           }
         ]
       }

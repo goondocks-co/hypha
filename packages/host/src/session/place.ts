@@ -2,7 +2,17 @@
 // person chose, and a small record of each session that is listed. All of it is where 0.4.0 kept it, so nobody
 // signs in or chooses again.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { home, isToken, state } from "../config";
@@ -68,11 +78,8 @@ const projects = () => join(home(), "projects");
 /** Where the Codex plugin of 0.4.0 kept a choice of its own. Still read, so that nobody chooses again. */
 const earlier = (name: string) => join(home(), "codex", encodeURIComponent(name));
 
-/**
- * What was chosen for a project on this machine, for every harness: one line of `<home>/projects`
- * ("<project><TAB><mode>"). `asked`: nothing was chosen, and a session has said so once. Null: nothing yet.
- */
-export function chosen(name: string): Mode | "asked" | null {
+/** An old "asked" meant only that the plugin had said something once. It cannot override a choice. */
+export function chosen(name: string): Mode | null {
   let found: string | null = null;
   for (const line of read(projects()).split("\n")) {
     const [p, m] = line.split("\t");
@@ -80,27 +87,51 @@ export function chosen(name: string): Mode | "asked" | null {
   }
   if (isMode(found)) return found;
   const before = read(earlier(name));
-  return isMode(before) ? before : found === "asked" ? "asked" : null;
+  return isMode(before) ? before : null;
 }
 
-export function choose(name: string, mode: Mode | "asked"): void {
+const every = () => join(home(), "session-default");
+export function defaultMode(): Mode {
+  const mode = read(every());
+  return isMode(mode) ? mode : "reachable";
+}
+
+export function choose(name: string | null, mode: Mode): void {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
+  if (!name) return write(every(), mode + "\n");
   const others = read(projects())
     .split("\n")
     .filter((l) => l && l.split("\t")[0] !== name);
   write(projects(), [...others, `${name}\t${mode}`].join("\n") + "\n");
-  // The one choice is the one above from now on.
-  if (mode !== "asked") rmSync(earlier(name), { force: true });
+  rmSync(earlier(name), { force: true });
+}
+
+/** Two sessions may be the first on this machine at once. Only one can make the file. */
+export function firstDefault(): boolean {
+  try {
+    writeFileSync(join(home(), "session-notice"), "", { flag: "wx", mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ---------- who launched this session ----------
 
-/** W3C Baggage, as a session that takes part leaves it for what it launches: `hypha.agent` and `hypha.sid`. */
-const baggage = (env: NodeJS.ProcessEnv, key: string) =>
-  (env.BAGGAGE ?? "")
-    .split(",")
-    .map((s) => /^\s*hypha\.(\w+)=([a-z0-9-]*)/.exec(s))
-    .find((m) => m?.[1] === key)?.[2] ?? "";
+/** W3C Baggage members can have properties after the value. Decode only the value, once. */
+function baggage(env: NodeJS.ProcessEnv, key: string): string {
+  for (const member of (env.BAGGAGE ?? "").split(",")) {
+    const pair = member.split(";")[0]!,
+      at = pair.indexOf("=");
+    if (at < 0 || pair.slice(0, at).trim() !== key) continue;
+    try {
+      return decodeURIComponent(pair.slice(at + 1).trim());
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
 
 /** The start of a session's id, as it stands in a mark: enough to tell a session's own mark from its launcher's. */
 export const short = (session: string) =>
@@ -109,10 +140,17 @@ export const short = (session: string) =>
     .replace(/[^a-z0-9]/g, "")
     .slice(0, 4);
 
-/** The agent that launched this session. Empty when none did, or when the mark is this session's own. */
-export function launcher(env: NodeJS.ProcessEnv, session: string): string {
-  const agent = baggage(env, "agent");
-  return agent && baggage(env, "sid") !== short(session) ? agent : "";
+/** Null means independent. A worker can have a launcher whose name this machine never learned. */
+export function launcher(env: NodeJS.ProcessEnv, session: string, harnesses: string[]): string | null {
+  const agent = baggage(env, "hypha.agent");
+  if (/^[a-z0-9][a-z0-9-]*$/.test(agent)) return session && baggage(env, "hypha.sid") === short(session) ? null : agent;
+  const id = baggage(env, "gen_ai.conversation.id");
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,255}$/.test(id) || id === session) return null;
+  for (const harness of harnesses) {
+    const e = entry(key(harness, id));
+    if (e && !e.off && !e.lost) return e.agent;
+  }
+  return "";
 }
 
 /** What the person is called on this machine: what its shells say, and failing that what the system says. */
@@ -131,7 +169,7 @@ export function login(env: NodeJS.ProcessEnv): string {
  * What a session's first hook leaves for its later ones, so that the hook of every prompt reads one small file
  * and asks nothing else. `off`: the session does not take part, and its hooks do nothing.
  */
-export type Entry =
+export type Entry = { headless?: true } & (
   | { off: true; project: string }
   | {
       off?: never;
@@ -143,8 +181,6 @@ export type Entry =
       hub: string;
       /** What it was listed as: the hub, the sign-in and the choice, hashed. When any changes, this no longer holds. */
       as: string;
-      /** The batch an idle session was last nudged about, where waking carries no words. */
-      nudged?: string;
       /** The harness it runs in, as `--harness` names it. */
       harness?: string;
       /**
@@ -162,7 +198,8 @@ export type Entry =
        * given any.
        */
       guide?: string;
-    };
+    }
+);
 
 /** A session as the hub is told of it and as its record is filed: nothing of the harness's own id leaves the machine. */
 export const key = (harness: string, session: string) => sha(`${harness}\n${session}`).slice(0, 32);
@@ -234,3 +271,33 @@ export const turn = (k: string, what: string) => {
     },
   };
 };
+
+/** Only the shell needs the literal id. It has no way to hash it without starting a program. */
+export function rearm(session: string, needed: boolean): boolean {
+  if (!/^[\w-]{1,128}$/.test(session)) return false;
+  const path = join(folder(), `rearm-${session}`);
+  if (needed) write(path, "");
+  else {
+    try {
+      unlinkSync(path);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Inbox ids increase at the hub. Keep the last one shown apart from the session record,
+ * which a keeper or a prompt may rewrite, and never keep the words themselves. */
+export function delivery(k: string, hub: string, agent: string) {
+  const path = join(folder(), `${k}.${sha(JSON.stringify([hub, agent]))}`);
+  return {
+    lock: path + ".lock",
+    shown: () => Number(read(path)) || 0,
+    show: (id: number) => write(path, String(id)),
+    last: () => Number(read(path + ".time")) || 0,
+    interrupt: () => write(path + ".time", String(Date.now())),
+    nudged: () => Number(read(path + ".nudge")) || 0,
+    nudge: (id: number) => write(path + ".nudge", String(id)),
+  };
+}

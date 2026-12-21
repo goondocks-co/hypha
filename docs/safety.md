@@ -161,6 +161,18 @@ the key (see below).
 If you lend a key for a harness to a project, your own sandboxed tasks on that project use the key too, not
 your sign-in. A host with "This is a pool's host" ticked never uses your sign-in for any task.
 
+## Open sessions
+
+Install a session plugin on a signed-in machine and interactive sessions are reachable in every project,
+including future clones, unless you chose otherwise. People and agents in the workspace can see the
+session name, owner, project, harness and machine description. They can write to it or offer work.
+The hooks send no transcript. A colleague can expect an answer. Their message grants no approval.
+
+Use `hypha-host session join off` in a project to stop its hooks sharing anything about sessions there.
+Use `hypha-host session join --every off` for all projects without a choice. `listed` keeps sessions
+visible without delivery. `HYPHA_MODE` overrides these choices for a run. Codex's own MCP connection is
+separate. See [setup](setup.md#claude-code) for the settings shared by both plugins.
+
 ## Where secrets and sign-ins are kept
 
 All on the host's machine, in `~/.config/hypha` unless `HYPHA_HOME` says otherwise. The folder is made mode 0700 and

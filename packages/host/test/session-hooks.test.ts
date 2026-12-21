@@ -83,6 +83,8 @@ async function hook(
         HOME: home,
         USERPROFILE: home,
         STANDIN: standin,
+        CLAUDE_CODE_SESSION_ID: "one",
+        HYPHA_STATE: home,
       },
       stdin: new Blob(['{"session_id":"one"}\n']),
       stdout: "pipe",
@@ -116,6 +118,22 @@ describe.each(shells.map((s) => [s.name, s] as const))("a hook's line in %s", (_
     expect(woke.err).toContain("arrived");
     expect((await hook(s, s.line("wake", "codex"), "woke")).code).toBe(0); // a harness that is not woken by a code
     expect((await hook(s, s.line("wake", "claude", 2), "new")).code).toBe(0);
+  });
+
+  it("stays in the shell until a wake calls for another waiter", async () => {
+    program(bin);
+    const line = s.line("rearm", "claude", 2);
+    expect(await hook(s, line, "new")).toEqual({ code: 0, out: "", err: "" });
+    const dir = join(home, "sessions"),
+      mark = join(dir, "rearm-one");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(mark, "");
+    try {
+      expect((await hook(s, line, "woke")).code).toBe(2);
+      expect((await hook(s, line, "old")).code).toBe(0);
+    } finally {
+      rmSync(mark);
+    }
   });
 
   it("says once that the program is too old, and neither stops a prompt nor wakes a session for it", async () => {

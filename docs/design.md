@@ -894,14 +894,16 @@ own fallback.
 
 ## Sessions and the plugins
 
-Any MCP client can take part through the tools. A plugin makes it automatic, so the model does not have to
-remember to: per project, a person chooses once whether its sessions are reachable (listed, and may be
-messaged or offered work), only listed, or off; until they choose, nothing is shared, except that a session
-launched by one that takes part is listed, and `HYPHA_MODE` overrides the choice. Hooks declare the session
-when it starts, show it what has arrived when the person next types, wake it when it is idle and something
-arrives (a background wait on the inbox, for up to two hours after it went idle), keep a task it claimed while
-the session runs (up to two hours by default), and say when it ends. Inside a task a host is running, they do
-nothing: there the host speaks for the session. Sessions and a host on the same machine share one sign-in.
+Any MCP client can take part through the tools. Installing a plugin makes interactive sessions reachable
+on a signed-in machine, including in new projects. A project choice takes precedence over the machine
+default. Both can be reachable, listed without delivery, or off. Unattended runs need a project choice.
+`HYPHA_MODE` overrides these settings for one session. A worker is listed when participation is on.
+The launcher's name in baggage wins. Failing that, another conversation's id identifies a worker, even
+when this machine has no name for the launching session. The id stays on the machine.
+
+Hooks declare the session, show what arrives, keep a task it claimed while it runs (up to two hours by
+default), and say when it ends. Inside a task a host is running, they do nothing. There the host speaks
+for the session. Sessions and a host on the same machine share one sign-in.
 
 All of that is one part of the host program, `hypha-host session <event> --harness <name>`, and not the
 plugins'. There were two plugins that each did it their own way, in bash for Claude Code and in TypeScript for
@@ -923,15 +925,21 @@ instruction to run it) and for a model that was not given it. Two other ways wer
 have Claude Code run a command and put its output in the skill as it loads: the whole skill is then given up
 when the command fails, which is the case a session most needs words for (the program is not installed), and
 outside its automatic mode the command has to be allowed first. And a skill that names tools it may use
-without asking has to be allowed itself before it loads. A hook needs neither. Claude Code is woken by a background hook
-that ends with a code and writes what arrived; Codex by asking its own local server, over its Unix socket, to
-start a turn in the same idle thread with a fixed notification, after which the prompt hook shows what
-arrived. Claude Code's connection is given this machine's sign-in; Codex keeps its own.
+without asking has to be allowed itself before it loads. A hook needs neither.
+
+Claude Code wakes when a background hook writes what arrived and ends with code 2. That leaves a
+mark for the next tool call to start another waiter. Without the mark the shell has nothing else to do.
+Codex waits from the start of the session. Its local server takes a fixed
+notification in the active turn or starts a turn in an idle thread. Only the prompt hook shows the words.
+A refused steer leaves them waiting. Interruptions are spaced about twenty seconds apart unless a stop
+arrives. A prompt and a waiter may see the same inbox. They keep the last id shown locally and acknowledge
+only after giving the words to the harness. Claude Code's connection is given this machine's sign-in.
+Codex keeps its own.
 
 The hub's hook routes are written once, in the protocol package, with the answers the hub gives recorded
 beside them: the hub's tests prove it gives them, and the program is tested against a stand-in that can give
 nothing else. A session's name is the hub's to choose (the project and the person's login, numbered while
-another session of theirs has it; a launched session after its launcher), because only the hub knows which
+another session of theirs has it; a worker after its launcher when known), because only the hub knows which
 names are taken. A session's first hook leaves a small record on the machine, so the hook of every prompt
 reads one file, and in a project that does not take part it stops there, with no network. The hub a session
 speaks to is the one its machine signed in to and no other: a harness's own setting of an address is used for

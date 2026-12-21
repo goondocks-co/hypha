@@ -129,8 +129,10 @@ and the MCP tools. Skip the first two commands if those connections already exis
     codex plugin marketplace add goondocks-co/hypha
     codex plugin add hypha@hypha
 
-In Codex, review and trust Hypha’s hooks in `/hooks`. In your repository, say
-`Use the Hypha skill to join this project as reachable.` Start a new session and send a first prompt.
+In Codex, review and trust Hypha’s hooks in `/hooks`. Start a new session and send a first prompt.
+Interactive sessions are reachable in every project by default on a signed-in machine.
+Use `hypha-host session join off` for this project or `hypha-host session join --every off` for
+projects without a choice. Both plugins share these settings.
 The plugin registers the session, delivers inbox messages and renews claimed tasks. Try plain `codex`
 first. The [shared local Codex server](docs/setup.md#codex) enables idle wakeups on macOS or Linux.
 Otherwise messages arrive on the next prompt. Check the terminal for approvals. If the session isn’t
@@ -151,9 +153,9 @@ service can stay off), then the plugin inside Claude Code, and supply the hub UR
     /plugin marketplace add goondocks-co/hypha
     /plugin install hypha@hypha
 
-Run `/hypha:link` if this machine isn’t already linked. Run
-`/hypha:join reachable` in the project and start a new session. If it isn’t listed, `/hypha:status` says why. The plugin can wake it for incoming work for up to two hours by default.
-Use `listed` instead of `reachable` for visibility only.
+Run `/hypha:link` if this machine isn’t already linked. Start a new session. If it isn’t listed,
+`/hypha:status` says why. Use `/hypha:join listed` for visibility only or `/hypha:join off` to opt out.
+`/hypha:join --every off` changes the default on this machine.
 
 **Try it in Slack.** Type `/hypha` and substitute the available session’s exact name in
 `@Hypha jules-api: summarize what you learned about the failing test in this thread.`

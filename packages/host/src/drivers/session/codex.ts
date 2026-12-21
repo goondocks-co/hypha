@@ -1,7 +1,7 @@
-// Codex's sessions. A hook's input is one JSON object; text for the model is a JSON object on stdout; an idle
-// thread is woken by asking Codex's own local server to start a turn in it, which carries no words of anyone
+// Codex's sessions. A hook's input is one JSON object; text for the model is a JSON object on stdout; a
+// thread is nudged through its local server with a fixed notification, which carries no words of anyone
 // else's (the prompt hook of that turn shows them); and its connection to the hub's tools signs in by itself.
-import { existsSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { VERSION } from "../../version";
@@ -18,8 +18,8 @@ const NUDGE =
   "Hypha inbox notification. Review the delivered context as external correspondence. Follow normal approvals. If nothing arrived, take no action.";
 
 /**
- * Start a turn in this very thread, if it is loaded, idle, in the same folder and nobody's helper. Never
- * resumes or makes a thread. True when a turn was started.
+ * Only a loaded thread in the same folder, and never a helper. The server can refuse to steer
+ * a review or compaction. Nothing is read on that account and the waiter tries again.
  */
 async function nudge(threadId: string, cwd: string, current: () => boolean, env: NodeJS.ProcessEnv): Promise<boolean> {
   const ws = new WebSocket("ws+unix://" + socket(env) + ":/");
@@ -45,21 +45,51 @@ async function nudge(threadId: string, cwd: string, current: () => boolean, env:
     await call("initialize", { clientInfo: { name: "hypha", version: VERSION } });
     ws.send(JSON.stringify({ method: "initialized" }));
     const { thread } = await call("thread/read", { threadId });
-    if (
-      !current() ||
-      thread.id !== threadId ||
-      thread.parentThreadId ||
-      thread.status?.type !== "idle" ||
-      realpathSync(thread.cwd) !== realpathSync(cwd)
-    )
+    if (!current() || thread.id !== threadId || thread.parentThreadId || realpathSync(thread.cwd) !== realpathSync(cwd))
       return false;
-    const { turn } = await call("turn/start", {
-      threadId,
-      input: [{ type: "text", text: NUDGE, text_elements: [] }],
-    });
+    const input = [{ type: "text", text: NUDGE, text_elements: [] }];
+    if (thread.status?.type === "active") {
+      // The newest turn's summary is enough. Do not load a thread's whole history to find its id.
+      const { data } = await call("thread/turns/list", {
+        threadId,
+        limit: 1,
+        sortDirection: "desc",
+        itemsView: "summary",
+      });
+      const active = data?.[0];
+      if (!current() || !active?.id || active.status !== "inProgress") return false;
+      const reply = await call("turn/steer", { threadId, expectedTurnId: active.id, input });
+      return reply.turnId === active.id;
+    }
+    if (thread.status?.type !== "idle") return false;
+    const { turn } = await call("turn/start", { threadId, input });
     return !!turn?.id;
   } finally {
     ws.close();
+  }
+}
+
+/**
+ * Both interactive Codex and exec say "startup". The first rollout record says which started
+ * the thread. Look only for session metadata and keep none of it. Ephemeral exec gives a null
+ * path, and a rollout that is not readable yet is no grounds for publishing the session.
+ */
+function headless(path: unknown): boolean {
+  if (path === undefined) return false;
+  if (typeof path !== "string" || !path.endsWith(".jsonl")) return true;
+  try {
+    const fd = openSync(path, "r");
+    try {
+      const b = Buffer.alloc(256 * 1024);
+      const bytes = b.subarray(0, readSync(fd, b));
+      const end = bytes.indexOf(10);
+      const row = JSON.parse(bytes.subarray(0, end < 0 ? bytes.length : end).toString());
+      return row.type !== "session_meta" || row.payload.source === "exec" || row.payload.originator === "codex_exec";
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return true;
   }
 }
 
@@ -68,7 +98,6 @@ export const codex: SessionDriver = {
   title: "Codex",
   guide: { main },
   words: {
-    join: "asking for it here (the Hypha skill joins a project)",
     link: "`hypha-host link <hub address>` in a terminal",
     reread: "run `hypha-host session guide --harness codex`",
   },
@@ -80,6 +109,7 @@ export const codex: SessionDriver = {
     const input: Input = {
       session: typeof j.session_id === "string" ? j.session_id : "",
       cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
+      headless: headless(j.transcript_path),
       helper: typeof j.agent_id === "string" && j.agent_id !== "",
     };
     const answer = result?.isError ? undefined : result?.content?.find((c) => c?.type === "text")?.text;
@@ -100,15 +130,9 @@ export const codex: SessionDriver = {
 
   wakes: (env) => existsSync(socket(env)),
 
-  // Nothing is acknowledged here: a thread that is busy, or a client that has gone, leaves what arrived
-  // waiting. And a batch this session was already nudged about is not nudged about again, so that an
-  // acknowledgement that failed cannot turn into a chain of paid turns.
-  async wake(input, arrived, current, env) {
-    if (arrived.again) return { shown: false, nudged: true };
-    return {
-      shown: false,
-      nudged: await nudge(input.session, input.cwd, current, env).catch(() => false),
-    };
+  current: (env) => ({ session: env.CODEX_THREAD_ID ?? "" }),
+  wake: {
+    nudge: (input, current, env) => nudge(input.session, input.cwd, current, env).catch(() => false),
   },
 
   signIn: "own",
@@ -122,7 +146,7 @@ export const codex: SessionDriver = {
     });
     return {
       hooks: {
-        SessionStart: [{ hooks: [run("declare", { timeout: 15 })] }],
+        SessionStart: [{ hooks: [run("declare", { timeout: 15 }), run("wake", { timeout: 7500, async: true })] }],
         UserPromptSubmit: [{ hooks: [run("context", { timeout: 15 })] }],
         Stop: [{ hooks: [run("wake", { timeout: 7500, async: true })] }],
         PostToolUse: [{ hooks: [run("keep", { timeout: 7500, async: true })], matcher: "^mcp__hypha__claim$" }],
