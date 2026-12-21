@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.14.0 — 2026-12-20
+
+[Full notes](docs/releases/v0.14.0.md)
+
 - `hypha-host hub install` puts a hub in your own Cloudflare account, and `hypha-host hub update` moves it
   to the program's release: the program carries the hub, already built, so there is no checkout and no
   build. It installs the one Wrangler it needs in a folder of its own, asks which account, and takes over a
