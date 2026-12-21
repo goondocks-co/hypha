@@ -128,7 +128,7 @@ export async function world<T>(fn: (w: World) => Promise<T>): Promise<T> {
       cmd: (user, channel, text) => slack.onCommand(c, user, text, channel).text,
       as: async (person) => {
         const who = (await people.whoIs(c, await people.issue(c, person, "test")))!;
-        return (tool, args) => api.call(c, who, tool, args);
+        return (tool, args) => api.call(c, who, tool, args, undefined, read);
       },
       get: (id) => tasks.get(c, id)!,
     });

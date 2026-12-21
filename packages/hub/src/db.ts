@@ -214,6 +214,24 @@ const MIGRATIONS: string[] = [
   `,
   // The harness session a task's holder says its lead works in: {harness, id, host, home?} as JSON.
   `ALTER TABLE tasks ADD COLUMN session TEXT;`,
+  // A name may change hands. Keep conversation addresses distinct from names, even in an old hub's inbox.
+  `
+  ALTER TABLE agents ADD COLUMN working_on TEXT;
+  ALTER TABLE agents ADD COLUMN said_at INTEGER;
+  CREATE VIEW directory AS SELECT *, json_array(owner, session, CASE WHEN session IS NULL THEN name END) AS address FROM agents;
+  CREATE TABLE conversations (id TEXT PRIMARY KEY, project TEXT, last_at INTEGER NOT NULL, closing INTEGER NOT NULL DEFAULT 0);
+  CREATE INDEX conversations_age ON conversations(last_at);
+  CREATE TABLE participants (member INTEGER PRIMARY KEY, conversation TEXT NOT NULL, address TEXT NOT NULL, owner TEXT NOT NULL, name TEXT NOT NULL,
+    UNIQUE(conversation, address));
+  CREATE INDEX participating ON participants(address, conversation);
+  ALTER TABLE events ADD COLUMN conversation TEXT;
+  CREATE INDEX conversation_events ON events(conversation, id);
+  ALTER TABLE inbox ADD COLUMN conversation TEXT;
+  CREATE INDEX conversation_inbox ON inbox(conversation);
+  CREATE TABLE peer_marks (id INTEGER PRIMARY KEY AUTOINCREMENT, reader TEXT NOT NULL, roster TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE INDEX peer_age ON peer_marks(at);
+  CREATE INDEX peer_reader ON peer_marks(reader, id);
+  `,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

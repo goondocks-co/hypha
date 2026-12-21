@@ -6,6 +6,7 @@ import * as channels from "./channels";
 import type { Read } from "./channels";
 import { RELEASE } from "./release";
 import { first, migrate, type Ctx } from "./db";
+import { peers } from "./peers";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
 import * as retention from "./retention";
@@ -309,6 +310,12 @@ export class Hub extends DurableObject<Env> {
     // Saying what an agent is, or naming a lead, changes the list on that person's Home.
     if (r.ok && (tool === "declare" || tool === "task_token")) slack.stale(this.c, who.person);
     return this.finish(r);
+  }
+
+  async peers(token: string, agent: string, session: string, seen: string | undefined, version: number) {
+    const who = this.setUp ? await people.whoIs(this.c, token) : null;
+    if (!who) return Hub.SIGNED_OUT;
+    return peers(this.c, who, agent, session, seen, version, this.read);
   }
 
   /** A session's hook says the session is here, or has ended, and is told its name (api.enter). */

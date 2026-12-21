@@ -110,6 +110,8 @@ export interface Agent {
   /** An A2A Agent Card's fields (description, skills) and what Hypha adds (project, harnesses, limits). */
   card: Record<string, unknown>;
   available: boolean;
+  working_on?: string;
+  said_at?: number;
   seenAt: number;
   here: boolean;
   /** Set when the hub calls an address to start this agent as something arrives for it: how the last call went (an HTTP status, 0 when unreachable, null before the first), and `away` when it was called as often as it will be and did not come. The address and its key are never given out. */
@@ -122,7 +124,7 @@ const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 export function declare(
   c: Ctx,
   person: string,
-  a: { name: string; kind?: AgentKind; card?: Record<string, unknown>; available?: boolean },
+  a: { name: string; kind?: AgentKind; card?: Record<string, unknown>; available?: boolean; working_on?: string },
 ): Result<{ agent: Agent }> {
   if (!NAME.test(a.name))
     return {
@@ -144,6 +146,8 @@ export function declare(
     (a.available ?? (was ? !!was.available : false)) ? 1 : 0,
     c.now(),
   );
+  if (a.working_on !== undefined)
+    c.sql.exec("UPDATE agents SET working_on = ?, said_at = ? WHERE name = ?", a.working_on || null, c.now(), a.name);
   return { ok: true, agent: agent(c, a.name)! };
 }
 
@@ -183,7 +187,7 @@ const plain = (s: string) =>
  *  - otherwise the project and the person's login (`app-ann`), with a number when that is in use: by someone
  *    else, by an agent that is not a session, or by another session of this person's that has not ended and
  *    was heard from inside NAME_KEPT_MS.
- * A name freed by a session that ended goes to the next one, and with it whatever was left unread under it.
+ * A name freed by a session that ended goes to the next one, and with it whatever task mail was left unread under it.
  */
 export function nameFor(c: Ctx, person: string, s: Session): string {
   if (s.wish) return s.wish.toLowerCase();
@@ -209,8 +213,24 @@ export function nameFor(c: Ctx, person: string, s: Session): string {
 
 /** The name is this session's from now on, and no other name is. */
 export function bind(c: Ctx, person: string, name: string, session: string): void {
-  c.sql.exec("UPDATE agents SET session = NULL WHERE owner = ? AND session = ? AND name != ?", person, session, name);
-  c.sql.exec("UPDATE agents SET session = ? WHERE owner = ? AND name = ?", session, person, name);
+  const prior = first(c, "SELECT working_on, said_at FROM agents WHERE owner = ? AND session = ?", person, session);
+  // The old name can still have task mail, but it no longer describes a running session.
+  c.sql.exec(
+    `UPDATE agents SET session = NULL, working_on = NULL, said_at = NULL, available = 0, card = '{"ended":true}'
+    WHERE owner = ? AND session = ? AND name != ?`,
+    person,
+    session,
+    name,
+  );
+  c.sql.exec(
+    "UPDATE agents SET session = ?, working_on = ?, said_at = ? WHERE owner = ? AND name = ? AND session IS NOT ?",
+    session,
+    prior?.working_on ?? null,
+    prior?.said_at ?? null,
+    person,
+    name,
+    session,
+  );
 }
 
 /**
@@ -225,20 +245,23 @@ export function elsewhere(c: Ctx, person: string, name: string, session: string)
 
 export function agent(c: Ctx, name: string): Agent | undefined {
   const r = first(c, "SELECT * FROM agents WHERE name = ?", name);
-  const card = r && JSON.parse(r.card as string);
-  return (
-    r && {
-      name: r.name as string,
-      owner: r.owner as string,
-      kind: r.kind as AgentKind,
-      card,
-      available: !!r.available,
-      seenAt: r.seen_at as number,
-      here:
-        !(r.kind === "session" && !r.available && card.ended === true) && c.now() - (r.seen_at as number) < PRESENT_MS,
-      ...(r.wake_url ? { woken: { status: r.wake_status as number | null, ...(away(c, r) && { away: true }) } } : {}),
-    }
-  );
+  return r && listed(c, r);
+}
+
+function listed(c: Ctx, r: Row): Agent {
+  const card = JSON.parse(r.card as string);
+  return {
+    name: r.name as string,
+    owner: r.owner as string,
+    kind: r.kind as AgentKind,
+    card,
+    available: !!r.available,
+    ...(r.working_on && { working_on: r.working_on as string, said_at: r.said_at as number }),
+    seenAt: r.seen_at as number,
+    here:
+      !(r.kind === "session" && !r.available && card.ended === true) && c.now() - (r.seen_at as number) < PRESENT_MS,
+    ...(r.wake_url ? { woken: { status: r.wake_status as number | null, ...(away(c, r) && { away: true }) } } : {}),
+  };
 }
 
 /** Called as often as it will be for what is waiting, long enough ago, and not heard from since. */
@@ -247,8 +270,7 @@ const away = (c: Ctx, r: Row): boolean =>
   Number(r.seen_at) < Number(r.woken_at) &&
   c.now() - Number(r.woken_at) >= WAKE_AGAIN_MS;
 
-export const agents = (c: Ctx): Agent[] =>
-  rows(c, "SELECT name FROM agents ORDER BY name").map((r) => agent(c, r.name as string)!);
+export const agents = (c: Ctx): Agent[] => rows(c, "SELECT * FROM agents ORDER BY name").map((r) => listed(c, r));
 
 /** May a caller with this sign-in act as this agent? */
 export function mayActAs(c: Ctx, who: Who, name: string): boolean {

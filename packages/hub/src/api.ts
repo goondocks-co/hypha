@@ -4,7 +4,7 @@
 // A person's sign-in acts as the agents that person owns. A task's own token acts as one agent on one task.
 import {
   PROTOCOL_VERSION,
-  TOOLS,
+  HUB_TOOLS as TOOLS,
   isTerminal,
   type AgentKind,
   type ErrorCode,
@@ -15,6 +15,8 @@ import {
 } from "@hypha/protocol";
 import type { Read } from "./channels";
 import type { Ctx } from "./db";
+import * as conversations from "./conversations";
+import * as directory from "./directory";
 import * as messages from "./messages";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
@@ -117,8 +119,9 @@ export function enter(
     ...(s.card && { card: s.card }),
     ...(s.available !== undefined && { available: s.available }),
   });
-  if (r.ok) people.bind(c, who.person, name, s.session);
-  return r;
+  if (!r.ok) return r;
+  people.bind(c, who.person, name, s.session);
+  return { ok: true, agent: people.agent(c, name)! };
 }
 
 const old = (version: number) =>
@@ -141,9 +144,13 @@ export async function call(
     return no("invalid", parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "));
   const a = parsed.data;
 
+  if (who.taskId && (tool === "conversation" || (tool === "message" && !("task_id" in a && a.task_id !== undefined))))
+    return no("not_yours", "A task's own token may only talk in its task thread.");
   let me = "";
   if ("agent" in a && typeof a.agent === "string") {
-    const as = actAs(c, who, a.agent, heard);
+    if (tool === "conversation" && !people.mayActAs(c, who, a.agent.toLowerCase()))
+      return no("not_yours", "Use one of your own agents.");
+    const as = actAs(c, who, a.agent, heard && tool !== "conversation");
     if (!as.ok) return as;
     me = as.agent;
   }
@@ -182,11 +189,16 @@ export async function call(
         name: me,
         ...(d.kind && { kind: who.taskId ? "lead" : d.kind }),
         ...(d.card && { card: d.card }),
+        ...(d.working_on !== undefined && { working_on: d.working_on }),
         ...(d.available !== undefined && { available: d.available }),
       });
     }
     case "agents":
-      return { ok: true, agents: people.agents(c) };
+      await directory.learn(c, read);
+      if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
+      return { ok: true, agents: directory.visible(c, who.person, (a as ToolArgs<"agents">).project) };
+    case "conversation":
+      return conversations.read(c, who.person, me, a as ToolArgs<"conversation">, read);
     case "inbox": {
       const d = a as ToolArgs<"inbox">;
       return { ok: true, items: tasks.inbox(c, me, d.ack, who.taskId ?? undefined) };
@@ -286,6 +298,9 @@ export async function call(
     }
     case "message": {
       const d = a as ToolArgs<"message">;
+      if (d.task_id === undefined) return conversations.send(c, who.person, me, d, read);
+      if (d.conversation !== undefined) return no("invalid", "Give task_id or conversation, never both.");
+      if (d.to === undefined) return no("invalid", "Give to with task_id.");
       // A thread is written in by those with a part in it: who may see the task, and an agent already written to there.
       const t = tasks.get(c, d.task_id);
       if (!who.taskId && t && read) await pipeline.learnVisibility(c, read, who.person, t);

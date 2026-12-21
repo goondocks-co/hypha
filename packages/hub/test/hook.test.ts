@@ -5,7 +5,9 @@ import {
   GIVEN_NAME,
   HOOK_EXCHANGES,
   HOOK_SITUATIONS,
+  PEERS_SEEN,
   PROTOCOL_VERSION,
+  REFUSED,
   SAID_PROTOCOL,
   SESSION_ONE,
   SESSION_TWO,
@@ -241,6 +243,26 @@ describe("the recorded exchanges", () => {
       case "an older Claude Code plugin":
       case "an older Codex plugin":
         return;
+      case "peers at the start":
+      case "peers unchanged":
+      case "a lead came":
+      case "a lead ended":
+      case "a conversation waiting": {
+        await session();
+        const peers = `/hook/peers?agent=app-ann&session=${SESSION_ONE}`;
+        if (given === "peers at the start") return;
+        await ann.get(peers);
+        if (given === "peers unchanged") return;
+        const other = { ...listed, session: SESSION_TWO };
+        await ann.post("/hook/declare", other);
+        if (given === "a lead ended") {
+          await ann.get(peers + "&seen=1");
+          await ann.post("/hook/declare", { ...other, available: "0", ended: "1" });
+        }
+        if (given === "a conversation waiting")
+          await ann.call("message", { agent: "app-ann-2", to: "app-ann", text: "Shall we compare notes?" });
+        return;
+      }
       case "a session listed":
       case "nothing waiting":
         return void (await session());
@@ -411,4 +433,20 @@ describe("a session's name", () => {
     const [worker] = (await ann.call("agents", {})).agents;
     expect(worker).toMatchObject({ kind: "worker", card: { lead: "app-ann", harness: "claude", project: "acme/app" } });
   });
+});
+
+it("refuses peer news under a name that changed hands, and gives the new holder a fresh mark", async () => {
+  const { ann } = await world();
+  const fields = { kind: "session", project: "acme/app", login: "ann", session: SESSION_ONE, available: "1" };
+  await ann.post("/hook/declare", fields);
+  const path = (session: string) => `/hook/peers?agent=app-ann&session=${session}`;
+  const initial = await ann.get(path(SESSION_ONE));
+  expect(initial.status).toBe(200);
+  const seen = initial.headers.get(PEERS_SEEN);
+  await ann.post("/hook/declare", { ...fields, available: "0", ended: "1" });
+  await ann.post("/hook/declare", { ...fields, session: SESSION_TWO });
+  expect((await ann.get(path(SESSION_ONE))).status).toBe(REFUSED.renamed);
+  const next = await ann.get(path(SESSION_TWO) + "&seen=" + seen);
+  expect(next.status).toBe(200);
+  expect(next.headers.get(PEERS_SEEN)).not.toBe(seen);
 });

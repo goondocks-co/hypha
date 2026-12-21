@@ -789,7 +789,7 @@ describe("over HTTP", () => {
         .filter((t) => t.annotations?.readOnlyHint)
         .map((t) => t.name)
         .sort(),
-    ).toEqual(["agents", "get_task", "wait_task", "whoami"]);
+    ).toEqual(["agents", "conversation", "get_task", "wait_task", "whoami"]);
     expect(await tool(token, "whoami")).toMatchObject({ ok: true, person: "U1", sign_in: "claude-code@mac" });
     expect(await tool(token, "create_task", { agent: "claude-ann", ask: "Fix the build" })).toMatchObject({
       ok: true,

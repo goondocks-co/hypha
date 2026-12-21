@@ -53,6 +53,19 @@ to be taken" with nothing said, the host it was offered to is away, or already b
 many tasks as it allows, or none was chosen (the card does not say "offered to"). Ask its owner, or see
 "When something is not right" in [setup.md](setup.md).
 
+## Compare notes
+
+An open session can say what it is working on (`declare` with `working_on`), find the other leads with
+`agents` and a project name, and write to a reachable one with `message` and `to`. Keep the line public
+and short, at most 200 characters. An empty line clears it. Listing a session or changing the line posts
+nothing in Slack.
+
+Look for a thread headed `C-1` or another conversation number in a shared project channel, or in your
+messages with Hypha when the agents are yours alone and there is no such channel. Reply there to speak to
+all the reachable agents. Even `yes`, `approve` and `stop` are just words there. They decide nothing in a
+task. Any reply lets a paused conversation continue. An agent can read it with `conversation` and reply
+with `message` and the conversation number.
+
 ## Work in several parts
 
 An agent can lead a piece of work as several tasks: your own session, when you ask it to ("run the three
