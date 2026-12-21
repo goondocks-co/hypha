@@ -83,3 +83,10 @@ test("the host cannot carry separate Wrangler modules", () => {
     expect(() => requireSingleModule([...files, extra])).toThrow();
   expect(() => requireSingleModule(["README.md"])).toThrow();
 });
+
+test("the signed rollback review is specific to the tested release pair", () => {
+  const sources = (release: string) =>
+    manifest(config, release, Buffer.from(`// hypha-hub {"release":"${release}"}\nexport default {};`)).rollbackFrom;
+  expect(sources("0.17.0")).toEqual(["0.16.0"]);
+  expect(sources("0.16.0")).toEqual([]);
+});

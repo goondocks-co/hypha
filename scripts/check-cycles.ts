@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, relative } from "node:path";
 
 const root = dirname(import.meta.dir);
-const files = ["packages/*/src", "packages/*/scripts", "scripts", "site"]
+const files = ["packages/*/src", "packages/*/scripts", "scripts", "site", "deploy/hub"]
   .flatMap((dir) => [...new Bun.Glob(`${dir}/**/*.{ts,tsx,mts,cts}`).scanSync({ cwd: root, absolute: true })])
   .filter((file) => !/\.d\.[cm]?ts$/.test(file))
   .sort();

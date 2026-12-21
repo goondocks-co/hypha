@@ -158,3 +158,43 @@ it("retries a missed success notice without repeating the deployment", async () 
   expect(f.io.notify.mock.calls).toEqual([["Hypha updated the hub to 0.16.1."], ["Hypha updated the hub to 0.16.1."]]);
   expect(f.io.trigger).toHaveBeenCalledTimes(1);
 });
+
+it("keeps direct deployments private and reconciles a lost response after the Worker switches", async () => {
+  const f = fixture();
+  f.live.direct = true;
+  const deploy = vi.fn(async (_m: Release, id: string, active: () => boolean) => {
+    expect(active()).toBe(true);
+    expect(f.store.read().attempt?.build).toBe(id);
+    expect(approved(f.store.read(), f.live, id, f.io.now())).toBeNull();
+    f.live.release = release.release;
+    f.live.build = id;
+    throw new Error("lost response with sensitive details");
+  });
+  const run = () => check(f.store, f.live, { ...f.io, deploy }, true);
+  await run();
+  expect(f.io.trigger).not.toHaveBeenCalled();
+  expect(JSON.stringify(f.store.read())).not.toContain("sensitive");
+  expect(f.io.notify).not.toHaveBeenCalled();
+  await run();
+  expect(f.io.healthy).toHaveBeenCalledTimes(1);
+  expect(f.io.notify).toHaveBeenCalledWith("Hypha updated the hub to 0.16.1.");
+  expect(deploy).toHaveBeenCalledTimes(1);
+});
+it("requires a complete target and never falls back to the hook on a partial direct setup", () => {
+  const settings = {
+    ...env,
+    HYPHA_ACCOUNT_ID: "a".repeat(32),
+    HYPHA_WORKER_NAME: "test-hub",
+    UPDATE_TOKEN: "fixture",
+    DEPLOY_HOOK: "https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/example",
+    HYPHA_ORIGIN: "https://hub.test",
+  };
+  expect(installation(settings)).toMatchObject({ direct: true, automatic: true });
+  for (const bad of [
+    { HYPHA_ACCOUNT_ID: "missing" },
+    { HYPHA_WORKER_NAME: "../other" },
+    { UPDATE_TOKEN: "" },
+    { AUTO_UPDATE: "off" },
+  ])
+    expect(installation({ ...settings, ...bad }).automatic).toBe(false);
+});

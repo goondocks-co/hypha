@@ -5,7 +5,7 @@ const WINDOW = 30 * MINUTE;
 const verificationFailure = "Hypha could not verify the latest hub release. Check the release files and signing key.";
 const updated = (release: string) => "Hypha updated the hub to " + release + ".";
 type Attempt = Target & { from: string; started: number; id: string; build?: string };
-export type Installation = { release: string; build?: string | undefined; automatic: boolean };
+export type Installation = { direct?: boolean; release: string; build?: string | undefined; automatic: boolean };
 export type Journal = {
   serving?: string;
   newest?: string;
@@ -24,6 +24,7 @@ export type Services = {
   now(): number;
   discover(): Promise<Release>;
   trigger(): Promise<string>;
+  deploy?(release: Release, id: string, active: () => boolean): Promise<void>;
   healthy(): Promise<boolean>;
   notify(message: string): Promise<boolean>;
 };
@@ -34,7 +35,15 @@ function hold(j: Journal, release: string) {
 
 export function approved(j: Journal, live: Installation, build: string, now: number): Target | null {
   const a = j.attempt;
-  if (!live.automatic || !a || !build || a.build !== build || a.from !== live.release || now >= a.started + WINDOW)
+  if (
+    live.direct ||
+    !live.automatic ||
+    !a ||
+    !build ||
+    a.build !== build ||
+    a.from !== live.release ||
+    now >= a.started + WINDOW
+  )
     return null;
   return { release: a.release, sha256: a.sha256 };
 }
@@ -129,8 +138,28 @@ export async function check(store: Store, live: Installation, io: Services, dail
     started: io.now(),
     id: crypto.randomUUID(),
   };
+  // A self-deploy can interrupt this invocation before the API responds. Persist the expected
+  // stamp first. The alarm, even after an ambiguous response, decides what actually took traffic.
+  if (live.direct) a.build = a.id;
   store.save({ ...j, attempt: a, message: "Waiting for Hypha " + a.release + "." });
   await store.wake(a.started + 2 * MINUTE);
+  if (live.direct) {
+    const active = () => store.read().attempt?.id === a.id && io.now() < a.started + WINDOW;
+    try {
+      await io.deploy!(m, a.id, active);
+    } catch {
+      const current = store.read();
+      if (current.attempt?.id === a.id)
+        store.save({
+          ...current,
+          message:
+            "Checking whether Cloudflare applied Hypha " +
+            a.release +
+            ". If unchanged, check the Worker token and deployment history.",
+        });
+    }
+    return;
+  }
   try {
     const build = await io.trigger();
     const current = store.read();

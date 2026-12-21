@@ -4,24 +4,42 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { discover, download, newer } from "./release.ts";
 
-function wrangler(args) {
-  return execFileSync("wrangler", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000 });
+export function wrangler(args) {
+  const env = {};
+  for (const key of Object.keys(process.env)) {
+    if (key !== "UPDATE_TOKEN") env[key] = process.env[key];
+  }
+  return execFileSync("wrangler", args, { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000 });
 }
 
-function inspect(name) {
+export function serving(name, run = wrangler, allowEmpty = false) {
   let history;
   try {
-    history = JSON.parse(wrangler(["deployments", "list", "--name", name, "--json"]));
+    history = JSON.parse(run(["deployments", "list", "--name", name, "--json"]));
   } catch (e) {
-    if (/This Worker does not exist on (your|this) account/.test(e.stderr ?? "")) return null;
+    if (/This Worker does not exist on (your|this) account/.test([e.stderr, e.stdout].join(" "))) return null;
     throw new Error("Cannot determine the current Worker deployment.");
   }
   if (!Array.isArray(history)) throw new Error("Missing deployment history.");
-  if (!history.length) return null;
+  if (!history.length && allowEmpty) return null;
   const current = history.at(-1);
-  const version = current.versions.find((v) => v.percentage === 100)?.version_id;
+  const version =
+    Array.isArray(current?.versions) &&
+    current.versions.length === 1 &&
+    current.versions[0].percentage === 100 &&
+    current.versions[0].version_id;
   if (!version || !current.id) throw new Error("Expected one active Worker version.");
-  const bindings = JSON.parse(wrangler(["versions", "view", version, "--name", name, "--json"])).resources.bindings;
+  return { id: current.id, version };
+}
+
+export function view(name, version, run = wrangler) {
+  return JSON.parse(run(["versions", "view", version, "--name", name, "--json"]));
+}
+
+function inspect(name) {
+  const current = serving(name, wrangler, true);
+  if (!current) return null;
+  const bindings = view(name, current.version).resources.bindings;
   const variable = (key) => bindings.find((b) => b.name === key && b.type === "plain_text")?.text;
   const namespace = bindings.find((b) => b.name === "OAUTH_KV" && b.type === "kv_namespace")?.namespace_id;
   const release = variable("HYPHA_RELEASE");
