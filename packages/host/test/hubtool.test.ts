@@ -551,6 +551,54 @@ describe("hypha-host hub update, status and rollback", () => {
     expect(readRecord(t.w.recordFile)).toMatchObject({ version: V1, previous: V3, release: "0.14.0" });
   });
 
+  it("deletes nothing while the Worker is there and what it is bound to cannot be read", async () => {
+    const t = await installed();
+    const real = t.w.wrangler;
+    t.w.wrangler = async (args, o) =>
+      args[0] === "versions" ? { code: 1, out: "", err: "A request to the Cloudflare API failed." } : real(args, o);
+    expect(await t.run("remove", "hypha-hub")).toBe(1);
+    expect(t.calls.some((c) => c.args[0] === "delete" || c.args[0] === "kv")).toBe(false);
+    expect(existsSync(t.w.recordFile)).toBe(true);
+    expect(t.said.at(-1)).toBe("What hypha-hub is bound to could not be read. Nothing was done.");
+  });
+
+  it("goes by the stamp on the serving version before the hub's answer, which can lag a deploy or a rollback", async () => {
+    const t = await installed();
+    t.w.release = "0.14.1";
+    expect(await t.run("update", "--yes")).toBe(0);
+    expect(await t.run("rollback", "--yes")).toBe(0); // 0.14.0 serves again
+    // The hub still answers for the version it replaced. An update at once is not "already there".
+    t.w.health = async () => ({ ok: true, release: "0.14.1" });
+    t.calls.length = 0;
+    t.said.length = 0;
+    expect(await t.run("update", "--yes")).toBe(0);
+    expect(t.said.join("\n")).toContain("0.14.0 → 0.14.1");
+    expect(t.calls.some((c) => c.args[0] === "deploy")).toBe(true);
+  });
+
+  it("says before going back that the earlier version's settings and secrets come back with it", async () => {
+    const t = await installed({ answers: ["n"] });
+    t.w.release = "0.14.1";
+    expect(await t.run("update", "--yes")).toBe(0);
+    t.said.length = 0;
+    expect(await t.run("rollback")).toBe(1);
+    expect(t.said.join("\n")).toContain("its settings, its operators and its Slack secrets as they were then");
+    expect(t.calls.some((c) => c.args[0] === "rollback")).toBe(false);
+  });
+
+  it("shows what Cloudflare said when it refuses a secret, without the value that was given", async () => {
+    const t = await installed();
+    const real = t.w.wrangler;
+    t.w.wrangler = async (args, o) =>
+      args[1] === "bulk"
+        ? { code: 1, out: "", err: "Authentication error [code: 10000] while setting U012AB3CD" }
+        : real(args, o);
+    expect(await t.run("set", "OPERATORS", "U012AB3CD")).toBe(1);
+    expect(t.said.at(-1)).toBe(
+      "Authentication error [code: 10000] while setting ***\nCloudflare refused it. What the hub holds now: hypha-host hub set",
+    );
+  });
+
   it("names nobody an operator when told none, and clears nothing for a value left out", async () => {
     const t = await installed();
     expect(await t.run("set", "OPERATORS")).toBe(2);

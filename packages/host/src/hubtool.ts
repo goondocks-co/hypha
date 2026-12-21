@@ -163,6 +163,16 @@ const same = (a: string, b: string): boolean => !newer(plain(a), plain(b)) && !n
 /** The plain value of the Worker's in which a deploy by this command writes its release. */
 const STAMP = "HYPHA_RELEASE";
 
+/**
+ * The folder Wrangler runs in, emptied but for a configuration that says nothing. Wrangler looks for one in the
+ * folder it is run in and then in each folder above: with this one there it reads no file of the operator's.
+ */
+export function empty(stage: string): void {
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(stage, { recursive: true, mode: 0o700 });
+  writeFileSync(join(stage, "wrangler.json"), "{}\n");
+}
+
 /** Lay out the folder Wrangler deploys from. Emptied first: a file left from an earlier release would be served. */
 async function lay(
   w: World,
@@ -254,8 +264,8 @@ async function version(
 }
 
 /**
- * The release a hub runs, by the best that can be learned: its own answer; else the stamp on the version
- * that is serving; else what this machine wrote down, when that version is the one it deployed. Null when
+ * The release a hub runs, by the best that can be learned: the stamp on the version that is serving; else what
+ * this machine wrote down, when that version is the one it deployed; else the hub's own answer. Null when
  * nothing says.
  */
 async function runs(
@@ -267,9 +277,15 @@ async function runs(
   },
   id: string,
 ): Promise<string | null> {
-  const h = r.url ? await w.health(r.url) : null;
-  // What this machine wrote down is of the version it deployed, which another machine may since have replaced.
-  return h?.release ?? (await version(w, r, id))?.release ?? (r.version === id ? r.release : null) ?? null;
+  // The version's own stamp first: just after a deploy or a rollback the hub can still answer for the version
+  // it replaced. What this machine wrote down is of the version it deployed, which another machine may since
+  // have replaced. The hub's answer is for a hub nobody stamped: one deployed by hand.
+  return (
+    (await version(w, r, id))?.release ??
+    (r.version === id ? r.release : null) ??
+    (r.url ? (await w.health(r.url))?.release : null) ??
+    null
+  );
 }
 
 /**
@@ -531,6 +547,10 @@ export async function hub(rest: string[], w: World): Promise<number> {
     w.say(
       `${had.name} goes back to version ${had.previous}, the one serving before the last deploy from this machine.`,
     );
+    // A version of a Worker holds its settings and secrets beside its code.
+    w.say(
+      "That version comes back whole: its settings, its operators and its Slack secrets as they were then. One changed since is the older one again.",
+    );
     if (!yes && !/^y(es)?$/i.test((await w.ask("Go on? (y/n) ")) ?? "")) return (w.say("Nothing was done."), 1);
     // What is serving now, asked and not remembered: another machine may have deployed since.
     const at = await serving(w, had.account, had.name);
@@ -577,7 +597,7 @@ export async function hub(rest: string[], w: World): Promise<number> {
       account: had.account,
       input: JSON.stringify(give),
     });
-    if (r.code !== 0) return (w.say(refused(all(r))), 1);
+    if (r.code !== 0) return (w.say(refused(all(r), Object.values(give))), 1);
     w.say(`The hub has ${Object.keys(give).join(", ")}.`);
     return 0;
   }
@@ -606,7 +626,7 @@ export async function hub(rest: string[], w: World): Promise<number> {
         account: had.account,
         input: JSON.stringify({ [name]: clear ? null : value }),
       });
-      if (r.code !== 0) return (w.say(refused(all(r))), 1);
+      if (r.code !== 0) return (w.say(refused(all(r), [value])), 1);
       w.say(clear ? `${name} names nobody now.` : `${name} is set.`);
       return 0;
     }
@@ -638,13 +658,19 @@ export async function hub(rest: string[], w: World): Promise<number> {
     if (given?.trim() !== had.name) return (w.say("Nothing was done."), 1);
     // Which storage is the hub's is asked of the Worker while it is still there, and written down before it goes,
     // so that a second run can finish what a first one could not.
+    // What was written down counts only once the Worker is gone: while it is there, it is asked, and a Worker
+    // that cannot be read is not deleted.
     const at = await serving(w, had.account, had.name);
-    const bound = typeof at === "string" ? null : ((await version(w, had, at.id))?.storage ?? null);
-    const storage = bound ?? had.storage;
-    if (storage && storage !== had.storage) writeRecord(w.recordFile, { ...had, storage });
+    if (at === "split" || at === "unknown") return (w.say(unsure(at, had.name)), 1);
+    let storage = had.storage ?? null;
+    if (at !== "absent") {
+      const holds = await version(w, had, at.id);
+      if (!holds) return (w.say(`What ${had.name} is bound to could not be read. Nothing was done.`), 1);
+      storage = holds.storage;
+      if (storage && storage !== had.storage) writeRecord(w.recordFile, { ...had, storage });
+    }
     // The name is Wrangler's own argument here; no file in the folder it runs in names a Worker.
-    rmSync(w.stage, { recursive: true, force: true });
-    mkdirSync(w.stage, { recursive: true });
+    empty(w.stage);
     const gone = await w.wrangler(["delete", had.name, "--force"], { account: had.account });
     // A Worker already deleted, by hand or by a run of this that stopped part-way, is gone all the same; any
     // other refusal leaves everything as it is.
@@ -690,11 +716,11 @@ export async function hub(rest: string[], w: World): Promise<number> {
 }
 
 /** Why Cloudflare refused a secret, in words that say what to do. */
-function refused(out: string): string {
+function refused(out: string, given: string[] = []): string {
   // After a rollback the newest version is not the one serving, and Cloudflare takes no secret then.
   return /latest version of your Worker isn't currently deployed/.test(out)
     ? "Cloudflare takes a secret only while the Worker's newest version is the one serving, and this hub was moved back to an earlier one. Deploy it again first (hypha-host hub update --force), then give this again."
-    : "The hub did not take it. Nothing was changed.";
+    : `${given.reduce((text, value) => (value ? text.split(value).join("***") : text), out)}\nCloudflare refused it. What the hub holds now: hypha-host hub set`;
 }
 
 /** The settings the Worker holds: its plain values, and the names of its secrets. Null when they cannot be read. */
@@ -808,15 +834,24 @@ async function tool(version: string, ask: World["ask"], say: World["say"]): Prom
     return null;
   }
   try {
-    if (!existsSync(entry)) (rmSync(dir, { recursive: true, force: true }), renameSync(stage, dir));
+    // Moved onto nothing, or it fails: what another run put in place in the meantime is never removed.
+    renameSync(stage, dir);
   } catch {
-    // Another run put its own in place between the look and the move: that one serves.
+    // What is there and is no install (a folder left half-made) gives way once.
+    if (!existsSync(entry))
+      try {
+        rmSync(dir, { recursive: true, force: true });
+        renameSync(stage, dir);
+      } catch {
+        // Said below.
+      }
   }
   rmSync(stage, { recursive: true, force: true });
   if (!existsSync(entry)) return (say("Wrangler could not be put in place."), null);
   // One Wrangler is kept: the one of an earlier release is of no use to this one.
+  // Finished ones only: a folder another run is still installing into is not this run's to remove.
   for (const old of readdirSync(dirname(dir)))
-    if (old.startsWith("wrangler-") && !old.startsWith(`wrangler-${version}`))
+    if (/^wrangler-\d+\.\d+\.\d+$/.test(old) && old !== `wrangler-${version}`)
       rmSync(join(dirname(dir), old), { recursive: true, force: true });
   return entry;
 }
@@ -853,15 +888,43 @@ export async function main(rest: string[]): Promise<number> {
   // Not console.error, which a terminal shows in red: most of what is said here is not an error.
   const say = (line: string) => void process.stderr.write(line + "\n");
   const recordFile = join(home(), "hub.json");
+  // What is answered without Cloudflare makes nothing on the machine.
+  if (answered(rest, recordFile)) return run(rest, recordFile, "", say);
   // The folder Wrangler runs in is this run's alone, so two commands at once cannot deploy each other's files.
   mkdirSync(state(), { recursive: true, mode: 0o700 });
   const stage = mkdtempSync(join(state(), "hub-deploy-"));
+  empty(stage);
   try {
     return await run(rest, recordFile, stage, say);
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
 }
+
+const KNOWN = [
+  "login",
+  "logout",
+  "install",
+  "manifest",
+  "secrets",
+  "set",
+  "status",
+  "update",
+  "rollback",
+  "log",
+  "remove",
+];
+
+/**
+ * Is this answered without Cloudflare and without the built hub? The usage, the manifest, a word that is no
+ * command, and any command but these three when no hub was installed from here: a slip of the keyboard
+ * installs nothing and makes no folder.
+ */
+const answered = (rest: string[], recordFile: string): boolean =>
+  !rest[0] ||
+  !KNOWN.includes(rest[0]) ||
+  rest[0] === "manifest" ||
+  (!["login", "logout", "install"].includes(rest[0]) && !readRecord(recordFile));
 
 async function run(rest: string[], recordFile: string, stage: string, say: World["say"]): Promise<number> {
   // What needs neither Cloudflare nor the built hub is answered without them.
@@ -875,23 +938,8 @@ async function run(rest: string[], recordFile: string, stage: string, say: World
     stage,
     release: VERSION,
   };
-  // So is a word that is no command, and any command but these three when no hub was installed from here: a
-  // slip of the keyboard installs nothing.
-  const known = [
-    "login",
-    "logout",
-    "install",
-    "manifest",
-    "secrets",
-    "set",
-    "status",
-    "update",
-    "rollback",
-    "log",
-    "remove",
-  ];
-  if (!rest[0] || !known.includes(rest[0]) || rest[0] === "manifest") return hub(rest, quiet);
-  if (!["login", "logout", "install"].includes(rest[0]) && !readRecord(recordFile)) return hub(["status"], quiet);
+  if (answered(rest, recordFile))
+    return hub(rest[0] && KNOWN.includes(rest[0]) && rest[0] !== "manifest" ? ["status"] : rest, quiet);
   let made: Awaited<ReturnType<typeof built>> | null = null;
   const get = async () => (made ??= await built());
   const health: World["health"] = async (url) => {
@@ -986,6 +1034,8 @@ async function run(rest: string[], recordFile: string, stage: string, say: World
   // A hub removed leaves nothing of this command's on the machine: the Wrangler it installed goes too. Asked
   // to, it signs out of Cloudflare first, while there is still a Wrangler to do it with.
   if (rest[0] === "remove" && code === 0 && !readRecord(recordFile)) {
+    // The removal emptied the folder Wrangler runs in and took it away: the sign-out needs one.
+    if (rest.includes("--logout")) empty(stage);
     if (rest.includes("--logout"))
       await Bun.spawn([nodeAt, entry, "logout"], { cwd: stage, stdin: "ignore", stdout: "inherit", stderr: "inherit" })
         .exited;

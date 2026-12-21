@@ -77,7 +77,7 @@ machine; the machine need not take work. Then:
 
 `hub login` can be left out if `CLOUDFLARE_API_TOKEN` holds an API token for your account. `--domain <host>`
 serves the hub from a domain of yours that Cloudflare manages, in place of the Worker's own address. Not run:
-the API token, `--domain`, and `hub install` on Windows past the point where it asks Cloudflare who is signed in.
+the API token and `--domain`.
 
 It ends with the hub's address, such as `https://hypha-hub.you.workers.dev`. That is `<hub>` below.
 `<hub>/health` answers `{"ok":true,"release":"…"}` when the Worker is up, with the release it runs.
@@ -161,7 +161,9 @@ the plugin must be updated with it.
 
 `hypha-host hub rollback` puts back the version that was serving before the last deploy from this machine.
 It moves the hub's code back and not its data, so it is for a deploy that does not start or answer, used
-soon after. Cloudflare takes no secret for a Worker that has been moved back: deploy again
+soon after. A version of a Worker holds its settings and secrets beside its code, so those come back as they
+were too: an operator named or a Slack secret changed since that version is the older one again, and the
+command says so before it asks. Cloudflare takes no secret for a Worker that has been moved back: deploy again
 (`hypha-host hub update --force`) before `hub secrets` or `hub set OPERATORS`.
 
 Hosts and sessions update their program by themselves, so a hub is often the older of the two, and each
