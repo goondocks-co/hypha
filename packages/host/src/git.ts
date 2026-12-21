@@ -400,18 +400,26 @@ function unreadable(e: unknown): string {
   return `it could not be listed (${code ?? String((e as Error)?.message ?? e).slice(0, 120)})`;
 }
 
+/** What the scan could find in one configured folder. */
+export type Folder = { folder: string } & ({ projects: number } | { why: string });
+
 /**
  * The checkouts under these folders (the folder itself, or one level down) that have a remote, and the folders
  * that could not be looked in. One folder that cannot be read never hides the projects in the others.
  */
-export async function found(roots: string[]): Promise<{ projects: Project[]; unread: Unread[] }> {
+export async function found(roots: string[]): Promise<{ projects: Project[]; unread: Unread[]; folders: Folder[] }> {
   const projects: Project[] = [],
-    unread: Unread[] = [];
+    unread: Unread[] = [],
+    folders: Folder[] = [];
+  const cannotRead = (folder: string, why: string) => {
+    unread.push({ folder, why });
+    folders.push({ folder, why });
+  };
   for (const root of roots) {
     // Read against whatever folder the host happened to be started in, a short path would name a different
     // folder from one start to the next.
     if (!isAbsolute(root)) {
-      unread.push({ folder: root, why: "give the folder's full path, from the top" });
+      cannotRead(root, "give the folder's full path, from the top");
       continue;
     }
     let inside: string[];
@@ -420,18 +428,21 @@ export async function found(roots: string[]): Promise<{ projects: Project[]; unr
         .filter((d) => d.isDirectory() && !d.name.startsWith("."))
         .map((d) => join(root, d.name));
     } catch (e) {
-      unread.push({ folder: root, why: unreadable(e) });
+      cannotRead(root, unreadable(e));
       continue;
     }
+    const names = new Set<string>();
     for (const path of [root, ...inside]) {
       if (!existsSync(join(path, ".git"))) continue;
       const remote = await tryGit(path, ["remote", "get-url", "origin"]);
       const name = nameOf(remote);
-      if (remote && !projects.some((p) => p.name.toLowerCase() === name.toLowerCase()))
-        projects.push({ name, path, remote });
+      if (!remote) continue;
+      names.add(name.toLowerCase());
+      if (!projects.some((p) => p.name.toLowerCase() === name.toLowerCase())) projects.push({ name, path, remote });
     }
+    folders.push({ folder: root, projects: names.size });
   }
-  return { projects, unread };
+  return { projects, unread, folders };
 }
 
 /**

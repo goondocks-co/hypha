@@ -166,49 +166,64 @@ export interface Accounts {
   usable(harness: string): Account[];
 }
 
-/**
- * The harness's own answer for one folder: true when its status command ends with 0. Nothing it prints is
- * read or kept (Claude Code's names the person and their organisation), but for a harness whose command ends
- * with 0 either way (`ready` on its driver): what that one prints is read for the answer and not kept. Null:
- * it could not be started, or did not answer in time.
- */
+/** How a harness is asked about one folder, or about its only sign-in. */
+export const statusCommand = (d: Driver) => d.home?.status ?? d.signedIn;
+
+type Answer = { code: number; printed: string } | "unavailable" | "late";
+
+/** Ask about an account with the same PATH and account folder for either status or models. */
+export async function accountCommand(
+  d: Driver,
+  command: string[],
+  dir: string | null,
+  env: Record<string, string>,
+  print: boolean,
+  ms = 15_000,
+): Promise<Answer> {
+  const first = program(command[0]!, env.PATH);
+  if (!first) return "unavailable";
+  const { [d.home?.variable ?? ""]: _unset, ...rest } = env;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const p = Bun.spawn([...first, ...command.slice(1)], {
+      env: { ...rest, ...(dir && d.home && { [d.home.variable]: dir }) },
+      stdin: "ignore",
+      stdout: print ? "pipe" : "ignore",
+      stderr: "ignore",
+      windowsHide: true,
+    });
+    const late = new Promise<"late">((r) => {
+      timer = setTimeout(() => {
+        endTree(p, "SIGKILL");
+        r("late");
+      }, ms);
+    });
+    // Read as it comes, so that a command with much to say is not held up by a full pipe.
+    const printed = print ? new Response(p.stdout as ReadableStream<Uint8Array>).text() : "";
+    const read = Promise.all([p.exited, printed]).then(([code, printed]) => ({ code, printed }));
+    return await Promise.race([read, late]);
+  } catch {
+    return "unavailable";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The sign-in status only. Some harnesses say it in their reply, which is never kept. */
 export async function asks(
   d: Driver,
   dir: string | null,
   env: Record<string, string>,
   ms = 15_000,
 ): Promise<boolean | null> {
-  // One with a folder of its own is asked about the folder; one without, about its one sign-in.
-  const status = d.home?.status ?? d.signedIn;
-  if (!status) return null;
-  const first = program(status[0]!, env.PATH);
-  if (!first) return null;
-  const { [d.home?.variable ?? ""]: _unset, ...rest } = env;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const command = statusCommand(d);
+  if (!command) return null;
+  const r = await accountCommand(d, command, dir, env, !!d.ready, ms);
+  if (typeof r === "string") return null;
   try {
-    const p = Bun.spawn([...first, ...status.slice(1)], {
-      env: { ...rest, ...(dir && d.home && { [d.home.variable]: dir }) },
-      stdin: "ignore",
-      stdout: d.ready ? "pipe" : "ignore",
-      stderr: "ignore",
-    });
-    const late = new Promise<null>((r) => {
-      timer = setTimeout(() => {
-        endTree(p, "SIGKILL");
-        r(null);
-      }, ms);
-    });
-    // Read as it comes, so that a command with much to say is not held up by a full pipe.
-    const printed = d.ready ? new Response(p.stdout as ReadableStream<Uint8Array>).text() : null;
-    const code = await Promise.race([p.exited, late]);
-    if (code === null) return null;
-    if (code !== 0 || !d.ready || !printed) return code === 0;
-    const said = await Promise.race([printed, late]);
-    return said === null ? null : d.ready(said.slice(0, 100_000));
+    return r.code === 0 && (d.ready?.(r.printed.slice(0, 100_000)) ?? true);
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

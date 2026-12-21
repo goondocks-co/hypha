@@ -16,6 +16,7 @@ export function endTree(proc: Subprocess, signal: "SIGINT" | "SIGKILL"): void {
   const done = Bun.spawnSync(["taskkill", "/PID", String(proc.pid), "/T", "/F"], {
     stdout: "ignore",
     stderr: "ignore",
+    windowsHide: true,
   });
   // Already gone, or taskkill itself is missing: end the one process the ordinary way, which is harmless on one that has ended.
   if (done.exitCode !== 0) proc.kill();

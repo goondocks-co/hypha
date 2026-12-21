@@ -1883,7 +1883,17 @@ describe("a wait that is written down", () => {
     // Parked and written down, it is not in the way of a host that wants to stop for a newer program.
     expect(first.quiet()).toBe(true);
     const dir = join(settings.tasksDir, "T-1", "work");
-    expect(first.tasks()).toEqual([{ task: "T-1", parked: true, harness: "stand-in", session: "s-1", dir }]);
+    expect(first.tasks()).toEqual([
+      {
+        task: "T-1",
+        parked: true,
+        harness: "stand-in",
+        project: "acme/app",
+        ask: "Add a file called made.txt",
+        session: "s-1",
+        dir,
+      },
+    ]);
     await first.leave("this host was stopped");
     expect([of("complete"), first.running()]).toEqual([[], []]);
 

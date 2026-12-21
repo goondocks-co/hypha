@@ -1,4 +1,5 @@
 // Claude Code as a lead: `claude -p` with streamed JSON, continued with --resume.
+import { claudeList } from "./model-lists";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { real } from "../sandbox/shared";
@@ -9,6 +10,7 @@ const files = (s: Setup) => ({ instructions: join(s.dir, "instructions.md"), mcp
 export const claude: Driver = {
   name: "claude",
   bin: "claude",
+  models: { command: ["claude", "--help"], read: claudeList, open: true },
   reports: { cost: true, running: true },
 
   // Its docs: with `CLAUDE_CONFIG_DIR` set, every `~/.claude` path lives under that folder instead. The default

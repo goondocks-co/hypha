@@ -2,6 +2,10 @@
 // Secrets are typed here and nowhere else, and no value is ever sent back to the page.
 import { ICON } from "@hypha/protocol";
 import { underHome, type Config } from "./config";
+import { driverFor, type harnessFacts } from "./drivers";
+import type { Folder } from "./git";
+import type { TaskPreview } from "./host";
+import type { models } from "./models";
 import { PRESETS, problem, put, remove, shown, type Secret } from "./secrets";
 
 export interface PageDeps {
@@ -9,13 +13,17 @@ export interface PageDeps {
   /** Keep a change the owner made. */
   save(c: Config): void;
   secretsDir: string;
+  models: ReturnType<typeof models>;
   /** What only the running host knows. */
   facts(): Promise<{
     signedInAs: string;
     projects: string[];
+    folders: Folder[];
     /** Folders it was told to look in for projects and could not, and why. */
     unread: { folder: string; why: string }[];
     harnesses: string[];
+    harnessDetails: ReturnType<typeof harnessFacts>["harnessDetails"];
+    harnessVersions: ReturnType<typeof harnessFacts>["harnessVersions"];
     /**
      * Each harness's accounts found on this machine (accounts.ts): `key` is how one is kept in the settings,
      * `folder` where it is signed in from (null: the harness's own default folder), `signedIn` what the
@@ -58,11 +66,12 @@ export interface PageDeps {
     running: string[];
     waiting: string[];
     parked: string[];
+    waitingTasks: ({ task: string } & TaskPreview)[];
     /**
      * Each task begun here: what leads it and on which account, the harness's own id for its session, the folder it works in, and
      * what to type there to take the session up by hand. Enough to find the work whatever has stopped.
      */
-    tasks: {
+    tasks: (TaskPreview & {
       task: string;
       parked: boolean;
       harness: string;
@@ -70,7 +79,7 @@ export interface PageDeps {
       session?: string;
       dir?: string;
       byHand?: string;
-    }[];
+    })[];
   }>;
   /** Tell the hub at once when what this machine takes has changed. */
   changed(): void;
@@ -156,10 +165,33 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
         }
       }
 
+      if (u.pathname === "/api/models" && req.method === "GET")
+        return json(await d.models.forHarness(u.searchParams.get("harness") ?? ""));
+
       const body = req.method === "GET" ? {} : ((await req.json().catch(() => null)) as Record<string, any> | null);
       if (!body) return json({ ok: false, message: "That was not readable." }, 400);
       if (u.pathname === "/api/config" && req.method === "POST") {
-        Object.assign(d.cfg, changes(d.cfg, body)); // the running host reads these same settings
+        const next = changes(d.cfg, body);
+        if (body.models && typeof body.models === "object" && !Array.isArray(body.models)) {
+          for (const [harness, value] of Object.entries(body.models)) {
+            const driver = driverFor(harness);
+            if (!driver)
+              return json({ ok: false, message: "Choose a harness this host supports before saving its model." }, 400);
+            if (typeof value !== "string") continue;
+            const model = value.trim();
+            if (!model) {
+              delete next.models[harness];
+              continue;
+            }
+            const list = d.models.known(harness);
+            if (list && !list.open && !list.ids.includes(model)) {
+              const name = driver.name[0]!.toUpperCase() + driver.name.slice(1);
+              return json({ ok: false, message: `${name} lists no model named ${model}.` }, 400);
+            }
+            next.models[harness] = model;
+          }
+        }
+        Object.assign(d.cfg, next); // the running host reads these same settings
         d.save(d.cfg);
         d.changed();
         return json({ ok: true });

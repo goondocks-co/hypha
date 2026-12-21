@@ -3,6 +3,7 @@
 // Pi does not speak the Agent Client Protocol itself, so it is not a row in that driver's table (acp.ts): it
 // is led on its own commands, as Claude Code and Codex are. What it is given for a task is two files in the
 // task's own folder, named on its command line. Nothing is written in Pi's folders or in the project's copy.
+import { piList } from "./model-lists";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Driver, Setup, Step, Turn } from "./index";
@@ -27,9 +28,12 @@ export default function (pi) {
 }
 `;
 
+const PI_MODELS = ["pi", "--list-models"];
+
 export const pi: Driver = {
   name: "pi",
   bin: "pi",
+  models: { command: PI_MODELS, read: piList, open: true },
   // A turn's figures are that turn's alone, one for each message of the model's. The cost is Pi's own
   // reckoning from its price list, which for a subscription is not what anyone is billed.
   reports: { cost: true, running: false },
@@ -37,7 +41,7 @@ export const pi: Driver = {
   // Pi is signed in to model providers, and which one it uses is its owner's setting: there is no one
   // provider to ask about, and `pi auth check` asks about one that is named. So it is asked for the models
   // it could use now, which starts no session, and it ends with 0 whether or not there are any.
-  signedIn: ["pi", "--list-models"],
+  signedIn: PI_MODELS,
   // It says in a line of its own when there are none, and lists them otherwise.
   ready: (printed) => printed.trim() !== "" && !/^\s*No models available/m.test(printed),
 

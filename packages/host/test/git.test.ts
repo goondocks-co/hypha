@@ -84,6 +84,14 @@ describe("projects", () => {
       { folder: join(w.top, "gone"), why: "there is no such folder" },
       { folder: "code", why: "give the folder's full path, from the top" },
     ]);
+    expect(r.folders).toEqual([...r.unread, { folder: join(w.top, "code"), projects: 1 }]);
+    const overlapping = await found([join(w.top, "code"), w.checkout, join(w.top, "remotes")]);
+    expect(overlapping.projects).toEqual([w.project]);
+    expect(overlapping.folders).toEqual([
+      { folder: join(w.top, "code"), projects: 1 },
+      { folder: w.checkout, projects: 1 },
+      { folder: join(w.top, "remotes"), projects: 0 },
+    ]);
     expect(await projects([file, join(w.top, "code")])).toEqual([w.project]);
   });
 });

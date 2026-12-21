@@ -75,6 +75,8 @@ export interface Settings {
   /** Opened by someone other than this host's owner: it runs on a key lent for its harness, never on the owner's sign-in. */
   guest: boolean;
   project: Project;
+  /** The initial ask as shown in the host settings, when the host already has it. */
+  askPreview?: string;
   /** Where tasks' folders are made. */
   tasksDir: string;
   secretsDir: string;
