@@ -4,7 +4,7 @@
 // A person's sign-in acts as the agents that person owns. A task's own token acts as one agent on one task.
 import {
   PROTOCOL_VERSION,
-  HUB_TOOLS as TOOLS,
+  TOOLS,
   isTerminal,
   type AgentKind,
   type ErrorCode,

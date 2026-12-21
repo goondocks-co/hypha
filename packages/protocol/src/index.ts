@@ -471,14 +471,6 @@ export const TOOLS = {
       "For a host: a token good only for one task you hold, for the lead you are about to start. It stops working when the lease ends.",
     input: z.strictObject({ agent, task_id, epoch, lead: z.string().describe("The name the lead will use") }),
   },
-} as const satisfies Record<
-  string,
-  { title: string; description: string; input: z.ZodObject; annotations?: { readOnlyHint: boolean } }
->;
-
-// The 0.17.1 host checks its bundled guide against TOOLS. The hub also offers tools that guide predates.
-export const HUB_TOOLS = {
-  ...TOOLS,
   conversation: {
     title: "Read Conversation",
     annotations: { readOnlyHint: true },
@@ -490,7 +482,10 @@ export const HUB_TOOLS = {
       before: z.number().int().positive().optional().describe("Pass the returned before to read earlier messages."),
     }),
   },
-} as const;
+} as const satisfies Record<
+  string,
+  { title: string; description: string; input: z.ZodObject; annotations?: { readOnlyHint: boolean } }
+>;
 
-export type ToolName = keyof typeof HUB_TOOLS;
-export type ToolArgs<T extends ToolName> = z.infer<(typeof HUB_TOOLS)[T]["input"]>;
+export type ToolName = keyof typeof TOOLS;
+export type ToolArgs<T extends ToolName> = z.infer<(typeof TOOLS)[T]["input"]>;

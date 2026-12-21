@@ -29,8 +29,10 @@ export const HOOK = {
   ack: { method: "POST", path: "/hook/ack", fields: ["agent", "session", "ids"] },
   /** Keep a task a session holds. */
   renew: { method: "POST", path: "/hook/renew", fields: ["agent", "session", "task", "epoch"] },
-  /** News of the other leads. Pass the last PEERS_SEEN mark as seen. No news answers 204. */
-  peers: { method: "GET", path: "/hook/peers", fields: ["agent", "session", "seen"] },
+  /** News of the other leads. Pass the last PEERS_SEEN mark as seen. No news answers 204.
+   * With turn=1 only new or changed work is told. Save that mark too. Other news waits for a call
+   * without turn, including a request to say what you are doing if you have not or it has been four hours. */
+  peers: { method: "GET", path: "/hook/peers", fields: ["agent", "session", "seen", "turn"] },
   /** Where to call an agent that runs only when called. No address takes the calling away. */
   wake: { method: "POST", path: "/hook/wake", fields: ["agent", "url", "key"] },
 } as const satisfies Record<string, { method: "GET" | "POST"; path: string; fields: readonly string[] }>;
@@ -93,6 +95,9 @@ export const HOOK_SITUATIONS = [
   "a claim held", // Ann's session holds T-1, claimed at epoch 1
   "peers at the start",
   "peers unchanged",
+  "work in a turn",
+  "a silent arrival in a turn",
+  "a reminder alone",
   "a lead came",
   "a lead ended",
   "a conversation waiting",
@@ -156,12 +161,38 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     body: "",
   },
   {
+    shows: "another lead said what it is working on during a turn",
+    given: "work in a turn",
+    route: "peers",
+    fields: { ...mine, seen: "1", turn: "1" },
+    status: 200,
+    body: "Joined: app-ann-2 (yours, here, reachable) is working on:\n> Fixing the build",
+    headers: { [PEERS_SEEN]: "2" },
+  },
+  {
+    shows: "a silent arrival waits until the turn is over",
+    given: "a silent arrival in a turn",
+    route: "peers",
+    fields: { ...mine, seen: "1", turn: "1" },
+    status: 204,
+    body: "",
+  },
+  {
+    shows: "a reminder when you have not said what you are working on",
+    given: "a reminder alone",
+    route: "peers",
+    fields: { ...mine, seen: "1" },
+    status: 200,
+    body: "You have not said what you are working on. Use declare with working_on.",
+    headers: { [PEERS_SEEN]: "1" },
+  },
+  {
     shows: "another lead came",
     given: "a lead came",
     route: "peers",
     fields: { ...mine, seen: "1" },
     status: 200,
-    body: "Joined: app-ann-2 (U1, here, reachable) has not said what it is working on.",
+    body: "You have not said what you are working on. Use declare with working_on.\nJoined: app-ann-2 (yours, here, reachable) has not said what it is working on.",
     headers: { [PEERS_SEEN]: "2" },
   },
   {
@@ -170,7 +201,7 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     route: "peers",
     fields: { ...mine, seen: "2" },
     status: 200,
-    body: "Ended: app-ann-2 (U1).",
+    body: "You have not said what you are working on. Use declare with working_on.\nEnded: app-ann-2 (yours).",
     headers: { [PEERS_SEEN]: "3" },
   },
   {
@@ -179,7 +210,7 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     route: "inbox",
     fields: { ...mine, wait: "0" },
     status: 200,
-    body: 'app-ann-2 wrote to you in C-1. Answer with the message tool (conversation: "C-1"):\n> Shall we compare notes?',
+    body: 'app-ann-2 (yours) wrote to you in C-1. Answer with the message tool (conversation: "C-1"):\n> Shall we compare notes?',
     headers: { [TO_ACK]: "1" },
   },
   {

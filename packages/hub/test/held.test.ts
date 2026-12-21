@@ -13,7 +13,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { used } from "./used";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { PROTOCOL_VERSION, HUB_TOOLS as TOOLS, type ToolName } from "@hypha/protocol";
+import { PROTOCOL_VERSION, TOOLS, type ToolName } from "@hypha/protocol";
 import root from "../../../package.json";
 import kept from "../../host/test/hub-0.5/tools.json";
 import * as api from "../src/api";

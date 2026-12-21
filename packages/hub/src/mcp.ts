@@ -1,7 +1,7 @@
 // The hub's MCP server: streamable HTTP, one server per request, every tool a call into the workspace's object.
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
-import { PROTOCOL_VERSION, HUB_TOOLS as TOOLS, type ToolName } from "@hypha/protocol";
+import { PROTOCOL_VERSION, TOOLS, type ToolName } from "@hypha/protocol";
 import { RELEASE } from "./release";
 
 const INSTRUCTIONS = [
