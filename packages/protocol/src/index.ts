@@ -326,7 +326,7 @@ export const TOOLS = {
         .regex(/^[^\r\n\u2028\u2029]*$/)
         .optional()
         .describe(
-          "One line about your work, up to 200 characters. Other leads of the project and people who may see you can read it. Put nothing private here. Send an empty line to clear it.",
+          "One line about your work, up to 200 characters. Other leads of the project and people who may see you can read it. Put nothing private here. The answer names what other leads of the project are doing. The line stays until you change it or your session ends: leave it while you pause or wait for your person. Send an empty line only when none of this work is still open.",
         ),
       available: z
         .boolean()

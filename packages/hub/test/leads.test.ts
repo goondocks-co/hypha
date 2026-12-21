@@ -232,3 +232,30 @@ it("keeps changed lines and endings beyond twelve for the next ordinary poll", (
     expect(new Set(names).size).toBe(28);
     expect((await poll(three.mark)).body).toBe("");
   }));
+
+it("answers whoever says its work with what other leads it may see are doing", () =>
+  world(async (w) => {
+    const ann = await w.as("U1"),
+      bob = await w.as("U2"),
+      eve = await w.as("U3");
+    w.cmd("U1", "C1", "project add " + PROJECT);
+    w.slackSays.members.C1 = ["U1", "U2"];
+    // Neither knew of the other as it began. The one that speaks second is told.
+    const first = await ann("declare", { ...lead("alpha"), working_on: "Rounding in the cart" });
+    expect(first).not.toHaveProperty("other_leads");
+    const second = await bob("declare", { ...lead("beta"), working_on: "Euros at checkout" });
+    expect(second.other_leads).toEqual([
+      { name: "alpha", owner: "U1", here: true, working_on: "Rounding in the cart" },
+    ]);
+    expect(second.next).toContain("write to them with message");
+    // Someone who shares no channel is told of nobody, and nobody of them.
+    expect(await eve("declare", { ...lead("gamma"), working_on: "Hidden" })).not.toHaveProperty("other_leads");
+    // A lead of another project, one that has said nothing and one that only stays listed add nothing.
+    await ann("declare", { ...lead("elsewhere"), card: { project: "acme/other" }, working_on: "Another repository" });
+    await ann("declare", lead("silent"));
+    expect((await bob("declare", { agent: "beta", working_on: "Euros" })).other_leads).toHaveLength(1);
+    expect(await bob("declare", { agent: "beta" })).not.toHaveProperty("other_leads");
+    expect((await ann("declare", { agent: "alpha", working_on: "Rounding" })).other_leads).toEqual([
+      { name: "beta", owner: "U2", here: true, working_on: "Euros" },
+    ]);
+  }));

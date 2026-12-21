@@ -19,6 +19,7 @@ import * as conversations from "./conversations";
 import * as directory from "./directory";
 import * as messages from "./messages";
 import * as people from "./people";
+import * as peers from "./peers";
 import * as pipeline from "./pipeline";
 import * as routing from "./routing";
 import * as tasks from "./tasks";
@@ -185,13 +186,25 @@ export async function call(
       };
     case "declare": {
       const d = a as ToolArgs<"declare">;
-      return people.declare(c, who.person, {
+      const said = people.declare(c, who.person, {
         name: me,
         ...(d.kind && { kind: who.taskId ? "lead" : d.kind }),
         ...(d.card && { card: d.card }),
         ...(d.working_on !== undefined && { working_on: d.working_on }),
         ...(d.available !== undefined && { available: d.available }),
       });
+      if (!said.ok || who.taskId || !d.working_on) return said;
+      // The line is written before anything is waited for, so of two who speak at once one reads the other's.
+      await directory.learn(c, read, directory.projectOf(said.agent));
+      if (!people.current(c, who) || !people.mayActAs(c, who, me)) return said;
+      const others = peers.others(c, who.person, me);
+      return {
+        ...said,
+        ...(others.length && {
+          other_leads: others,
+          next: "If their work could touch what you are about to change or decide, write to them with message before you build it. If nothing overlaps, say nothing to them.",
+        }),
+      };
     }
     case "agents":
       await directory.learn(c, read);

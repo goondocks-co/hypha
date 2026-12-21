@@ -21,6 +21,28 @@ function working(c: Ctx, project: string) {
   ).map((r) => tasks.get(c, String(r.id))!);
 }
 
+/**
+ * What the other leads of a session's project say they work on, newest first. Two leads can begin in the same
+ * second, each before the other has said anything, and the next news of peers may come after both have built.
+ * So whoever says its own work is answered with theirs: the later of the two always learns of the earlier.
+ */
+export function others(c: Ctx, person: string, me: string) {
+  const project = directory.projectOf(people.agent(c, me)!);
+  if (!project) return [];
+  return directory
+    .leads(directory.visible(c, person, project))
+    .filter(
+      (a) =>
+        a.name !== me &&
+        a.working_on &&
+        directory.projectOf(a).toLowerCase() === project.toLowerCase() &&
+        directory.state(a, c.now()) !== "quiet",
+    )
+    .sort((a, b) => b.said_at! - a.said_at!)
+    .slice(0, LIMIT)
+    .map((a) => ({ name: a.name, owner: people.whose(c, person, a.owner), here: a.here, working_on: a.working_on! }));
+}
+
 export async function peers(
   c: Ctx,
   who: people.Who,
