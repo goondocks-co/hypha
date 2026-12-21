@@ -126,13 +126,14 @@ describe("the host's own page", () => {
       harnessDetails: facts.harnessDetails,
       harnessVersions: facts.harnessVersions,
     });
-    expect(shown).toContain('". Parked, waiting for an answer or for other tasks: " + state.parked.join(", ")');
-    expect(shown).toContain("waits for the answer as long as it takes");
+    for (const label of ["Overview", "Harnesses", "Projects", "Sandbox", "General", "Parked", "Waiting", "Working"])
+      expect(shown).toContain(label);
+    expect(shown).toContain("A task waiting for an answer gives up its place");
     expect(shown).not.toContain("Minutes a question waits");
     // And each task says what leads it, on which account, in which session and where: enough to take it up by hand.
-    expect(shown).toContain('(t.account ? " on its " + t.account + " account" : "")');
+    expect(shown).toContain("t.account");
     expect(JSON.parse(state).tasks).toEqual(facts.tasks);
-    expect(shown).toContain('". To take it up by hand: " + t.byHand + " in that folder."');
+    expect(shown).toContain("t.byHand");
     // The script finds each element by its id, the first of that name: no two may share one.
     const ids = [...shown.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
     expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
@@ -181,7 +182,7 @@ describe("the host's own page", () => {
     expect(cfg).toMatchObject({
       available: true,
       autoUpdate: false, // on until its box is unticked
-      channel: "stable", // the update command's to set, not the page's
+      channel: "beta",
       folders: ["/code"],
       projects: ["acme/app"],
       lead: "codex",
@@ -204,23 +205,16 @@ describe("the host's own page", () => {
     expect(cfg.confine.on).toBe(true);
     await post("/api/config", { confine: { on: false } });
     const page = await (await fetch(at + "/")).text();
-    expect(page).toContain(
-      '<input type="checkbox" id="confine"> Confine my own tasks too. Unticked, a task of mine runs as I do',
-    );
+    expect(page).toContain("Sandbox my own tasks too");
     expect(page).not.toContain('id="share"');
-    expect(page).toContain('<div class="warn" id="unpushed"></div>');
-    // And what else the machine cannot do now: run git at all, and open a pull request as its owner.
-    expect(page).toContain('<div class="warn" id="nopr"></div>');
-    expect(page).toContain("state.noGit ?");
-    expect(page).toContain("state.noPullRequest ?");
-    expect(page).toContain('<input type="checkbox" id="auto"> <span>Keep hypha-host current by itself.');
-    expect(page).toContain('autoUpdate: $("auto").checked');
-    // A warning's red has a lighter one for a dark window: the one colour was 2.9 to 1 there.
-    expect(page).toContain("@media (prefers-color-scheme:dark){:root{--warn:#f08a80}}");
-    expect(page).toContain(".warn{color:var(--warn)}");
-    // The hub's release beside its address, and what an older hub means in the line for what needs a person.
-    expect(page).toContain('(state.hub ? " (Hypha " + state.hub + ")" : "")');
-    expect(page).toContain(", state.unlisted, state.hubOld, ");
+    for (const key of ["unpushed", "noGit", "noPullRequest", "hub", "unlisted", "hubOld", "autoUpdate"])
+      expect(page).toContain(key);
+    expect(page).toContain("Keep hypha-host current by itself");
+    expect(page).toContain("prefers-color-scheme:light");
+    expect(page).toContain(".warn{color:var(--amber)}");
+    await post("/api/config", { limits: { keepDays: 0 }, channel: "stable" });
+    await post("/api/config", { limits: { keepDays: -1 }, channel: "nightly" });
+    expect(cfg).toMatchObject({ channel: "stable", limits: { keepDays: 0, tasks: 16 } });
   });
 
   it("lists each harness's accounts and keeps which of them the owner ticked, a harness at a time", async () => {
@@ -239,8 +233,8 @@ describe("the host's own page", () => {
     await post("/api/config", { available: true });
     expect(cfg.accounts.claude).toHaveLength(2);
     const page = await (await fetch(at + "/")).text();
-    expect(page).toContain('<label>Accounts my own tasks run on</label><div id="accounts"></div>');
-    expect(page).toContain('for (const b of $("accounts").querySelectorAll("input"))');
+    expect(page).toContain("Accounts");
+    expect(page).toContain("input[data-harness]");
     cfg.accounts = {};
   });
 
@@ -261,7 +255,7 @@ describe("the host's own page", () => {
     expect(await r.json()).toEqual({ ok: false, message: "made-up failure" });
     // A form that was never filled from the host's settings must not be saved over them.
     const html = await (await fetch(at + "/")).text();
-    expect(html).toContain('<button class="main" id="save" disabled>');
+    expect(html).toContain('<button class="go" id="save" disabled>');
     const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
     expect(script).toContain('$("save").disabled = false');
     expect(() => new Function(script)).not.toThrow(); // it is written inside a string here: this reads it as a browser would

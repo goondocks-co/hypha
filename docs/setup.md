@@ -188,7 +188,7 @@ Windows hosts run only your own tasks, without a sandbox.
 ### On macOS and Linux
 
 Your own tasks run as you do: with your files, your sign-ins, your harness's settings and your network. It
-is your machine and your work. To run them in a sandbox, tick **Confine my own tasks too** on the host's
+is your machine and your work. To run them in a sandbox, tick **Sandbox my own tasks too** on the host's
 page. Other people’s tasks and every task on a pool’s host always run in a sandbox, whatever that box says.
 See [safety.md](safety.md).
 
@@ -222,7 +222,7 @@ It needs:
 - For pull requests, the GitHub CLI, `gh`, signed in (see "Pull requests").
 
 The host installs none of this and puts none of it right: these are your programs and your sign-ins. It
-tries each harmlessly when it starts and, more lightly, about every hour after, and says on its page, in red, what it
+tries each harmlessly when it starts and, more lightly, about every hour after, and says under **Overview**, in **Needs attention**, what it
 cannot do now and what git said: run git at all (then it takes no work, and tells whoever asks why), read a
 project's remote, push to it, or open a pull request with `gh`. A task it takes for a project it cannot push
 says so at the start of its thread. See "A first task" and "When something is wrong".
@@ -269,14 +269,13 @@ Where no such session is to be had, run `hypha-host run` in the foreground, in `
 
 Open the page, `http://127.0.0.1:7878`. There:
 
-- tick **Take work**;
-- name the folders your checkouts are in. A project is a git checkout that has a remote named `origin`;
+- turn on **Take work** in **General**;
+- in **Projects**, add each folder your checkouts are in. A project is a git checkout that has a remote named `origin`;
   Hypha takes `owner/name` from the end of its address, in the SSH form (`git@github.com:owner/name.git`)
   or the HTTPS form. A folder you name is looked at, and the folders directly inside it (not hidden ones); nothing deeper.
   For `~/code/owner/project` name `~/code/owner` (or the checkout itself), not `~/code`;
-- click **Save**. Until you do, nothing above has taken effect, and the page says "None found yet" if no saved folder holds a project. Then check
-  that your project is listed under **Projects found**, and untick any project this host should not take
-  work on (and **Save** again);
+- click **Save changes**, then find your project by name. **Every project found** includes future checkouts.
+  To limit this host, choose **Only the ones I pick**, find each project, click **Add** and save again;
 - leave the rest until you need it. "Reference" below lists every setting.
 
 `/hypha` in Slack now lists the machine, and the app's Home tab shows it under "Your agents". Both say
@@ -332,8 +331,8 @@ PATH, add it to your user Path under **Edit environment variables for your accou
 3. Run `hypha-host install` in that same window. The scheduled task inherits its PATH. A program you install
    later whose installer adds its folder to Windows' own Path (`gh`, another harness) is found the next time
    the host starts, with nothing to run again.
-4. Open the settings URL printed by the host (normally `http://127.0.0.1:7878`). Turn on **Take work**, add
-   your checkout folders, click **Save** and check **Projects found**. Then [try a first task](#3-a-first-task).
+4. Open the settings URL printed by the host (normally `http://127.0.0.1:7878`). In **General**, turn on **Take work**. In **Projects**, add
+   your checkout folders, click **Save changes** and find your project. Then [try a first task](#3-a-first-task).
 
 What differs from the rest of this guide:
 
@@ -346,7 +345,7 @@ What differs from the rest of this guide:
 - **Stop it with `hypha-host uninstall`**, not from Task Scheduler: ending the task there leaves the host
   running. `hypha-host install` over a running host asks it to stop, waits for its tasks to end, and starts
   the new one.
-- **The page** says the machine cannot confine tasks. **Confine my own tasks too** is unticked, as on every
+- **The page** says the machine cannot sandbox tasks. **Sandbox my own tasks too** is unticked, as on every
   new host; ticking it here would leave the host taking nothing.
 - **A version by name**, a beta included: `$env:HYPHA_VERSION = "0.2.0-beta.1"` on a line before the install line.
 - **Lent keys are not used**: a key the page keeps goes only to a confined task. Your own work runs on your
@@ -380,7 +379,7 @@ service, so it is asked which models it could use now: it is offered while it li
 What these five do not do yet:
 
 - **They lead only your own work, and only where it is not confined.** They are not started inside the
-  sandbox and run on no lent key. A host with **Confine my own tasks too** ticked, a pool's host, and
+  sandbox and run on no lent key. A host with **Sandbox my own tasks too** ticked, a pool's host, and
   anyone else's work use Claude Code or Codex.
 - **A task's session is yours to keep or delete.** As with any harness, the sessions a task leaves are in
   the harness's own history on your machine. The host deletes none, and writes nothing into a harness's
@@ -397,7 +396,7 @@ What these five do not do yet:
 - **Pi is given Hypha's tools and the task's instructions as two files in the task's own folder**, named
   on its command line (`--extension`, `--append-system-prompt`): nothing is written in Pi's folders or in
   the project's copy, and the task's token is in neither file. Your own extensions, skills and MCP servers
-  load as in any session of yours. It works on the model you name for it on the host's page, written as Pi
+  load as in any session of yours. It works on the model you pick under **Harnesses** for Pi, as Pi
   lists it (`provider/model`), or on Pi's own default when you name none; a model Pi does not have fails
   the turn with what Pi said. The cost it reports is Pi's own reckoning from its price list, which on a
   subscription is not what you are billed.
@@ -432,7 +431,7 @@ The host finds an account in:
 
 It asks the harness whether each folder is signed in (`claude auth status`, `codex login status`), when it
 starts, every hour, and whenever you save its page, and keeps only yes or no. An account found signed in is
-listed on the host's page under **Accounts my own tasks run on**, by a short name (`work` for
+listed in **Harnesses**, under that harness’s **Accounts**, by a short name (`work` for
 `~/.claude-work`) and its folder.
 
 Only the default account is ticked to begin with. Tick another and save, and your own tasks go across the
@@ -483,12 +482,12 @@ harness keeps its plugins in the same folder as its sign-in.
   stays as it is and says on its page that a newer program is waiting: stop it and start it again.
 - **Sessions open in Claude Code or Codex are not interrupted**: what waits in the background for one ends
   within seconds of the update, and from the session's next turn it is the new program.
-- **What it last did** is said in three places: the status line of the host's page, the `Updates:` line of
+- **What it last did** is said in three places: **Overview** on the host's page, the `Updates:` line of
   `hypha-host update --check`, and the same line in a session's status (`/hypha:status` in Claude Code,
   `hypha-host session status --harness codex` for Codex). An update that could not be made is said there in
-  the words it failed with, in red on the page, and the program stays as it was. It is tried again the next
+  the words it failed with, under **Needs attention**, and the program stays as it was. It is tried again the next
   day.
-- **To turn it off**: untick **Keep hypha-host current by itself** on the host's page, or
+- **To turn it off**: untick **Keep hypha-host current by itself** in **General**, or
   `hypha-host update --auto off` on a machine that runs no host (`--auto on` turns it back on). The program
   then changes only when you run `hypha-host update`.
 - **Never from a checkout**: a host that runs from a checkout is updated with git, as
@@ -518,7 +517,7 @@ starts from the task's branch as it was last put on the project's remote (a host
 while it works). The same host also brings back what it had committed, unless the
 remote's branch has moved on. What the agent had not committed is lost.
 
-A host follows releases. To try betas and release candidates before they are releases:
+A host follows stable releases. To include betas and release candidates, change **Releases to follow** in **General** and save, or run
 `hypha-host update --channel beta`. It then follows those as well, by itself and when asked, and moves to a
 release once one is newer than its beta. `hypha-host update --channel stable` goes back to releases only: a
 host on a beta stays on it until a release is newer, and `hypha-host update --force` installs the newest
@@ -582,11 +581,11 @@ When it starts, and for a project when it is found, the host asks each project's
 remote whether it can be read this way, and whether it would take a push: a dry run from a repository of the
 host's own, which signs in, hears from the remote whether this machine may write, and sends nothing. Your
 checkout is not gone into for it and nothing is left on the remote. One that cannot be read or pushed is
-shown in red on the host's page under the folders, with what git said (never a name or password that an
+shown in **Overview** under **Needs attention**, with what git said (never a name or password that an
 address holds), and saving the page asks again. About every hour after, it asks one project on each forge
 (github.com, say) that last worked, since your sign-in there is one for all of them, and the others only if
 that one fails; and it asks about a project again at the moment it takes a task for it. A project the forge
-said no to, such as someone else's repository you cloned, stays in red and is not asked about again until
+said no to, such as someone else's repository you cloned, stays under **Needs attention** and is not asked about again until
 the host starts or you save the page. A call to a remote that gets no answer is ended and reported
 as "timed out after 120 s waiting for github.com", with the remote's own name.
 
@@ -639,10 +638,10 @@ permission. For a confined task to open a pull request, on GitHub:
 
 1. Install the GitHub CLI, `gh`, on the host, where the host's `PATH` finds it. The lead runs `gh api`.
 2. Create a fine-grained token for that repository with Pull requests read and write.
-3. Under **Secrets this machine lends**, add a secret: **Name** `GH_TOKEN` (or `GITHUB_TOKEN`: `gh` reads either, and
-   no other name works), **For host** `api.github.com`, **Value** the token, **Only for projects** this
-   project (blank is every project), **Limit to** "reading the project and opening pull requests". Click
-   **Add secret**: it is separate from **Save**.
+3. In **Sandbox**, under **Secrets**, add a secret: **Name** `GH_TOKEN` (or `GITHUB_TOKEN`: `gh` reads either, and
+   no other name works), **Domain it is sent to** `api.github.com`, **Value** the token, **Projects** this
+   project (blank is every project), **Scope** "Reading the project and opening pull requests". Click
+   **Add secret**: it is separate from **Save changes**.
 
 The task never holds the key. The host puts it on the few calls that limit allows, and on one accepted pull
 request call per run. Pull requests work for GitHub only: the host looks for the API at `api.` followed by
@@ -659,17 +658,17 @@ A person's host is theirs. To let the people in a channel ask it: `/hypha offer 
 request then waits for your yes, and runs confined, on a key you have lent the project for the model
 provider, never on your own sign-in. `/hypha withdraw <host>` takes it back.
 
-Lend the key on the host's page, under **Secrets this machine lends**, for each project people may ask
+Lend the key in **Sandbox** under **Secrets**, for each project people may ask
 for (or blank for all). Click **Add secret** after each. Not run.
 
-| Harness | Name | For host |
+| Harness | Name | Domain it is sent to |
 |---|---|---|
 | Claude Code | `ANTHROPIC_API_KEY` | `api.anthropic.com` |
 | Codex | `OPENAI_API_KEY` | `api.openai.com` |
 
-Leave **Limit to** at "any request to that host". Without a key for the project and the host's harness, the
+Leave **Scope** at "Any request to that domain". Without a key for the project and the host's harness, the
 host declines other people's tasks and says why in the thread. If a key is lent and you have ticked
-**Confine my own tasks too**, your own tasks on that project use it too for that harness, not your sign-in. Other
+**Sandbox my own tasks too**, your own tasks on that project use it too for that harness, not your sign-in. Other
 people's tasks run only on a harness with a lent key. Read [safety.md](safety.md) first.
 
 ### Pools
@@ -677,7 +676,7 @@ people's tasks run only on a harness with a lent key. Read [safety.md](safety.md
 A pool is shared hosts on shared keys, with a budget over 30 days and a list of who may use it. Not run:
 checked against the code.
 
-1. On each host's page: tick **This is a pool's host**, click **Save**, and lend the model key as above. A
+1. In **General** on each host, turn on **This is a pool's host**, click **Save changes**, and lend the model key as above. A
    pool's host runs every task, its owner's too, confined and only on a lent key. The hub checks the box
    only when you add the host: keep it ticked for as long as the host is in the pool.
 2. In Slack, as the person who runs the pool (whoever makes it does):
@@ -849,7 +848,7 @@ does not do this. The plugin needs a `hypha-host` of its own release or a later 
 
 Choose the commands for your client. Replace `HUB_URL` with the hub address. These server setup commands
 were checked with local CLI configurations. Browser sign-in and delivery of real tasks through these
-clients still need verification. Connecting a session does not add a new **Lead with** option to a host.
+clients still need verification. Connecting a session does not add a new **Default harness** option to a host.
 
 **Grok Build (formerly Cursor Agent)**
 
@@ -987,22 +986,26 @@ workspace's and the project's, and stay.
 
 ## Reference: settings, files and variables
 
-**The host's page**, `http://127.0.0.1:7878`. Changes apply on **Save**, to tasks offered after it; one running or waiting keeps its settings.
+**The host's page**, `http://127.0.0.1:7878`. **Overview** shows work and problems. **Discard** drops edits across all four settings pages. Secrets change immediately. Other changes apply on **Save changes**, to tasks offered after it; one running or waiting keeps its settings.
 
 | Setting | Default | |
 |---|---|---|
 | Take work | off | Unticked, the machine is listed and given nothing: Hypha does not pick it, and work that names it is refused |
-| Folders to look in for projects | none | One per line, by its full path; `~/` is read as your home folder. A folder and the folders directly inside it. One the host cannot look in is named under the box, with the reason, and the others are still looked in |
-| Projects found | all ticked | Untick one to take no work on it |
-| Lead with | `claude` | `claude` or `codex`. Another is used if it is not installed, cannot start inside the sandbox (the page says so, and why) or, for other people's tasks, has no lent key |
-| Accounts my own tasks run on | each harness's default account | See "Accounts". One box for each account found signed in. It is `accounts` in `host.json`: for each harness, `"default"` or an account's folder |
-| Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: the page's status line lists them under "Waiting", and the log says "T-n waits". A task begun here that waits for a person's answer, or for tasks its lead opened, is parked and does not count: the status line lists it under "Parked" |
+| Projects → Folders | none | Add each path. The host looks there and one level down. A folder it cannot read is listed with the reason. `~/` means your home folder |
+| Projects → Take work on | Every project found | Choose **Only the ones I pick** to add or remove projects by name |
+| Harnesses → Lead tasks | all installed | Open a harness to turn it off. Choose another default first if needed |
+| Harnesses → Model | Its own default | **Change** asks the harness for models. Search by name. **Use as typed** appears only if the harness accepts other names |
+| Days a failed task's branch is kept | 7 | From 0 to 90 days on the remote, also for stopped tasks |
+| Releases to follow | Stable | In **General**, choose whether to include betas and release candidates. The update command can also set the channel |
+| Default harness | `claude` | Choose an installed harness. Another is used if it is not installed, cannot start inside the sandbox (the page says so, and why) or, for other people's tasks, has no lent key |
+| Accounts | each harness's default account | See "Accounts". One box for each account found signed in. It is `accounts` in `host.json`: for each harness, `"default"` or an account's folder |
+| Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: **Overview** lists them under "Waiting", and the log says "T-n waits". A task begun here that waits for a person's answer, or for tasks its lead opened, is parked and does not count: **Overview** lists it under "Parked" |
 | This is a pool's host | off | See "Pools" |
 | Keep hypha-host current by itself | on | See "Updating a host". Unticked, the program changes only when you run `hypha-host update`. It is `autoUpdate` in `host.json`, which sessions on a machine with no host read too; `hypha-host update --auto on\|off` sets it there |
-| Confine my own tasks too | off | Off, a task of your own runs as you do, with your whole set-up. On, it runs in the sandbox ([safety.md](safety.md)). Other people's tasks and a pool's are confined either way. Turning this on in Windows leaves the host unable to run tasks |
-| More places a task may reach | none | One per line: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages (what it fetches is kept in the task's own folder until the task ends, not in your `~/.npm` or `~/.cache`) |
-| More folders a task may read, write | none | One per line |
-| Secrets this machine lends | none | Name, For host, Value, Only for projects, Limit to. Values are never shown again |
+| Sandbox my own tasks too | off | Off, a task of your own runs as you do, with your whole set-up. On, it runs in the sandbox ([safety.md](safety.md)). Other people's tasks and a pool's are confined either way. Turning this on in Windows leaves the host unable to run tasks |
+| Network access | none | Add one at a time: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages (what it fetches is kept in the task's own folder until the task ends, not in your `~/.npm` or `~/.cache`) |
+| Filesystem access | none added | Add folders under **Read only** or **Read and write** |
+| Secrets | none | Under **Sandbox**, open **Add a secret**. Name, Domain it is sent to, Value, Projects, Scope. Values are never shown again |
 
 **A task that has asked a person a question** waits for the answer as long as it takes: no setting ends
 it, and only a person's stop does (`/hypha cancel`, or the button on its card). While it waits it keeps its
@@ -1056,8 +1059,8 @@ times fails, so one that takes its host down each time does not go round forever
 or before the host does not ask: the task is offered again once its two minutes have run out.) Not built:
 going on when the host's own folder for the task is gone.
 
-**Taking a task's session up by hand.** Under its status line the page lists each task begun here, running or
-waiting, with the harness that leads it, the account of yours it runs on, that harness's own id for the
+**Taking a task's session up by hand.** On **Overview**, open **Take it up yourself** for each task begun here, running or
+parked. The page shows the harness that leads it, the account of yours it runs on, that harness's own id for the
 session, the work folder, and what to type in that folder to open the session yourself:
 `claude --resume <id>` or `codex resume <id>`, with the account's folder named first when it is not the
 default one (`CLAUDE_CONFIG_DIR="..." claude --resume <id>`). The hub keeps the same harness, account name
@@ -1070,11 +1073,7 @@ home folder):
 |---|---|---|
 | `name` | the machine's name | The host's name |
 | `port` | 7878 | The page's port, on this machine only |
-| `harnesses` | all installed | A list, such as `["claude"]`, to lead with only some |
-| `models` | none | A model per harness: `{"claude": "<model>"}` |
-| `limits.keepDays` | 7 | How long a failed or stopped task's branch stays on the remote |
 | `confine.sockets` | none | Folders of local sockets a task may connect to (on Linux, bound into the task read-write) |
-| `channel` | `stable` | The releases `hypha-host` follows, by itself and when you run `hypha-host update`: `stable`, or `beta` for betas and release candidates as well. `hypha-host update --channel` sets it, and no restart is needed |
 
 `hub` and `format` are the host's own: leave them.
 
@@ -1111,12 +1110,12 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 - The host is not running. On a Mac: `launchctl print gui/$(id -u)/hypha-host`. On Linux:
   `systemctl --user status hypha-host`. On Windows: `schtasks /Query /TN hypha-host`. If it is not there, run
   `hypha-host install`.
-- **Take work** is unticked, or you did not click **Save**. Open `http://127.0.0.1:7878`.
-- The page shows in red "This machine is not listed in Hypha: the name ... is already someone else's agent
+- **Take work** in **General** is off, or you did not click **Save changes**. Open `http://127.0.0.1:7878`.
+- **Overview** shows under **Host not listed** "This machine is not listed in Hypha: the name ... is already someone else's agent
   there". Set `name` in `~/.config/hypha/host.json` and run `hypha-host install`.
 - The log says "This machine's sign-in is no longer good" or "The hub ... could not be reached". See the next
   entries.
-- The page says the machine cannot confine tasks. Install what is missing (bubblewrap, Apple's command line
+- The page says the machine cannot sandbox tasks. Install what is missing (bubblewrap, Apple's command line
   tools); it can fail with them installed (Linux may refuse the namespaces bubblewrap needs: see "Linux"
   under what a host needs, above; or the macOS helper may not build). Until then it takes only your own work, unconfined,
   and a pool's host takes none. On Windows that is how a host always is.
@@ -1130,15 +1129,15 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   Fix what it names.
 - No message at all: the host it was offered to is away (the card says "offered to `x`"; check `/hypha`),
   or is at its **Tasks at once** limit. A full host queues the task and says nothing in Slack. Open its page,
-  and look under "Waiting", or find it under "Queued" in `/hypha pipeline`.
+  and look for "Waiting" on **Overview**, or find it under "Queued" in `/hypha pipeline`.
 - Naming a host that is away (`@Hypha studio: ...`) leaves the task waiting for it. Naming one that is not
   taking work is refused, and the reply says so.
 - It waits `CLOSE_AFTER_HOURS` (24 unless set), then the hub closes it as stopped with "Nobody took it".
-- The project is not found: on the host's page, check **Projects found** (folders one level deep only) and
-  that it is ticked. A folder the host could not look in is named under the folders box with the reason: a
+- The project is not found: search **Projects** by name and check that it is included under **Take work on**.
+  A folder the host could not look in is listed under **Folders** with the reason: a
   path that is a file, one that is not there, or one this machine will not let the host list (on a Mac, allow
   it under Files and Folders in Privacy & Security).
-- The page says it could not read the host's settings, and **Save** is greyed out: the page saves the whole
+- The page says it could not read the host's settings, and the form is hidden: the page saves the whole
   form, so it takes no save until it has shown the host's settings once. The reason is on the page; it tries
   again every 15 seconds.
 
@@ -1146,40 +1145,39 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
 
 - Read the reason in the thread, then the log and `~/.local/state/hypha/tasks/T-n.lead.jsonl`.
 - "could not make a copy" and git's own error: if it names the remote or says "timed out ... waiting for" one,
-  the host's page shows the same under the folders; run the `env -i ... ls-remote` check in "A first task".
+  **Overview** shows the same under **Needs attention**; run the `env -i ... ls-remote` check in "A first task".
   "the remote stopped answering for 60 seconds" or "did not answer in time" means the connection was made and
   then went quiet: the host had already asked once more, so ask for the task again when the remote is back.
   A remote that is only slow to start answering can be given longer with git's own `http.lowSpeedTime` (and
   `http.lowSpeedLimit`) in your git settings, which the host then leaves as you set them.
   Otherwise it names the local checkout or the disk.
-- "cannot push to its remote with nobody at the keyboard" on the page, "This machine cannot push to ...'s
+- "Projects cannot be pushed" on **Overview**, "This machine cannot push to ...'s
   remote" at the start of a task's thread, or "on this host only" in a task's result: the remote refused the
   host's push, or the dry run it makes beforehand, and git's own words follow. "terminal prompts disabled" or
   "could not read Username" means git has no sign-in here that works without asking. The work is in that
   machine's copy and, at the task's end, in your checkout there; no other machine can start a task from it.
-  Give the host write access (see "A first task") and click **Save**: the host asks again, and the next push
+  Give the host write access (see "A first task") and click **Look again** on **Overview**: the host asks again, and the next push
   clears the line.
-- "This machine cannot run git, so it takes no work" on the page, or a task declined with "cannot run git":
+- "This machine cannot run git" on **Overview**, or a task declined with "cannot run git":
   install git, or put it on the `PATH` the host is started with (run `hypha-host install` again after
   changing `PATH`). The host looks again every minute.
-- "Pull requests: ..." in red on the page, or a task's summary says its machine could not open one: `gh` is
+- "No pull requests outside the sandbox" on **Overview**, or a task's summary says its machine could not open one: `gh` is
   not installed there, or `gh auth status --hostname github.com` does not end well. Install it, run
-  `gh auth login`, and click **Save**. The task's branch is on the remote either way.
+  `gh auth login`, and click **Look again** on **Overview**. The task's branch is on the remote either way.
 - "runs other people's work only on a key": no key for that harness is lent to the project. See "Other people".
 - "needs the openssl command" or "cannot confine": install what is named (`openssl`, bubblewrap, Apple's command line tools).
-- "cannot start claude inside its sandbox" in the thread, or "could not start inside this machine's sandbox"
+- "cannot start claude inside its sandbox" in the thread, or "Harnesses cannot start in the sandbox"
   on the page: when it starts, and whenever a harness's program or what a task may read changes, the host
   starts each harness once inside the sandbox and asks its version. It does this only where some task would
-  be confined: you ticked **Confine my own tasks too**, the host is a pool's, or it keeps a key for a
+  be confined: you ticked **Sandbox my own tasks too**, the host is a pool's, or it keeps a key for a
   harness that other people's work could run on. One that cannot answer leads no confined task, and is not
   said to lead at all while your own tasks are confined; the line after the colon is the harness's or the
   sandbox's own.
   Most often the harness, or the `node` its name starts, is kept in a folder under your home that is not on
-  `PATH` (a version manager's shims do this): name that folder under **More folders a task may read**, or
+  `PATH` (a version manager's shims do this): name that folder under **Sandbox**, **Filesystem access**, **Read only**, or
   install the harness another way. On Linux, a program outside the system's folders and your home folder
   (`/snap`, `/home/linuxbrew`, `/nix`) is not inside the sandbox at all: name its folder the same way.
-- "A task with claude can read and write all of claude's own folders on this machine, as before" on the
-  page or in the log: on macOS a task with Claude Code on your sign-in reads `~/.claude` and writes only its
+- "Tasks have wider filesystem access" on **Overview** or the corresponding line in the log: on macOS a task with Claude Code on your sign-in reads `~/.claude` and writes only its
   own sessions there (see "Your own sign-in" in [safety.md](safety.md)). The host first starts Claude Code once that
   way and looks for the session where Claude Code is expected to keep it; this line means it was not there,
   most likely because a new release of Claude Code keeps sessions elsewhere. Tasks run as they did before
@@ -1190,7 +1188,7 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   terminal where `claude --version` or `codex --version` answers.
 - "The lead (claude) stopped with an error": its own message follows. If it is about a login, sign in to
   Claude Code or Codex again on that machine, as you did at first. On a lent key, check the key is good.
-- A build that needs the network fails inside the task: add the host to **More places a task may reach**.
+- A build that needs the network fails inside the task: add the domain in **Sandbox** under **Network access**.
 
 **My session is not listed** (`/hypha` does not show it, or nothing that is sent to it arrives)
 

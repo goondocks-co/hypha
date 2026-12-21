@@ -1,5 +1,6 @@
 // The host's own page, on this machine only: what it is doing, what it takes, and the secrets it lends.
 // Secrets are typed here and nowhere else, and no value is ever sent back to the page.
+import { STYLE, header, menu, frame } from "@hypha/ui";
 import { ICON } from "@hypha/protocol";
 import { underHome, type Config } from "./config";
 import { driverFor, type harnessFacts } from "./drivers";
@@ -7,8 +8,11 @@ import type { Folder } from "./git";
 import type { TaskPreview } from "./host";
 import type { models } from "./models";
 import { PRESETS, problem, put, remove, shown, type Secret } from "./secrets";
+import { isChannel } from "./update";
 
 export interface PageDeps {
+  /** The update command can change preferences while the page is open. */
+  follow?(): void;
   cfg: Config;
   /** Keep a change the owner made. */
   save(c: Config): void;
@@ -111,10 +115,13 @@ function changes(cfg: Config, b: Record<string, any>): Config {
     for (const [h, l] of Object.entries(b.accounts)) next.accounts[h] = [...new Set(list(l).map(underHome))];
   if ("pool" in b) next.pool = b.pool === true;
   if ("autoUpdate" in b) next.autoUpdate = b.autoUpdate === true;
+  if (isChannel(b.channel)) next.channel = b.channel;
   if (b.limits) {
     // A page from before may still send a sum of dollars and a number of minutes without the hub: neither is kept.
     next.limits = { ...cfg.limits, tasks: Math.round(count(b.limits.tasks, 1, 16, cfg.limits.tasks)) };
   }
+  if (Number.isInteger(b.limits?.keepDays) && b.limits.keepDays >= 0 && b.limits.keepDays <= 90)
+    next.limits.keepDays = b.limits.keepDays;
   if (b.confine) {
     next.confine = { ...cfg.confine, ...("on" in b.confine && { on: b.confine.on === true }) };
     if ("reach" in b.confine) next.confine.reach = list(b.confine.reach);
@@ -171,6 +178,7 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
       const body = req.method === "GET" ? {} : ((await req.json().catch(() => null)) as Record<string, any> | null);
       if (!body) return json({ ok: false, message: "That was not readable." }, 400);
       if (u.pathname === "/api/config" && req.method === "POST") {
+        d.follow?.();
         const next = changes(d.cfg, body);
         if (body.models && typeof body.models === "object" && !Array.isArray(body.models)) {
           for (const [harness, value] of Object.entries(body.models)) {
@@ -223,144 +231,882 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
   return server;
 }
 
+const pages = ["Overview", "Harnesses", "Projects", "Sandbox", "General"];
+const top = header("This host", "", '<span class="end" id="pill"></span>');
+const nav = menu(pages.map((label) => ({ label, href: "#" + label.toLowerCase() })));
+const toggle = (id: string, title: string, hint: string) =>
+  `<label class="switch"><input type="checkbox" id="${id}"><b>${title}</b><span class="hint">${hint}</span></label>`;
+const listField = (
+  id: string,
+  label: string,
+  example: string,
+) => `<div class="field"><div class="rows" id="${id}-rows"></div>
+<div class="row"><input class="grow" type="text" id="${id}" placeholder="${example}" aria-label="${label}" autocomplete="off"><button id="${id}-add" aria-label="${label}">Add</button></div></div>`;
+
+const content = `
+<p class="bad" role="alert" id="warn"></p>
+<div id="settings" hidden>
+<section id="overview">
+<div><h1>Overview</h1><p class="dim">What this machine is doing now, and what needs you.</p></div>
+<div class="card box lift"><div class="facts" id="facts"></div><div id="begun"></div></div>
+<div class="row" id="attention"><h2>Needs attention</h2><button class="end" id="again">Look again</button><small role="status" id="checking"></small></div><div id="issues"></div>
+</section>
+<section id="harnesses" hidden>
+<div><h1>Harnesses</h1><p class="dim">Choose which coding agents can lead tasks on this machine.</p></div>
+<div class="card box"><div class="field"><label for="lead">Default harness</label><select id="lead"></select>
+<span class="hint">Leads a task that names no harness. Choose another default before turning this one off.</span></div></div>
+<div id="panels"></div>
+</section>
+<section id="projects" hidden>
+<div><h1>Projects</h1><p class="dim">Where this machine finds your checkouts, and which of them it takes work on.</p></div>
+<div class="card box"><div class="row"><h2>Folders</h2><span class="end dim" id="found"></span></div>
+${listField("folder", "Add a folder", "/Users/you/code")}
+<p class="hint">A project is a checkout with a remote, in the folder or one level down. Save changes to look again.</p></div>
+<div class="card box"><h2>Take work on</h2>
+<div class="row" role="group" aria-label="Take work on"><button id="every">Every project found</button><button id="only">Only the ones I pick</button></div>
+<p id="mode" class="hint"></p>
+<div class="field"><input type="search" id="find" aria-label="Find a project" placeholder="Find a project by name">
+<div id="matches" class="rows"></div><small role="status" id="more"></small></div>
+<div class="field" id="selection"><b id="total"></b><div class="rows" id="picked"></div><button id="expand"></button></div></div>
+</section>
+<section id="sandbox" hidden>
+<div><h1>Sandbox</h1><p class="dim">Limit filesystem and network access for sandboxed tasks.</p></div>
+<div class="card box"><h2>Which tasks run in the sandbox</h2>
+<p>Tasks from other people and every task on a pool's host always run in the sandbox.</p>
+${toggle("confine", "Sandbox my own tasks too", "Off, your tasks run as you do, with full access to your files, sign-ins and network.")}</div>
+<div class="card box"><h2>Filesystem access</h2>
+<h3>Read and write</h3><p class="hint">Each task has its own working directory and temporary folder. Add other folders it can change here.</p>
+${listField("write", "Add a folder to read and write", "/Users/you/shared-cache")}
+<h3>Read only</h3><p class="hint">The task can already read system files and installed programs.</p>
+${listField("read", "Add a folder to read", "/Users/you/reference")}</div>
+<div class="card box"><h2>Network access</h2><h3>Allowed domains</h3>
+<p class="hint">A task can already reach its harness's service, this hub and the domain of each secret it is lent.</p>
+${listField("reach", "Add an allowed domain", "registry.npmjs.org or *.example.com")}</div>
+<div class="card box"><div class="row"><h2>Secrets</h2><small class="end">Saved as you add or remove them</small></div>
+<p class="hint">A sandboxed task holds a placeholder. This machine puts the value on requests to the one domain it is for. Other people's tasks run on keys you add here and are billed to those keys.</p>
+<div id="secrets" class="rows"></div>
+<details id="newSecret"><summary>Add a secret</summary>
+<div class="box">
+<div class="two"><label>Name<input type="text" id="sname" placeholder="GITHUB_TOKEN" autocomplete="off"></label>
+<label>Domain it is sent to<input type="text" id="shost" placeholder="api.github.com" autocomplete="off"></label></div>
+<label>Value<input type="password" id="svalue" autocomplete="off"></label>
+<small>Kept in a file only you can read. Never shown again or sent to the hub.</small>
+<div class="two"><label>Projects<input type="text" id="sprojects" placeholder="All projects"><small>Leave blank for all, or separate owner/name pairs with commas.</small></label>
+<label>Scope<select id="sonly"></select></label></div>
+<small>For pull requests, lend a key for api.github.com limited to reading the project and opening pull requests.</small>
+<div><button class="go" id="add">Add secret</button></div></div></details>
+<span role="status" id="ssaid"></span></div>
+</section>
+<section id="general" hidden>
+<div><h1>General</h1><p class="dim">Whether this machine takes work, how much, and how it keeps itself current.</p></div>
+<div class="card box"><h2>Work</h2>
+${toggle("available", "Take work", "Off, this machine stays listed and is given nothing.")}
+<div class="two"><div class="field"><label for="tasks">Tasks at once</label><input type="number" id="tasks" min="1" max="16">
+<small>A task waiting for an answer gives up its place so another can run.</small></div>
+<div class="field"><label for="days">Days a failed task's branch is kept</label><input type="number" id="days" min="0" max="90">
+<small>A failed or stopped task's branch stays on the remote this long.</small></div></div></div>
+<div class="card box"><h2>Updates</h2>
+${toggle("auto", "Keep hypha-host current by itself", "It looks at most once a day and updates when no task is running or waiting. Off, it changes only when you run hypha-host update.")}
+<div class="field"><label for="channel">Releases to follow</label><select id="channel"><option value="stable">Stable</option><option value="beta">Stable, betas and release candidates</option></select></div></div>
+<div class="card box"><h2>Shared machine</h2>
+${toggle("pool", "This is a pool's host", "Every task, yours included, runs in the sandbox on a key kept here. None uses your sign-in.")}</div>
+</section></div>
+<div id="savebar" class="card row" role="status" hidden><span><b id="said"></b> <span id="changed" class="dim"></span></span>
+<button id="discard" hidden>Discard</button><button class="go" id="save" disabled>Save changes</button></div>`;
+
 const HTML = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hypha host</title>${ICON}
-<style>
-:root{color-scheme:light dark;--line:color-mix(in srgb,currentColor 18%,transparent);--soft:color-mix(in srgb,currentColor 60%,transparent);--warn:#b3261e}
-@media (prefers-color-scheme:dark){:root{--warn:#f08a80}}
-body{font:15px/1.5 system-ui,sans-serif;max-width:46rem;margin:2.5rem auto;padding:0 1rem}
-h1{font-size:1.4rem;margin:0}h2{font-size:1.05rem;margin:2rem 0 .5rem;padding-top:1rem;border-top:1px solid var(--line)}
-.note,small{color:var(--soft)}label{display:block;margin:.7rem 0 .2rem;font-weight:600}
-input[type=text],input[type=password],input[type=number],textarea,select{font:inherit;width:100%;box-sizing:border-box;padding:.4rem .5rem;border:1px solid var(--line);border-radius:6px;background:transparent;color:inherit}
-textarea{min-height:3.2rem;font-family:ui-monospace,monospace;font-size:13px}
-.row{display:flex;gap:1rem;flex-wrap:wrap}.row>div{flex:1;min-width:9rem}
-label.check{font-weight:400;display:flex;gap:.5rem;align-items:baseline}
-button{font:inherit;padding:.4rem .9rem;border-radius:6px;border:1px solid var(--line);background:transparent;color:inherit;cursor:pointer}
-button.main{background:currentColor}button.main span{filter:invert(1)}button:disabled{opacity:.4;cursor:default}
-table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.35rem .5rem .35rem 0;border-bottom:1px solid var(--line);vertical-align:top}
-code{font-family:ui-monospace,monospace;font-size:13px}#said{min-height:1.5rem;color:var(--soft)}.warn{color:var(--warn)}
+<style>${STYLE}
+body{max-width:1180px;padding-bottom:10rem}
+html{scroll-padding-bottom:10rem}
+nav{position:sticky;top:1rem}
+nav a:focus-visible{outline-offset:-3px}
+nav a[aria-current]:focus-visible{outline-color:var(--primary)}
+nav b{color:var(--ink)}
+input::placeholder{color:var(--muted);opacity:1}
+.reasons{white-space:pre-wrap;max-height:18rem;overflow:auto}
+#savebar:has(#discard[hidden]) button{display:none}
+#pill{font-weight:600;border:1px solid currentColor;border-radius:2rem;padding:.3rem .8rem}
+section,.box,#panels,#issues{display:grid;gap:1.1rem;grid-template-columns:minmax(0,1fr)}
+.box,summary{padding:1.15rem 1.25rem}
+.lift{box-shadow:6px 7px var(--shadow)}
+.facts,.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:1rem}
+.kv{padding:1rem;border-radius:8px;background:var(--well)}
+summary{font-size:1rem}
+summary small,.facts small{display:block}
+summary small{margin-left:1.2rem}
+details[open]>summary{border-bottom:1px solid var(--line)}
+#newSecret summary,#begun summary{padding:.6rem 0}
+#newSecret .box{padding:1rem 0 0}
+#begun>.row{border-top:1px solid var(--line);padding:.7rem 0}
+button[aria-pressed=true]{background:var(--go);color:var(--primary)}
+.row input[type=text]{flex:1 1 12rem;width:auto}
+input[type=number]{max-width:7rem}
+#channel,#lead{max-width:23rem}
+.rows button{padding:.3rem .7rem}
+.row code,.row .grow{flex:1 1 10rem}
+#savebar{position:fixed;z-index:1;bottom:1rem;left:50%;transform:translateX(-50%);padding:.8rem 1rem;width:max-content;max-width:95vw;box-shadow:0 8px 24px #140e1944;border-color:var(--amber);justify-content:center}
+@media(max-width:800px){nav{position:static}.box,summary{padding:1rem}button{min-height:2.6rem}}
 </style>
-<h1>Hypha host <code id="name"></code></h1><p class="note" id="status"></p><div class="note" id="begun"></div><p class="note" id="updates"></p><p class="warn" id="warn"></p>
-
-<div id="settings"><h2>What this machine takes</h2>
-<label class="check"><input type="checkbox" id="available"> Take work. Unticked, the machine is listed and given nothing.</label>
-<label for="folders">Folders to look in for projects</label><textarea id="folders" placeholder="/Users/you/code"></textarea><small>One per line. A project is a checkout with a remote, in the folder or one level down.</small><div class="warn" id="unread"></div>
-<div class="warn" id="unreached"></div>
-<div class="warn" id="unpushed"></div>
-<div class="warn" id="nopr"></div>
-<label>Projects found</label><div id="projects"></div><small>Untick a project to take no work on it.</small>
-<div class="row"><div><label for="lead">Lead with</label><select id="lead"></select></div><div><label for="tasks">Tasks at once</label><input type="number" id="tasks" min="1" max="16"></div></div>
-<label>Accounts my own tasks run on</label><div id="accounts"></div><small>A harness keeps each sign-in in a folder of its own, so you can have more than one account of it here. Each is listed once its harness says that folder is signed in. Your tasks go across the ticked ones in turn. Other people's tasks never run on any of them.</small>
-<div class="warn" id="unfit"></div>
-<div class="warn" id="wide"></div>
-<small>A task whose lead has asked a person a question waits for the answer as long as it takes. It keeps its work, gives up its place among the tasks at once so another can run, and goes on when the answer comes, also after this host has been stopped and started or the machine has been off. A host that cannot reach the hub keeps its tasks working here for as long as that lasts, and nothing they made leaves this machine until the hub answers again.</small>
-<label class="check"><input type="checkbox" id="pool"> This is a pool's host. Every task, mine included, runs confined and only on a key kept here; never on my sign-in. A pool takes only a host that says this.</label>
-<label class="check"><input type="checkbox" id="auto"> <span>Keep hypha-host current by itself. It looks for a newer release at most once a day, and this host moves to it when no task is running or waiting. Unticked, it changes only when you run <code>hypha-host update</code>.</span></label>
-
-<h2>What a task can touch</h2>
-<label class="check"><input type="checkbox" id="confine"> Confine my own tasks too. Unticked, a task of mine runs as I do: with my files, my sign-ins, my settings and my network. Other people's tasks are always confined, and what follows is for confined tasks.</label>
-<label for="reach">More places a task may reach</label><textarea id="reach" placeholder="registry.npmjs.org&#10;*.example.com"></textarea><small>One host per line. A task can always reach its harness's own service, this Hypha, and the host of each secret it is lent.</small>
-<label for="read">More folders a task may read</label><textarea id="read"></textarea>
-<label for="write">More folders a task may write</label><textarea id="write"></textarea>
-<p><button class="main" id="save" disabled><span>Save</span></button> <button id="discard" hidden>Discard changes</button> <span id="said"></span></p></div>
-
-<h2>Secrets this machine lends</h2>
-<p class="note">A task never holds a value. It is given a stand-in, and this machine puts the value on requests to the one host it is for. Values are kept in a file only you can read, and are never shown again. A secret for a project's API host (<code>api.github.com</code>) is what lets a confined task open a pull request for its branch: limit it to "reading the project and opening pull requests". A task of yours that is not confined opens one with your own sign-in.</p>
-<table><thead><tr><th>Name</th><th>For host</th><th>Projects</th><th>Limited to</th><th></th></tr></thead><tbody id="secrets"></tbody></table>
-<div class="row"><div><label for="sname">Name</label><input type="text" id="sname" placeholder="ANTHROPIC_API_KEY" autocomplete="off"></div><div><label for="shost">For host</label><input type="text" id="shost" placeholder="api.anthropic.com" autocomplete="off"></div></div>
-<label for="svalue">Value</label><input type="password" id="svalue" autocomplete="off">
-<div class="row"><div><label for="sprojects">Only for projects (blank: all)</label><input type="text" id="sprojects" placeholder="owner/name, owner/other"></div><div><label for="sonly">Limit to</label><select id="sonly"><option value="">any request to that host</option></select></div></div>
-<p><button id="add">Add secret</button> <span id="ssaid"></span></p>
-
+${frame(top, nav, content)}
 <script>
-const $ = (id) => document.getElementById(id), lines = (id) => $(id).value.split("\\n").map((x) => x.trim()).filter(Boolean);
-const send = async (method, path, body) => (await fetch(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
-const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); if (text != null) e.textContent = text; for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
-// Save sends the whole form. Until the form has been filled from the host's settings it holds nothing of them,
-// and saving it would replace them with blanks, so Save stays shut until a load has worked.
-let state, loaded = false, dirty = false, rev = 0, asked = 0, listed = "";
-// The form is the person's from their first change until they save or discard it: the look every 15 seconds
-// brings what the host knows up to date around it and leaves what they ticked and typed alone.
-// Each change is counted, so that an answer from the host is known to be older than the form it comes back to.
-const edited = (yes) => { dirty = yes; if (yes) rev++; $("discard").hidden = !yes; if (yes) $("said").textContent = "Changes not saved yet."; };
-$("settings").addEventListener("input", () => edited(true));
-// A box that has the keyboard's place counts too: refilling the lists would take that place away.
-const typing = () => { const a = document.activeElement; return !!a && a.matches("#settings textarea, #settings select, #settings input"); };
-async function load(all) {
-  // Save sends the whole form, so it is offered only once an answer from the host has filled it.
-  try { if (await fill(all)) { loaded = true; $("save").disabled = false; } }
-  catch (e) { if (!loaded) $("warn").textContent = "This page could not read the host's settings, so nothing can be saved from it yet: " + (e && e.message || e) + ". It is tried again every 15 seconds; the host's log may say more."; }
+const $ = (id) => document.getElementById(id);
+const send = async (method, path, body) =>
+  (await fetch(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+function el(tag, cls, ...children) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.append(...children);
+  return e;
 }
-async function fill(all) {
-  const at = rev, mine = ++asked, r = await fetch("/api/state"), got = await r.json().catch(() => null);
-  if (mine !== asked) return false; // a later look has been asked for: this answer is the older one, whenever it arrives
-  if (!r.ok || !got || !got.config) throw new Error(got && got.message ? got.message : "the host answered " + r.status + ".");
-  state = got;
-  show(all && at === rev); // a change made while the host was answering stays
-  return true;
+function button(label, action, name = label) {
+  const b = el("button", "", label);
+  b.setAttribute("aria-label", name);
+  b.onclick = action;
+  return b;
 }
-/** What the host last said, on the page. */
-function show(all) {
+function option(label, value) {
+  const o = el("option", "", label);
+  o.value = value;
+  return o;
+}
+const links = [...document.querySelectorAll("nav a")];
+function route() {
+  const current = links.find((a) => a.hash === location.hash) || links[0];
+  for (const a of links) {
+    if (a === current) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+    $(a.hash.slice(1)).hidden = a !== current;
+  }
+  current.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  window.scrollTo(0, 0);
+}
+addEventListener("hashchange", route);
+route();
+function badge(page, n) {
+  const a = links.find((a) => a.hash === "#" + page);
+  a.querySelector("b")?.remove();
+  if (n != null) a.append(el("b", "count", n.toLocaleString("en-US")));
+}
+let state,
+  loaded = false,
+  dirty = false,
+  rev = 0,
+  asked = 0,
+  listed = "",
+  saving = false;
+let folders,
+  picked,
+  every,
+  expanded = false,
+  installed,
+  enabled,
+  models,
+  baseline,
+  timer;
+const access = {};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Compare individual settings with the form we filled, even when a poll has since reported other settings.
+function values() {
+  const accounts = {};
+  for (const b of document.querySelectorAll("#panels input[data-harness]")) {
+    const list = (accounts[b.dataset.harness] ??= []);
+    if (b.checked) list.push(b.value);
+  }
+  return {
+    available: $("available").checked,
+    pool: $("pool").checked,
+    autoUpdate: $("auto").checked,
+    channel: $("channel").value,
+    tasks: $("tasks").value,
+    keepDays: $("days").value,
+    on: $("confine").checked,
+    ...access,
+    folders,
+    projects: every ? null : picked,
+    lead: $("lead").value,
+    enabled,
+    models,
+    accounts,
+  };
+}
+function edited() {
+  rev++;
+  const now = values();
+  const n = Object.keys(now).reduce(
+    (sum, k) =>
+      sum +
+      (["accounts", "models", "enabled"].includes(k)
+        ? Object.keys(now[k]).filter((h) => !same(now[k][h], baseline[k][h])).length
+        : Number(!same(now[k], baseline[k]))),
+    0,
+  );
+  dirty = n > 0;
+  clearTimeout(timer);
+  $("savebar").hidden = $("discard").hidden = !dirty;
+  $("changed").textContent = n ? n + (n === 1 ? " setting" : " settings") : "";
+  $("said").textContent = n ? "Changes not saved yet." : "";
+}
+const typing = () =>
+  document.activeElement?.matches("#settings :is(input,select,button,summary)") ||
+  !!document.querySelector(".models:not([hidden])");
+async function load(all = false) {
+  // A later request wins even if this answer gets here first.
+  const at = rev,
+    mine = ++asked;
+  try {
+    const r = await fetch("/api/state"),
+      got = await r.json().catch(() => null);
+    if (mine !== asked) return;
+    if (!r.ok || !got?.config) throw new Error(got?.message || "The host answered " + r.status);
+    state = got;
+    $("warn").textContent = "";
+    overview();
+    secrets();
+    if (!loaded || (all && at === rev) || (!dirty && !typing() && !saving)) fill();
+    loaded = true;
+    $("settings").hidden = false;
+    if (!saving) $("save").disabled = false;
+  } catch (e) {
+    if (mine === asked)
+      $("warn").textContent =
+        "This page could not read the host's settings. " + e.message + ". It tries again every 15 seconds.";
+  }
+}
+function fact(label, value, detail = "") {
+  return el("div", "", el("span", "cap", label), el("strong", "", value), el("small", "", detail));
+}
+// Saving an empty change asks the running host to repeat its checks without sending the draft.
+$("again").onclick = async () => {
+  try {
+    const r = await send("POST", "/api/config", {});
+    $("checking").textContent = r.ok ? "Checks requested. Results refresh every 15 seconds." : r.message;
+    load();
+  } catch {
+    $("checking").textContent = "Could not request checks.";
+  }
+};
+function overview() {
   const c = state.config;
-  $("name").textContent = c.name;
-  $("status").textContent = "Signed in as " + state.signedInAs + " at " + c.hub + (state.hub ? " (Hypha " + state.hub + ")" : "") + ". Running: " + (state.running.join(", ") || "nothing") + (state.parked.length ? ". Parked, waiting for an answer or for other tasks: " + state.parked.join(", ") : "") + (state.waiting.length ? ". Waiting: " + state.waiting.join(", ") : "") + ".";
-  $("begun").replaceChildren(...state.tasks.map((t) => el("div", t.task + (t.parked ? ", waiting" : "") + ": led by " + t.harness + (t.account ? " on its " + t.account + " account" : "") + (t.session ? ", session " + t.session : ", no session yet") + (t.dir ? ", in " + t.dir : "") + (t.byHand && t.dir ? ". To take it up by hand: " + t.byHand + " in that folder." : "."))));
-  $("updates").textContent = "This host is hypha-host " + state.version + ". " + state.updates + (state.newer ? " " + state.newer : "");
-  $("warn").textContent = [state.noGit ? "This machine cannot run git, so it takes no work: " + state.noGit + ". Install git, or put it on the PATH this host is started with; the host looks again every minute." : "", state.unlisted, state.hubOld, state.updateFailed ? "The last update of hypha-host could not be made: " + state.updateFailed : "", state.cannotConfine ? "This machine cannot confine tasks, so it takes only your own work, unconfined: " + state.cannotConfine : ""].filter(Boolean).join(" ");
-  $("unread").replaceChildren(...state.unread.map((x) => el("div", "Not looked in: " + x.folder + " (" + x.why + ")")));
-  $("unreached").replaceChildren(...state.unreached.map((x) => el("div", x.project + ": this machine could not read its remote with nobody at the keyboard, so a task for it would fail. git said: " + x.why)));
-  // The limit chosen for a secret being typed in stays chosen.
-  const lim = $("sonly").value;
-  $("sonly").replaceChildren(el("option", "any request to that host", { value: "" }), ...state.presets.map((p) => el("option", p === "pr" ? "reading the project and opening pull requests" : p, { value: p })));
-  $("sonly").value = lim;
-  $("unpushed").replaceChildren(...state.unpushed.map((x) => el("div", x.project + ": this machine cannot push to its remote with nobody at the keyboard. A task for it still runs, but what it commits stays on this machine only, and no other machine can start from it. Give git a sign-in here that asks nothing (for GitHub: gh auth login, then gh auth setup-git; or an ssh key with no passphrase to type), then Save to look again. git said: " + x.why)));
-  $("nopr").replaceChildren(...(state.noPullRequest ? [el("div", "Pull requests: " + state.noPullRequest + ". A task of yours that runs unconfined opens none on GitHub from here; its branch still goes to the remote. Install gh and run gh auth login, then Save to look again.")] : []));
-  $("unfit").replaceChildren(...state.unfit.map((x) => el("div", x.harness + " could not start inside this machine's sandbox, so it leads no confined task: " + x.why)));
-  $("wide").replaceChildren(...state.wide.map((x) => el("div", "A task with " + x.harness + " can read and write all of " + x.harness + "'s own folders on this machine, as before: " + x.why)));
-  // Drawn again only when the list changed: a Remove button with the keyboard's place keeps it.
-  const now = JSON.stringify(state.secrets);
-  if (now !== listed) $("secrets").replaceChildren(...(state.secrets.length ? state.secrets.map((s) => {
-    const tr = el("tr"), b = el("button", "Remove");
-    b.onclick = async () => { await send("DELETE", "/api/secrets", { name: s.name, projects: s.projects || [] }); load(); };
-    const last = el("td"); last.append(b);
-    tr.append(el("td", s.name), el("td", s.host), el("td", s.projects ? s.projects.join(", ") : "all"), el("td", s.only ? s.only.join("\\n") : "any request"), last);
-    return tr;
-  }) : [(() => { const tr = el("tr"); tr.append(el("td", "None yet.", { colspan: "5" })); return tr; })()]));
-  listed = now;
-  // From here on, the form. Once it has been filled it is refilled only when asked for whole (after a save or a discard),
-  // or when nothing in it has been changed and no field of it is being typed in.
-  if (loaded && !all && (dirty || typing())) return;
-  $("available").checked = c.available; $("folders").value = c.folders.join("\\n");
-  $("projects").replaceChildren(...(state.projects.length ? state.projects.map((p) => { const l = el("label", null, { class: "check" }), i = el("input", null, { type: "checkbox", value: p }); i.checked = !c.projects || c.projects.some((name) => name.toLowerCase() === p.toLowerCase()); l.append(i, el("code", p)); return l; }) : [el("small", "None found yet. Add a folder above and save.")]));
-  $("accounts").replaceChildren(...(state.accounts.length ? state.accounts.map((a) => { const l = el("label", null, { class: "check" }), i = el("input", null, { type: "checkbox", value: a.key, "data-harness": a.harness }); i.checked = a.ticked; l.append(i, el("span", a.harness + ": " + a.name + " "), el("code", a.folder || "its own folder"), el("span", a.signedIn === false ? " (not signed in: no task runs on it)" : "")); return l; }) : [el("small", "No harness that Hypha can lead with is installed here.")]));
-  // The harness chosen stays the choice while it cannot lead here (not installed, or shut out by the sandbox): shown as such, so a save does not quietly choose another.
-  $("lead").replaceChildren(...(state.harnesses.includes(c.lead) ? state.harnesses : [c.lead, ...state.harnesses]).map((h) => { const o = el("option", state.harnesses.includes(h) ? h : h + " (cannot lead here now)", { value: h }); o.selected = h === c.lead; return o; }));
+  const context = document.querySelector(".context");
+  context.replaceChildren(context.firstElementChild, c.name);
+  const blocked = state.noGit || state.unlisted || (state.cannotConfine && (c.pool || c.confine.on));
+  $("pill").textContent = blocked ? "Cannot take work" : c.available ? "Taking work" : "Not taking work";
+  $("pill").className = "end " + (blocked ? "bad" : c.available ? "ok" : "dim");
+  $("facts").replaceChildren(
+    fact("Signed in as", state.signedInAs),
+    fact("Hub", c.hub, state.hub ? "Hypha " + state.hub : ""),
+    fact("This program", "hypha-host " + state.version, state.updates),
+  );
+  const tasks = new Map([...state.tasks, ...state.waitingTasks].map((t) => [t.task, t]));
+  const rows = [];
+  for (const [label, ids] of [
+    ["Working", state.running],
+    ["Parked", state.parked],
+    ["Waiting", state.waiting],
+  ]) {
+    for (const id of ids) {
+      const t = tasks.get(id) || {};
+      const info = el(
+        "div",
+        "grow",
+        el("div", "", t.ask || ""),
+        el("span", "tag", label),
+        " " + [t.project, t.harness, t.account].filter(Boolean).join(" · "),
+      );
+      if (t.harness) {
+        const hand = el(
+          "details",
+          "",
+          el("summary", "", "Take it up yourself"),
+          el("p", "dim", t.session ? "Session " + t.session : "No session yet"),
+        );
+        if (t.dir) hand.append(el("p", "", t.dir));
+        if (t.dir && t.byHand)
+          hand.append(
+            el("code", "", t.byHand),
+            " ",
+            button(
+              "Copy",
+              async (e) => {
+                const b = e.currentTarget;
+                try {
+                  await navigator.clipboard.writeText(t.byHand);
+                  b.textContent = "Copied";
+                } catch {
+                  b.textContent = "Copy manually";
+                }
+              },
+              "Copy command for " + id,
+            ),
+          );
+        info.append(hand);
+      }
+      rows.push(el("div", "row", el("span", "id", id), info));
+    }
+  }
+  if (!rows.length)
+    rows.push(
+      el("p", "dim", c.available ? "Nothing is running." : "Turn on Take work under General when this machine is ready."),
+    );
+  refresh("begun", rows);
+  const issues = [];
+  function issue(title, reason, hint = "", page) {
+    if (!reason || !reason.length) return;
+    const list = Array.isArray(reason);
+    const body = el("div", "box");
+    if (hint) body.append(el("p", "", hint));
+    if (list) {
+      const reasons = el(
+        "code",
+        "reasons",
+        reason.map((x) => (x.folder || x.project || x.harness) + " — " + x.why).join("\\n"),
+      );
+      if (reason.length > 6) {
+        reasons.tabIndex = 0;
+        reasons.setAttribute("aria-label", title);
+      }
+      body.append(reasons);
+    } else body.append(el("p", "", reason));
+    if (page) {
+      const a = el("a", "", "Open " + page);
+      a.href = "#" + page.toLowerCase();
+      body.append(a);
+    }
+    issues.push(
+      el(
+        "details",
+        "card",
+        el("summary", "", el("span", "count warn", list ? String(reason.length) : "!"), " " + title),
+        body,
+      ),
+    );
+  }
+  issue(
+    "This machine cannot run git",
+    state.noGit,
+    "It takes no work. Install git or put it on the host's PATH. It checks every minute.",
+  );
+  issue("Host not listed", state.unlisted);
+  issue("Hub needs an update", state.hubOld);
+  issue("Update failed", state.updateFailed);
+  issue("A newer program is waiting", state.newer);
+  issue(
+    "This machine cannot sandbox tasks",
+    state.cannotConfine,
+    "Only your own tasks outside the sandbox can run here.",
+    "Sandbox",
+  );
+  issue("Folders could not be read", state.unread, "Check the paths or remove them.", "Projects");
+  issue(
+    "Project remotes cannot be read",
+    state.unreached,
+    "Tasks for these projects would fail. Give git a sign-in that works unattended.",
+    "Projects",
+  );
+  issue(
+    "Projects cannot be pushed",
+    state.unpushed,
+    "Tasks run but their commits stay here. For GitHub run gh auth login and gh auth setup-git, then look again.",
+    "Projects",
+  );
+  issue(
+    "No pull requests outside the sandbox",
+    state.noPullRequest,
+    "Branches still go to the remote. Install gh and run gh auth login.",
+  );
+  issue("Harnesses cannot start in the sandbox", state.unfit, "They lead no sandboxed tasks.", "Harnesses");
+  issue(
+    "Tasks have wider filesystem access",
+    state.wide,
+    "These tasks can read and write all their harness's folders.",
+    "Harnesses",
+  );
+  issue(
+    "Accounts signed out",
+    state.accounts
+      .filter((a) => a.signedIn === false)
+      .map((a) => ({ harness: a.harness, why: a.name + " is signed out. No task runs on it." })),
+    "",
+    "Harnesses",
+  );
+  $("attention").hidden = !issues.length;
+  refresh("issues", issues);
+  badge("overview", issues.length || null);
+}
+// A look at the host should leave open explanations and the keyboard's place alone.
+function refresh(id, rows) {
+  const root = $(id);
+  if (root.textContent === rows.map((r) => r.textContent).join("")) return;
+  const key = (d) => d.closest(".row")?.querySelector(".id")?.textContent || d.querySelector("summary").textContent;
+  const open = [...root.querySelectorAll("details[open]")].map(key);
+  root.replaceChildren(...rows);
+  for (const d of root.querySelectorAll("details")) d.open = open.includes(key(d));
+}
+function list(id, items, note = () => "") {
+  const input = $(id);
+  function draw() {
+    $(id + "-rows").replaceChildren(
+      ...items.map((x, i) =>
+        el(
+          "div",
+          "row",
+          el("code", "grow", x),
+          el("small", "", note(x)),
+          button(
+            "Remove",
+            () => {
+              items.splice(i, 1);
+              draw();
+              edited();
+              input.focus();
+            },
+            "Remove " + x,
+          ),
+        ),
+      ),
+    );
+  }
+  const add = () => {
+    const v = input.value.trim();
+    if (!v) return;
+    if (!items.includes(v)) {
+      items.push(v);
+      draw();
+      edited();
+    }
+    input.value = "";
+    input.focus();
+  };
+  $(id + "-add").onclick = add;
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") add();
+  };
+  draw();
+}
+function projects() {
+  const names = new Set(picked.map((p) => p.toLowerCase()));
+  const flags = new Map([
+    ...state.unpushed.map((x) => [x.project, "No push"]),
+    ...state.unreached.map((x) => [x.project, "Cannot read"]),
+  ]);
+  function row(p, control) {
+    const flag = el("a", "warn", flags.get(p) || "");
+    if (flags.has(p)) flag.href = "#overview";
+    return el("div", "row", el("code", "grow", p), flag, control);
+  }
+  badge("projects", every ? state.projects.length : picked.length);
+  $("found").textContent = state.projects.length.toLocaleString("en-US") + " found";
+  $("every").setAttribute("aria-pressed", String(every));
+  $("only").setAttribute("aria-pressed", String(!every));
+  $("selection").hidden = every;
+  $("mode").textContent = !state.projects.length
+    ? "Add a folder and save changes to find projects."
+    : every
+      ? "Includes new checkouts as they appear."
+      : "Only projects you add below are taken.";
+  const q = $("find").value.trim().toLowerCase();
+  const hits = q ? state.projects.filter((p) => p.toLowerCase().includes(q)) : [];
+  const exact = hits.findIndex((p) => p.toLowerCase() === q);
+  if (exact >= 8) hits.unshift(...hits.splice(exact, 1));
+  $("matches").replaceChildren(
+    ...hits.slice(0, 8).map((p) =>
+      row(
+        p,
+        every
+          ? "Taken"
+          : names.has(p.toLowerCase())
+            ? "Added"
+            : button(
+                "Add",
+                () => {
+                  picked.push(p);
+                  projects();
+                  edited();
+                  $("find").focus();
+                },
+                "Add " + p,
+              ),
+      ),
+    ),
+  );
+  $("more").textContent =
+    hits.length > 8
+      ? (hits.length - 8).toLocaleString("en-US") + " more match. Keep typing to narrow it."
+      : q && !hits.length
+        ? "No project found."
+        : "";
+  $("total").textContent = picked.length + " picked";
+  $("picked").replaceChildren(
+    ...(every ? [] : expanded ? picked : picked.slice(0, 10)).map((p) =>
+      row(
+        p,
+        button(
+          "Remove",
+          () => {
+            picked = picked.filter((x) => x !== p);
+            projects();
+            edited();
+            $("find").focus();
+          },
+          "Remove " + p,
+        ),
+      ),
+    ),
+  );
+  $("expand").hidden = picked.length <= 10;
+  $("expand").textContent = expanded ? "Show the first 10" : "Show all " + picked.length;
+}
+$("find").oninput = projects;
+$("every").onclick = () => {
+  every = true;
+  projects();
+  edited();
+};
+$("only").onclick = () => {
+  every = false;
+  projects();
+  edited();
+};
+$("expand").onclick = () => {
+  expanded = !expanded;
+  projects();
+};
+function picker(id, describe) {
+  const now = el("span", "grow", models[id] || "Its own default");
+  const panel = el("div", "field models");
+  panel.hidden = true;
+  let request = 0;
+  const change = button(
+    "Change",
+    async () => {
+      const mine = ++request;
+      panel.hidden = !panel.hidden;
+      change.textContent = panel.hidden ? "Change" : "Close";
+      change.setAttribute("aria-expanded", String(!panel.hidden));
+      if (panel.hidden) return;
+      const use = (m) => {
+        models[id] = m;
+        now.textContent = m || "Its own default";
+        describe();
+        change.click();
+        change.focus();
+        edited();
+      };
+      const row = (label, m) =>
+        el(
+          "div",
+          "row",
+          el("span", "grow", label),
+          models[id] === m ? "In use" : button("Use", () => use(m), "Use " + label),
+        );
+      const hint = el("small", "", "Asking " + id + "…");
+      hint.setAttribute("role", "status");
+      panel.replaceChildren(row("Its own default", ""), hint);
+      try {
+        const reply = await (await fetch("/api/models?harness=" + encodeURIComponent(id))).json();
+        if (mine !== request) return;
+        if (!reply.ok) {
+          hint.textContent = reply.message;
+          return;
+        }
+        hint.textContent = "Read with " + reply.asked + (reply.open ? ". You can also use a full model name." : ".");
+        const find = el("input"),
+          results = el("div", "rows");
+        find.type = "search";
+        find.placeholder = "Find a model";
+        find.id = "mfind-" + id;
+        find.setAttribute("aria-label", "Find a model for " + id);
+        results.setAttribute("aria-live", "polite");
+        find.oninput = () => {
+          const q = find.value.trim();
+          const hits = reply.ids.filter((m) => m.toLowerCase().includes(q.toLowerCase()));
+          // A short id may also be the prefix of many longer ones.
+          if (hits.indexOf(q) >= 8) hits.unshift(...hits.splice(hits.indexOf(q), 1));
+          results.replaceChildren(...hits.slice(0, 8).map((m) => row(m, m)));
+          if (hits.length > 8) results.append(el("div", "row dim", hits.length - 8 + " more match. Keep typing."));
+          if (q && reply.open && !hits.includes(q)) results.append(button("Use as typed", () => use(q)));
+          else if (!hits.length) results.append(el("div", "row dim", "No model by that name."));
+        };
+        panel.append(find, results);
+        find.oninput();
+        if (document.activeElement === change) find.focus();
+      } catch {
+        hint.textContent = "Could not read the model list. Close and try again.";
+      }
+    },
+    "Change model for " + id,
+  );
+  change.id = "mchange-" + id;
+  change.setAttribute("aria-expanded", "false");
+  return el("div", "field", el("b", "", "Model"), el("div", "row", now, change), panel);
+}
+function harnesses(c) {
+  // The host offers only eligible leads. Installed programs include ones the owner has turned off.
+  installed = [
+    ...new Set([...Object.keys(state.harnessDetails), ...state.harnesses, ...state.accounts.map((a) => a.harness)]),
+  ];
+  enabled = Object.fromEntries(installed.map((h) => [h, !c.harnesses || c.harnesses.includes(h)]));
+  models = Object.fromEntries(installed.map((h) => [h, c.models[h] || ""]));
+  badge("harnesses", installed.length);
+  const lead = $("lead");
+  const describe = [];
+  function choices(value) {
+    const ids = installed.filter((h) => enabled[h]);
+    if (!ids.includes(value)) ids.unshift(value);
+    lead.replaceChildren(...ids.map((h) => option(h + (enabled[h] ? "" : " (cannot lead here now)"), h)));
+    lead.value = value;
+    for (const update of describe) update();
+  }
+  lead.oninput = () => {
+    choices(lead.value);
+    edited();
+  };
+  const panels = installed.map((id) => {
+    const panel = el("details", "card");
+    panel.id = "panel-" + id;
+    panel.open = !!$(panel.id)?.open;
+    const f = state.harnessDetails[id],
+      version = state.harnessVersions[id];
+    const accounts = state.accounts.filter((a) => a.harness === id);
+    const signedOut = accounts.length && accounts.every((a) => a.signedIn === false);
+    const unfit = state.unfit.find((x) => x.harness === id);
+    const summary = el("summary"),
+      on = el("input");
+    on.type = "checkbox";
+    on.id = "on-" + id;
+    on.checked = enabled[id];
+    const update = () => {
+      on.disabled = lead.value === id && on.checked;
+      const tags = [
+        lead.value === id ? "Default" : "",
+        on.checked ? "" : "Off",
+        signedOut ? "Signed out" : "",
+        unfit || f?.canConfine === false ? "No sandboxed tasks" : "",
+      ];
+      summary.replaceChildren(
+        el("strong", "", id),
+        ...tags.filter(Boolean).map((t) => el("span", "count", t)),
+        el(
+          "small",
+          "",
+          [
+            version ? "Version " + version : "",
+            accounts.length + " account" + (accounts.length === 1 ? "" : "s"),
+            models[id] || "Its own default model",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        ),
+      );
+    };
+    describe.push(update);
+    on.oninput = () => {
+      enabled[id] = on.checked;
+      choices(lead.value);
+      edited();
+    };
+    const boxes = el("div", "field", el("b", "", "Accounts"));
+    for (const a of accounts) {
+      const b = el("input");
+      b.type = "checkbox";
+      b.checked = a.ticked;
+      b.value = a.key;
+      b.dataset.harness = id;
+      b.oninput = edited;
+      boxes.append(
+        el(
+          "label",
+          "row",
+          b,
+          a.name + (a.signedIn === false ? " (signed out)" : ""),
+          el("small", "", a.folder || "Its own folder"),
+        ),
+      );
+    }
+    boxes.append(el("small", "", "Your tasks use the selected accounts in turn. Other people's tasks never run on them."));
+    const body = el(
+      "div",
+      "box",
+      el("label", "switch", on, el("b", "", "Lead tasks with " + id)),
+      el("div", "two", picker(id, update), boxes),
+    );
+    if (f)
+      body.append(
+        el(
+          "div",
+          "kv",
+          fact("Command", f.path),
+          fact("Sandboxed tasks", unfit || !f.canConfine ? "Cannot lead" : "Can lead", unfit?.why),
+          fact("Reports cost", f.reportsCost ? "Yes" : "No"),
+        ),
+      );
+    panel.append(summary, body);
+    return panel;
+  });
+  $("panels").replaceChildren(...(panels.length ? panels : ["No harness found. Install one and sign in."]));
+  choices(c.lead);
+}
+function secrets() {
+  if (!loaded) {
+    $("newSecret").open = !state.secrets.length;
+    $("sonly").replaceChildren(
+      option("Any request to that domain", ""),
+      ...state.presets.map((p) => option(p === "pr" ? "Reading the project and opening pull requests" : p, p)),
+    );
+  }
+  const next = JSON.stringify(state.secrets);
+  if (next === listed) return;
+  listed = next;
+  const rows = state.secrets.map((s) => {
+    const scope = s.projects?.join(", ") || "All projects";
+    const actions = el("div", "row");
+    const remove = button(
+      "Remove",
+      () => {
+        const confirm = button(
+          "Remove",
+          async () => {
+            try {
+              const r = await send("DELETE", "/api/secrets", { name: s.name, projects: s.projects || [] });
+              $("ssaid").textContent = r.ok ? "Removed." : "Could not remove this secret.";
+              load();
+            } catch {
+              $("ssaid").textContent = "Could not remove this secret.";
+            }
+          },
+          "Confirm removal of " + s.name + " for " + scope,
+        );
+        const keep = button("Keep", () => {
+          actions.replaceChildren(remove);
+          remove.focus();
+        });
+        actions.replaceChildren("Remove it?", confirm, keep);
+        keep.focus();
+      },
+      "Remove " + s.name + " for " + scope,
+    );
+    actions.append(remove);
+    return el(
+      "div",
+      "row",
+      el(
+        "div",
+        "grow",
+        el("code", "", s.name + " · " + s.host),
+        el("div", "dim", scope + " · " + (s.only?.join(", ") || "Any request")),
+      ),
+      actions,
+    );
+  });
+  $("secrets").replaceChildren(...(rows.length ? rows : [el("div", "row dim", "None yet.")]));
+}
+$("add").onclick = async () => {
+  try {
+    const r = await send("POST", "/api/secrets", {
+      name: $("sname").value,
+      host: $("shost").value,
+      value: $("svalue").value,
+      projects: $("sprojects").value,
+      only: $("sonly").value,
+    });
+    $("ssaid").textContent = r.ok ? "Added." : r.message;
+    if (r.ok) {
+      for (const id of ["sname", "shost", "svalue", "sprojects"]) $(id).value = "";
+      load();
+    }
+  } catch {
+    $("ssaid").textContent = "Could not add this secret.";
+  }
+};
+function pool() {
+  $("confine").parentElement.hidden = $("pool").checked;
+}
+for (const id of ["tasks", "days", "pool", "channel", "available", "auto", "confine"])
+  $(id).oninput = () => {
+    pool();
+    edited();
+  };
+function fill() {
+  const c = state.config;
+  $("available").checked = c.available;
+  $("auto").checked = c.autoUpdate;
+  $("pool").checked = c.pool;
+  $("confine").checked = c.confine.on;
+  pool();
   $("tasks").value = c.limits.tasks;
-  $("pool").checked = c.pool; $("auto").checked = c.autoUpdate; $("confine").checked = c.confine.on;
-  $("reach").value = c.confine.reach.join("\\n"); $("read").value = c.confine.read.join("\\n"); $("write").value = c.confine.write.join("\\n");
+  $("days").value = c.limits.keepDays;
+  $("channel").value = c.channel;
+  for (const id of ["read", "write", "reach"]) list(id, (access[id] = [...c.confine[id]]));
+  folders = [...c.folders];
+  list("folder", folders, (x) => {
+    const f = state.folders.find((y) => y.folder === x);
+    return !f ? "Looked in when you save" : f.why || f.projects + (f.projects === 1 ? " project" : " projects");
+  });
+  every = c.projects === null;
+  picked = [...(c.projects || [])];
+  projects();
+  harnesses(c);
+  baseline = JSON.parse(JSON.stringify(values()));
 }
 $("save").onclick = async () => {
-  const boxes = [...$("projects").querySelectorAll("input")], ticked = boxes.filter((b) => b.checked).map((b) => b.value);
-  const accounts = {};
-  for (const b of $("accounts").querySelectorAll("input")) { const h = b.getAttribute("data-harness"); accounts[h] = accounts[h] || []; if (b.checked) accounts[h].push(b.value); }
-  const at = rev, r = await send("POST", "/api/config", {
-    accounts,
-    available: $("available").checked, folders: lines("folders"), projects: boxes.length && ticked.length < boxes.length ? ticked : null, lead: $("lead").value,
-    pool: $("pool").checked, autoUpdate: $("auto").checked,
-    limits: { tasks: +$("tasks").value },
-    confine: { on: $("confine").checked, reach: lines("reach"), read: lines("read"), write: lines("write") },
-  });
-  // What was sent is saved. A change made while it was being sent is not, and stays in the form saying so.
-  const whole = r.ok && at === rev;
-  if (whole) edited(false);
-  $("said").textContent = !r.ok ? r.message : whole ? "Saved." : "Saved. What you changed since is not saved yet."; load(whole);
+  if (!loaded || saving || !dirty) return;
+  for (const id of ["tasks", "days"])
+    if ((id === "tasks" || baseline.keepDays !== $("days").value) && (!$(id).value || !$(id).validity.valid)) {
+      location.hash = "general";
+      $("said").textContent = "Check the numbers in General.";
+      return;
+    }
+  const at = rev,
+    v = JSON.parse(JSON.stringify(values()));
+  // An unrelated save must not resubmit a model that the harness no longer lists.
+  const changes = Object.fromEntries(Object.entries(models).filter(([h, m]) => baseline.models[h] !== m));
+  const body = {
+    available: v.available,
+    pool: v.pool,
+    ...(baseline.autoUpdate !== v.autoUpdate && { autoUpdate: v.autoUpdate }),
+    ...(baseline.channel !== v.channel && { channel: v.channel }),
+    accounts: v.accounts,
+    models: changes,
+    lead: v.lead,
+    projects: v.projects,
+    folders: v.folders,
+    limits: { tasks: +v.tasks, keepDays: +v.keepDays },
+    confine: { on: v.on, read: v.read, write: v.write, reach: v.reach },
+  };
+  if (!same(enabled, baseline.enabled)) {
+    const absent = (state.config.harnesses || []).filter((h) => !installed.includes(h));
+    body.harnesses = installed.every((h) => enabled[h]) ? null : [...absent, ...installed.filter((h) => enabled[h])];
+  }
+  saving = true;
+  $("save").disabled = true;
+  try {
+    const r = await send("POST", "/api/config", body);
+    if (!r.ok) {
+      $("said").textContent = r.message;
+      return;
+    }
+    baseline = v;
+    // A later edit belongs to the next save. Compare it with what was actually sent.
+    const whole = at === rev || same(values(), baseline);
+    edited();
+    $("said").textContent = whole ? "Saved." : "Saved. What you changed since is not saved yet.";
+    $("savebar").hidden = false;
+    if (!dirty) timer = setTimeout(() => ($("savebar").hidden = true), 2400);
+    load(whole);
+  } catch {
+    $("said").textContent = "Could not save changes. Try again.";
+  } finally {
+    saving = false;
+    $("save").disabled = false;
+  }
 };
-// At once, from what the host last said: a discard does not wait for the host's next answer.
-$("discard").onclick = () => { edited(false); $("said").textContent = ""; show(true); };
-$("add").onclick = async () => {
-  const r = await send("POST", "/api/secrets", { name: $("sname").value, host: $("shost").value, value: $("svalue").value, projects: $("sprojects").value, only: $("sonly").value });
-  $("ssaid").textContent = r.ok ? "Added." : r.message;
-  if (r.ok) { for (const id of ["sname", "shost", "svalue", "sprojects"]) $(id).value = ""; load(); }
+$("discard").onclick = () => {
+  for (const id of ["folder", "read", "write", "reach"]) $(id).value = "";
+  expanded = false;
+  fill();
+  edited();
 };
-// Looked at again every 15 seconds, and when the person comes back to the window.
-load(); setInterval(() => load(), 15000); addEventListener("focus", () => load());
+load();
+setInterval(() => load(), 15000);
+addEventListener("focus", () => load());
 </script></html>`;

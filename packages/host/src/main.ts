@@ -589,7 +589,8 @@ if (cmd === "run") {
     const page = servePage(
       {
         cfg,
-        save: (c) => save({ ...c, channel: wish().channel }),
+        follow,
+        save,
         secretsDir: at.secretsDir,
         models: models(leadEnv),
         changed: () => {

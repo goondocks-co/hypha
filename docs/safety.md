@@ -24,7 +24,7 @@ limits allow.
 | | Where it runs | Whose login it uses |
 |---|---|---|
 | **Your own task** (the default) | Not confined. The lead runs as you, with your environment, your files and your network | Your own sign-in |
-| **Your own task**, with "Confine my own tasks too" ticked | In the sandbox below | Your own Claude Code or Codex sign-in, unless a key for that harness is lent to the project (then the key, as for someone else's task) |
+| **Your own task**, with "Sandbox my own tasks too" ticked | In the sandbox below | Your own Claude Code or Codex sign-in, unless a key for that harness is lent to the project (then the key, as for someone else's task) |
 | **Someone else's task**, and every task on a pool's host, yours included | Always in the sandbox | Only a key lent to the project for that harness. If there is none, the host declines the task |
 
 "Someone else's" means work opened by a person other than the host's owner, or under such work. Work that
@@ -42,7 +42,7 @@ reach a session of yours has when you let it run without asking, with nobody wat
 ask, and whatever it reads on the way. One thing does hold it: the lead ends when
 the host does. It is started through a small part of the host program that holds a pipe from the host, and
 when the host goes, however it goes (stopped, killed, the machine shutting down), that part ends the lead
-and what the lead started. Tick **Confine my own tasks too** when you want your own tasks held
+and what the lead started. Tick **Sandbox my own tasks too** when you want your own tasks held
 to the limits below: for work on code you do not trust, or on a machine that holds more than the task
 should see. Nothing changes for other people's tasks either way: they are always confined.
 
@@ -74,7 +74,7 @@ The limits are built differently on macOS and Linux, and differ where this says 
 **Files it can write**: its work copy, its own temp folder, a folder in the task's own folder where its
 package managers keep what they download (npm, Bun, pip, Go and whatever goes by `XDG_CACHE_HOME` are pointed
 there; it lasts from the task's first turn to its last and is removed with the task), the folders you named
-under "More folders a task may write", the harness's own folders when it runs on your sign-in (`~/.claude` and `~/.claude.json`, or
+under "Filesystem access", under "Read and write", the harness's own folders when it runs on your sign-in (`~/.claude` and `~/.claude.json`, or
 `~/.codex`; with Claude Code on macOS only its own sessions' folder and the sign-in file, see "Your own
 sign-in" below), its own home folder when it runs on a lent key, on Linux its `/tmp` and the folders listed as
 sockets in `host.json`, and on macOS a few device files such as `/dev/null`.
@@ -94,8 +94,8 @@ macOS, they lie outside the closed folders.
 A socket's service is reached directly, not through the proxy.
 
 The proxy lets a task connect to: the hub, the services the harness needs to work (only when the task
-runs on your sign-in), the places you listed under "More places a task may reach", and the one service address of each
-secret lent to the project (the secret's "For host"). A connection to anything else is refused. Port 443 only, unless an entry says
+runs on your sign-in), the places you listed under "Network access", and the one service address of each
+secret lent to the project (the secret's "Domain it is sent to"). A connection to anything else is refused. Port 443 only, unless an entry says
 `host:port`. An address with no secret is passed through unread: the proxy does not look at what a task sends
 to a place on its list. So **a task can send anything it can read to any place on its list**, and the hub is
 on it.
@@ -147,8 +147,7 @@ The name of the sessions folder is Claude Code's own rule, and a release of it c
 the host starts, and whenever Claude Code's program changes, it starts Claude Code once with these limits and
 no network, and looks for the session's file where the rule says; what that trial left is removed. If it is
 not there, tasks on this machine can write all of `~/.claude` and `~/.claude.json` as before, and the host's log
-and its page say so in one line: "A task with claude can read and write all of claude's own folders on this
-machine, as before", and why. A task in a work folder whose path is very long or holds letters outside
+and **Tasks have wider filesystem access** on **Overview** say why. A task in a work folder whose path is very long or holds letters outside
 ASCII is given all of them too, and so is a task whose session turns out not to have been kept: its next turn
 begins a new session instead of failing. Codex tasks, and Claude Code tasks on Linux, write all of the
 harness's folders. Each account you ticked is tried so in its own folder, and the page's line names the
@@ -156,7 +155,7 @@ folder of one where the session was not found.
 
 **On a lent key** the task runs with a home folder of its own, empty, inside the task's folder. It has no
 access to your harness's folders or your keychain folder, and of the harness's services only the key's host
-is on its list of places, unless you named more under "More folders" or "More places". It has a stand-in for
+is on its list of places, unless you named more under "Filesystem access" or "Network access". It has a stand-in for
 the key (see below).
 
 If you lend a key for a harness to a project, your own confined tasks on that project use the key too, not
@@ -192,7 +191,7 @@ What that does and does not protect:
 - The task holds only the stand-in, useless anywhere but through the proxy, unless a reply (below) or a
   folder you let it read gives it the value.
 - The value is put on headers only, never in a request's body or address.
-- A secret with no "Limit to" can be used for any request to its host: a task may make any call there, as
+- A secret with "Scope" set to "Any request to that domain" can be used for any request to its host: a task may make any call there, as
   you, with that key. A limit (the pull-request one, or lines of your own) narrows that to named calls. The
   one exception is a secret for the project's own API host, such as `api.github.com`: it reaches a task only
   for pull requests, under the pull-request limit unless it was kept with limits of its own. A key for
@@ -293,7 +292,7 @@ By running a host you trust:
   who is in a channel;
 - the model providers, whose services see the work;
 - the sandbox: macOS Seatbelt or Linux bubblewrap and the kernel under it. A flaw in either is a way out;
-- yourself, when you lend a key, and for your own tasks, which run with your reach unless you tick "Confine
+- yourself, when you lend a key, and for your own tasks, which run with your reach unless you tick "Sandbox
   my own tasks too" (on Windows no task can be confined).
 
 Not protected against:
