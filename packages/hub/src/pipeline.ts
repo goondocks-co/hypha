@@ -9,7 +9,7 @@
 // run, or it was opened in a channel that Slack says they are in. A browser gets to the page by signing in
 // with Slack; what that yields reads this page and does nothing else.
 import { ICON, isTerminal, type Actor, type Task, type TerminalState } from "@hypha/protocol";
-import { esc, frame, header, menu, STYLE } from "@hypha/ui";
+import { esc, frame, header, menu, notice, STYLE } from "@hypha/ui";
 import * as channels from "./channels";
 import { first, rows, type Ctx } from "./db";
 import * as people from "./people";
@@ -18,8 +18,6 @@ import { RELEASE, older, said } from "./release";
 import * as routing from "./routing";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
-
-export { esc };
 
 // ---------- a browser's sign-in ----------
 
@@ -246,11 +244,6 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
 
 // ---------- the page ----------
 
-const SIGN = `
-:root{--bg:#f6f5f2;--card:#fff;--ink:#1f1d1a;--dim:#6b665e;--line:#dedad2;--wait:#9a5b00;--work:#1d5fb8;--ok:#2c7a4b;--bad:#b3261e}
-@media (prefers-color-scheme:dark){:root{--bg:#161513;--card:#211f1c;--ink:#ece9e3;--dim:#a39d92;--line:#35322d;--wait:#e3a44b;--work:#7fb0f0;--ok:#72c492;--bad:#f08a80}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif;padding:16px}
-h1{font-size:18px;margin:0 0 4px}p{margin:4px 0}.sign{max-width:32rem;margin:4rem auto}.sign a{color:inherit}`;
 const PAGE = `${STYLE}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:21px}
 .needs .count{background:#efc58a;color:#2a2233;border-color:transparent}
@@ -289,11 +282,14 @@ const HEADERS = {
 };
 /** A whole document around a page's body. */
 const doc = (title: string, body: string, refresh = false): string =>
-  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="30">' : ""}<title>${esc(title)}</title>${ICON}<style>${refresh ? PAGE : SIGN}</style>${body}`;
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="30">' : ""}<title>${esc(title)}</title>${ICON}<style>${refresh ? PAGE : STYLE}</style>${body}`;
 const html = (title: string, body: string, status = 200, more: [string, string][] = [], refresh = false): Response => {
   const headers = new Headers(HEADERS);
   for (const [k, v] of more) headers.append(k, v);
-  return new Response(doc(title, body, refresh), { status, headers });
+  const content = refresh
+    ? body
+    : notice(header("Hub", "Sign-in"), title, body, status === 401 ? "" : "Sign-in failed");
+  return new Response(doc(title, content, refresh), { status, headers });
 };
 
 const MARK: Record<TerminalState, string> = {
@@ -399,7 +395,7 @@ function history(
 function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: string, link: (state: string) => string) {
   if (!hosts.length) return blank("No hosts yet", "Hosts will appear here when they first report to the hub.");
   const behind = hosts.filter((h) => h.release && older(h.release)).length;
-  const top = `<p class="dim">Hub ${esc(RELEASE)} · <strong class="warn">${behind} older than the hub</strong> · Only work you can see is shown.</p>${filters(
+  const top = `<p class="dim">Hub ${esc(RELEASE)}${behind ? ` · <strong class="warn">${behind} older than the hub</strong>` : ""} · Only work you can see is shown.</p>${filters(
     STATES,
     hosts.map((h) => h.state),
     filter,
@@ -510,7 +506,10 @@ export function render(b: Board, q = new URLSearchParams()): string {
         : "";
     return `<section class="${stage}"><h2>${STAGES[stage]} <span class="count">${list.length}</span></h2>${open.length ? `<p class="dim">${list.length ? hint : "Nothing."}</p>` : ""}${(full ? list : list.slice(0, 3)).map((t) => `<article class="card">${card(t, b.at)}</article>`).join("")}${more}</section>`;
   };
-  return page(`<p><a href="${esc(address("hosts"))}">${hosts.filter((h) => h.state === "taking").length} of ${hosts.length} host${hosts.length === 1 ? "" : "s"} taking work · ${hosts.filter((h) => h.state === "away").length} away →</a></p>
+  const summary = hosts.length
+    ? `${hosts.filter((h) => h.state === "taking").length} of ${hosts.length} host${hosts.length === 1 ? "" : "s"} taking work · ${hosts.filter((h) => h.state === "away").length} away`
+    : "No hosts yet";
+  return page(`<p><a href="${esc(address("hosts"))}">${summary} →</a></p>
 <p class="dim">Read-only · Open a task number to answer, approve or stop in its thread. The live board refreshes every 30 seconds.</p>
 <div class="grid">${column("needs", "Waiting for approval or an answer.")}${column("queued", "No host has taken these yet.")}${column("working", "A host holds each task.")}</div>
 ${open.length ? "" : blank("Nothing in flight", `<a href="${esc(address("finished"))}">See finished work</a>`)}`);
@@ -562,7 +561,7 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
   const signInPage = (status: number, note = "") =>
     html(
       "Hypha pipeline",
-      `<div class="sign"><h1>Hypha pipeline</h1>${note ? `<p>${esc(note)}</p>` : ""}<p>What Hypha is doing, for the work you may see. <a href="/pipeline/in">Sign in with Slack</a>.</p></div>`,
+      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>What Hypha is doing, for the work you may see.</p><p class="actions"><a class="button go" href="/pipeline/in">Sign in with Slack</a></p>`,
       status,
     );
 
@@ -574,11 +573,7 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
 
   if (p === "/pipeline/in" && req.method === "GET") {
     if (!env.SLACK_CLIENT_ID || !env.SLACK_CLIENT_SECRET)
-      return html(
-        "Sign-in is not set up yet",
-        '<div class="sign"><h1>Sign-in is not set up yet</h1><p>This Hypha has no Slack sign-in configured.</p></div>',
-        503,
-      );
+      return html("Sign-in is not set up yet", "<p>This Hypha has no Slack sign-in configured.</p>", 503);
     // The state ties Slack's answer to the browser that started here; the nonce ties the identity to this request.
     const state = crypto.randomUUID(),
       nonce = crypto.randomUUID();
@@ -608,7 +603,7 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     if (secret === null)
       return html(
         "Hypha is not in that workspace",
-        '<div class="sign"><h1>Hypha is not in that workspace</h1><p>You signed in with a Slack workspace where Hypha has not been used.</p></div>',
+        "<p>You signed in with a Slack workspace where Hypha has not been used.</p>",
         403,
         [done],
       );

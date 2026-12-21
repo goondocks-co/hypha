@@ -73,7 +73,12 @@ table{border-collapse:collapse;width:100%}
 td,th{text-align:left;padding:.5rem 1rem .5rem 0;border-bottom:1px solid var(--line);vertical-align:top}
 tr:last-child td{border-bottom:0}
 button:hover{border-color:var(--mint)}
-button.go{background:var(--go);color:var(--primary)}
+button.go,.button.go{background:var(--go);border-color:var(--go);color:var(--primary)}
+.notice{margin:clamp(2rem,7vh,5rem) auto 0;max-width:36rem;display:grid;padding:clamp(1.25rem,4vw,2.2rem);gap:1.15rem;box-shadow:6px 7px var(--shadow)}
+.notice h1{font:bold clamp(1.8rem,5vw,2.1rem)/1.15 Georgia,serif;text-wrap:balance}
+.notice .actions{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;padding-top:1.2rem;border-top:1px solid var(--line)}
+.notice button,.notice .button{display:flex;align-items:center;font-size:1rem;min-height:44px}
+.notice .alert{border-left:3px solid var(--amber);padding-left:1rem}
 button.danger{color:var(--red);border-color:var(--red)}
 [hidden]{display:none!important}
 `;
@@ -116,4 +121,9 @@ export function menu(items: MenuItem[], caption = ""): string {
 
 export function frame(top: string, navigation: string, content: string): string {
   return `${top}<div class="shell">${navigation}<main>${content}</main></div>`;
+}
+
+/** A short message or a choice needs no menu. The heading and optional status are plain text. */
+export function notice(top: string, heading: string, body: string, status = ""): string {
+  return `${top}<main class="notice card">${status ? `<p><span class="tag bad">${esc(status)}</span></p>` : ""}<h1>${esc(heading)}</h1>${body}</main>`;
 }

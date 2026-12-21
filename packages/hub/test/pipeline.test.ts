@@ -132,6 +132,23 @@ describe("the pipeline", () => {
       expect(pipeline.render(b)).not.toContain("job 13");
     }));
 
+  it("links to Hosts without a fraction when there are no hosts", () =>
+    world(async ({ c }) => {
+      const page = pipeline.render(pipeline.board(c, "U1", "T0"));
+      expect(page).toContain('href="/pipeline?view=hosts">No hosts yet →</a>');
+      expect(page).not.toContain("0 of 0");
+    }));
+
+  it("leaves out the warning when no host is older", () =>
+    world(async ({ c, host }) => {
+      host("U1", "current", { version: RELEASE });
+      const b = pipeline.board(c, "U1", "T0");
+      expect(pipeline.render(b)).toContain("1 of 1 host taking work · 0 away");
+      const page = pipeline.render(b, new URLSearchParams("view=hosts"));
+      expect(page).toContain(`Hub ${RELEASE} · Only work you can see is shown.`);
+      expect(page).not.toContain("older than the hub");
+    }));
+
   it("counts hosts by state and offers even a project with only a host", () =>
     world(async ({ c, host, clock }) => {
       const page = (rest = "") =>
@@ -382,6 +399,25 @@ describe("a browser", () => {
     );
     return { started, toSlack, back, cookie: jar(back, cookie) };
   }
+
+  it("shows the sign-in card and keeps request text out of its error note", async () => {
+    const start = await get("/pipeline");
+    const bad = await get("/pipeline/callback?error=%3Cbad%3E%26%22");
+    const elsewhere = await signIn({ workspace: "TUNUSED", person: "U1" });
+    const url = new URL("/pipeline/in", HUB);
+    const unset = await pipeline.web(new Request(url), { ...env, SLACK_CLIENT_ID: "" }, url, async () => null);
+    expect([start.status, bad.status, elsewhere.back.status, unset!.status]).toEqual([401, 400, 403, 503]);
+    for (const response of [start, bad, elsewhere.back, unset!]) {
+      const html = await response.text();
+      expect(html).toContain('<span class="cap">Hub</span>Sign-in</div></header>');
+      expect(html).toContain('<main class="notice card">');
+      expect(html).not.toContain("<nav");
+      expect(html).not.toContain("<bad>");
+      if (response === bad) expect(html).toContain("That sign-in did not finish. Start again.");
+      if (response === start) expect(html).toContain('class="button go" href="/pipeline/in"');
+      else expect(html).toContain("Sign-in failed");
+    }
+  });
 
   it("is asked to sign in, signs in with Slack, reads the page, and signs out", async () => {
     await env.HUB.getByName("TPIPE").slackCommand("UPIPE", ""); // Hypha has been used in this workspace

@@ -18,7 +18,8 @@ import {
   type OAuthHelpers,
 } from "@cloudflare/workers-oauth-provider";
 import { ICON } from "@hypha/protocol";
-import { esc, slackAuthorize } from "./pipeline";
+import { esc, header, notice, STYLE } from "@hypha/ui";
+import { slackAuthorize } from "./pipeline";
 import { mcp } from "./mcp";
 import { OWN, sha256 } from "./people";
 import { renamed } from "./slack";
@@ -111,8 +112,11 @@ function page(title: string, body: string, status = 200, headers = new Headers()
     );
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>${ICON}
-<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem}button{font:inherit;padding:.5rem 1rem;margin-right:.5rem}</style>
-<h1>${esc(title)}</h1>${body}`,
+<style>${STYLE}
+.notice .destination{padding:1rem;background:var(--well);border-radius:8px;display:grid;gap:.55rem}
+.destination p{display:grid;gap:.15rem}
+.notice code{display:block;color:var(--ink);margin-top:.25rem;font:13px/1.55 ui-monospace,monospace}
+</style>${notice(header("Hub", "Sign-in"), title, body, status >= 400 ? "Sign-in failed" : "")}`,
     { status, headers },
   );
 }
@@ -121,11 +125,13 @@ function page(title: string, body: string, status = 200, headers = new Headers()
 // MCP authorization rules: the client's name, where access will be sent, and a warning when that is this computer.
 const consent = (d: ConsentDescription, handle: string) => `
 <p><strong>${esc(d.clientName)}</strong> wants to connect to Hypha as you. It will be able to say what agents it is, message other agents, and open and take work in your name.</p>
-<p>${d.clientDomain ? `Published by <strong>${esc(d.clientDomain)}</strong>.` : "This app registered itself; its name is not verified."} Access will be sent to <strong>${esc(d.redirectHost)}</strong>.</p>
-${d.redirectIsLoopback ? "<p><strong>This sends access to an app on your computer.</strong> Continue only if you just started signing in from it.</p>" : ""}
-<p>Next, Slack will ask who you are. You can take this back at any time in Slack with <code>/hypha unlink ${esc(labelFor(d.clientName))}</code>.</p>
-<form method="post"><input type="hidden" name="handle" value="${esc(handle)}">
-<p><button name="decision" value="approve">Continue with Slack</button><button name="decision" value="deny">Cancel</button></p></form>`;
+<div class="destination"><p>${d.clientDomain ? `<span class="cap">Published by</span><strong>${esc(d.clientDomain)}</strong>` : "This app registered itself; its name is not verified."}</p>
+<p><span class="cap">Access will be sent to</span><strong>${esc(d.redirectHost)}</strong></p></div>
+${d.redirectIsLoopback ? '<p class="alert"><strong class="warn">This sends access to an app on your computer.</strong> Continue only if you just started signing in from it.</p>' : ""}
+<p>Next, Slack will ask who you are.</p>
+<p class="dim">You can take this back at any time in Slack with <code>/hypha unlink ${esc(labelFor(d.clientName))}</code></p>
+<form class="actions" method="post"><input type="hidden" name="handle" value="${esc(handle)}">
+<button class="go" name="decision" value="approve">Continue with Slack</button><button name="decision" value="deny">Cancel</button></form>`;
 
 /** A sign-in's label is shown in Slack and typed after `/hypha unlink`, and the client chose it: letters, digits and a few marks only. */
 const labelFor = (name: string) =>
@@ -244,7 +250,7 @@ async function signIn(req: Request, env: Env, url: URL, oauth: OAuthHelpers): Pr
       if (token === null)
         return page(
           "Hypha is not in that workspace",
-          "<p>You signed in with a Slack workspace where Hypha has not been used. Run Hypha's command in that workspace first, then start again from the app.</p>",
+          "<p>You signed in with a Slack workspace where Hypha has not been used.</p><p><strong>Run Hypha's command in that workspace first, then start again from the app.</strong></p>",
           403,
           headers,
         );
