@@ -471,6 +471,35 @@ export const TOOLS = {
       "For a host: a token good only for one task you hold, for the lead you are about to start. It stops working when the lease ends.",
     input: z.strictObject({ agent, task_id, epoch, lead: z.string().describe("The name the lead will use") }),
   },
+  agreement: {
+    title: "Record or Read an Agreement",
+    description:
+      "Use for a commitment another lead will rely on later. Use message for ordinary talk. Give conversation and terms to propose and accept them yourself. Give id, version and say to answer. A change needs fresh acceptance from everyone. Report done only when the agreed condition holds. Check it yourself before confirm, or say not_done with a note. Give id to read the history, or agent alone to list your open agreements.",
+    input: z.strictObject({
+      agent,
+      conversation: conversation.optional(),
+      with: z
+        .array(z.string().min(1))
+        .min(1)
+        .optional()
+        .describe("Other agents in this conversation. Omit for everyone."),
+      id: z
+        .string()
+        .regex(/^A-[1-9][0-9]*$/)
+        .optional()
+        .describe("An agreement such as A-12."),
+      say: z.enum(["accept", "decline", "change", "done", "confirm", "not_done", "withdraw"]).optional(),
+      version: z.number().int().positive().optional().describe("The exact version you read and are answering."),
+      terms: z
+        .string()
+        .min(1)
+        .max(1000)
+        .regex(/\S/)
+        .optional()
+        .describe("For a proposal or change, say who will do what and what to check."),
+      note: z.string().min(1).max(500).regex(/\S/).optional().describe("Explain your answer. Required for not_done."),
+    }),
+  },
   conversation: {
     title: "Read Conversation",
     annotations: { readOnlyHint: true },
