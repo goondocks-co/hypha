@@ -7,6 +7,16 @@ release they lead to.
 
 ## Unreleased
 
+- A host's own page is rebuilt as five pages behind a menu, in the look the hub's pages have: Overview (what
+  the machine is doing and what needs attention), Harnesses (the default, and a panel of settings for each),
+  Projects, Sandbox (which tasks, filesystem access, network access, secrets) and General.
+- A harness's model is picked from the list the harness gives, with a find box; a name is typed only for a
+  harness that takes names it does not list.
+- Projects are found and added, not ticked in a list of every checkout: the page holds with a thousand.
+- A save writes the settings that were changed and no other. Saving anything used to write an account list
+  for every harness, turning "the default account" into a list a later sign-in was not part of.
+- The page can turn a harness off for leading, and set how long a failed task's branch is kept and which
+  releases to follow.
 - A host asks each harness for its own list of models, when its page asks and not before, and keeps the
   answer for ten minutes. A model name a harness does not list is refused when the harness takes only
   listed names. Hypha keeps no list of models.
