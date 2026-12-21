@@ -327,8 +327,9 @@ export function flag(event: "rearm" | "news", session: string, needed: boolean):
 
 /** Inbox ids increase at the hub. Keep the last one shown apart from the session record,
  * which a keeper or a prompt may rewrite, and never keep the words themselves. */
-export function delivery(k: string, hub: string, agent: string) {
-  const path = join(folder(), `${k}.${sha(JSON.stringify([hub, agent]))}`);
+export function delivery(k: string, at: { hub: string; token: string }, agent: string) {
+  // One hub numbers each workspace's items on its own, and only the sign-in says which workspace this is.
+  const path = join(folder(), `${k}.${sha(JSON.stringify([at.hub, at.token, agent]))}`);
   return {
     lock: path + ".lock",
     shown: () => Number(read(path)) || 0,

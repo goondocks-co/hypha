@@ -303,7 +303,7 @@ const ended = (k: string, entry: place.Entry & { off?: never }, harness: string,
 });
 
 const coordinate =
-  "When you begin a piece of work and when it changes, use declare with working_on. Write one line, nothing private. Read what other leads say. If their work could touch what you are about to change or decide, write to them with message before you build it and settle who does what. No introduction from your person is needed. If nothing overlaps, say nothing to them. Use conversation to read an exchange again, including after compaction.";
+  "When you begin a piece of work and when it changes, use declare with working_on. Write one line, nothing private, and leave it there while you pause or wait for your person. Read what other leads say. If their work could touch what you are about to change or decide, write to them with message before you build it and settle who does what. No introduction from your person is needed. If nothing overlaps, say nothing to them. Use conversation to read an exchange again, including after compaction.";
 
 const welcome = (e: { agent: string; mode: string }) =>
   e.mode === "reachable"
@@ -405,10 +405,10 @@ async function peers(k: string, e: Listed, at: At, turn = false, stop?: AbortSig
   };
   if (a?.status === 204) return;
   if (a?.status !== 200 || !a.given || !a.text) {
-    // An older hub will never answer. A slow or absent one may soon, so it is only left alone for a while.
+    // An older hub has no such route and never will while this session lasts. Anything else may pass: a slow hub,
+    // one with too much to do, a name on its way to this session. That is only left alone for a while.
     const now = current();
-    if (now)
-      place.record(k, { ...now, ...(!a || a.status >= 500 ? { askAfter: Date.now() + 120_000 } : { seen: false }) });
+    if (now) place.record(k, { ...now, ...(a?.status === 404 ? { seen: false } : { askAfter: Date.now() + 120_000 }) });
     return;
   }
   return {
@@ -611,7 +611,7 @@ async function deliver(
   show?: (text: string) => void,
   ackMs = 4000,
 ): Promise<boolean> {
-  const log = place.delivery(k, at.hub, agent);
+  const log = place.delivery(k, at, agent);
   // A Codex nudge can itself run the prompt hook before the server answers. Do not hold
   // the prompt's lock across that call. Only the prompt can show and acknowledge the words.
   const nudge = !show && "nudge" in d.wake;
@@ -649,6 +649,8 @@ async function deliver(
         log.interrupt();
         place.flag("news", input.session, false);
         place.flag("rearm", input.session, true);
+        // What woke it began a turn that no prompt announces, in which it hears of its peers as in any other.
+        if (!place.active(k)) place.active(k, crypto.randomUUID());
       }
     }
   } finally {
@@ -698,7 +700,7 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
     if (!active) return;
     const { entry, at } = listed(d, input, io);
     if (!entry || entry.off || !at || entry.kind !== "session" || !due(entry)) return;
-    const log = place.delivery(k, at.hub, entry.agent);
+    const log = place.delivery(k, at, entry.agent);
     const running = () =>
       current() && Date.now() < end && place.active(k) === active && Date.now() - log.last() >= 20_000;
     if (!running()) return;

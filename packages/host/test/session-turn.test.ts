@@ -1,7 +1,7 @@
 // Run the shipped lines against a changing inbox. Unlike a single recorded exchange,
 // the next poll can see an old item and a new one together, before an ack arrives.
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GIVEN_NAME, TO_ACK, HOOK, HOOK_EXCHANGES } from "@hypha/protocol";
 import { machine, SHELLS } from "./standin";
@@ -36,11 +36,12 @@ function mailbox() {
         const answer = HOOK_EXCHANGES.find((x) => x.route === "declare" && x.given === "signed in")!;
         return new Response(answer.body, { headers: { [GIVEN_NAME]: answer.headers![GIVEN_NAME]! } });
       }
-      return new Response(null, { status: 404 });
+      return new Response("later", { status: path === HOOK.peers.path ? box.peers : 404 });
     },
   });
   writeFileSync(join(m.top, "home", "url"), server.url.origin);
-  return { calls, read, pending, stop: () => server.stop(true) };
+  const box = { peers: 404 };
+  return Object.assign(box, { calls, read, pending, stop: () => server.stop(true) });
 }
 beforeEach(() => {
   m = machine(session);
@@ -185,6 +186,57 @@ it("finds a launcher across harnesses, leaves an unknown worker unnamed by its l
     });
   }
 });
+
+const kept = (end: string) => {
+  const dir = join(m.top, "state", "sessions");
+  return readdirSync(dir)
+    .filter((f) => f.endsWith(end))
+    .map((f) => readFileSync(join(dir, f), "utf8"));
+};
+
+it("asks again for peers after a refusal that passes, and never a hub without that route", async () => {
+  for (const status of [403, 409, 429]) {
+    inbox.peers = status;
+    await m.run(shell, declare);
+    expect(kept("").some((x) => x.includes('"askAfter"'))).toBe(true);
+    expect(kept("").some((x) => x.includes('"seen":false'))).toBe(false);
+  }
+  inbox.peers = 404;
+  await m.run(shell, declare, { session_id: "another" });
+  expect(kept("").some((x) => x.includes('"seen":false'))).toBe(true);
+}, 20000);
+
+it("marks the turn that a message began in an idle Claude session, and leaves a prompt's own mark", async () => {
+  const env = { CLAUDE_CODE_SESSION_ID: session };
+  await m.run(shell, declare, {}, env);
+  expect(kept(".active")).toEqual([]);
+  inbox.pending.set("1", message(1));
+  expect((await m.run(shell, wake, {}, env)).code).toBe(2);
+  const woken = kept(".active");
+  expect(woken).toHaveLength(1);
+  await m.run(shell, prompt, {}, env);
+  const own = kept(".active");
+  expect(own).not.toEqual(woken);
+  inbox.pending.set("2", stop);
+  expect((await m.run(shell, wake, {}, env)).code).toBe(2);
+  expect(kept(".active")).toEqual(own);
+}, 30000);
+
+it("shows the items of another workspace on the same hub, whose numbers begin anew", async () => {
+  await m.run(shell, declare);
+  inbox.pending.set("100", message(100));
+  expect((await m.run(shell, prompt)).out).toContain("Question 100");
+  const token = join(m.top, "home", "token");
+  writeFileSync(
+    token,
+    readFileSync(token, "utf8")
+      .trim()
+      .replace(/.$/, (c) => (c === "A" ? "B" : "A")),
+  );
+  inbox.pending.set("1", message(1));
+  expect((await m.run(shell, prompt)).out).toContain("Question 1");
+  expect(inbox.read).toEqual(["100", "1"]);
+}, 20000);
 
 it("shows a batch once across a prompt, a waiter and a replay that adds another message", async () => {
   await m.run(shell, declare);
