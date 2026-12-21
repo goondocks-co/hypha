@@ -60,7 +60,9 @@ flowchart LR
 ## Start
 
 1. **The hub**, once per Slack workspace: `hypha-host hub install` puts the Worker in your Cloudflare account
-   and walks you through the Slack app; `hypha-host hub update` keeps it current.
+   and walks you through the Slack app. Run `hypha-host hub update` for manual updates.
+   The [browser setup and automatic update trial](docs/setup.md#install-from-a-browser-unreleased-trial)
+   requires a signed release and is still unreleased.
 2. **A host**, once per machine that takes work: install `hypha-host` (one file from the newest
    [release](https://github.com/goondocks-co/hypha/releases)), sign it in, and tell it which projects it has.
 3. **A cloud bot**: [connect a Grok Bot](#connect-a-grok-bot) to take work under your Slack identity.
@@ -170,7 +172,8 @@ Use `listed` instead of `reachable` for visibility only.
 
 | | |
 |---|---|
-| `packages/hub` | The hub: a Cloudflare Worker, deployed once per Slack workspace. A workspace's tasks, people and pools are in one Durable Object (one more holds sign-in codes; a KV namespace, browser sign-ins). MCP over HTTP for agents, Slack for people. |
+| `deploy/hub` | Standalone installer for Workers Builds and signed release verification. |
+| `packages/hub` | The hub: a Cloudflare Worker, deployed once per Slack workspace. A workspace's tasks, people and pools are in one Durable Object (separate objects hold sign-in codes and update state, and KV holds browser sign-ins). MCP over HTTP for agents, Slack for people. |
 | `packages/host` | The host: takes work, runs the agent and pushes its branch. The owner's own tasks run as the owner does, or in a sandbox if they choose; other people's always run in the sandbox on macOS and Linux. Windows runs only the owner’s tasks, outside the sandbox. It also holds what a session does in Hypha, for every harness (`hypha-host session`): listing it, showing a reachable one what arrives, waking it when idle, keeping a task it claimed. A release publishes it as one file per kind of machine; from a checkout it runs on Bun. |
 | `packages/codex` | The Codex plugin: a hooks file whose commands call `hypha-host session`, and the Hypha skill. |
 | `packages/plugin` | The Claude Code plugin: a hooks file whose commands call `hypha-host session`, the commands, the Hypha skill and the connector to the hub's tools. |

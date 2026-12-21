@@ -4,17 +4,22 @@ import { operators } from "../people";
 import { RELEASE } from "../release";
 import { approved, check, type Journal, type Store } from "./manager";
 
+function validOrigin(origin?: string) {
+  return !!origin && URL.canParse(origin) && origin.startsWith("https://") && new URL(origin).origin === origin;
+}
+const hookPattern = /^https:\/\/api\.cloudflare\.com\/client\/v4\/workers\/builds\/deploy_hooks\/[a-zA-Z0-9_-]+$/;
+
 export function installation(env: Env) {
   return {
     release: RELEASE,
     build: env.HYPHA_BUILD,
-    automatic: Boolean(env.DEPLOY_HOOK) && (env.AUTO_UPDATE ?? "on") === "on",
+    automatic:
+      validOrigin(env.HYPHA_ORIGIN) && hookPattern.test(env.DEPLOY_HOOK ?? "") && (env.AUTO_UPDATE ?? "on") === "on",
   };
 }
 
 export async function trigger(hook: string) {
-  if (!/^https:\/\/api\.cloudflare\.com\/client\/v4\/workers\/builds\/deploy_hooks\/[a-zA-Z0-9_-]+$/.test(hook))
-    throw new Error("Expected a Cloudflare Workers Deploy Hook.");
+  if (!hookPattern.test(hook)) throw new Error("Expected a Cloudflare Workers Deploy Hook.");
   const r = await fetch(hook, { method: "POST", redirect: "error", signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error("Build refused.");
   const data = await r.json<{ success: boolean; result?: { build_uuid?: string; already_exists?: boolean } }>();

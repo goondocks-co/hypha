@@ -47,15 +47,31 @@ Before you let anyone else's work run on a host, read [safety.md](safety.md).
 
 ## 1. The hub, once per Slack workspace
 
-The hub is a Cloudflare Worker in your own Cloudflare account. `hypha-host`, the program that also runs a
-host, puts it there and keeps it on the program's release: it carries the hub of its own release, already
-built, so there is no checkout and nothing to build. It needs a Cloudflare account and
-[Node.js](https://nodejs.org) with npm, 22.19 or newer at the time of writing: Wrangler, Cloudflare's tool
-that deploys a Worker, runs on Node.js. The command says so when the Node.js it finds is too old.
+The hub is a Cloudflare Worker in your own Cloudflare account. One hub serves one Slack workspace.
+Work on a given repository from one workspace only. Task branches use the task number (`hypha/t-12`),
+so two hubs would use the same names. Each Worker holds one Slack app’s secrets. A second workspace
+needs its own hub.
 
-One hub serves one Slack workspace. Work on one repository from one workspace only: task branches are named by
-the task's number (`hypha/t-12`), and two hubs would both use the same names. The Worker holds one set of the app's secrets (bot token for Slack's API,
-client ID and secret for signing in, signing secret), so a second workspace needs its own.
+### Install from a browser (unreleased trial)
+
+Use a disposable account and workspace for this trial. It needs a public installer with the Hypha signing
+key pinned and a stable release with signed hub files. Until those are available, use the command below.
+The browser route and automatic updates still need a live trial.
+
+1. Open [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/goondocks-co/hypha/tree/main/deploy/hub).
+   Choose a new Worker name. Keep the repository Cloudflare creates connected to Workers Builds.
+   Use Node.js 22.19 or later and the repository’s `npm run deploy` command. The first build verifies
+   the latest stable release and installs the hub. No host has to be online.
+2. Open the Worker's HTTPS address and append `/setup`. Create and install the Slack app with the first
+   manifest. Enter its four secrets in Cloudflare. Only then save the full manifest in Slack to enable Events.
+   The page shows when a signed challenge arrived. Check the private reply to `/hypha`, mention the app
+   to get a task card, and open `/pipeline` to check browser sign-in.
+3. To enable automatic updates, follow “Keeping the hub current” below. Continue with part 2 for each host.
+
+### Install from the command line
+
+`hypha-host` carries the built hub of its own release. You need [Node.js](https://nodejs.org) with npm,
+22.19 or newer, for Wrangler, Cloudflare's deployment tool.
 
 Install the program on the machine you will deploy from, with the install line of part 2
 ([macOS and Linux](#on-macos-and-linux), [Windows](#on-windows)). That line only puts the program on the
@@ -83,8 +99,8 @@ It ends with the hub's address, such as `https://hypha-hub.you.workers.dev`. Tha
 `<hub>/health` answers `{"ok":true,"release":"…"}` when the Worker is up, with the release it runs.
 
 On the machine, the command keeps one small file, `~/.config/hypha/hub.json`, readable only by you: the
-account's ID, the Worker's name, its address and what was last deployed. It holds no secret. The hub is
-updated from the machine that has that file. On any other machine, `hypha-host hub install` with the same
+account's ID, the Worker's name, its address and what was last deployed. It holds no secret. Run manual
+updates from the machine that has that file. On any other machine, `hypha-host hub install` with the same
 account and name finds the Worker and takes it over: it deploys over it, and the hub's data, settings and
 secrets stay. A hub that was deployed from a checkout of this repository is taken over the same way. No command
 here puts an older hub over a newer one: when the hub runs a newer release than the program, it says so and
@@ -146,7 +162,29 @@ someone, nobody can take back another person's sign-ins. The hub keeps it the wa
 secrets, so setting it deploys nothing. `hypha-host hub set OPERATORS none` names nobody again. A hub that
 serves more than one workspace writes `T….U…`, the workspace's ID before the member's.
 
-To update the hub to a newer release, on the machine it was installed from:
+### Keeping the hub current
+
+A stable hub with the scheduler checks for a signed release every day at 04:17 UTC, even with all hosts
+offline. Open `<hub>/updates` for its public status. Members listed in `OPERATORS` also get Slack notices.
+Only name people you trust to revoke other members’ sign-ins. You can leave the list empty.
+
+**Workers Builds trial.** In the Worker's Settings → Builds, create a Deploy Hook for the production
+branch of the installation repository. Add `HYPHA_ORIGIN` as a text variable with the exact HTTPS origin
+of the hub (no path or trailing slash). Add the hook URL as a Worker secret named `DEPLOY_HOOK`.
+Keep that URL private. Deploy both settings together. Automatic updates default to on with these settings.
+Set the text variable `AUTO_UPDATE` to `off` for notices only. Keep the connected repository and restrict
+write access to it. Anyone who can change its deploy script can change what runs with build permissions.
+
+The hub requests a build only for a release reviewed for rollback to your installed version. The installer
+checks the request and the serving deployment again before it deploys. An ordinary push to the unchanged
+installer cannot approve an update. Check Cloudflare’s build and deployment history if the hub cannot
+confirm a build within 30 minutes. A failed or rolled back release stays paused until a newer eligible
+release or manual intervention. To restore a prior version, use the Worker’s **Deployments** page. Review
+storage compatibility first. This restores the old code, settings and secrets. It leaves stored data in place.
+
+**Existing and command-line installs.** Run a manual update first to get the scheduler on an older hub.
+That update does not connect a repository or create a Deploy Hook. Keep updating manually until the
+Workers Builds migration has been tested for existing installations. On the deployment machine, run
 
     hypha-host update          # the program first: it carries the hub it deploys
     hypha-host hub status      # the release the hub runs, and this program's
@@ -166,8 +204,7 @@ were too: an operator named or a Slack secret changed since that version is the 
 command says so before it asks. Cloudflare takes no secret for a Worker that has been moved back: deploy again
 (`hypha-host hub update --force`) before `hub secrets` or `hub set OPERATORS`.
 
-Hosts and sessions update their program by themselves, so a hub is often the older of the two, and each
-release's program works with the hub of the release before it. A hub says which release it runs, and a
+Hosts and hubs update independently. Each release's program works with the hub of the release before it. A hub says which release it runs, and a
 host's page and a session's status (`/hypha:status`) show it. When it is older than the program works with,
 both say so, with the command to run.
 
@@ -282,8 +319,8 @@ Open the page, `http://127.0.0.1:7878`. There:
 beside a host which release of `hypha-host` it runs, as in `(host 0.11.1)`, and so does Hosts
 in the pipeline: a machine that has moved itself to a release shows it there within a minute of
 starting again. One that reads "older than the hub" has not moved yet. One that reads "newer than the hub"
-has moved past the hub: Home then says so at its top, to the host's owner and to each operator, and whoever
-deployed the hub runs `hypha-host update`, then `hypha-host hub update`. A host on a release before this one
+has moved past the hub: Home then says so at its top, to the host's owner and to each operator, who can
+check the hub’s `/updates` page or arrange a manual update. A host on a release before this one
 says none and is listed as it was.
 
 The host is called what the machine is called (on a Mac, its local network name in Sharing settings): the

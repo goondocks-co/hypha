@@ -2,6 +2,9 @@
   "name": "@hypha/hub",
   "private": true,
   "type": "module",
+  "exports": {
+    "./artifact": "./scripts/artifact.ts"
+  },
   "scripts": {
     "dev": "wrangler dev",
     "types": "wrangler types --include-runtime=false --env-file=/dev/null",

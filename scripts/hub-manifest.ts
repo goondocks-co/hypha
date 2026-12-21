@@ -1,5 +1,5 @@
 // Only list a release here after reviewing whether the previous Worker can still use its stored data.
-const rollbackReviewed = new Set<string>([]);
+const rollbackReviewed = new Map<string, string[]>([]);
 
 function requireShape(condition: unknown): asserts condition {
   if (!condition) throw new Error("The hub configuration or bundle does not match release format 1.");
@@ -87,6 +87,6 @@ export function manifest(config: unknown, release: string, bundle: Buffer) {
     compatibility_flags,
     migration: tags.at(-1)!,
     bindings,
-    rollbackSafe: rollbackReviewed.has(release),
+    rollbackFrom: rollbackReviewed.get(release) ?? [],
   };
 }

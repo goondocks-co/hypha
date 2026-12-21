@@ -137,6 +137,7 @@ describe("the configuration a hub is deployed from", () => {
       "kv_namespaces",
       "migrations",
       "observability",
+      "triggers",
     ])
       expect(c[key]).toEqual((own as Record<string, unknown>)[key]);
     // Not its settings: the Worker keeps the ones it has, and a file that named the defaults would undo them.
@@ -322,6 +323,32 @@ describe("hypha-host hub update, status and rollback", () => {
     expect(t.said.at(-1)).toBe("hypha-hub is back on Hypha 0.14.0.");
   });
 
+  it.each(["Workers Builds", "unreadable"])(
+    "refuses a stale rollback after a changed deployment (%s)",
+    async (source) => {
+      const t = await installed();
+      t.w.release = "0.14.1";
+      expect(await t.run("update", "--yes")).toBe(0);
+      const original = t.w.wrangler;
+      t.w.wrangler = async (args, o) =>
+        args[0] === "versions"
+          ? source === "unreadable"
+            ? { code: 1, out: "" }
+            : {
+                code: 0,
+                out: JSON.stringify({
+                  resources: { bindings: [{ name: "HYPHA_BUILD", type: "plain_text", text: "a-build" }] },
+                }),
+              }
+          : args[0] === "deployments"
+            ? { code: 0, out: JSON.stringify({ versions: [{ version_id: crypto.randomUUID(), percentage: 100 }] }) }
+            : original(args, o);
+      expect(await t.run("rollback", "--yes")).toBe(1);
+      expect(t.calls.some((c) => c.args[0] === "rollback")).toBe(false);
+      expect(t.said.at(-1)).toContain("Cloudflare");
+    },
+  );
+
   it("asks only for the Slack values the hub lacks, hidden, and hands them over on stdin in one request", async () => {
     const t = await installed({ secrets: ["SLACK_SIGNING_SECRET"], answers: ["id-1", "", "xoxb-1"] });
     expect(await t.run("secrets")).toBe(0);
@@ -374,6 +401,7 @@ describe("hypha-host hub update, status and rollback", () => {
       "CLOSE_AFTER_HOURS  24 (not set)",
       "RETAIN_DAYS  90 (not set)",
       "SLASH_COMMAND  /hypha (not set)",
+      "AUTO_UPDATE  on when configured (not set)",
       "OPERATORS  nobody",
     ]);
 
@@ -410,6 +438,7 @@ describe("hypha-host hub update, status and rollback", () => {
       ["SLASH_COMMAND", "hypha"],
       ["OPERATORS", "chris"],
       ["NOPE", "1"],
+      ["AUTO_UPDATE", "true"],
     ])
       expect(await t.run("set", ...bad)).toBe(2);
     expect(t.calls).toEqual([]);

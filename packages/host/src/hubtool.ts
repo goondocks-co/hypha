@@ -27,7 +27,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import base from "../../hub/wrangler.jsonc";
+import { base, built, checkoutWrangler } from "@hypha/hub/artifact";
+export { madeBy } from "@hypha/hub/artifact";
 import { home, state } from "./config";
 import { newer } from "./update";
 import { BUILT, VERSION } from "./version";
@@ -67,6 +68,7 @@ export const SETTINGS: Record<string, { takes: RegExp; says: string; unset: stri
   CLOSE_AFTER_HOURS: { takes: /^([1-9]\d?|[1-6]\d\d|7[01]\d|720)$/, says: "a number of hours, 1 to 720", unset: "24" },
   RETAIN_DAYS: { takes: /^([1-9]\d?|[1-6]\d\d|7[01]\d|720)$/, says: "a number of days, 1 to 720", unset: "90" },
   SLASH_COMMAND: { takes: /^\/[a-z0-9_-]{1,32}$/, says: "a command's name, such as /hypha2", unset: "/hypha" },
+  AUTO_UPDATE: { takes: /^(on|off)$/, says: "on or off", unset: "on when configured" },
   OPERATORS: {
     takes: /^((T[A-Z0-9]+\.)?[UW][A-Z0-9]+)([\s,]+((T[A-Z0-9]+\.)?[UW][A-Z0-9]+))*$/,
     says: "Slack member IDs, separated by commas or spaces",
@@ -119,7 +121,7 @@ const ACCOUNT = /^[0-9a-f]{32}$/;
 const HOSTNAME = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 /**
- * The configuration Wrangler deploys from: the hub's own (`packages/hub/wrangler.jsonc`, carried in this
+ * The configuration Wrangler deploys from: the hub's own (`deploy/hub/wrangler.json`, carried in this
  * program), pointed at the built file and at this operator's account. `no_bundle`, since the file is already
  * built; with it Wrangler would sweep every file beside the entry into the Worker, so the entry sits alone in
  * a folder and that sweep is turned off.
@@ -128,17 +130,12 @@ export function config(
   r: Pick<HubRecord, "account" | "name" | "domain">,
   vars?: Record<string, string>,
 ): Record<string, unknown> {
-  // Not the file's `vars`: a deploy keeps the settings the Worker has (`--keep-vars`), and writing the
-  // defaults here would put them back over what an operator set. A setting is in this file only on the
-  // deploy that sets it; one never set is not there, and the hub then goes by its default.
-  const { $schema: _, vars: __, ...rest } = base as Record<string, unknown>;
+  // The installer's configuration omits defaults so --keep-vars preserves operator settings.
   return {
-    ...rest,
+    ...base,
     name: r.name,
     account_id: r.account,
     main: "worker/index.js",
-    no_bundle: true,
-    find_additional_modules: false,
     ...(r.domain && { routes: [{ pattern: r.domain, custom_domain: true }] }),
     ...(vars && { vars }),
   };
@@ -547,6 +544,14 @@ export async function hub(rest: string[], w: World): Promise<number> {
     const at = await serving(w, had.account, had.name);
     if (typeof at === "string") return (w.say(unsure(at, had.name)), 1);
     if (at.id === had.previous) return (w.say(`${had.name} is serving that version already.`), 0);
+    const changed = at.id !== had.version;
+    const current = changed ? await version(w, had, at.id) : null;
+    if (changed && (!current || current.vars.HYPHA_BUILD)) {
+      w.say(
+        "The serving version changed outside this command. Choose a known working deployment in Cloudflare to roll back.",
+      );
+      return 1;
+    }
     const r = await w.wrangler(
       ["rollback", had.previous, "--name", had.name, "--yes", "--message", "hypha-host hub rollback"],
       { account: had.account },
@@ -742,42 +747,9 @@ export function nodeIsEnough(has: string, needs: string): boolean {
   return true;
 }
 
-const hubDir = join(import.meta.dir, "..", "..", "hub");
-
-/** What the built hub's first line says of it: its release, the Wrangler that built it, the Node that Wrangler needs. */
-export function madeBy(bundle: string): { release: string; wrangler: string; node: string } | null {
-  const m = /^\/\/ hypha-hub (\{.*\})\n/.exec(bundle);
-  try {
-    const d = m && (JSON.parse(m[1]!) as Record<string, unknown>);
-    return d && typeof d.release === "string" && typeof d.wrangler === "string" && typeof d.node === "string"
-      ? { release: d.release, wrangler: d.wrangler, node: d.node }
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The hub's built code and what built it. In a release it is in the program; from a checkout it is built now. */
-async function built(): Promise<{ bundle: string; release: string; wrangler: string; node: string }> {
-  let bundle: string;
-  if (BUILT)
-    bundle = ((await import("../../hub/dist/hub.bundle", { with: { type: "text" } })) as { default: string }).default;
-  else {
-    const made = Bun.spawnSync([process.execPath, join(hubDir, "..", "..", "scripts", "build-hub.ts")], {
-      stdout: "inherit",
-      stderr: "inherit",
-    });
-    if (made.exitCode !== 0) throw new Error("the hub could not be built from this checkout");
-    bundle = readFileSync(join(hubDir, "dist", "hub.bundle"), "utf8");
-  }
-  const by = madeBy(bundle);
-  if (!by) throw new Error("its copy of the hub does not say what built it");
-  return { bundle, ...by };
-}
-
 /** Where the pinned Wrangler is, installing it into Hypha's own folder first if the person agrees. */
 async function tool(version: string, ask: World["ask"], say: World["say"]): Promise<string | null> {
-  if (!BUILT) return join(dirname(Bun.resolveSync("wrangler/package.json", hubDir)), "bin", "wrangler.js");
+  if (!BUILT) return checkoutWrangler();
   const dir = join(state(), "tools", `wrangler-${version}`),
     entry = join(dir, "node_modules", "wrangler", "bin", "wrangler.js");
   if (existsSync(entry)) return entry;
@@ -932,7 +904,7 @@ async function run(rest: string[], recordFile: string, stage: string, say: World
   if (answered(rest, recordFile))
     return hub(rest[0] && KNOWN.includes(rest[0]) && rest[0] !== "manifest" ? ["status"] : rest, quiet);
   let made: Awaited<ReturnType<typeof built>> | null = null;
-  const get = async () => (made ??= await built());
+  const get = async () => (made ??= await built(BUILT));
   const health: World["health"] = async (url) => {
     try {
       const r = await fetch(new URL("/health", url), { signal: AbortSignal.timeout(8000) });

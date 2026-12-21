@@ -2,6 +2,8 @@ import { compatible, isStable, newer, type Release, type Target } from "../../..
 
 const MINUTE = 60000;
 const WINDOW = 30 * MINUTE;
+const verificationFailure = "Hypha could not verify the latest hub release. Check the release files and signing key.";
+const updated = (release: string) => "Hypha updated the hub to " + release + ".";
 type Attempt = Target & { from: string; started: number; id: string; build?: string };
 export type Installation = { release: string; build?: string | undefined; automatic: boolean };
 export type Journal = {
@@ -9,6 +11,7 @@ export type Journal = {
   newest?: string;
   attempt?: Attempt;
   held?: string;
+  outcome?: string;
   message?: string;
   notified?: string;
 };
@@ -24,6 +27,10 @@ export type Services = {
   healthy(): Promise<boolean>;
   notify(message: string): Promise<boolean>;
 };
+
+function hold(j: Journal, release: string) {
+  if (!j.held || newer(release, j.held)) j.held = release;
+}
 
 export function approved(j: Journal, live: Installation, build: string, now: number): Target | null {
   const a = j.attempt;
@@ -42,6 +49,7 @@ export async function check(store: Store, live: Installation, io: Services, dail
     const current = store.read();
     if (current.message === message) store.save({ ...current, notified: message });
   };
+  const report = (j: Journal, message: string) => finish({ ...j, outcome: message }, message);
   let j = store.read();
   if (!isStable(live.release)) return;
   const pending = j.attempt;
@@ -53,7 +61,7 @@ export async function check(store: Store, live: Installation, io: Services, dail
       if (healthy) {
         delete j.attempt;
         j.serving = live.release;
-        return finish(j, "Hypha updated the hub to " + live.release + ".");
+        return report(j, updated(live.release));
       }
     }
     if (io.now() < pending.started + WINDOW && (live.release === pending.from || live.release === pending.release)) {
@@ -61,9 +69,9 @@ export async function check(store: Store, live: Installation, io: Services, dail
       return;
     }
     delete j.attempt;
-    j.held = pending.release;
+    hold(j, pending.release);
     j.serving = live.release;
-    return finish(
+    return report(
       j,
       "Hypha could not confirm the update to " +
         pending.release +
@@ -71,32 +79,47 @@ export async function check(store: Store, live: Installation, io: Services, dail
     );
   }
   if (j.serving && newer(j.serving, live.release)) {
-    j.held = j.serving;
+    hold(j, j.serving);
     j.serving = live.release;
-    return finish(j, "The hub returned to " + live.release + ". Automatic updates through " + j.held + " are paused.");
+    return report(j, "The hub returned to " + live.release + ". Automatic updates through " + j.held + " are paused.");
   }
+  if (j.serving !== live.release) delete j.outcome;
   j.serving = live.release;
   store.save(j);
   if (!daily) return;
+  // A Slack outage must never cause a second deployment or silence the only failure report.
+  if (j.outcome && j.notified !== j.outcome) {
+    await finish(j, j.outcome);
+    j = store.read();
+    if (j.attempt || j.serving !== live.release) return;
+  }
   let m: Release;
   try {
     m = await io.discover();
   } catch {
     const current = store.read();
-    if (!current.attempt && current.serving === live.release)
-      await finish(current, "Hypha could not verify the latest hub release. Check the release files and signing key.");
+    if (!current.attempt && current.serving === live.release) {
+      if (current.outcome && current.notified !== current.outcome) return;
+      delete current.outcome;
+      await finish(current, verificationFailure);
+    }
     return;
   }
   j = store.read();
   if (j.attempt || j.serving !== live.release || (j.newest && newer(j.newest, m.release))) return;
   j.newest = m.release;
   if (!newer(m.release, live.release)) {
+    if (!j.outcome) {
+      j.message = "The hub is up to date.";
+      delete j.notified;
+    }
     store.save(j);
     return;
   }
   if (j.held && !newer(m.release, j.held)) return;
+  delete j.outcome;
   const available = "Hypha " + m.release + " is available. ";
-  if (!compatible(m) || !m.rollbackSafe)
+  if (!compatible(m) || !m.rollbackFrom.includes(live.release))
     return finish(j, available + "Review the storage changes before updating the hub manually.");
   if (!live.automatic) return finish(j, available + "See the hub’s /setup page to enable automatic updates.");
   const a: Attempt = {
@@ -116,8 +139,8 @@ export async function check(store: Store, live: Installation, io: Services, dail
     const current = store.read();
     if (current.attempt?.id !== a.id) return;
     delete current.attempt;
-    current.held = a.release;
-    await finish(
+    hold(current, a.release);
+    await report(
       current,
       available + "Cloudflare did not confirm a new build. Check the Deploy Hook before retrying manually.",
     );

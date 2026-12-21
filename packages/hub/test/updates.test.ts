@@ -1,0 +1,160 @@
+import { SELF, env, runInDurableObject } from "cloudflare:test";
+import { expect, it, vi } from "vitest";
+import { approved, check, type Installation, type Journal, type Store } from "../src/updates/manager";
+import { installation, trigger } from "../src/updates/cloudflare";
+import { RELEASE } from "../src/release";
+import type { Release } from "../../../deploy/hub/release";
+
+const release: Release = {
+  format: 1,
+  release: "0.16.1",
+  sha256: "a".repeat(64),
+  migration: "v1",
+  bindings: { HUB: "Hub", LINKS: "Links", OAUTH_KV: "kv_namespace" },
+  compatibility_date: "2026-11-01",
+  compatibility_flags: ["nodejs_compat", "global_fetch_strictly_public"],
+  rollbackFrom: ["0.16.0"],
+};
+const build = crypto.randomUUID();
+function fixture() {
+  let j: Journal = {};
+  let time = 100;
+  const live: Installation = { release: "0.16.0", automatic: true };
+  const store: Store = {
+    read: () => structuredClone(j),
+    save: (value) => {
+      j = structuredClone(value);
+    },
+    wake: vi.fn(async () => {}),
+  };
+  const io = {
+    now: () => time,
+    discover: vi.fn(async () => release),
+    trigger: vi.fn(async () => build),
+    healthy: vi.fn(async () => true),
+    notify: vi.fn(async (_message: string) => true),
+  };
+  return {
+    store,
+    io,
+    live,
+    advance: () => {
+      time += 31 * 60000;
+    },
+    run: (daily = true) => check(store, live, io, daily),
+  };
+}
+it("one build can install only its approved release before expiry, and a hook response cannot announce success", async () => {
+  const f = fixture();
+  await Promise.all([f.run(), f.run()]);
+  expect(f.io.trigger).toHaveBeenCalledTimes(1);
+  expect(f.io.notify).not.toHaveBeenCalled();
+  const target = () => approved(f.store.read(), f.live, build, f.io.now());
+  expect(target()).toEqual({ release: release.release, sha256: release.sha256 });
+  expect(approved(f.store.read(), f.live, "other", f.io.now())).toBeNull();
+  f.live.automatic = false;
+  expect(target()).toBeNull();
+  f.live.automatic = true;
+  f.advance();
+  expect(target()).toBeNull();
+  await f.run(false);
+  await f.run();
+  expect(f.store.read().held).toBe(release.release);
+  expect(f.io.trigger).toHaveBeenCalledTimes(1);
+});
+it("checks the running build and workspace, then suppresses the rolled back version", async () => {
+  const f = fixture();
+  await f.run();
+  f.live.release = release.release;
+  f.live.build = "other";
+  await f.run(false);
+  expect(f.io.healthy).not.toHaveBeenCalled();
+  f.live.build = build;
+  f.io.healthy.mockResolvedValueOnce(false);
+  await f.run(false);
+  expect(f.io.notify).not.toHaveBeenCalled();
+  await f.run(false);
+  expect(f.io.notify).toHaveBeenCalledWith("Hypha updated the hub to 0.16.1.");
+  f.live.release = "0.16.0";
+  await f.run();
+  await f.run();
+  expect(f.io.trigger).toHaveBeenCalledTimes(1);
+  f.io.discover.mockResolvedValue({ ...release, release: "0.16.2" });
+  await f.run();
+  expect(f.io.trigger).toHaveBeenCalledTimes(2);
+});
+it("announces without hosts and never applies a changed class, unreviewed schema, older or unverified release", async () => {
+  const f = fixture();
+  f.live.automatic = false;
+  await f.run();
+  await f.run();
+  expect(f.io.notify).toHaveBeenCalledTimes(1);
+  f.live.automatic = true;
+  for (const change of [
+    { migration: "v2" },
+    { rollbackFrom: ["0.15.0"] },
+    { release: "0.15.0" },
+    { release: "0.17.0-beta.1" },
+  ]) {
+    f.io.discover.mockResolvedValueOnce({ ...release, ...change });
+    await f.run();
+  }
+  f.io.discover.mockRejectedValueOnce(new Error("verification"));
+  await f.run();
+  expect(f.io.trigger).not.toHaveBeenCalled();
+  expect(f.store.read().message).toContain("could not verify");
+  expect(installation(env).automatic).toBe(false);
+  expect(installation({ ...env, DEPLOY_HOOK: "set", AUTO_UPDATE: "off" }).automatic).toBe(false);
+});
+it("a failed hook cannot leak its URL or repeat automatically", async () => {
+  const f = fixture();
+  f.io.trigger.mockRejectedValueOnce(new Error("private-url"));
+  await f.run();
+  await f.run();
+  expect(f.io.trigger).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(f.store.read())).not.toContain("private-url");
+  await expect(trigger("https://example.com/not-cloudflare")).rejects.toThrow();
+});
+it("a persistent installation record serves only public status to other builds", async () => {
+  const stub = env.LINKS.getByName("updates");
+  await runInDurableObject(stub, (_obj, state) => {
+    state.storage.kv.put("updates", { message: "waiting", attempt: { build, from: RELEASE, started: Date.now() } });
+  });
+  const r = await SELF.fetch("https://hub.test/updates");
+  expect(await r.json()).toEqual({ release: RELEASE, message: "waiting" });
+  expect((await SELF.fetch("https://hub.test/updates", { headers: { "Hypha-Build": "another" } })).status).toBe(409);
+  expect(await env.HUB.getByName("update-check").checkRelease()).toBe(RELEASE);
+});
+it("a second rollback cannot lift a higher hold, and delivery retries do not restart builds", async () => {
+  const f = fixture();
+  f.io.trigger.mockRejectedValueOnce(new Error("failed"));
+  f.io.notify.mockResolvedValueOnce(false);
+  await f.run();
+  await f.run();
+  await f.run();
+  expect(f.io.notify).toHaveBeenCalledTimes(2);
+  f.live.release = "0.15.9";
+  await f.run();
+  expect(f.store.read().held).toBe("0.16.1");
+  f.io.discover.mockResolvedValue({ ...release, rollbackFrom: ["0.15.9"] });
+  await f.run();
+  expect(f.io.trigger).toHaveBeenCalledTimes(1);
+});
+it("requires the runtime hook and the same kind of origin that the installer accepts", () => {
+  const setup = { ...env, DEPLOY_HOOK: "https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/test" };
+  expect(installation(setup).automatic).toBe(false);
+  expect(installation({ ...setup, HYPHA_ORIGIN: "https://hub.test/extra" }).automatic).toBe(false);
+  expect(installation({ ...setup, HYPHA_ORIGIN: "https://hub.test" }).automatic).toBe(true);
+});
+it("retries a missed success notice without repeating the deployment", async () => {
+  const f = fixture();
+  await f.run();
+  f.live.release = release.release;
+  f.live.build = build;
+  f.io.notify.mockResolvedValueOnce(false);
+  await f.run(false);
+  await f.run();
+  await f.run();
+  expect(f.io.notify.mock.calls).toEqual([["Hypha updated the hub to 0.16.1."], ["Hypha updated the hub to 0.16.1."]]);
+  expect(f.io.trigger).toHaveBeenCalledTimes(1);
+});

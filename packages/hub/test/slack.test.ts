@@ -510,7 +510,7 @@ describe("out: a person's Home", () => {
           .split("\n")
           .filter((line: string) => line.includes("hypha-host hub update"));
       const line = (version: string) =>
-        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${version}\`. Whoever deployed the hub updates it with \`hypha-host update\`, then \`hypha-host hub update\`.`;
+        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${version}\`. Check the hub’s /updates page. For a manual update, run \`hypha-host update\`, then \`hypha-host hub update\`.`;
       expect(notice("U1")).toEqual([line(ownNewest)]);
       expect(text(slack.homeView(now, "U1")).split("\n")[0]).toBe(line(ownNewest));
       expect(notice("U3")).toEqual([line(workspaceNewest)]);

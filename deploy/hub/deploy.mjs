@@ -48,7 +48,7 @@ export async function install({ config, build, pin, current, deploy, get = fetch
   const before = current();
   const target = before ? await approval(before, build, get) : undefined;
   const m = await discover(pin, target, get);
-  if (before && !m.rollbackSafe) throw new Error("This release needs manual review.");
+  if (before && !m.rollbackFrom.includes(before.release)) throw new Error("This release needs manual review.");
   const bytes = await download(m, get);
   // Reuse the namespace that is actually serving. Keep the operator's settings with --keep-vars.
   if (before) {
@@ -69,7 +69,7 @@ export async function install({ config, build, pin, current, deploy, get = fetch
 }
 
 if (import.meta.main) {
-  const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8"));
+  const config = JSON.parse(readFileSync("wrangler.json", "utf8"));
   const name = process.env.WRANGLER_CI_OVERRIDE_NAME || config.name;
   await install({
     config: { ...config, name },

@@ -4,37 +4,37 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "triggers": {
-    "crons": ["17 4 * * *"],
+    "crons": ["17 4 * * *"]
   },
   "observability": {
-    "enabled": true,
+    "enabled": true
   },
   "durable_objects": {
     "bindings": [
       {
         "name": "HUB",
-        "class_name": "Hub",
+        "class_name": "Hub"
       },
       {
         "name": "LINKS",
-        "class_name": "Links",
-      },
+        "class_name": "Links"
+      }
     ],
     "code_update_strategy": {
-      "mode": "immediate",
-    },
+      "mode": "immediate"
+    }
   },
   "kv_namespaces": [
     {
-      "binding": "OAUTH_KV",
-    },
+      "binding": "OAUTH_KV"
+    }
   ],
   "migrations": [
     {
       "tag": "v1",
-      "new_sqlite_classes": ["Hub", "Links"],
-    },
+      "new_sqlite_classes": ["Hub", "Links"]
+    }
   ],
   "no_bundle": true,
-  "find_additional_modules": false,
+  "find_additional_modules": false
 }

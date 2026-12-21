@@ -14,6 +14,7 @@ declare namespace Cloudflare {
     OPERATORS?: string;
     DEPLOY_HOOK?: string;
     AUTO_UPDATE?: string;
+    HYPHA_ORIGIN?: string;
     HYPHA_BUILD?: string;
     HYPHA_RELEASE?: string;
   }

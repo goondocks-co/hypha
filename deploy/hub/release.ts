@@ -16,7 +16,7 @@ export type Release = Target & {
   migration: string;
   compatibility_date: string;
   compatibility_flags: string[];
-  rollbackSafe: boolean;
+  rollbackFrom: string[];
   bindings: Record<string, string>;
 };
 
@@ -62,7 +62,8 @@ export async function discover(pin: string, target?: Target, get = fetch): Promi
     !/^\d{4}-\d{2}-\d{2}$/.test(m.compatibility_date) ||
     !Array.isArray(m.compatibility_flags) ||
     !m.compatibility_flags.every((x) => typeof x === "string" && /^[\w-]+$/.test(x)) ||
-    typeof m.rollbackSafe !== "boolean" ||
+    !Array.isArray(m.rollbackFrom) ||
+    !m.rollbackFrom.every(isStable) ||
     typeof m.migration !== "string" ||
     (target && (target.release !== m.release || target.sha256 !== m.sha256))
   )

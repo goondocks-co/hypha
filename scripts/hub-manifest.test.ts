@@ -29,7 +29,7 @@ test("the dry-run bundle, header and signed metadata agree", () => {
     compatibility_flags: config.compatibility_flags,
     migration: config.migrations.at(-1)!.tag,
     bindings: { HUB: "Hub", LINKS: "Links", OAUTH_KV: "kv_namespace" },
-    rollbackSafe: expect.any(Boolean),
+    rollbackFrom: expect.any(Array),
   });
 });
 
@@ -38,7 +38,7 @@ test("only the reviewed schedule is supported and the last migration names the s
   delete base.triggers;
   const plain = manifest(base, release, bundle);
   expect(plain.migration).toBe("v2");
-  expect(plain.rollbackSafe).toBe(false);
+  expect(plain.rollbackFrom).toEqual([]);
   expect(manifest({ ...base, triggers: { crons: ["17 4 * * *"] } }, release, bundle)).toEqual(plain);
   expect(manifest(base, release, Buffer.concat([bundle, Buffer.from(" ")])).sha256).not.toBe(plain.sha256);
   expect(() => manifest(base, "1.2.3", bundle)).toThrow();

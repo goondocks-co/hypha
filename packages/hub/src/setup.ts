@@ -1,4 +1,5 @@
 import { slackManifest } from "@hypha/protocol/slack-manifest";
+import { installation } from "./updates/cloudflare";
 import { esc, frame, header, menu, STYLE } from "@hypha/ui";
 
 const secrets = [
@@ -83,6 +84,13 @@ export async function setup(env: Env, url: URL): Promise<Response> {
   <h2>4. Try it in Slack</h2>
   <p>In a channel, run <code>/invite @Hypha</code>, then send <code>/hypha</code> by itself or use your custom command. You should get a private reply showing who is connected, or “Nobody is connected right now.”</p>
   <p>Mention <code>@Hypha</code> with a task and look for a task card in Slack to check Events and bot posting. <a href="/pipeline">Open the pipeline</a> and sign in with Slack to check browser sign-in.</p>
+</section>
+<section class="card">
+  <h2>5. Keep the hub up to date</h2>
+  <p>${installation(env).automatic ? "Automatic updates are enabled." : "Automatic updates are off or waiting for configuration."} <a href="/updates">Check the latest status</a>.</p>
+  <p>For a hub installed with Workers Builds, keep the installation repository connected. In the Worker’s Settings → Builds, create a Deploy Hook for the production branch.</p>
+  <p>In Variables and Secrets, add <code>HYPHA_ORIGIN</code> as text with the value <code>${esc(url.origin)}</code>. Store the hook URL as the secret <code>DEPLOY_HOOK</code>. Deploy the settings together. Set <code>AUTO_UPDATE</code> to <code>off</code> to receive notices only.</p>
+  <p>Slack notices go to members named in <code>OPERATORS</code>. Naming someone also lets them revoke other members’ sign-ins. Leave this empty if nobody should have that permission.</p>
 </section>
 </div>`;
   const page = frame(

@@ -166,7 +166,7 @@ jobs:
         if: ${{ !inputs.version }}
         run: bun scripts/build-hub.ts "$TEST_VERSION"
       - run: bun test scripts/hub-manifest.test.ts
-      - run: node --test scripts/sign-hub.test.mjs
+      - run: node --experimental-strip-types --test scripts/sign-hub.test.mjs scripts/install-hub.test.mjs
       - name: Nothing generated is left uncommitted
         run: test -z "$(git status --porcelain)" || { git status --porcelain; exit 1; }
 
