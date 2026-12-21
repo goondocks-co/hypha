@@ -15,6 +15,7 @@
 // The account is asked for and never guessed: with two accounts in sight, a deploy to the one not meant is
 // worse than a refusal. It is kept with the Worker's name and what was last deployed in a small file only
 // its owner can read, and named on every call after.
+import { slackManifest } from "@hypha/protocol/slack-manifest";
 import {
   existsSync,
   mkdirSync,
@@ -27,7 +28,6 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import base from "../../hub/wrangler.jsonc";
-import manifest from "../../hub/slack-manifest.json";
 import { home, state } from "./config";
 import { newer } from "./update";
 import { BUILT, VERSION } from "./version";
@@ -144,16 +144,7 @@ export function config(
   };
 }
 
-/**
- * The Slack app's manifest with this hub's address in it, ready to paste. `first` leaves the events out: Slack
- * asks the address given for them to answer when the manifest is saved, and a hub answers only once it has
- * the app's signing secret, which Slack shows only once the app exists.
- */
-export function slackManifest(url: string, first = false): string {
-  const m = structuredClone(manifest) as { settings: Record<string, unknown> };
-  if (first) delete m.settings.event_subscriptions;
-  return JSON.stringify(m, null, 2).replaceAll("YOUR-HUB-ADDRESS", new URL(url).host);
-}
+export { slackManifest };
 
 /** A release without its build mark: `0.13.9+checkout` is `0.13.9`. A pre-release keeps its ending. */
 const plain = (release: string): string => release.replace(/\+.*$/, "");

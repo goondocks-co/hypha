@@ -1,0 +1,155 @@
+import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import { expect, it } from "vitest";
+import worker from "../src/index";
+import { RELEASE } from "../src/release";
+
+const hub = "https://work.my-company.test";
+const signing = "synthetic-signing-value";
+const credentials = {
+  SLACK_SIGNING_SECRET: signing,
+  SLACK_CLIENT_ID: "synthetic-client-id",
+  SLACK_CLIENT_SECRET: "synthetic-client-value",
+  SLACK_BOT_TOKEN: "synthetic-bot-value",
+};
+const fresh: Env = { ...env };
+delete fresh.SLACK_SIGNING_SECRET;
+delete fresh.SLACK_CLIENT_ID;
+delete fresh.SLACK_CLIENT_SECRET;
+delete fresh.SLACK_BOT_TOKEN;
+const get = (path: string, bindings: Env = fresh, address = hub) =>
+  worker.fetch(new Request(address + path), bindings, createExecutionContext());
+
+const pending = "No signed Slack Events challenge has been recorded for this address yet.";
+
+it("shows setup on an unconfigured hub and leaves the pipeline and health routes available", async () => {
+  for (const path of ["/", "/setup"]) {
+    const root = await get(path);
+    expect(root.status).toBe(200);
+    expect(root.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(root.headers.get("cache-control")).toBe("no-store");
+    const html = await root.text();
+    expect(html).toContain("Set up Slack");
+    expect(html).toContain(pending);
+    expect(html).toContain('href="/pipeline"');
+  }
+  expect((await get("/pipeline")).status).toBe(401);
+  expect((await get("/pipeline/in")).status).toBe(503);
+  expect(await (await get("/health")).json()).toEqual({ ok: true, release: RELEASE });
+  expect(
+    (await worker.fetch(new Request(hub + "/setup", { method: "POST" }), fresh, createExecutionContext())).status,
+  ).toBe(404);
+});
+
+it("keeps setup available for partial and complete configuration and preserves an existing hub's root", async () => {
+  const partial = {
+    ...fresh,
+    SLACK_BOT_TOKEN: credentials.SLACK_BOT_TOKEN,
+    SLACK_CLIENT_ID: credentials.SLACK_CLIENT_ID,
+  };
+  expect((await get("/", partial)).status).toBe(200);
+  for (const bindings of [
+    { ...fresh, SLACK_SIGNING_SECRET: signing },
+    { ...fresh, SLACK_CLIENT_ID: credentials.SLACK_CLIENT_ID, SLACK_CLIENT_SECRET: credentials.SLACK_CLIENT_SECRET },
+    { ...fresh, ...credentials },
+  ]) {
+    const root = await get("/", bindings);
+    expect(root.status).toBe(302);
+    expect(root.headers.get("location")).toBe("/pipeline");
+    expect(root.headers.get("cache-control")).toBe("no-store");
+    const setup = await get("/setup", bindings);
+    expect(setup.status).toBe(200);
+    expect(setup.headers.get("cache-control")).toBe("no-store");
+  }
+  expect(await (await get("/setup", partial)).text()).toContain("still missing one or more Slack values");
+  const full = await (
+    await get("/setup", {
+      ...fresh,
+      ...credentials,
+      OPERATORS: "UPRIVATE",
+      SLACK_API: "https://private-api.example.test",
+      SLASH_COMMAND: "/private-command",
+    })
+  ).text();
+  expect(full).toContain("All four Slack values are present");
+  expect(full).toContain(pending);
+  expect(full).not.toMatch(/synthetic-|UPRIVATE|private-api|private-command|<input|<form/);
+});
+
+const unescapeHtml = (s: string): string => s.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+function manifests(html: string) {
+  const create = new URL(unescapeHtml(html.match(/href="(https:\/\/api.slack.com\/apps\?[^"]+)"/)![1]!));
+  const json = unescapeHtml(html.match(/<textarea id="slack-manifest"[^>]*>([^]*?)<\/textarea>/)![1]!);
+  expect(create.origin + create.pathname).toBe("https://api.slack.com/apps");
+  expect(create.searchParams.get("new_app")).toBe("1");
+  const first = create.searchParams.get("manifest_json")!;
+  expect(unescapeHtml(html.match(/<textarea aria-label="First Slack manifest"[^>]*>([^]*?)<\/textarea>/)![1]!)).toBe(
+    first,
+  );
+  return { first: JSON.parse(first), full: JSON.parse(json) };
+}
+
+it("offers both phases with the custom domain in every Slack URL", async () => {
+  const html = await (await get("/setup?address=https://unrelated.example")).text();
+  const { first, full } = manifests(html);
+  const { event_subscriptions, ...remaining } = full.settings;
+  expect(first).toEqual({ ...full, settings: remaining });
+  expect(event_subscriptions.request_url).toBe(hub + "/slack/events");
+  expect(full.settings.interactivity.request_url).toBe(hub + "/slack/interactive");
+  expect(full.features.slash_commands[0].url).toBe(hub + "/slack/commands");
+  expect(full.oauth_config.redirect_urls).toEqual([hub + "/oauth/slack/callback", hub + "/pipeline/callback"]);
+  expect(html).not.toContain("unrelated.example");
+});
+
+it("escapes a hostile address for both HTML and JSON", async () => {
+  const address = 'https://hub$&".example.test';
+  const html = await (await get("/setup?copy=</textarea><script>alert(1)</script>", fresh, address)).text();
+  expect(html).not.toContain("<script>");
+  expect(html).not.toContain('hub$&".example.test');
+  expect(html).toContain("hub$&#38;&#34;.example.test");
+  const { first, full } = manifests(html);
+  expect(first.features.slash_commands[0].url).toBe(address + "/slack/commands");
+  expect(full.settings.event_subscriptions.request_url).toBe(address + "/slack/events");
+});
+
+it("records only an accepted signed Events challenge, for the address Slack checked", async () => {
+  const bindings = { ...fresh, ...credentials };
+  const challenge = JSON.stringify({ type: "url_verification", challenge: "synthetic-challenge" });
+  const post = async (body: string, secret?: string, ts = String(Math.floor(Date.now() / 1000))) => {
+    const headers = new Headers({ "content-type": "application/json", "x-slack-request-timestamp": ts });
+    if (secret) {
+      const encoder = new TextEncoder();
+      const key = await crypto.subtle.importKey(
+        "raw",
+        encoder.encode(secret),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"],
+      );
+      const mac = await crypto.subtle.sign("HMAC", key, encoder.encode(`v0:${ts}:${body}`));
+      const hex = [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      headers.set("x-slack-signature", `v0=${hex}`);
+    }
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request(hub + "/slack/events", { method: "POST", body, headers }),
+      bindings,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    return response;
+  };
+  expect((await post(challenge)).status).toBe(401);
+  expect((await post(challenge, "wrong-secret")).status).toBe(401);
+  expect((await post(challenge, signing, "1")).status).toBe(401);
+  expect((await post('{"type":"url_verification"}', signing)).status).toBe(400);
+  expect((await post('{"type":"event_callback"}', signing)).status).toBe(200);
+  expect(await (await get("/setup", bindings)).text()).toContain(pending);
+
+  const accepted = await post(challenge, signing);
+  expect(accepted.status).toBe(200);
+  expect(await accepted.text()).toBe("synthetic-challenge");
+  const html = await (await get("/setup", bindings)).text();
+  expect(html).toContain("Last signed Slack Events challenge received for this address");
+  expect(html).not.toContain("synthetic-challenge");
+  expect(await (await get("/setup", bindings, "https://hub.workers.dev")).text()).toContain(pending);
+});
