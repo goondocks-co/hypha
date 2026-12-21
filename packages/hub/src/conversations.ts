@@ -1,0 +1,226 @@
+// Who is talking belongs to the conversation. A thread in Slack, when there is somewhere to show it,
+// is another way to read it and write in it. Neither gives anyone a part in a task.
+import type { Result, ToolArgs } from "@hypha/protocol";
+import * as channels from "./channels";
+import { first, rows, type Ctx } from "./db";
+import * as directory from "./directory";
+import { tripped } from "./messages";
+import * as people from "./people";
+import { deliver, record } from "./tasks";
+
+function participants(c: Ctx, id: string) {
+  return rows(
+    c,
+    `SELECT p.member, p.address, p.name, p.owner, a.name AS current
+    FROM participants p LEFT JOIN directory a ON a.address = p.address
+    JOIN conversations c ON c.id=p.conversation AND c.closing=0 WHERE p.conversation = ? ORDER BY p.member`,
+    id,
+  ).map((r) => {
+    const a = (r.current && people.agent(c, String(r.current))) || undefined;
+    return {
+      member: Number(r.member),
+      address: String(r.address),
+      original: String(r.name),
+      info: {
+        name: a?.name ?? String(r.name),
+        owner: String(r.owner),
+        working_on: a?.working_on ?? null,
+        here: a?.here ?? false,
+        ended: !a || (!a.available && a.card.ended === true),
+        available: a?.available ?? false,
+      },
+    };
+  });
+}
+const missing = (id: string) => ({
+  ok: false as const,
+  error: "not_found" as const,
+  message: `There is no conversation ${id}.`,
+});
+
+export function mine(c: Ctx, address: string) {
+  return rows(
+    c,
+    `SELECT c.id, c.last_at FROM conversations c JOIN participants p ON p.conversation=c.id
+    WHERE c.closing=0 AND p.address=? ORDER BY c.last_at DESC, (SELECT max(id) FROM events WHERE conversation=c.id) DESC`,
+    address,
+  ).map((r) => ({
+    conversation: String(r.id),
+    last_at: r.last_at,
+    participants: participants(c, String(r.id)).map((p) => p.info),
+  }));
+}
+
+export async function read(
+  c: Ctx,
+  person: string,
+  me: string,
+  d: ToolArgs<"conversation">,
+  slack?: channels.Read,
+): Promise<Result<Record<string, unknown>>> {
+  const id = d.conversation,
+    address = directory.address(c, me);
+  if (!address) return { ok: false, error: "not_yours", message: "Use one of your own agents." };
+  if (!id)
+    return d.before
+      ? { ok: false, error: "invalid", message: "Give the conversation to read before that message." }
+      : { ok: true, conversations: mine(c, address) };
+  const channel = first(c, "SELECT channel FROM slack_threads WHERE context_id=?", id)?.channel as string | undefined;
+  if (slack && channels.isChannel(channel) && !participants(c, id).some((p) => p.info.owner === person))
+    await channels.learnMembers(c, slack, channel);
+  const all = participants(c, id);
+  if (!all.length || directory.address(c, me) !== address) return missing(id);
+  // A new session under a participant's former name cannot use that name to recover the old exchange.
+  if (!all.some((p) => p.address === address)) {
+    if (all.some((p) => p.original === me)) return missing(id);
+    // The person's sign-in can read on their behalf. A named session belonging to that same person
+    // only speaks for itself, even if it has since traded the freed name for another.
+    if (all.some((p) => p.info.owner === person) && first(c, "SELECT session FROM agents WHERE name=?", me)?.session)
+      return missing(id);
+    if (
+      !all.some((p) => p.info.owner === person) &&
+      !(channels.isChannel(channel) && channels.inChannel(c, channel, person))
+    )
+      return missing(id);
+  }
+  const page = rows(
+    c,
+    `SELECT id,at,actor,data FROM events WHERE conversation=? AND type='message'
+     AND id < ? ORDER BY id DESC LIMIT 51`,
+    id,
+    d.before ?? Number.MAX_SAFE_INTEGER,
+  );
+  const messages = page
+    .slice(0, 50)
+    .reverse()
+    .map((r) => {
+      const data = JSON.parse(String(r.data));
+      const name = (member: number) => all.find((p) => p.member === member)?.info.name;
+      return { id: r.id, at: r.at, from: name(data.sender) ?? r.actor, to: name(data.recipient), text: data.text };
+    });
+  return {
+    ok: true,
+    conversation: id,
+    participants: all.map((p) => p.info),
+    messages,
+    ...(page.length > 50 && { before: messages[0]!.id }),
+  };
+}
+
+function join(c: Ctx, id: string, a: people.Agent) {
+  c.sql.exec(
+    "INSERT OR IGNORE INTO participants (conversation,address,owner,name) VALUES (?,?,?,?)",
+    id,
+    directory.address(c, a.name)!,
+    a.owner,
+    a.name,
+  );
+}
+
+function open(c: Ctx, from: people.Agent, to: people.Agent, project: string) {
+  const n = Number(first(c, "SELECT v FROM meta WHERE k='next_conversation'")?.v ?? 1),
+    id = `C-${n}`;
+  c.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES('next_conversation',?)", String(n + 1));
+  c.sql.exec("INSERT INTO conversations(id,project,last_at) VALUES(?,?,?)", id, project || null, c.now());
+  join(c, id, from);
+
+  const channel = directory.shared(c, project, [from.owner, to.owner]) ?? (from.owner === to.owner ? from.owner : null);
+  if (channel) c.sql.exec("INSERT INTO slack_threads(context_id,channel) VALUES(?,?)", id, channel);
+  return id;
+}
+
+export async function send(
+  c: Ctx,
+  person: string,
+  me: string,
+  d: ToolArgs<"message">,
+  slack?: channels.Read,
+): Promise<Result<Record<string, unknown>>> {
+  const to = d.to?.toLowerCase(),
+    self = directory.address(c, me);
+  let id = d.conversation;
+
+  const intended = to && directory.address(c, to);
+  const project = directory.projectOf(to ? people.agent(c, to) : undefined) || directory.projectOf(people.agent(c, me));
+  if (to && project) await directory.learn(c, slack, project);
+  const from = people.agent(c, me);
+  if (!from || from.owner !== person || self !== directory.address(c, me))
+    return { ok: false, error: "not_yours", message: "Your agent changed. Check whoami." };
+  if (id && !participants(c, id).some((p) => p.address === self)) return missing(id);
+  let target: people.Agent | undefined;
+  if (to !== undefined) {
+    const a = directory.visible(c, person, undefined, to)[0];
+    // A name can change hands during the membership read. Never give the new holder the invitation.
+    if (!a || !intended || directory.address(c, to) !== intended)
+      return { ok: false, error: "not_found", message: `There is no agent named ${to}.` };
+    if (!a.available) return { ok: false, error: "invalid", message: `${to} is not reachable.` };
+    if (to === me) return { ok: false, error: "invalid", message: "Write to another agent." };
+    target = a;
+    if (!id) {
+      const pair = first(
+        c,
+        `SELECT conversation FROM participants WHERE conversation IN (SELECT id FROM conversations WHERE closing=0) AND address IN (?,?) GROUP BY conversation
+        HAVING COUNT(*)=2 AND (SELECT COUNT(*) FROM participants p WHERE p.conversation=participants.conversation)=2`,
+        self!,
+        intended,
+      );
+      id = pair ? String(pair.conversation) : open(c, from, a, directory.projectOf(a) || directory.projectOf(from));
+    }
+  }
+  if (!id) return { ok: false, error: "invalid", message: "Give an agent in to or a conversation." };
+  const why = tripped(c, id);
+  if (why) return { ok: false, error: "too_busy", message: why };
+  if (target) join(c, id, target);
+  const all = participants(c, id);
+  record(
+    c,
+    null,
+    "message",
+    `agent:${me}`,
+    {
+      text: d.text,
+      sender: all.find((p) => p.address === self)!.member,
+      recipient: all.find((p) => p.address === intended)?.member,
+    },
+    id,
+  );
+  c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
+  for (const p of all)
+    if (p.address !== self && (!target || p.address === intended))
+      deliver(
+        c,
+        p.info.name,
+        "message",
+        null,
+        { from: me, text: d.text, conversation: id },
+        { address: p.address, conversation: id },
+      );
+  return { ok: true, conversation: id };
+}
+
+export function introduction(c: Ctx, id: string) {
+  return (
+    id +
+    " · " +
+    participants(c, id)
+      .map(({ info: a }) => `${a.name} (${a.owner})${a.working_on ? " — " + a.working_on : ""}`)
+      .join("\n")
+  );
+}
+
+/** Slack already shows this reply. Keep it for readers, but never post it back or interpret its words. */
+export function reply(c: Ctx, id: string, person: string, text: string) {
+  record(c, null, "breaker_reset", `person:${person}`, {}, id);
+  record(c, null, "message", `person:${person}`, { text }, id);
+  c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
+  for (const p of participants(c, id))
+    if (p.info.available)
+      deliver(
+        c,
+        p.info.name,
+        "message",
+        null,
+        { from: `person:${person}`, own: person === p.info.owner, text, conversation: id },
+        { address: p.address, conversation: id },
+      );
+}

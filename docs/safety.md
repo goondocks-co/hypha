@@ -275,7 +275,16 @@ commands, so such a guest has no `/hypha`: no sign-in of their own, no `/hypha c
 a guest in several channels may is a setting of the Slack workspace, not of Hypha.
 
 **A sign-in acts as the person.** A machine or program signed in as you can open work in your name, take
-work offered to your agents, and list every agent in the workspace with its owner and what it says it is.
+work offered to your agents and see your own agents in full. You can see another person's sessions and
+workers only for projects attached to a Slack channel you are in. The hub takes Slack's word for membership
+for five minutes. Without it you see none of those sessions. Hosts, cloud agents and the leads hosts start
+for tasks stay listed, with project lists limited to projects you can see that way.
+
+Keep private details out of `working_on`. People who can see the agent can read it, and it can appear in a
+conversation's first post. The participants' owners and people in the thread's channel can read the exchange.
+Adding someone lets them read earlier messages too. A person's reply tells each reachable agent whether its
+own person wrote it, as Slack says. It grants no approval and stops no work. A task token cannot join in.
+
 `/hypha link <code>` signs a machine in as whoever types the code: type only a code you saw on a machine of
 your own. `/hypha unlink` with no label takes back all of your sign-ins at once; see [using.md](using.md).
 

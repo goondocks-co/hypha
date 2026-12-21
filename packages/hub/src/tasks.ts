@@ -101,15 +101,17 @@ export function record(
   type: string,
   actor: Actor,
   data: Record<string, unknown> = {},
+  conversation: string | null = null,
 ): void {
   c.sql.exec(
-    "INSERT INTO events (at, task_id, type, actor, data, traceparent) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO events (at, task_id, type, actor, data, traceparent, conversation) VALUES (?, ?, ?, ?, ?, ?, ?)",
     c.now(),
     task?.id ?? null,
     type,
     actor,
     JSON.stringify(data),
     task?.traceparent ?? null,
+    conversation,
   );
   if (task) c.notify?.(`task:${task.id}`);
 }
@@ -131,14 +133,16 @@ export function deliver(
   kind: InboxKind,
   taskId: string | null,
   body: Record<string, unknown>,
+  to?: { conversation: string; address: string },
 ): void {
   c.sql.exec(
-    "INSERT INTO inbox (agent, kind, task_id, body, at) VALUES (?, ?, ?, ?, ?)",
-    agent,
+    "INSERT INTO inbox (agent, kind, task_id, body, at, conversation) VALUES (?, ?, ?, ?, ?, ?)",
+    to?.address ?? agent,
     kind,
     taskId,
     JSON.stringify(body),
     c.now(),
+    to?.conversation ?? null,
   );
   c.notify?.(`agent:${agent}`);
 }
@@ -160,19 +164,18 @@ export function inbox(c: Ctx, agent: string, ack: number[] = [], root?: string):
       : ` AND task_id IN (
     WITH RECURSIVE subtree(id) AS (SELECT ? UNION ALL SELECT tasks.id FROM tasks JOIN subtree ON tasks.parent_id = subtree.id)
     SELECT id FROM subtree)`;
-  const scope = root === undefined ? [] : [root];
-  for (const id of ack)
-    c.sql.exec(`UPDATE inbox SET acked = 1 WHERE id = ? AND agent = ?${subtree}`, id, agent, ...scope);
-  return rows(c, `SELECT * FROM inbox WHERE agent = ? AND acked = 0${subtree} ORDER BY id`, agent, ...scope).map(
-    (r) => ({
-      id: r.id as number,
-      agent: r.agent as string,
-      kind: r.kind as InboxKind,
-      taskId: r.task_id as string | null,
-      body: JSON.parse(r.body as string),
-      at: r.at as number,
-    }),
-  );
+  // A conversation follows the session under its current name. Task mail stays under the name itself.
+  const mine = root === undefined ? "agent IN (?, (SELECT address FROM directory WHERE name = ?))" : "agent = ?";
+  const scope = root === undefined ? [agent, agent] : [agent, root];
+  for (const id of ack) c.sql.exec(`UPDATE inbox SET acked = 1 WHERE id = ? AND ${mine}${subtree}`, id, ...scope);
+  return rows(c, `SELECT * FROM inbox WHERE ${mine} AND acked = 0${subtree} ORDER BY id`, ...scope).map((r) => ({
+    id: r.id as number,
+    agent,
+    kind: r.kind as InboxKind,
+    taskId: r.task_id as string | null,
+    body: JSON.parse(r.body as string),
+    at: r.at as number,
+  }));
 }
 
 // ---------- opening ----------

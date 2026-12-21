@@ -65,13 +65,13 @@ function owed(c: Ctx) {
     cols = `a.name, a.wake_url, a.wake_key, a.woken_at, a.wake_due, a.wake_calls, ${CAME} AS came, MAX(i.id) AS up_to`;
   const fresh = rows(
     c,
-    `SELECT ${cols} FROM agents a JOIN inbox i ON i.agent = a.name
+    `SELECT ${cols} FROM directory a JOIN inbox i ON i.agent IN (a.name, a.address)
     WHERE a.wake_url IS NOT NULL AND i.acked = 0 AND i.id > a.woken_item AND i.at > ? GROUP BY a.name`,
     since,
   );
   const again = rows(
     c,
-    `SELECT ${cols} FROM agents a JOIN inbox i ON i.agent = a.name
+    `SELECT ${cols} FROM directory a JOIN inbox i ON i.agent IN (a.name, a.address)
     WHERE a.wake_url IS NOT NULL AND (a.wake_due IS NOT NULL OR a.wake_status BETWEEN 200 AND 299) AND NOT ${CAME} AND a.wake_calls < ?
       AND i.acked = 0 AND i.id <= a.woken_item AND i.at > ? GROUP BY a.name`,
     WAKE_TRIES,

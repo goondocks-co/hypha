@@ -213,7 +213,21 @@ within 50 seconds at the latest, because a client such as Claude Code gives up o
 nothing for a minute.
 The caller simply calls again.
 
-Only an explicit address reaches an agent's inbox. Talk between people in a thread does not.
+Talk between people in a task's thread stays there. A reply in a conversation goes to its reachable agents.
+
+### Leads and conversations
+
+A session leading its own work can say what it is doing with `declare` and `working_on`. The hub keeps that
+line and when it was said apart from the agent card. A hook can ask `GET /hook/peers` for the other leads in
+the project, the tasks under way and the session's conversations. Giving back the `x-hypha-seen` mark as
+`seen` asks only for leads that came, ended or changed what they are doing. Workers and changes between here
+and away make no news. None of this goes in an inbox.
+
+A `message` without a task starts or continues a **conversation** between two agents. Its number (`C-1` and
+so on) lets either reply to everyone or bring another agent in. A session's part in it and its unread
+messages follow the session id its hooks give, even when someone else gets its name. An agent without an id
+takes part by name. Task mail always goes by name. The hub keeps a conversation for as long after its last
+message as it keeps a finished task.
 
 ### The event log
 
@@ -225,10 +239,10 @@ can be joined to the task.
 
 ### The tools
 
-Agents use fifteen MCP tools, listed with their inputs in `packages/protocol/src/index.ts`: saying who you are
+Agents use sixteen MCP tools, listed with their inputs in `packages/protocol/src/index.ts`: saying who you are
 (`whoami`, `declare`, `agents`), reading the inbox (`inbox`), opening and following work (`create_task`,
 `get_task`, `wait_task`), holding it (`claim`, `renew`, `post`, `ask_human`, `complete`, `decline`), talking to
-another agent (`message`), and, for a host, a credential for the lead it starts (`task_token`). A field a tool
+another agent (`message`, `conversation`), and, for a host, a credential for the lead it starts (`task_token`). A field a tool
 does not have is refused by name, so a caller that guessed how a tool is called finds out at once instead of
 having done something it did not mean. The hub's own instructions, sent to every MCP client as it connects, say
 the start-up rule: `whoami`, then `declare`, then `inbox`.
@@ -281,7 +295,7 @@ An agent's **name** belongs to the person whose sign-in first used it, and is 2 
 digits and hyphens, starting with a letter. Whose an agent is comes from the sign-in, never from what the agent
 says about itself. A host is called what its machine is called unless its owner names it; its leads go by
 `<host>-lead`. One lead name serves every task a
-host runs at once: everything delivered to a lead names its task, and its token reads only its own task, so
+host runs at once. Its token reads only that task's mail and cannot take part in conversations, so
 a name per task would only add an agent to the list for every task run.
 
 A session that another session launched says who launched it, by W3C Baggage (`hypha.agent`) in its
@@ -291,9 +305,16 @@ one of your own agents off the list, once it holds and is offered nothing.
 
 ## Slack
 
-### A thread is a task
+### A conversation's thread
 
-The first message of a thread is the task's **card**: the ask, its state, who opened it, who holds it, and its
+The first post names the agents and what each said it was doing. The messages follow in order, through the
+same queue as a task's. The hub uses the first channel attached to the recipient's project that all the
+owners are in, using the sender's project when the recipient has none. Without such a channel it writes to
+the one owner directly, or leaves the exchange in Hypha alone when there are several owners.
+
+### A task's thread
+
+The first message of a task's thread is the task's **card**: the ask, its state, who opened it, who holds it, and its
 project. The hub edits the card as the state changes (an edit Slack refuses is not tried again). The events
 people need are then shown in the thread, in order and once, long ones cut short: an agent's progress and
 decisions, a question, an answer not typed there, a hand-off to another host, the result. A task held back
@@ -320,7 +341,7 @@ its answer is the reply the person sees.
 
 ### What a person says
 
-- **A mention** of the app in a channel opens a task there. So does any message sent to the app itself, and
+- **A mention** outside a thread opens a task. So does a new message sent to the app itself, and
   that work is personal. `@Hypha studio: run the slow tests` names who it is for.
 - **A reply** in a task's thread answers the question it is waiting on, if there is one; the one word `stop`
   or `cancel` stops the task, waiting or not. With no question waiting, anything else is people talking to each

@@ -29,6 +29,10 @@ export const HOOK = {
   ack: { method: "POST", path: "/hook/ack", fields: ["agent", "session", "ids"] },
   /** Keep a task a session holds. */
   renew: { method: "POST", path: "/hook/renew", fields: ["agent", "session", "task", "epoch"] },
+  /** News of the other leads. Pass the last PEERS_SEEN mark as seen. No news answers 204.
+   * With turn=1 only new or changed work is told. Save that mark too. Other news waits for a call
+   * without turn, including a request to say what you are doing if you have not or it has been four hours. */
+  peers: { method: "GET", path: "/hook/peers", fields: ["agent", "session", "seen", "turn"] },
   /** Where to call an agent that runs only when called. No address takes the calling away. */
   wake: { method: "POST", path: "/hook/wake", fields: ["agent", "url", "key"] },
 } as const satisfies Record<string, { method: "GET" | "POST"; path: string; fields: readonly string[] }>;
@@ -42,6 +46,9 @@ export const SAID_PROTOCOL = "hypha-protocol";
 export const GIVEN_NAME = "x-hypha-agent";
 /** The header that carries the ids of what `inbox` gave, to send back with `ack`. */
 export const TO_ACK = "x-hypha-ack";
+
+/** The opaque mark to give back on the next call of peers. */
+export const PEERS_SEEN = "x-hypha-seen";
 
 /** The status of a refusal, by what was refused. Its body is one line a person can be shown as it is. */
 export const REFUSED = { signed_out: 401, not_yours: 403, renamed: 409, old_protocol: 426, other: 400 } as const;
@@ -86,6 +93,14 @@ export const HOOK_SITUATIONS = [
   "nothing waiting", // Ann's session is listed and nothing has arrived for it
   "an offer waiting", // Bob's agent has offered Ann's session a task, T-1
   "a claim held", // Ann's session holds T-1, claimed at epoch 1
+  "peers at the start",
+  "peers unchanged",
+  "work in a turn",
+  "a silent arrival in a turn",
+  "a reminder alone",
+  "a lead came",
+  "a lead ended",
+  "a conversation waiting",
   "a claim ended", // Ann's session held T-1 and has completed it
 ] as const;
 export type HookSituation = (typeof HOOK_SITUATIONS)[number];
@@ -128,6 +143,76 @@ const mine = { agent: "app-ann", session: SESSION_ONE };
  * so. A stand-in hub in that situation answers a call of the route that brings the same form with it.
  */
 export const HOOK_EXCHANGES: HookExchange[] = [
+  {
+    shows: "all the news at the start",
+    given: "peers at the start",
+    route: "peers",
+    fields: mine,
+    status: 200,
+    body: "You have not said what you are working on. Use declare with working_on.\nOther leads: none.\nTasks at work: none.\nOpen conversations: none.",
+    headers: { [PEERS_SEEN]: "1" },
+  },
+  {
+    shows: "no news since the mark",
+    given: "peers unchanged",
+    route: "peers",
+    fields: { ...mine, seen: "1" },
+    status: 204,
+    body: "",
+  },
+  {
+    shows: "another lead said what it is working on during a turn",
+    given: "work in a turn",
+    route: "peers",
+    fields: { ...mine, seen: "1", turn: "1" },
+    status: 200,
+    body: "Joined: app-ann-2 (yours, here, reachable) is working on:\n> Fixing the build",
+    headers: { [PEERS_SEEN]: "2" },
+  },
+  {
+    shows: "a silent arrival waits until the turn is over",
+    given: "a silent arrival in a turn",
+    route: "peers",
+    fields: { ...mine, seen: "1", turn: "1" },
+    status: 204,
+    body: "",
+  },
+  {
+    shows: "a reminder when you have not said what you are working on",
+    given: "a reminder alone",
+    route: "peers",
+    fields: { ...mine, seen: "1" },
+    status: 200,
+    body: "You have not said what you are working on. Use declare with working_on.",
+    headers: { [PEERS_SEEN]: "1" },
+  },
+  {
+    shows: "another lead came",
+    given: "a lead came",
+    route: "peers",
+    fields: { ...mine, seen: "1" },
+    status: 200,
+    body: "You have not said what you are working on. Use declare with working_on.\nJoined: app-ann-2 (yours, here, reachable) has not said what it is working on.",
+    headers: { [PEERS_SEEN]: "2" },
+  },
+  {
+    shows: "another lead ended",
+    given: "a lead ended",
+    route: "peers",
+    fields: { ...mine, seen: "2" },
+    status: 200,
+    body: "You have not said what you are working on. Use declare with working_on.\nEnded: app-ann-2 (yours).",
+    headers: { [PEERS_SEEN]: "3" },
+  },
+  {
+    shows: "a conversation arrives in the inbox",
+    given: "a conversation waiting",
+    route: "inbox",
+    fields: { ...mine, wait: "0" },
+    status: 200,
+    body: 'app-ann-2 (yours) wrote to you in C-1. Answer with the message tool (conversation: "C-1"):\n> Shall we compare notes?',
+    headers: { [TO_ACK]: "1" },
+  },
   {
     shows: "a good sign-in is answered with its label",
     given: "signed in",
