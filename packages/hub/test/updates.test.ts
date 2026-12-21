@@ -1,7 +1,7 @@
 import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { expect, it, vi } from "vitest";
 import { approved, check, type Installation, type Journal, type Store } from "../src/updates/manager";
-import { installation, trigger } from "../src/updates/cloudflare";
+import { installation, trigger, updater } from "../src/updates/cloudflare";
 import { RELEASE } from "../src/release";
 import type { Release } from "../../../deploy/hub/release";
 
@@ -198,3 +198,49 @@ it("requires a complete target and never falls back to the hook on a partial dir
   ])
     expect(installation({ ...settings, ...bad }).automatic).toBe(false);
 });
+
+it("sends a valid Deploy Hook request and refuses a redirect", async () => {
+  const hook = "https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/synthetic";
+  const transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    expect(new Request(input, init).redirect).toBe("manual");
+    return Response.json({ success: true, result: { build_uuid: build } });
+  });
+  try {
+    await expect(trigger(hook)).resolves.toBe(build);
+    transport.mockResolvedValueOnce(Response.redirect("https://example.org/", 307));
+    await expect(trigger(hook)).rejects.toThrow("Build refused.");
+  } finally {
+    transport.mockRestore();
+  }
+});
+
+it.each(["success", "auth.test", "chat.postMessage"])(
+  "acknowledges only delivered Slack notices (%s)",
+  async (redirect) => {
+    const calls: string[] = [];
+    const transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const req = new Request(input, init);
+      expect(req.redirect).toBe("manual");
+      calls.push(req.url);
+      if (req.url.endsWith("/" + redirect)) return Response.redirect("https://example.org/", 307);
+      return Response.json({ ok: true, team_id: "TTEST" });
+    });
+    try {
+      await runInDurableObject(env.LINKS.getByName("notice-" + redirect), async (_obj, state) => {
+        state.storage.kv.put("updates", { serving: "999999999.0.0" });
+        const settings = { ...env, SLACK_API: "https://slack.test", SLACK_BOT_TOKEN: "synthetic", OPERATORS: "UTEST" };
+        await updater(settings, state.storage).check(false);
+        const journal = state.storage.kv.get<Journal>("updates")!;
+        expect(journal.outcome).toContain("returned");
+        expect(journal.notified).toBe(redirect === "success" ? journal.outcome : undefined);
+      });
+      expect(calls).toEqual(
+        redirect === "auth.test"
+          ? ["https://slack.test/auth.test"]
+          : ["https://slack.test/auth.test", "https://slack.test/chat.postMessage"],
+      );
+    } finally {
+      transport.mockRestore();
+    }
+  },
+);

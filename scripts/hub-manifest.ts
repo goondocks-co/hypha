@@ -1,5 +1,8 @@
 // Only list a release here after reviewing whether the previous Worker can still use its stored data.
-const rollbackReviewed = new Map<string, string[]>([["0.17.0", ["0.16.0"]]]);
+const rollbackReviewed = new Map<string, string[]>([
+  ["0.17.0", ["0.16.0"]],
+  ["0.17.1", ["0.16.0", "0.17.0"]],
+]);
 
 function requireShape(condition: unknown): asserts condition {
   if (!condition) throw new Error("The hub configuration or bundle does not match release format 1.");

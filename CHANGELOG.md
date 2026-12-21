@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+## v0.17.1 — 2026-12-21
+
+[Full notes](docs/releases/v0.17.1.md)
+
+- Fix Cloudflare requests for automatic hub deployments, Deploy Hooks and Slack update notices.
+  Run the installer once to bring an existing 0.16.0 or 0.17.0 hub up to date.
+
 ## v0.17.0 — 2026-12-21
 
 [Full notes](docs/releases/v0.17.0.md)

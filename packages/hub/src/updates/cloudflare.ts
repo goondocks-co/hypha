@@ -28,7 +28,7 @@ export function installation(env: Env) {
 
 export async function trigger(hook: string) {
   if (!hookPattern.test(hook)) throw new Error("Expected a Cloudflare Workers Deploy Hook.");
-  const r = await fetch(hook, { method: "POST", redirect: "error", signal: AbortSignal.timeout(10000) });
+  const r = await fetch(hook, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error("Build refused.");
   const data = await r.json<{ success: boolean; result?: { build_uuid?: string; already_exists?: boolean } }>();
   const id = data.result?.build_uuid;
@@ -42,7 +42,7 @@ async function notify(env: Env, text: string) {
   const post = async (method: string, body: object) => {
     const r = await fetch((env.SLACK_API || "https://slack.com/api") + "/" + method, {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       headers: { authorization: "Bearer " + env.SLACK_BOT_TOKEN, "content-type": "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(8000),

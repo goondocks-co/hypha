@@ -61,7 +61,7 @@ export async function deployDirect(
     const r = await get(root + path, {
       ...(body ? { method: "POST", body } : {}),
       headers,
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(30000),
     });
     // Newly uploaded versions can take a moment to become readable. Never replay a write.
