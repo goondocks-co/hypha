@@ -1,6 +1,6 @@
 // The host's page as a browser runs it: its own script, against the host's own answers.
 // What the other page test holds about the script it holds by reading its text; this one presses the keys.
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { Window, type HTMLInputElement as Field } from "happy-dom";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -51,11 +51,19 @@ const window = new Window({
 });
 // A browser names the page's own origin on what the page sends that is not a GET, and the host takes nothing
 // without it (held by the other page test). This stand-in for a browser leaves it out, so it is put on here.
-(window as unknown as { fetch: (to: unknown, o?: RequestInit) => Promise<Response> }).fetch = (to, o) =>
-  fetch(new URL(String(to), at), {
+// A test can hold one answer back on its way to the page: it is read from the host at once, and handed over later.
+let stall: Promise<void> | null = null;
+(window as unknown as { fetch: (to: unknown, o?: RequestInit) => Promise<Response> }).fetch = async (to, o) => {
+  const held = stall;
+  const r = await fetch(new URL(String(to), at), {
     ...o,
     headers: { ...(o?.headers as Record<string, string>), ...(o?.method && o.method !== "GET" && { origin: at }) },
   });
+  if (!held) return r;
+  const body = await r.text();
+  await held;
+  return new Response(body, { status: r.status, headers: r.headers });
+};
 afterAll(async () => {
   await window.happyDOM.close();
   server.stop(true);
@@ -83,9 +91,13 @@ const type = (id: string, value: string) => {
 };
 
 describe("the host's own page, as a browser runs it", () => {
-  it("keeps what a person changed and has not saved through every look at the host, until they save or discard it", async () => {
+  // Each case sets what it needs and reads nothing another left behind, so any one of them runs alone.
+  beforeAll(async () => {
     window.document.write(await (await fetch(at + "/")).text());
     await until(() => !$("save").disabled, "the form filled from the host's settings");
+  });
+
+  it("keeps what a person changed and has not saved through every look at the host, until they save or discard it", async () => {
     expect([$("tasks").value, $("auto").checked, $("discard").hidden]).toEqual(["2", true, true]);
 
     // A change, then the field left, then the page's next look: the host has news, and the change is still there.
@@ -128,6 +140,25 @@ describe("the host's own page, as a browser runs it", () => {
     expect($("tasks").value).toBe("5");
     $("discard").click();
     expect([$("tasks").value, $("discard").hidden]).toEqual(["4", true]);
+  });
+
+  it("takes no notice of an answer from the host that a later one has overtaken", async () => {
+    const was = cfg.limits.tasks,
+      next = String(was + 1);
+    let go = () => {};
+    stall = new Promise<void>((r) => (go = r));
+    window.dispatchEvent(new window.Event("focus")); // a look whose answer, with the settings as they are now, is held up
+    await new Promise((r) => setTimeout(r, 50));
+    stall = null;
+    type("tasks", next);
+    $("save").click();
+    await until(() => $("said").textContent === "Saved.", "the save answered");
+    await new Promise((r) => setTimeout(r, 50)); // and the look after it
+    go(); // the old answer arrives last
+    await new Promise((r) => setTimeout(r, 50));
+    expect([cfg.limits.tasks, $("tasks").value, $("said").textContent]).toEqual([was + 1, next, "Saved."]);
+    await look();
+    expect($("tasks").value).toBe(next);
   });
 
   it("leaves a field or a box alone while a person is in it, and the limit chosen for a secret being typed", async () => {

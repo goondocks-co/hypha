@@ -245,7 +245,7 @@ const send = async (method, path, body) => (await fetch(path, { method, headers:
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); if (text != null) e.textContent = text; for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 // Save sends the whole form. Until the form has been filled from the host's settings it holds nothing of them,
 // and saving it would replace them with blanks, so Save stays shut until a load has worked.
-let state, loaded = false, dirty = false, rev = 0, listed = "";
+let state, loaded = false, dirty = false, rev = 0, asked = 0, listed = "";
 // The form is the person's from their first change until they save or discard it: the look every 15 seconds
 // brings what the host knows up to date around it and leaves what they ticked and typed alone.
 // Each change is counted, so that an answer from the host is known to be older than the form it comes back to.
@@ -258,7 +258,8 @@ async function load(all) {
   catch (e) { if (!loaded) $("warn").textContent = "This page could not read the host's settings, so nothing can be saved from it yet: " + (e && e.message || e) + ". It is tried again every 15 seconds; the host's log may say more."; }
 }
 async function fill(all) {
-  const at = rev, r = await fetch("/api/state"), got = await r.json().catch(() => null);
+  const at = rev, mine = ++asked, r = await fetch("/api/state"), got = await r.json().catch(() => null);
+  if (mine !== asked) return; // a later look has been asked for: this answer is the older one, whenever it arrives
   if (!r.ok || !got || !got.config) throw new Error(got && got.message ? got.message : "the host answered " + r.status + ".");
   state = got;
   show(all && at === rev); // a change made while the host was answering stays
