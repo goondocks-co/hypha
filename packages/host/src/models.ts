@@ -21,7 +21,7 @@ export function models(env: Record<string, string>, ms = 15_000, now = Date.now)
     const list = d.models,
       asked = list?.command.join(" ") ?? "",
       fail = (message: string) => ({ ok: false as const, asked, message }),
-      name = d.name[0]!.toUpperCase() + d.name.slice(1);
+      name = d.product;
     if (!program(d.bin, env.PATH)) return fail(`${name} is not installed. Install it and try again.`);
 
     const status = statusCommand(d);

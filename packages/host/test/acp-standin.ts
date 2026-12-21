@@ -5,6 +5,7 @@ import { acp, type Agent } from "../src/drivers/acp";
 
 const row = (name: string, can: string, more: Partial<Agent> = {}): Agent => ({
   name,
+  product: name,
   // The test's own runtime, which is a program on every system: the stand-in is a file it runs.
   bin: process.execPath,
   speak: [join(import.meta.dir, "acp-agent.ts")],

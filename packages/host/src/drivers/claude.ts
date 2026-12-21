@@ -9,6 +9,7 @@ const files = (s: Setup) => ({ instructions: join(s.dir, "instructions.md"), mcp
 
 export const claude: Driver = {
   name: "claude",
+  product: "Claude Code",
   bin: "claude",
   models: { command: ["claude", "--help"], read: claudeList, open: true },
   reports: { cost: true, running: true },

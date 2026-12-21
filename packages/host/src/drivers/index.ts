@@ -83,6 +83,8 @@ export interface ModelList {
 }
 
 export interface Driver {
+  /** The name people see. The short name stays in settings and on the wire. */
+  product: string;
   name: string;
   /** The command the harness is started with, looked up on PATH. */
   bin: string;
@@ -159,13 +161,14 @@ export const installed = (): Driver[] => Object.values(DRIVERS).filter((d) => pr
 
 /** What the page can say about installed harnesses without asking them to start. */
 export function harnessFacts(path: string | undefined, version: (harness: string) => string | null) {
-  const harnessDetails: Record<string, { path: string; canConfine: boolean; reportsCost: boolean }> = {},
+  const harnessDetails: Record<string, { product: string; path: string; canConfine: boolean; reportsCost: boolean }> =
+      {},
     harnessVersions: Record<string, string> = {};
   for (const d of Object.values(DRIVERS)) {
     if (!program(d.bin, path)) continue;
     const at = Bun.which(d.bin, path === undefined ? {} : { PATH: path });
     if (!at) continue;
-    harnessDetails[d.name] = { path: at, canConfine: !d.open, reportsCost: d.reports.cost };
+    harnessDetails[d.name] = { product: d.product, path: at, canConfine: !d.open, reportsCost: d.reports.cost };
     const v = version(d.name);
     if (v) harnessVersions[d.name] = v;
   }

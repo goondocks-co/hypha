@@ -444,7 +444,7 @@ if (cmd === "run") {
   // hub is older than this program is held to work with.
   const hubIs = hubSaid(hub.release, () => releaseOf(hubUrl, signedIn!.token));
   if (hubIs.old()) log(hubIs.old()!);
-  const who = await hub.call<"whoami", { person: string }>("whoami", {});
+  const who = await hub.call<"whoami", { person: string; displayName?: string }>("whoami", {});
   const me = who.ok
     ? who
     : await giveUp(
@@ -610,7 +610,8 @@ if (cmd === "run") {
             newer: move.waiting(),
             hub: await hubIs.release(),
             hubOld: hubIs.old(),
-            signedInAs: me.person,
+            // The sign-in label identifies the connection, and the person field is a Slack id.
+            displayName: me.displayName ?? null,
             projects: here.projects.map((p) => p.name),
             unread: here.unread,
             folders: here.folders,

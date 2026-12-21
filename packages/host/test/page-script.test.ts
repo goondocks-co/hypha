@@ -2,19 +2,30 @@
 // What the other page test holds about the script it holds by reading its text; this one presses the keys.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { Window, type HTMLInputElement as Field } from "happy-dom";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ticked } from "../src/accounts";
+import { driverFor } from "../src/drivers";
 import { defaults } from "../src/config";
 import { models } from "../src/models";
 import { serve } from "../src/page";
 
 const cfg = { ...defaults(), name: "mac", hub: "https://hub.example.test" };
+const savedFile = join(mkdtempSync(join(tmpdir(), "host-settings-")), "host.json");
+const write = () => writeFileSync(savedFile, JSON.stringify(cfg, null, 2));
+const read = () => readFileSync(savedFile, "utf8");
+let sent: unknown;
 const facts = {
-  signedInAs: "U1",
+  displayName: null as string | null,
   projects: ["acme/app", "acme/site"],
   folders: [],
-  harnessDetails: {},
+  harnessDetails: Object.fromEntries(
+    ["claude", "codex", "opencode", "antigravity", "kiro", "grok", "pi"].map((id) => [
+      id,
+      { product: driverFor(id)!.product, path: "/example/" + id, canConfine: true, reportsCost: true },
+    ]),
+  ),
   harnessVersions: {},
   waitingTasks: [],
   unread: [],
@@ -43,10 +54,17 @@ const server = serve(
   {
     cfg,
     models: models({}),
-    save: () => {},
+    save: write,
     secretsDir: join(mkdtempSync(join(tmpdir(), "hypha-page-script-")), "secrets"),
     changed: () => {},
-    facts: async () => facts,
+    facts: async () => ({
+      ...facts,
+      accounts: [
+        ...facts.accounts,
+        { harness: "claude", name: "work", key: "/work", folder: "/work", signedIn: true },
+        { harness: "codex", name: "default", key: "default", folder: null, signedIn: true },
+      ].map((a) => ({ ...a, ticked: ticked(cfg, { harness: a.harness, dir: a.folder }) })),
+    }),
   },
   0,
 );
@@ -69,6 +87,7 @@ const reach = async (to: unknown, o?: RequestInit) => {
     asked.push(String(to));
     return Response.json(reply);
   }
+  if (String(to) === "/api/config") sent = JSON.parse(String(o?.body));
   const held = stall;
   const r = await fetch(new URL(String(to), at), {
     ...o,
@@ -290,7 +309,11 @@ describe("the host's own page, as a browser runs it", () => {
       open: false,
       asked: "example",
     });
-    expect(first("#panel-codex .models").textContent).toStartWith("Its own default");
+    const children = Array.from(first("#panel-codex .models").children);
+    expect(children.map((x) => x.tagName)).toEqual(["INPUT", "DIV", "SMALL"]);
+    expect(children[1]?.textContent).toStartWith("Its own default");
+    expect(children[1]?.children[1]?.textContent).toContain("choice-0");
+    expect(children[2]?.textContent).toContain("Read with example");
     expect(first("#panel-codex .models .rows").textContent).toContain("40 more");
     type("mfind-codex", "absent");
     expect(window.document.querySelectorAll("#panel-codex .models .rows button")).toHaveLength(0);
@@ -319,7 +342,7 @@ describe("the host's own page, as a browser runs it", () => {
   it("turns off a harness and keeps it available to turn back on", async () => {
     $("on-codex").click();
     await save();
-    expect(cfg.harnesses).toEqual(["claude"]);
+    expect(cfg.harnesses).toEqual(Object.keys(facts.harnessDetails).filter((h) => h !== "codex"));
     expect($("on-codex").checked).toBe(false);
     $("on-codex").click();
     await save();
@@ -402,5 +425,125 @@ describe("the host's own page, as a browser runs it", () => {
     first("#secrets button").click();
     first("#secrets button").click();
     await until(() => $("secrets").textContent === "None yet.", "secret removed");
+  });
+
+  it("uses product names and plain menu counts while keeping ids as values", async () => {
+    await look();
+    expect(first('nav a[href="#harnesses"] b').outerHTML).toBe("<b>7</b>");
+    expect(window.document.querySelectorAll("nav svg")).toHaveLength(5);
+    expect($("lead").value).toBe("claude");
+    for (const product of ["Claude Code", "Codex", "OpenCode", "Antigravity", "Kiro", "Grok Build", "Pi"]) {
+      expect($("lead").textContent).toContain(product);
+      expect($("panels").textContent).toContain("Lead tasks with " + product);
+    }
+  });
+  it("shows a display name when supplied and otherwise only the hub address", async () => {
+    facts.displayName = "Pat Example";
+    await look();
+    expect($("facts").textContent).toContain("Signed in asPat Example");
+    facts.displayName = null;
+    await look();
+    expect($("facts").textContent).toContain("Signed in to the hub" + cfg.hub);
+    expect($("facts").textContent).not.toContain("Signed in as");
+  });
+
+  it("writes only each edited key and restores the original bytes from every page", async () => {
+    Object.assign(cfg, defaults(), { name: "mac", hub: "https://hub.example.test" });
+    write();
+    const original = read();
+    const roundTrip = async (
+      page: string,
+      change: () => void | Promise<void>,
+      undo: () => void | Promise<void>,
+      patch: object,
+      back: object,
+      expected: object = patch,
+    ) => {
+      window.location.hash = "#" + page;
+      await until(() => !$(page).hidden, "open " + page);
+      window.document.activeElement?.blur();
+      await look();
+      await change();
+      expect($("changed").textContent).toBe("1 setting");
+      await save();
+      expect(sent).toEqual(patch);
+      expect(read()).toBe(JSON.stringify({ ...JSON.parse(original), ...expected }, null, 2));
+      await undo();
+      await save();
+      expect(sent).toEqual(back);
+      expect(read()).toBe(original);
+    };
+    const click = (id: string) => () => $(id).click();
+    await roundTrip(
+      "general",
+      () => type("days", "8"),
+      () => type("days", "7"),
+      { limits: { keepDays: 8 } },
+      { limits: { keepDays: 7 } },
+      { limits: { tasks: 2, keepDays: 8 } },
+    );
+    await roundTrip(
+      "overview",
+      click("overviewWork"),
+      click("overviewWork"),
+      { available: true },
+      { available: false },
+    );
+    const model = async (selector: string) => {
+      await open("claude", { ok: true, open: true, asked: "example", ids: ["example"] });
+      first("#panel-claude .models " + selector).click();
+    };
+    await roundTrip(
+      "harnesses",
+      () => model(".rows button"),
+      () => model(".row button"),
+      { models: { claude: "example" } },
+      { models: { claude: "" } },
+    );
+    const work = () => first('#panel-claude input[data-harness][value="/work"]').click();
+    await roundTrip(
+      "harnesses",
+      work,
+      work,
+      { accounts: { claude: ["default", "/work"] } },
+      { accounts: { claude: null } },
+    );
+    await roundTrip(
+      "harnesses",
+      click("on-codex"),
+      click("on-codex"),
+      { harnesses: Object.keys(facts.harnessDetails).filter((h) => h !== "codex") },
+      { harnesses: null },
+    );
+    await roundTrip("projects", click("only"), click("every"), { projects: [] }, { projects: null });
+    await roundTrip(
+      "projects",
+      () => {
+        type("folder", "/code");
+        $("folder-add").click();
+      },
+      () => first("#folder-rows button").click(),
+      { folders: ["/code"] },
+      { folders: [] },
+    );
+    await roundTrip(
+      "sandbox",
+      () => {
+        type("reach", "example.test");
+        $("reach-add").click();
+      },
+      () => first("#reach-rows button").click(),
+      { confine: { reach: ["example.test"] } },
+      { confine: { reach: [] } },
+      { confine: { ...cfg.confine, reach: ["example.test"] } },
+    );
+    await roundTrip(
+      "sandbox",
+      click("confine"),
+      click("confine"),
+      { confine: { on: true } },
+      { confine: { on: false } },
+      { confine: { ...cfg.confine, on: true } },
+    );
   });
 });

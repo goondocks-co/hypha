@@ -55,6 +55,7 @@ export interface Seen {
 }
 
 export interface Agent {
+  product: string;
   name: string;
   /** Its program, and the words after it that make it speak the protocol on its own input and output. */
   bin: string;
@@ -108,6 +109,7 @@ export const AGENTS: Agent[] = [
   {
     // Tried with 1.18.21. It works with no sign-in on its own free models, so it is not asked for one.
     name: "opencode",
+    product: "OpenCode",
     bin: "opencode",
     models: { command: ["opencode", "models"], read: opencodeList, open: true },
     speak: ["acp"],
@@ -140,6 +142,7 @@ export const AGENTS: Agent[] = [
   {
     // Tried with 1.6.1.
     name: "antigravity",
+    product: "Antigravity",
     bin: "agy",
     models: { command: ["agy", "models"], read: agyList, open: false },
     speak: ["acp"],
@@ -159,6 +162,7 @@ export const AGENTS: Agent[] = [
   {
     // Tried with 3.0.0. It counts credits, not tokens or money.
     name: "kiro",
+    product: "Kiro",
     bin: "kiro-cli",
     models: { command: ["kiro-cli", "chat", "--list-models", "--format", "json"], read: kiroList, open: false },
     speak: ["acp"],
@@ -181,6 +185,7 @@ export const AGENTS: Agent[] = [
   {
     // Tried with 2.0.25.
     name: "grok",
+    product: "Grok Build",
     bin: "grok",
     models: { command: ["grok", "models"], read: grokList, open: true },
     speak: ["agent", "stdio"],
@@ -246,6 +251,7 @@ export function inFolder(cwd: string, text: string): boolean {
 export function acp(a: Agent, client: string[] = CLIENT): Driver {
   return {
     name: a.name,
+    product: a.product,
     bin: a.bin,
     // The client hands on each turn's own figures, whatever the agent counts by.
     reports: { cost: a.cost, running: false },

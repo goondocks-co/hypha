@@ -269,7 +269,7 @@ Where no such session is to be had, run `hypha-host run` in the foreground, in `
 
 Open the page, `http://127.0.0.1:7878`. There:
 
-- turn on **Take work** in **General**;
+- turn on **Take work** in **Overview** or **General**;
 - in **Projects**, add each folder your checkouts are in. A project is a git checkout that has a remote named `origin`;
   Hypha takes `owner/name` from the end of its address, in the SSH form (`git@github.com:owner/name.git`)
   or the HTTPS form. A folder you name is looked at, and the folders directly inside it (not hidden ones); nothing deeper.
@@ -986,7 +986,7 @@ workspace's and the project's, and stay.
 
 ## Reference: settings, files and variables
 
-**The host's page**, `http://127.0.0.1:7878`. **Overview** shows work and problems. **Discard** drops edits across all four settings pages. Secrets change immediately. Other changes apply on **Save changes**, to tasks offered after it; one running or waiting keeps its settings.
+**The host's page**, `http://127.0.0.1:7878`. **Overview** shows work and problems and has the same **Take work** switch as **General**. **Discard** drops edits across all five pages. Secrets change immediately. Other changes apply on **Save changes**, to tasks offered after it; one running or waiting keeps its settings.
 
 | Setting | Default | |
 |---|---|---|

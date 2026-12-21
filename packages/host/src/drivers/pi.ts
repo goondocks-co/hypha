@@ -32,6 +32,7 @@ const PI_MODELS = ["pi", "--list-models"];
 
 export const pi: Driver = {
   name: "pi",
+  product: "Pi",
   bin: "pi",
   models: { command: PI_MODELS, read: piList, open: true },
   // A turn's figures are that turn's alone, one for each message of the model's. The cost is Pi's own

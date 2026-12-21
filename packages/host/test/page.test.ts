@@ -1,3 +1,4 @@
+import { header, menu, frame } from "@hypha/ui";
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -33,13 +34,13 @@ const server = serve(
   0,
 );
 const facts = {
-  signedInAs: "U1",
+  displayName: null,
   projects: ["acme/app", "acme/site"],
   folders: [
     { folder: "/code", projects: 2 },
     { folder: "/code/notes.txt", why: "it is a file, not a folder" },
   ],
-  harnessDetails: { claude: { path: "/bin/claude", canConfine: true, reportsCost: true } },
+  harnessDetails: { claude: { product: "Claude Code", path: "/bin/claude", canConfine: true, reportsCost: true } },
   harnessVersions: { claude: "2.1.339" },
   waitingTasks: [{ task: "T-2", project: "acme/site", ask: "Update the site." }],
   unread: [{ folder: "/code/notes.txt", why: "it is a file, not a folder" }],
@@ -108,7 +109,7 @@ describe("the host's own page", () => {
       state = await (await fetch(at + "/api/state")).text();
     expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(JSON.parse(state)).toMatchObject({
-      signedInAs: "U1",
+      displayName: null,
       running: ["T-1"],
       projects: ["acme/app", "acme/site"],
       unread: [{ folder: "/code/notes.txt", why: "it is a file, not a folder" }],
@@ -117,6 +118,19 @@ describe("the host's own page", () => {
     expect(state).not.toContain("made-up-value");
     const shown = await page.text();
     expect(shown).not.toContain("made-up-value");
+    const navigation = menu(
+      [
+        { label: "Overview", href: "#overview", path: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z", count: 0 },
+        { label: "Harnesses", href: "#harnesses", path: "M3 4h18v16H3zM6 8l4 4-4 4M12 16h6", count: 0 },
+        { label: "Projects", href: "#projects", path: "M2 5h8l2 3h10v12H2z", count: 0 },
+        { label: "Sandbox", href: "#sandbox", path: "M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 5-6" },
+        { label: "General", href: "#general", path: "M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z" },
+      ],
+      "Settings",
+    );
+    const shell = frame(header("This host", "", '<span class="end" id="pill"></span>'), navigation, "");
+    expect(shown).toContain(shell.split("</main>")[0]!);
+    expect(shown).not.toContain("max-width:1180px");
     // Tasks that wait for an answer or for other tasks are listed apart from those running, and the setting says why.
     expect(JSON.parse(state)).toMatchObject({
       waiting: ["T-2"],
@@ -391,8 +405,8 @@ describe("model discovery on the host's own page", () => {
     const state = await m.state();
     expect(state).toMatchObject({
       harnessDetails: {
-        claude: { canConfine: true, reportsCost: true },
-        codex: { canConfine: true, reportsCost: false },
+        claude: { product: "Claude Code", canConfine: true, reportsCost: true },
+        codex: { product: "Codex", canConfine: true, reportsCost: false },
       },
       harnessVersions: { codex: "1.2.3" },
     });
@@ -499,6 +513,32 @@ describe("model discovery on the host's own page", () => {
       expect(JSON.parse(m.disk()).models).toEqual({ claude: "other-model", codex: "example" });
       expect(await (await m.save({ codex: empty })).json()).toEqual({ ok: true });
       expect(JSON.parse(m.disk()).models).toEqual({ claude: "other-model" });
+    }
+  });
+
+  it("uses the product name when a closed list refuses a model", async () => {
+    const d = serve(
+      {
+        cfg: defaults(),
+        facts: async () => facts,
+        save() {},
+        changed() {},
+        secretsDir,
+        models: { ...models({}), known: () => ({ ok: true, asked: "example", open: false, ids: ["one"] }) },
+      },
+      0,
+    );
+    try {
+      const origin = "http://127.0.0.1:" + d.port;
+      const r = await fetch(origin + "/api/config", {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ models: { opencode: "two" } }),
+      });
+      expect(r.status).toBe(400);
+      expect(await r.json()).toEqual({ ok: false, message: "OpenCode lists no model named two." });
+    } finally {
+      d.stop(true);
     }
   });
 

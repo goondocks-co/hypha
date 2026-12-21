@@ -2,6 +2,7 @@
 // Secrets are typed here and nowhere else, and no value is ever sent back to the page.
 import { STYLE, header, menu, frame } from "@hypha/ui";
 import { ICON } from "@hypha/protocol";
+import { DEFAULT } from "./accounts";
 import { underHome, type Config } from "./config";
 import { driverFor, type harnessFacts } from "./drivers";
 import type { Folder } from "./git";
@@ -20,7 +21,7 @@ export interface PageDeps {
   models: ReturnType<typeof models>;
   /** What only the running host knows. */
   facts(): Promise<{
-    signedInAs: string;
+    displayName: string | null;
     projects: string[];
     folders: Folder[];
     /** Folders it was told to look in for projects and could not, and why. */
@@ -112,11 +113,15 @@ function changes(cfg: Config, b: Record<string, any>): Config {
   if (typeof b.lead === "string" && b.lead) next.lead = b.lead;
   // Per harness, the accounts ticked. A harness the page did not send stays as it was.
   if (b.accounts && typeof b.accounts === "object" && !Array.isArray(b.accounts))
-    for (const [h, l] of Object.entries(b.accounts)) next.accounts[h] = [...new Set(list(l).map(underHome))];
+    for (const [h, l] of Object.entries(b.accounts)) {
+      // An empty list allows no account. Null restores the implicit default.
+      if (l === null) delete next.accounts[h];
+      else next.accounts[h] = [...new Set(list(l).map(underHome))];
+    }
   if ("pool" in b) next.pool = b.pool === true;
   if ("autoUpdate" in b) next.autoUpdate = b.autoUpdate === true;
   if (isChannel(b.channel)) next.channel = b.channel;
-  if (b.limits) {
+  if (b.limits && Object.hasOwn(b.limits, "tasks")) {
     // A page from before may still send a sum of dollars and a number of minutes without the hub: neither is kept.
     next.limits = { ...cfg.limits, tasks: Math.round(count(b.limits.tasks, 1, 16, cfg.limits.tasks)) };
   }
@@ -161,9 +166,19 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
       if (u.pathname === "/api/state" && req.method === "GET") {
         // Said in words when it cannot be put together: the page shows them, and keeps Save shut until it can.
         try {
+          const facts = await d.facts();
+          // A saved default or a running task may outlast the installed command.
+          const other = [
+            d.cfg.lead,
+            ...facts.harnesses,
+            ...[...facts.accounts, ...facts.tasks, ...facts.unfit, ...facts.wide].map((x) => x.harness),
+          ];
           return json({
             config: d.cfg,
-            ...(await d.facts()),
+            ...facts,
+            otherProducts: Object.fromEntries(
+              other.filter((id) => !facts.harnessDetails[id]).map((id) => [id, driverFor(id)?.product ?? id]),
+            ),
             secrets: shown(d.secretsDir),
             presets: Object.keys(PRESETS),
           });
@@ -193,7 +208,7 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
             }
             const list = d.models.known(harness);
             if (list && !list.open && !list.ids.includes(model)) {
-              const name = driver.name[0]!.toUpperCase() + driver.name.slice(1);
+              const name = driver.product;
               return json({ ok: false, message: `${name} lists no model named ${model}.` }, 400);
             }
             next.models[harness] = model;
@@ -231,9 +246,17 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
   return server;
 }
 
-const pages = ["Overview", "Harnesses", "Projects", "Sandbox", "General"];
 const top = header("This host", "", '<span class="end" id="pill"></span>');
-const nav = menu(pages.map((label) => ({ label, href: "#" + label.toLowerCase() })));
+const nav = menu(
+  [
+    { label: "Overview", href: "#overview", path: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z", count: 0 },
+    { label: "Harnesses", href: "#harnesses", path: "M3 4h18v16H3zM6 8l4 4-4 4M12 16h6", count: 0 },
+    { label: "Projects", href: "#projects", path: "M2 5h8l2 3h10v12H2z", count: 0 },
+    { label: "Sandbox", href: "#sandbox", path: "M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 5-6" },
+    { label: "General", href: "#general", path: "M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z" },
+  ],
+  "Settings",
+);
 const toggle = (id: string, title: string, hint: string) =>
   `<label class="switch"><input type="checkbox" id="${id}"><b>${title}</b><span class="hint">${hint}</span></label>`;
 const listField = (
@@ -248,7 +271,8 @@ const content = `
 <div id="settings" hidden>
 <section id="overview">
 <div><h1>Overview</h1><p class="dim">What this machine is doing now, and what needs you.</p></div>
-<div class="card box lift"><div class="facts" id="facts"></div><div id="begun"></div></div>
+<div class="card box lift"><div class="facts" id="facts"></div><div id="begun"></div>
+${toggle("overviewWork", "Take work", "You can also change this in General.")}</div>
 <div class="row" id="attention"><h2>Needs attention</h2><button class="end" id="again">Look again</button><small role="status" id="checking"></small></div><div id="issues"></div>
 </section>
 <section id="harnesses" hidden>
@@ -316,12 +340,11 @@ ${toggle("pool", "This is a pool's host", "Every task, yours included, runs in t
 
 const HTML = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hypha host</title>${ICON}
 <style>${STYLE}
-body{max-width:1180px;padding-bottom:10rem}
+body{padding-bottom:10rem}
+#settings{max-width:57rem}
 html{scroll-padding-bottom:10rem}
-nav{position:sticky;top:1rem}
 nav a:focus-visible{outline-offset:-3px}
 nav a[aria-current]:focus-visible{outline-color:var(--primary)}
-nav b{color:var(--ink)}
 input::placeholder{color:var(--muted);opacity:1}
 .reasons{white-space:pre-wrap;max-height:18rem;overflow:auto}
 #savebar:has(#discard[hidden]) button{display:none}
@@ -345,7 +368,7 @@ input[type=number]{max-width:7rem}
 .rows button{padding:.3rem .7rem}
 .row code,.row .grow{flex:1 1 10rem}
 #savebar{position:fixed;z-index:1;bottom:1rem;left:50%;transform:translateX(-50%);padding:.8rem 1rem;width:max-content;max-width:95vw;box-shadow:0 8px 24px #140e1944;border-color:var(--amber);justify-content:center}
-@media(max-width:800px){nav{position:static}.box,summary{padding:1rem}button{min-height:2.6rem}}
+@media(max-width:800px){.box,summary{padding:1rem}button{min-height:2.6rem}}
 </style>
 ${frame(top, nav, content)}
 <script>
@@ -383,10 +406,11 @@ function route() {
 addEventListener("hashchange", route);
 route();
 function badge(page, n) {
-  const a = links.find((a) => a.hash === "#" + page);
-  a.querySelector("b")?.remove();
-  if (n != null) a.append(el("b", "count", n.toLocaleString("en-US")));
+  const count = links.find((a) => a.hash === "#" + page).querySelector("b");
+  count.hidden = n == null;
+  count.textContent = n == null ? "" : String(n);
 }
+const product = (id) => state.harnessDetails[id]?.product ?? state.otherProducts[id] ?? id;
 let state,
   loaded = false,
   dirty = false,
@@ -417,10 +441,8 @@ function values() {
     pool: $("pool").checked,
     autoUpdate: $("auto").checked,
     channel: $("channel").value,
-    tasks: $("tasks").value,
-    keepDays: $("days").value,
-    on: $("confine").checked,
-    ...access,
+    limits: { tasks: $("tasks").value, keepDays: $("days").value },
+    confine: { on: $("confine").checked, ...access },
     folders,
     projects: every ? null : picked,
     lead: $("lead").value,
@@ -429,17 +451,30 @@ function values() {
     accounts,
   };
 }
+// The same patch drives the count and the save. A displayed default need never become an explicit choice.
+function patch(now) {
+  const body = {};
+  for (const [key, value] of Object.entries(now)) {
+    if (same(value, baseline[key])) continue;
+    if (key === "enabled") {
+      const absent = (state.config.harnesses || []).filter((h) => !installed.includes(h));
+      body.harnesses = installed.every((h) => value[h]) ? null : [...absent, ...installed.filter((h) => value[h])];
+    } else if (["limits", "confine", "accounts", "models"].includes(key)) {
+      const changed = {};
+      for (const [field, v] of Object.entries(value)) {
+        if (same(v, baseline[key][field])) continue;
+        if (key === "limits") changed[field] = Number(v);
+        else if (key === "accounts" && same(v, [${JSON.stringify(DEFAULT)}])) changed[field] = null;
+        else changed[field] = v;
+      }
+      if (Object.keys(changed).length) body[key] = changed;
+    } else body[key] = value;
+  }
+  return body;
+}
 function edited() {
   rev++;
-  const now = values();
-  const n = Object.keys(now).reduce(
-    (sum, k) =>
-      sum +
-      (["accounts", "models", "enabled"].includes(k)
-        ? Object.keys(now[k]).filter((h) => !same(now[k][h], baseline[k][h])).length
-        : Number(!same(now[k], baseline[k]))),
-    0,
-  );
+  const n = Object.keys(patch(values())).length;
   dirty = n > 0;
   clearTimeout(timer);
   $("savebar").hidden = $("discard").hidden = !dirty;
@@ -493,8 +528,8 @@ function overview() {
   $("pill").textContent = blocked ? "Cannot take work" : c.available ? "Taking work" : "Not taking work";
   $("pill").className = "end " + (blocked ? "bad" : c.available ? "ok" : "dim");
   $("facts").replaceChildren(
-    fact("Signed in as", state.signedInAs),
-    fact("Hub", c.hub, state.hub ? "Hypha " + state.hub : ""),
+    ...(state.displayName ? [fact("Signed in as", state.displayName)] : []),
+    fact(state.displayName ? "Hub" : "Signed in to the hub", c.hub, state.hub ? "Hypha " + state.hub : ""),
     fact("This program", "hypha-host " + state.version, state.updates),
   );
   const tasks = new Map([...state.tasks, ...state.waitingTasks].map((t) => [t.task, t]));
@@ -511,7 +546,7 @@ function overview() {
         "grow",
         el("div", "", t.ask || ""),
         el("span", "tag", label),
-        " " + [t.project, t.harness, t.account].filter(Boolean).join(" · "),
+        " " + [t.project, t.harness && product(t.harness), t.account].filter(Boolean).join(" · "),
       );
       if (t.harness) {
         const hand = el(
@@ -545,9 +580,7 @@ function overview() {
     }
   }
   if (!rows.length)
-    rows.push(
-      el("p", "dim", c.available ? "Nothing is running." : "Turn on Take work under General when this machine is ready."),
-    );
+    rows.push(el("p", "dim", c.available ? "Nothing is running." : "Turn on Take work when this machine is ready."));
   refresh("begun", rows);
   const issues = [];
   function issue(title, reason, hint = "", page) {
@@ -559,7 +592,7 @@ function overview() {
       const reasons = el(
         "code",
         "reasons",
-        reason.map((x) => (x.folder || x.project || x.harness) + " — " + x.why).join("\\n"),
+        reason.map((x) => (x.folder || x.project || product(x.harness)) + " — " + x.why).join("\\n"),
       );
       if (reason.length > 6) {
         reasons.tabIndex = 0;
@@ -799,9 +832,10 @@ function picker(id, describe) {
           el("span", "grow", label),
           models[id] === m ? "In use" : button("Use", () => use(m), "Use " + label),
         );
-      const hint = el("small", "", "Asking " + id + "…");
+      const hint = el("small", "", "Asking " + product(id) + "…");
       hint.setAttribute("role", "status");
-      panel.replaceChildren(row("Its own default", ""), hint);
+      const own = row("Its own default", "");
+      panel.replaceChildren(own, hint);
       try {
         const reply = await (await fetch("/api/models?harness=" + encodeURIComponent(id))).json();
         if (mine !== request) return;
@@ -815,26 +849,26 @@ function picker(id, describe) {
         find.type = "search";
         find.placeholder = "Find a model";
         find.id = "mfind-" + id;
-        find.setAttribute("aria-label", "Find a model for " + id);
+        find.setAttribute("aria-label", "Find a model for " + product(id));
         results.setAttribute("aria-live", "polite");
         find.oninput = () => {
           const q = find.value.trim();
           const hits = reply.ids.filter((m) => m.toLowerCase().includes(q.toLowerCase()));
           // A short id may also be the prefix of many longer ones.
           if (hits.indexOf(q) >= 8) hits.unshift(...hits.splice(hits.indexOf(q), 1));
-          results.replaceChildren(...hits.slice(0, 8).map((m) => row(m, m)));
+          results.replaceChildren(own, ...hits.slice(0, 8).map((m) => row(m, m)));
           if (hits.length > 8) results.append(el("div", "row dim", hits.length - 8 + " more match. Keep typing."));
           if (q && reply.open && !hits.includes(q)) results.append(button("Use as typed", () => use(q)));
           else if (!hits.length) results.append(el("div", "row dim", "No model by that name."));
         };
-        panel.append(find, results);
+        panel.replaceChildren(find, results, hint);
         find.oninput();
         if (document.activeElement === change) find.focus();
       } catch {
         hint.textContent = "Could not read the model list. Close and try again.";
       }
     },
-    "Change model for " + id,
+    "Change model for " + product(id),
   );
   change.id = "mchange-" + id;
   change.setAttribute("aria-expanded", "false");
@@ -853,7 +887,7 @@ function harnesses(c) {
   function choices(value) {
     const ids = installed.filter((h) => enabled[h]);
     if (!ids.includes(value)) ids.unshift(value);
-    lead.replaceChildren(...ids.map((h) => option(h + (enabled[h] ? "" : " (cannot lead here now)"), h)));
+    lead.replaceChildren(...ids.map((h) => option(product(h) + (enabled[h] ? "" : " (cannot lead here now)"), h)));
     lead.value = value;
     for (const update of describe) update();
   }
@@ -884,7 +918,7 @@ function harnesses(c) {
         unfit || f?.canConfine === false ? "No sandboxed tasks" : "",
       ];
       summary.replaceChildren(
-        el("strong", "", id),
+        el("strong", "", product(id)),
         ...tags.filter(Boolean).map((t) => el("span", "count", t)),
         el(
           "small",
@@ -927,7 +961,7 @@ function harnesses(c) {
     const body = el(
       "div",
       "box",
-      el("label", "switch", on, el("b", "", "Lead tasks with " + id)),
+      el("label", "switch", on, el("b", "", "Lead tasks with " + product(id))),
       el("div", "two", picker(id, update), boxes),
     );
     if (f)
@@ -1021,14 +1055,19 @@ $("add").onclick = async () => {
 function pool() {
   $("confine").parentElement.hidden = $("pool").checked;
 }
+$("overviewWork").oninput = () => {
+  $("available").checked = $("overviewWork").checked;
+  edited();
+};
 for (const id of ["tasks", "days", "pool", "channel", "available", "auto", "confine"])
   $(id).oninput = () => {
+    $("overviewWork").checked = $("available").checked;
     pool();
     edited();
   };
 function fill() {
   const c = state.config;
-  $("available").checked = c.available;
+  $("overviewWork").checked = $("available").checked = c.available;
   $("auto").checked = c.autoUpdate;
   $("pool").checked = c.pool;
   $("confine").checked = c.confine.on;
@@ -1051,32 +1090,14 @@ function fill() {
 $("save").onclick = async () => {
   if (!loaded || saving || !dirty) return;
   for (const id of ["tasks", "days"])
-    if ((id === "tasks" || baseline.keepDays !== $("days").value) && (!$(id).value || !$(id).validity.valid)) {
+    if (baseline.limits[id === "tasks" ? "tasks" : "keepDays"] !== $(id).value && (!$(id).value || !$(id).validity.valid)) {
       location.hash = "general";
       $("said").textContent = "Check the numbers in General.";
       return;
     }
   const at = rev,
     v = JSON.parse(JSON.stringify(values()));
-  // An unrelated save must not resubmit a model that the harness no longer lists.
-  const changes = Object.fromEntries(Object.entries(models).filter(([h, m]) => baseline.models[h] !== m));
-  const body = {
-    available: v.available,
-    pool: v.pool,
-    ...(baseline.autoUpdate !== v.autoUpdate && { autoUpdate: v.autoUpdate }),
-    ...(baseline.channel !== v.channel && { channel: v.channel }),
-    accounts: v.accounts,
-    models: changes,
-    lead: v.lead,
-    projects: v.projects,
-    folders: v.folders,
-    limits: { tasks: +v.tasks, keepDays: +v.keepDays },
-    confine: { on: v.on, read: v.read, write: v.write, reach: v.reach },
-  };
-  if (!same(enabled, baseline.enabled)) {
-    const absent = (state.config.harnesses || []).filter((h) => !installed.includes(h));
-    body.harnesses = installed.every((h) => enabled[h]) ? null : [...absent, ...installed.filter((h) => enabled[h])];
-  }
+  const body = patch(v);
   saving = true;
   $("save").disabled = true;
   try {
