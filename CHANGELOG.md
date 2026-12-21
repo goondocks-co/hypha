@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+- The hub's pipeline is three pages behind a menu: Board (work in flight, three cards a column and a link to
+  the rest), Finished (the last seven days, ten to a page, narrowed by result) and Hosts (each machine, its
+  state, its release against the hub's, what it leads with and the work on it you may see, narrowed by
+  state). One project picker applies to all three, and every view is an address, with no script.
+- The hub's sign-in pages take the same look, and the button that grants access is the filled one.
+- A shared package holds the header, the menu and the style, for the hub's pages and the host's own page.
+
 ## v0.14.0 — 2026-12-20
 
 [Full notes](docs/releases/v0.14.0.md)
