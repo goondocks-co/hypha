@@ -442,7 +442,10 @@ harnesses it leads with and what each one's own program says its version is (`ha
 whether it confines, and what it cannot do now (`cannotPush`). The hub keeps a card whole and gives it back
 whole in `agents`: a field it does not know is neither refused nor dropped, so a host says something new
 without a release of the hub. The hub reads the few fields it routes by, and shows a host's release beside
-its name in Slack and under the pipeline page, marked "older than the hub" when it is.
+its name in Slack and under the pipeline page, marked "older than the hub" or "newer than the hub" when it
+is. A host newer than the hub is how a hub learns that a release is out without asking anything outside
+itself: the Home of that host's owner, and of each operator, then says so in one line, with the two commands
+that update a hub.
 
 When an offer arrives the host looks at it once more. Work opened by anyone but its owner is always confined,
 and runs only on a key its owner keeps on the host and lends to the project (below): never on the owner's own

@@ -15,6 +15,15 @@ release they lead to.
   `hub manifest` (the app's manifest with your hub's address filled in), `hub set` (the hub's optional
   settings and its operators), `hub log` and `hub remove`.
 - A hub's `/health` says which release it runs.
+- A hub says when it is older than a host that reports to it: on the Slack Home of that host's owner and
+  of each operator, in one line with the two commands that update a hub. `/hypha` and the pipeline page
+  mark such a host "newer than the hub".
+- `/hypha unlink @name`, typed out and not picked from Slack's list, says how a person is named and takes
+  nothing back. It used to answer as if the name were the label of a sign-in.
+- The site has a "not found" page of its own, and a test fails when the home page names a command, a
+  harness or a guide heading that the program and the docs no longer have. It found one: the home page
+  named two of the seven harnesses.
+- The setup guide says that a Windows host runs only while its owner is signed in to Windows.
 
 ## v0.13.9 — 2026-12-20
 

@@ -510,7 +510,7 @@ describe("out: a person's Home", () => {
           .split("\n")
           .filter((line: string) => line.includes("hypha-host hub update"));
       const line = (version: string) =>
-        `The hub runs \`${RELEASE}\`. The newest host release is \`${version}\`. Whoever deployed the hub can update it with \`hypha-host update\`, then \`hypha-host hub update\`.`;
+        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${version}\`. Whoever deployed the hub updates it with \`hypha-host update\`, then \`hypha-host hub update\`.`;
       expect(notice("U1")).toEqual([line(ownNewest)]);
       expect(text(slack.homeView(now, "U1")).split("\n")[0]).toBe(line(ownNewest));
       expect(notice("U3")).toEqual([line(workspaceNewest)]);
@@ -802,7 +802,7 @@ describe("in: what people say", () => {
       await people.issue(c, "U1", "mac");
       await people.issue(c, "U2", "laptop");
       const guidance =
-        "Pick the person from Slack's list as you type their name. Only an operator can take back someone else's sign-ins.";
+        "A person is named by picking them from the list Slack shows as you type `@`: a name typed out in full is not read as one. Nothing was taken back.";
       expect(slack.onCommand(c, "U1", "unlink @sam", "", ["U1"]).text).toBe(guidance);
       expect(slack.onCommand(c, "U2", "unlink @sam laptop", "", ["U1"]).text).toBe(guidance);
       expect(people.signIns(c, "U1").map((s) => s.label)).toEqual(["mac"]);
@@ -1179,7 +1179,7 @@ describe("the hub's own calls to Slack", () => {
       .poll(() => calls.map(({ method, body }) => `${method} ${body.user_id}`).sort())
       .toEqual(["/api/views.publish U2", "/api/views.publish U3"]);
     const view = (user: string) => calls.find((x) => x.body.user_id === user)!.body.view;
-    expect(view("U2").blocks[0].text.text).toContain(`The newest host release is \`${newest}\`.`);
+    expect(view("U2").blocks[0].text.text).toContain(`and a host runs \`${newest}\`.`);
     expect(JSON.stringify(view("U3").blocks)).not.toContain("hypha-host hub update");
   });
 

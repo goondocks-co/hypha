@@ -28,8 +28,8 @@ export function older(release: string, hub: string = RELEASE): boolean {
     b = SHAPE.exec(hub);
   if (!a || !b) return false;
   for (let i = 1; i <= 3; i++) {
-    const left = BigInt(a[i]!),
-      right = BigInt(b[i]!);
+    const left = Number(a[i]),
+      right = Number(b[i]);
     if (left !== right) return left < right;
   }
   return false;

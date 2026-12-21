@@ -655,7 +655,7 @@ export function homeView(
   if (newest !== RELEASE) {
     blocks.unshift(
       section(
-        `The hub runs \`${RELEASE}\`. The newest host release is \`${newest}\`. Whoever deployed the hub can update it with \`hypha-host update\`, then \`hypha-host hub update\`.`,
+        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${newest}\`. Whoever deployed the hub updates it with \`hypha-host update\`, then \`hypha-host hub update\`.`,
       ),
     );
   }
@@ -1014,7 +1014,7 @@ export function onCommand(
       // Slack sends a member ID only when someone picks a person. A typed @name is not a sign-in label.
       if (arg.startsWith("@"))
         return {
-          text: "Pick the person from Slack's list as you type their name. Only an operator can take back someone else's sign-ins.",
+          text: "A person is named by picking them from the list Slack shows as you type `@`: a name typed out in full is not read as one. Nothing was taken back.",
         };
       const [, other, label] = rest.match(/^<@([UW][A-Z0-9]+)(?:\|[^>]*)?>(?:\s+(.+))?$/) ?? [];
       if (other && other !== user) return { text: unlinkOther(c, user, other, label, operators) };
