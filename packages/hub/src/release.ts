@@ -27,12 +27,19 @@ export function older(release: string, hub: string = RELEASE): boolean {
   const a = SHAPE.exec(release),
     b = SHAPE.exec(hub);
   if (!a || !b) return false;
-  for (let i = 1; i <= 3; i++) if (a[i] !== b[i]) return Number(a[i]) < Number(b[i]);
+  for (let i = 1; i <= 3; i++) {
+    const left = BigInt(a[i]!),
+      right = BigInt(b[i]!);
+    if (left !== right) return left < right;
+  }
   return false;
 }
 
-/** What is shown of it: `0.11.1`, or `0.10.1, older than the hub`. Empty when the card names no release. */
+/** What is shown of it, with a note if it differs from the hub's. Empty when the card names no release. */
 export function shown(card: Record<string, unknown>, hub: string = RELEASE): string {
   const release = said(card);
-  return release ? `${release}${older(release, hub) ? ", older than the hub" : ""}` : "";
+  if (!release) return "";
+  if (older(release, hub)) return `${release}, older than the hub`;
+  if (older(hub, release)) return `${release}, newer than the hub`;
+  return release;
 }

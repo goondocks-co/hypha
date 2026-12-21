@@ -28,4 +28,11 @@ describe("the release an agent says it runs", () => {
     expect(shown({}, "0.11.1")).toBe("");
     expect(shown({ version: "soon" }, "0.11.1")).toBe("");
   });
+
+  it("marks a newer host release using only the three numbers", () => {
+    expect(shown({ version: "0.14.1" }, "0.13.9")).toBe("0.14.1, newer than the hub");
+    expect(shown({ version: "0.10.0-rc.1" }, "0.9.9+checkout")).toBe("0.10.0-rc.1, newer than the hub");
+    expect(shown({ version: "0.011.1" }, "0.11.0")).toBe("0.011.1, newer than the hub");
+    expect(shown({ version: "0.11.0+checkout" }, "0.11.0-rc.1")).toBe("0.11.0+checkout");
+  });
 });
