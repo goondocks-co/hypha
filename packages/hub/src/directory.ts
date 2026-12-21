@@ -19,10 +19,27 @@ function attached(c: Ctx) {
   }));
 }
 
-export async function learn(c: Ctx, read?: channels.Read, project?: string) {
+/** Slack is asked about this many channels at once, and waited for no longer than this in all. */
+const AT_ONCE = 6;
+const LEARN_MS = 5_000;
+
+/** Learn who is in the channels that matter. One that Slack has not answered for by then stays unconfirmed, which
+ * hides what is shared through it: a slow Slack must not hold up a person's own list or page. */
+export async function learn(c: Ctx, read?: channels.Read, project?: string, ms = LEARN_MS) {
   if (!read) return;
   const needed = attached(c).filter((a) => !project || a.project === project.toLowerCase());
-  for (const channel of new Set(needed.map((a) => a.channel))) await channels.learnMembers(c, read, channel);
+  const waiting = [...new Set(needed.map((a) => a.channel))];
+  let late = false,
+    timer: ReturnType<typeof setTimeout> | undefined;
+  const reading = Array.from({ length: Math.min(AT_ONCE, waiting.length) }, async () => {
+    while (!late && waiting.length) await channels.learnMembers(c, read, waiting.shift()!);
+  });
+  const end = new Promise<void>((done) => {
+    timer = setTimeout(done, ms);
+  });
+  await Promise.race([Promise.all(reading), end]);
+  late = true;
+  clearTimeout(timer);
 }
 
 export async function learnFor(c: Ctx, read: channels.Read | undefined, person: string, name: string) {

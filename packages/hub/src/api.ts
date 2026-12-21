@@ -207,7 +207,7 @@ export async function call(
       };
     }
     case "agents":
-      await directory.learn(c, read);
+      await directory.learn(c, read, (a as ToolArgs<"agents">).project);
       if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
       return { ok: true, agents: directory.visible(c, who.person, (a as ToolArgs<"agents">).project) };
     case "conversation":

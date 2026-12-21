@@ -3,6 +3,8 @@ import { expect, it } from "vitest";
 import * as api from "../src/api";
 import * as people from "../src/people";
 import { peers } from "../src/peers";
+import { rows } from "../src/db";
+import * as directory from "../src/directory";
 import { board, render } from "../src/pipeline";
 import { world, PROJECT, type World } from "./sharing";
 
@@ -258,4 +260,43 @@ it("answers whoever says its work with what other leads it may see are doing", (
     expect((await ann("declare", { agent: "alpha", working_on: "Rounding" })).other_leads).toEqual([
       { name: "beta", owner: "U2", here: true, working_on: "Euros" },
     ]);
+  }));
+
+it("asks Slack about several channels at once, only those of a named project, and does not wait for a silent one", () =>
+  world(async (w) => {
+    for (let i = 0; i < 20; i++) w.cmd("U1", "C" + i, "project add acme/repo-" + i);
+    let now = 0,
+      most = 0;
+    const asked: string[] = [];
+    const read = async (_method: string, p: Record<string, string>) => {
+      asked.push(p.channel!);
+      most = Math.max(most, ++now);
+      await new Promise((r) => setTimeout(r, 1));
+      now--;
+      return { ok: true, members: ["U1"] };
+    };
+    await directory.learn(w.c, read, "Acme/Repo-3");
+    expect(asked).toEqual(["C3"]);
+    await directory.learn(w.c, read);
+    expect(asked).toHaveLength(20);
+    expect(most).toBe(6);
+    w.clock.at += 600_000;
+    const silent: string[] = [];
+    await directory.learn(w.c, (_m, p) => (silent.push(p.channel!), new Promise(() => {})), undefined, 20);
+    expect(silent).toHaveLength(6);
+    expect(directory.knows(w.c, "U1", "U2", "acme/repo-3")).toBe(false);
+  }));
+
+it("keeps a few marks for each reader, however often the others change", () =>
+  world(async (w) => {
+    const { ann, poll } = await reader(w);
+    const marks = [(await poll()).mark];
+    for (let i = 0; i < 9; i++) {
+      await ann("declare", { ...lead("busy"), working_on: "Step " + i });
+      marks.push((await poll(marks.at(-1))).mark);
+    }
+    expect(rows(w.c, "SELECT id FROM peer_marks")).toHaveLength(4);
+    // An answer lost on the way is told again from the mark before it. One long gone gets the whole list.
+    expect((await poll(marks.at(-2))).body).toContain("Changed: busy");
+    expect((await poll(marks[0])).body).toContain("Tasks at work");
   }));

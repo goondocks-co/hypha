@@ -145,7 +145,7 @@ function dropUsage(c: Ctx, cutoff: number): boolean {
 
 function dropTransient(c: Ctx, now: number, cutoff: number): boolean {
   const batches: [string, string, number][] = [
-    ["peer_marks", "at < ?", cutoff],
+    ["peer_marks", "at < ?", Math.max(cutoff, now - 7 * DAY_MS)],
     ["events", "task_id IS NULL AND conversation IS NULL AND at < ?", cutoff],
     ["inbox", "task_id IS NULL AND conversation IS NULL AND at < ?", cutoff],
     ["slack_seen", "at < ?", now - DAY_MS],

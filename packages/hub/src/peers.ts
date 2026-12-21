@@ -11,6 +11,9 @@ import * as tasks from "./tasks";
 type Lead = { name: string; owner: string; address: string; work?: string; returned: number };
 type Mark = { leads: Lead[]; initial: boolean; asked?: number };
 const LIMIT = 12;
+/** A reader comes back with its newest mark, or with one a little older when an answer was lost on the way. One
+ * whose mark is gone is only told the whole list again. */
+const MARKS_KEPT = 4;
 const HOUR = 3600000;
 
 function working(c: Ctx, project: string) {
@@ -184,5 +187,11 @@ export async function peers(
     latest?.roster === snapshot
       ? latest.id
       : first(c, "INSERT INTO peer_marks(reader,roster,at) VALUES(?,?,?) RETURNING id", reader, snapshot, c.now())!.id;
+  c.sql.exec(
+    "DELETE FROM peer_marks WHERE reader=? AND id NOT IN (SELECT id FROM peer_marks WHERE reader=? ORDER BY id DESC LIMIT ?)",
+    reader,
+    reader,
+    MARKS_KEPT,
+  );
   return { ok: true, body: lines.join("\n"), mark: String(mark) };
 }
