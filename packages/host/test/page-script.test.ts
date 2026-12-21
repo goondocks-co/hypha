@@ -299,6 +299,34 @@ describe("the host's own page, as a browser runs it", () => {
     );
     expect(asked.at(-1)).toBe("/api/models?harness=" + id);
   }
+  it("offers the union then follows the unsaved model and explains a reset", async () => {
+    await look();
+    expect($("echange-pi")).toBeNull();
+    const panel = "#panel-codex ";
+    const answer = { ok: true, ids: ["small", "large"], efforts: { small: ["low"], large: ["low", "xhigh"] } };
+    reply = answer;
+    $("echange-codex").click();
+    const levels = () => first(panel + ".efforts");
+    await until(() => !!levels().textContent?.includes("xhigh"), "union");
+    expect(levels().children).toHaveLength(3);
+    expect(levels().textContent).toStartWith("Its own defaultIn use");
+    expect($("panel-codex").textContent).toContain("decides which model");
+    first(panel + ".efforts .row:last-child button").click();
+    expect($("changed").textContent).toBe("1 setting");
+    expect(first(panel + "summary").textContent).toContain(" · xhigh");
+    await save();
+    expect(sent).toEqual({ efforts: { codex: "xhigh" } });
+    await open("codex", answer);
+    first(panel + ".models .rows button").click();
+    expect($("panel-codex").textContent).toContain("small does not take xhigh");
+    $("echange-codex").click();
+    await until(() => !!levels().textContent?.includes("low"), "small levels");
+    expect(levels().textContent).toBe("Its own defaultIn uselowUse");
+    await save();
+    expect(sent).toEqual({ models: { codex: "small" }, efforts: { codex: "" } });
+    delete cfg.models.codex;
+    await look();
+  });
   it("asks for models on opening and narrows a closed list without accepting unknown names", async () => {
     const n = asked.length;
     await look();

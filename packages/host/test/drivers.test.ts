@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AGENTS, acp } from "../src/drivers/acp";
 import { claude } from "../src/drivers/claude";
 import { codex } from "../src/drivers/codex";
 import { pi } from "../src/drivers/pi";
@@ -21,6 +22,36 @@ const feed = (d: typeof claude, lines: unknown[]) => {
   return { t, steps };
 };
 
+it("adds only the requested effort to a native command", () => {
+  const s = { ...setup(), model: "example" };
+  for (const [driver, flag, value] of [
+    [claude, "--effort", "high"],
+    [codex, "-c", "model_reasoning_effort=high"],
+  ] as const) {
+    const cmd = driver.turn({ ...s, effort: "high" }, "go");
+    const i = cmd.indexOf(value);
+    expect(cmd.splice(i - 1, 2)).toEqual([flag, value]);
+    expect(cmd).toEqual(driver.turn(s, "go"));
+  }
+  expect(pi.turn({ ...s, effort: "high" }, "go")).toEqual(pi.turn(s, "go"));
+});
+it("passes effort only to ACP agents that take it", () => {
+  const s = setup();
+  for (const a of AGENTS) {
+    const d = acp(a);
+    const conf = () => JSON.parse(readFileSync(join(s.dir, "acp.json"), "utf8"));
+    d.prepare(s);
+    expect(conf().effort).toBeUndefined();
+    if (a.name === "grok") expect(a.env!(conf(), {})).toEqual({});
+    d.prepare({ ...s, effort: "high" });
+    if (a.name === "kiro") {
+      expect(a.effortArgs!(conf().effort)).toEqual(["--effort", "high"]);
+      expect(a.effortArgs!("auto")).toEqual([]);
+    } else if (a.name === "grok")
+      expect(a.env!(conf(), {})).toEqual({ GROK_CONFIG: '{"models":{"default_reasoning_effort":"high"}}' });
+    else expect(conf().effort).toBeUndefined();
+  }
+});
 describe("Claude Code", () => {
   it("is started with its instructions, Hypha's tools alone, and no token on the command line or on disk", () => {
     const s = setup();

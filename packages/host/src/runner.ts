@@ -70,6 +70,7 @@ export interface Settings {
   lead: string;
   driver: Driver;
   model?: string;
+  effort?: string;
   /** Null: the lead runs outside the sandbox. Only for work the host's owner opened themselves. */
   sandbox: Sandbox | null;
   /** Opened by someone other than this host's owner: it runs on a key lent for its harness, never on the owner's sign-in. */
@@ -297,6 +298,9 @@ async function go(
   waited?: Waiting,
 ): Promise<Outcome> {
   const log = (text: string) => s.log(`${taskId} ${text}`);
+  if (s.effort && !s.driver.models?.effort)
+    log(`${s.driver.product} takes no separate effort. The setting was ignored.`);
+
   const now = s.leaseNow ?? leaseNow,
     leaseMs = s.leaseMs ?? LEASE_MS;
   // The wait that is written down for this run now: while there is one, what arrives is added to it before
@@ -1133,6 +1137,7 @@ async function setUpLead(
       ...(noPr && { noPullRequest: noPr }),
     }),
     hub: { url: s.hubUrl, tokenEnv: "HYPHA_TASK_TOKEN" },
+    ...(s.effort && s.driver.models?.effort && { effort: s.effort }),
     ...(s.model && { model: s.model }),
   };
   const env: Record<string, string> = {

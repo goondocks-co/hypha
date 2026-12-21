@@ -22,6 +22,7 @@ export interface Config {
   lead: string;
   /** A model for a harness, when its own default is not wanted. */
   models: Record<string, string>;
+  efforts: Record<string, string>;
   /**
    * The accounts of each harness that the owner's own tasks may run on (accounts.ts): "default" for the
    * harness's own folder, or another account's folder. A harness left out runs on its default account alone.
@@ -101,6 +102,7 @@ export const defaults = (): Config => ({
   harnesses: null,
   lead: "claude",
   models: {},
+  efforts: {},
   accounts: {},
   limits: { tasks: 2, keepDays: 7 },
   // The owner's own work runs as the owner does, with the owner's whole set-up: it is their machine. Running

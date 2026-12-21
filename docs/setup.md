@@ -361,7 +361,8 @@ the next session that starts. If the new file cannot be put in place, the old on
 A host leads your own work with five more harnesses. Four speak the Agent Client Protocol (ACP) themselves
 and are led over it. Pi does not, and is led on its own commands, as Claude Code and Codex are. There is
 nothing to install beside the harness and nothing to set: one the host finds is listed under **Lead** on its
-page and in its card, and leads when you choose it there.
+page and in its card, and leads when you choose it there. Under **Harnesses**, choose a model and,
+where the harness offers it, the effort to use with that model.
 
 | Harness | Found when | Signed in is asked with | Reports | Take a session up yourself | Delete a session |
 |---|---|---|---|---|---|
@@ -994,6 +995,7 @@ workspace's and the project's, and stay.
 | Projects → Take work on | Every project found | Choose **Only the ones I pick** to add or remove projects by name |
 | Harnesses → Lead tasks | all installed | Open a harness to turn it off. Choose another default first if needed |
 | Harnesses → Model | Its own default | **Change** asks the harness for models. Search by name. **Use as typed** appears only if the harness accepts other names |
+| Harnesses → Effort | Its own default | **Change** lists the levels for the model above. With no model picked, it lists all levels the harness reports |
 | Days a failed task's branch is kept | 7 | From 0 to 90 days on the remote, also for stopped tasks |
 | Releases to follow | Stable | In **General**, choose whether to include betas and release candidates. The update command can also set the channel |
 | Default harness | `claude` | Choose an installed harness. Another is used if it is not installed, cannot start inside the sandbox (the page says so, and why) or, for other people's tasks, has no lent key |

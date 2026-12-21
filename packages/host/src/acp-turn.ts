@@ -77,13 +77,16 @@ export async function acpTurn(argv: string[], agents: Agent[] = AGENTS): Promise
     return 127;
   }
   const instructions = readFileSync(conf.instructions, "utf8");
-  const child = Bun.spawn([...first, ...agent.speak], {
-    cwd: conf.cwd,
-    env: { ...process.env, ...agent.env?.(conf, process.env) },
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const child = Bun.spawn(
+    [...first, ...agent.speak, ...(conf.effort && agent.effortArgs ? agent.effortArgs(conf.effort) : [])],
+    {
+      cwd: conf.cwd,
+      env: { ...process.env, ...agent.env?.(conf, process.env) },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
   let errors = "",
     gone = false;
   const drained = (async () => {

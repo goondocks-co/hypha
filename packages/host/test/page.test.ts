@@ -383,6 +383,7 @@ switch (process.argv.slice(2).join(" ")) {
     config,
     changes: () => changes,
     good,
+    standIn,
     codex,
     after: (ms: number) => (time += ms),
     starts: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []),
@@ -390,16 +391,79 @@ switch (process.argv.slice(2).join(" ")) {
     get: (harness: string, headers?: Record<string, string>) =>
       fetch(`${at}/api/models?harness=${encodeURIComponent(harness)}`, headers && { headers }),
     state: () => fetch(at + "/api/state").then((r) => r.json()),
-    save: (models: Record<string, string>) =>
+    save: (models?: Record<string, string>, efforts?: Record<string, string>) =>
       fetch(at + "/api/config", {
         method: "POST",
         headers: { origin: at, "content-type": "application/json" },
-        body: JSON.stringify({ models }),
+        body: JSON.stringify({ models, efforts }),
       }),
   };
 }
 
 describe("model discovery on the host's own page", () => {
+  it("reads shared levels and keeps the models when help fails", async () => {
+    const m = modelPage();
+    m.standIn(
+      "claude",
+      `if(process.argv.includes("--help")) console.log("--model <name> alias ('sonnet')\\n--effort <level> (low, high)")`,
+    );
+    expect(await (await m.get("claude")).json()).toMatchObject({ ids: ["sonnet"], efforts: ["low", "high"] });
+    m.standIn("opencode", 'console.log("provider/name")');
+    expect(await (await m.get("opencode")).json()).toEqual({
+      ok: true,
+      asked: "opencode models",
+      ids: ["provider/name"],
+      open: true,
+    });
+    m.standIn(
+      "kiro-cli",
+      `if(process.argv.includes("--help"))process.exit(1);
+    if(process.argv.includes("--list-models"))console.log(JSON.stringify({models:[{model_id:"first"}]}))`,
+    );
+    expect(await (await m.get("kiro")).json()).toEqual({
+      ok: true,
+      asked: "kiro-cli chat --list-models --format json",
+      ids: ["first"],
+      open: false,
+    });
+    m.after(600001);
+    m.standIn(
+      "kiro-cli",
+      `if(process.argv.includes("--help"))console.log("--effort <level> (e.g. low, high)");
+    if(process.argv.includes("--list-models"))console.log(JSON.stringify({models:[{model_id:"first"}]}))`,
+    );
+    expect((await (await m.get("kiro")).json()).efforts).toEqual(["auto", "low", "high"]);
+  });
+  it("checks effort against the pending or saved model before writing any settings", async () => {
+    const m = modelPage(),
+      before = structuredClone(m.config);
+    m.codex(
+      'console.log(JSON.stringify([{slug:"a",supported_reasoning_levels:["low"]},{id:"b",supported_reasoning_levels:[{effort:"high"}]},{slug:"hidden",visibility:"hide",supported_reasoning_levels:["max"]}]))',
+    );
+    expect(await (await m.get("codex")).json()).toMatchObject({
+      ids: ["a", "b"],
+      efforts: { a: ["low"], b: ["high"] },
+    });
+    expect(m.starts()).toEqual(["codex"]);
+    expect((await m.save(undefined, { codex: " high " })).ok).toBeTrue();
+    expect(JSON.parse(m.disk())).toEqual({ ...before, efforts: { codex: "high" } });
+    const disk = m.disk();
+    for (const patch of [{ codex: "low", unknown: "high" }, { codex: "max" }])
+      expect((await m.save(undefined, patch)).status).toBe(400);
+    expect((await m.save({ codex: "a" })).status).toBe(400);
+    expect((await m.save({ codex: "a" }, { codex: "high" })).status).toBe(400);
+    expect(m.disk()).toBe(disk);
+    expect((await m.save({ codex: "a" }, { codex: "low" })).ok).toBeTrue();
+    const saved = m.disk();
+    expect((await m.save(undefined, { codex: "high" })).status).toBe(400);
+    expect(m.disk()).toBe(saved);
+    expect((await m.save(undefined, { codex: " " })).ok).toBeTrue();
+    expect(JSON.parse(m.disk()).efforts).toEqual({});
+    m.after(600001);
+    expect((await m.save(undefined, { codex: "new" })).ok).toBeTrue();
+    expect(JSON.parse(m.disk()).efforts).toEqual({ codex: "new" });
+    expect((await m.save({ grok: "example-high-fast" }, { grok: "low" })).status).toBe(400);
+  });
   it("asks on demand, coalesces concurrent requests, and keeps a list for ten minutes", async () => {
     const m = modelPage();
     const state = await m.state();
