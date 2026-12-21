@@ -9,7 +9,7 @@
         "source": "git-subdir",
         "url": "https://github.com/goondocks-co/hypha.git",
         "path": "packages/plugin",
-        "ref": "v0.13.8"
+        "ref": "v0.13.9"
       },
       "description": "Take part in your team's Hypha from Claude Code: this session is listed, can be reached from Slack, and can hand work to other agents and machines."
     }
