@@ -380,6 +380,58 @@ describe("a partitioned task", () => {
 });
 
 describe("a task on a host", () => {
+  it.each([0, 3])(
+    "counts git starts through a push, %i unchanged polls and a pull request",
+    async (polls) => {
+      const ready = Promise.withResolvers<void>();
+      const d = harness(
+        [
+          `${commitAndSay("ready")} && while [ ! -e pr-ready ]; do sleep 0.01; done; ${say("PR: https://example.test/pull/1\\nVERDICT: done")}`,
+        ],
+        (line) => {
+          if (line === "SAY ready") ready.resolve();
+        },
+      );
+      const { h, of } = hub(),
+        w = world(d, h),
+        starts = spyOn(Bun, "spawn"),
+        keep = going.keep,
+        kept = spyOn(going, "keep").mockImplementation((dir, task) => {
+          keep(dir, task);
+          saved.resolve();
+        });
+      let saved = Promise.withResolvers<void>();
+      jest.useFakeTimers();
+      const r = run(w.settings, "T-1");
+      try {
+        await ready.promise;
+        // Each look writes down where the branches are before the next interval begins.
+        for (let i = 0; i <= polls; i++) {
+          saved = Promise.withResolvers<void>();
+          await tick(20_000);
+          await saved.promise;
+          await tick(0);
+        }
+        sh(w.remote, "update-ref", "refs/pull/1/head", "refs/heads/hypha/t-1");
+        writeFileSync(join(w.settings.tasksDir, "T-1", "work", "pr-ready"), "");
+        expect((await r.done).ended).toBe("completed");
+        expect(of("complete")[0].result).toContain("Pull request: https://example.test/pull/1");
+        // The host also asks about its own git settings once a minute, independently of tasks.
+        const calls = starts.mock.calls.map(([cmd]) => cmd).filter((cmd) => Array.isArray(cmd) && cmd[0] === "git");
+        const settings = calls.filter((cmd) => Array.isArray(cmd) && cmd[1] === "config" && cmd[2] === "--get-regexp");
+        expect(settings.length).toBeLessThanOrEqual(polls ? 2 : 1);
+        expect(calls).toHaveLength(22 + 2 * polls + settings.length);
+      } finally {
+        r.abandon("test is over");
+        jest.useRealTimers();
+        await r.done;
+        kept.mockRestore();
+        starts.mockRestore();
+      }
+    },
+    20_000,
+  );
+
   it("is claimed, worked on its own branch, shared, handed back and reported with what the host saw", async () => {
     const d = harness([commitAndSay("Added the file.\\nVERDICT: done")]),
       { h, of } = hub(),

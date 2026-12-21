@@ -494,6 +494,46 @@ describe("a task's copy", () => {
     expect(await collect(work)).toMatchObject({ ahead: 0, log: [] });
   });
 
+  it("writes the owner's identity and turns off signing in the work copy even when either setting is missing", async () => {
+    const w = world(),
+      name = 'Pat "P" Example',
+      email = "pat@example.test";
+    const global = process.env.GIT_CONFIG_GLOBAL;
+    // A missing setting in the checkout must not pick up the test machine's own name or address.
+    process.env.GIT_CONFIG_GLOBAL = join(w.top, "empty");
+    try {
+      sh(w.checkout, "config", "user.name", name);
+      sh(w.checkout, "config", "--unset", "user.email");
+      const first = await prepare(w.project, "T-12", join(w.top, "T-12"));
+      expect(sh(first.dir, "config", "--local", "user.name")).toBe(name);
+      expect(sh(first.dir, "config", "--local", "user.email")).toBe("hypha@localhost");
+      expect(sh(first.dir, "config", "--local", "commit.gpgsign")).toBe("false");
+      expect(sh(first.dir, "config", "--local", "tag.gpgsign")).toBe("false");
+      sh(w.checkout, "config", "--unset", "user.name");
+      sh(w.checkout, "config", "user.email", email);
+      const second = await prepare(w.project, "T-13", join(w.top, "T-13"));
+      expect(sh(second.dir, "config", "--local", "user.name")).toBe("Hypha");
+      expect(sh(second.dir, "config", "--local", "user.email")).toBe(email);
+    } finally {
+      if (global === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = global;
+    }
+  });
+
+  it("counts a new commit and shows it first in the log after an unchanged collection", async () => {
+    const w = world(),
+      work = await prepare(w.project, "T-12", join(w.top, "T-12"));
+    commit(work.dir, "one", "first");
+    const first = await collect(work);
+    expect(first.ahead).toBe(1);
+    expect(first.log).toEqual([expect.stringMatching(/^\S+ add one$/)]);
+    expect(await collect(work)).toEqual(first);
+    commit(work.dir, "two", "second");
+    const next = await collect(work);
+    expect(next.ahead).toBe(2);
+    expect(next.log).toEqual([expect.stringMatching(/^\S+ add two$/), ...first.log]);
+  });
+
   it("gives a URL remote in the task copy a credential-free display address", async () => {
     const w = world();
     const display = "https://example.test/acme/app.git";

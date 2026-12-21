@@ -651,7 +651,37 @@ async function copy(
   if (!begun) await git(hostGit, ["branch", branch, start]);
   const baseAt = await git(hostGit, ["rev-parse", `refs/heads/${start}`]);
 
-  await git(null, ["clone", "--no-hardlinks", "--quiet", "--branch", branch, hostGit, dir], 600_000);
+  // The last setting for each key wins. A name can itself contain a newline, so ask git to end each
+  // setting with a zero byte. No signing key is inside a task.
+  const identity = await tryGit(p.path, ["config", "--null", "--get-regexp", "^user\\.(name|email)$"]);
+  let name = "",
+    email = "";
+  for (const setting of identity.split("\0")) {
+    const [key, ...lines] = setting.split("\n");
+    if (key === "user.name") name = lines.join("\n").trim();
+    if (key === "user.email") email = lines.join("\n").trim();
+  }
+  await git(
+    null,
+    [
+      "clone",
+      "--no-hardlinks",
+      "--quiet",
+      "--branch",
+      branch,
+      "-c",
+      `user.name=${name || "Hypha"}`,
+      "-c",
+      `user.email=${email || "hypha@localhost"}`,
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "tag.gpgsign=false",
+      hostGit,
+      dir,
+    ],
+    600_000,
+  );
   // Only the host's repository uses the owner's remote as configured.
   const url = URL.parse(p.remote);
   let display = isAbsolute(p.remote) ? p.remote : "";
@@ -665,13 +695,6 @@ async function copy(
   }
   if (display) await git(dir, ["remote", "set-url", "origin", display]);
   else await git(dir, ["remote", "remove", "origin"]);
-  // Commits are made in the owner's name, as in their own checkout. Nothing is signed: no key is inside a task.
-  for (const key of ["user.name", "user.email"]) {
-    const v = (await tryGit(p.path, ["config", key])) || (key === "user.name" ? "Hypha" : "hypha@localhost");
-    await git(dir, ["config", key, v]);
-  }
-  await git(dir, ["config", "commit.gpgsign", "false"]);
-  await git(dir, ["config", "tag.gpgsign", "false"]);
   return { task, root, dir, hostGit, branch, base, baseAt, from, resumed, shared };
 }
 
@@ -687,6 +710,10 @@ export interface Progress {
 /** The task's own commits: those on its branch that nothing it started from has. */
 const own = (w: Work) => [`refs/heads/${w.branch}`, `^${w.baseAt}`, ...w.from.slice(1).map((b) => `^refs/heads/${b}`)];
 
+// Only the task's own branches move in the host's copy. Its base and the other tasks' branches were
+// fixed when it was made. Keep the last count and log out of the record written for a restart.
+const last = new WeakMap<Work, { refs: string; ahead: number; log: string[] }>();
+
 /** Bring what the lead has committed into the host's repository, and say how far it has got. */
 export async function collect(w: Work): Promise<Progress> {
   // A file address, so git speaks to `work` as it would to any other machine instead of reaching into its files.
@@ -701,21 +728,21 @@ export async function collect(w: Work): Promise<Progress> {
     ...mine(w.branch),
   ]);
   const heads: Record<string, string> = {};
-  for (const l of (
-    await git(w.hostGit, [
-      "for-each-ref",
-      "--format=%(refname:short) %(objectname)",
-      `refs/heads/${w.branch}`,
-      `refs/heads/${w.branch}.*`,
-    ])
-  )
-    .split("\n")
-    .filter(Boolean)) {
+  const refs = await git(w.hostGit, [
+    "for-each-ref",
+    "--format=%(refname:short) %(objectname)",
+    `refs/heads/${w.branch}`,
+    `refs/heads/${w.branch}.*`,
+  ]);
+  for (const l of refs.split("\n").filter(Boolean)) {
     const [n, sha] = l.split(" ");
     heads[n!] = sha!;
   }
+  const previous = last.get(w);
+  if (previous && previous.refs === refs) return { ahead: previous.ahead, heads, log: [...previous.log] };
   const ahead = Number(await git(w.hostGit, ["rev-list", "--count", ...own(w)]));
   const log = (await git(w.hostGit, ["log", "--format=%h %s", "-50", ...own(w)])).split("\n").filter(Boolean);
+  last.set(w, { refs, ahead, log: [...log] });
   return { ahead, heads, log };
 }
 
