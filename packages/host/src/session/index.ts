@@ -349,6 +349,7 @@ function due(e: Listed) {
  * answer cannot undo a more recent one or bring back a session that has gone. */
 async function peers(k: string, e: Listed, at: At, turn = false, stop?: AbortSignal) {
   if (e.kind !== "session" || e.mode !== "reachable" || e.seen === false || (turn && !due(e))) return;
+  if (Date.now() < (e.askAfter ?? 0)) return;
   const a = await ask(
     at,
     e.harness ?? "",
@@ -364,9 +365,10 @@ async function peers(k: string, e: Listed, at: At, turn = false, stop?: AbortSig
   };
   if (a?.status === 204) return;
   if (a?.status !== 200 || !a.given || !a.text) {
-    // An old or absent hub costs at most one unsuccessful try per session.
+    // An older hub will never answer. A slow or absent one may soon, so it is only left alone for a while.
     const now = current();
-    if (now) place.record(k, { ...now, seen: false });
+    if (now)
+      place.record(k, { ...now, ...(!a || a.status >= 500 ? { askAfter: Date.now() + 120_000 } : { seen: false }) });
     return;
   }
   return {
@@ -385,7 +387,8 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
     quiet = !!pending,
     say = (text: string) => (pending ? pending.push(text) : io.out(d.say("declare", text)));
   if (!quiet) {
-    place.active(k, "");
+    // A harness that compacts in the middle of a turn calls this hook too, and the turn goes on.
+    if (!input.compacted) place.active(k, "");
     place.sweep();
     if (BUILT && process.platform === "win32") clearOld(process.execPath);
     // Where no host runs, a session's first hook is all that does: at most once a day it starts an updater

@@ -198,8 +198,10 @@ export type Entry = { headless?: true } & (
        * given any.
        */
       guide?: string;
-      /** The last news given to this session. False means the hub could not answer. */
+      /** The last news given to this session. False means the hub is older and has none to give. */
       seen?: string | false;
+      /** The hub did not answer for news. It is not asked again before this. */
+      askAfter?: number;
       /** When work was last shown during a turn, across waiter changes. */
       newsAt?: number;
     }

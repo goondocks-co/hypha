@@ -123,6 +123,7 @@ export const codex: SessionDriver = {
       cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
       ...(typeof j.turn_id === "string" && { turn: j.turn_id }),
       stop: j.hook_event_name === "Stop",
+      compacted: j.source === "compact",
       steering: j.prompt === STEER,
       headless: headless(j.transcript_path),
       helper: typeof j.agent_id === "string" && j.agent_id !== "",

@@ -1,6 +1,15 @@
 // The hub's recorded replies, delivered through the lines the two harnesses run.
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { machine, SHELLS } from "./standin";
 import claude from "../../plugin/hooks/hooks.json";
@@ -60,7 +69,7 @@ it("asks an older hub only once and still delivers its offers", async () => {
   expect(m.hub.missing).toEqual(["peers"]);
 });
 
-it("stops asking after the first unanswered read without holding up later prompts", async () => {
+it("leaves a slow hub alone for two minutes, then gives the whole introduction", async () => {
   m.hub.on.peers = async () => {
     await Bun.sleep(2000);
   };
@@ -68,7 +77,28 @@ it("stops asking after the first unanswered read without holding up later prompt
   m.hub.given = ["nothing waiting", "peers at the start"];
   expect((await m.run(sh, prompt)).out).toBe("");
   expect(requests()).toHaveLength(1);
+  // The two minutes pass.
+  const dir = join(m.top, "state", "sessions");
+  const file = readdirSync(dir)
+    .map((f) => join(dir, f))
+    .find((f) => readFileSync(f, "utf8").includes("askAfter"))!;
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), askAfter: 1 }));
+  delete m.hub.on.peers;
+  m.hub.given = ["nothing waiting", "peers at the start"];
+  expect((await m.run(sh, prompt)).out).toMatch(/settle who does what[\s\S]+Other leads: none/);
 }, 10000);
+
+it("keeps a turn going through a compaction, and tells the leads again", async () => {
+  const active = () => readdirSync(join(m.top, "state", "sessions")).some((f) => f.endsWith(".active"));
+  await m.run(sh, declare);
+  await m.run(sh, prompt);
+  expect(active()).toBe(true);
+  m.hub.given = ["signed in", "peers at the start"];
+  expect((await m.run(sh, declare, { source: "compact" })).out).toContain("Other leads: none");
+  expect(active()).toBe(true);
+  await m.run(sh, declare, { source: "resume" });
+  expect(active()).toBe(false);
+});
 
 it("gives the whole introduction at a prompt that first lists the session", async () => {
   const result = await m.run(sh, submit);

@@ -36,6 +36,7 @@ export const claude: SessionDriver = {
       session: typeof j.session_id === "string" ? j.session_id : "",
       cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
       stop: j.hook_event_name === "Stop",
+      compacted: j.source === "compact",
       headless: this.current(env).headless === true,
       helper: typeof j.agent_id === "string" && j.agent_id !== "",
     };
