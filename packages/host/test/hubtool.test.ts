@@ -1,0 +1,459 @@
+// `hypha-host hub`: what it tells Wrangler, what it writes down, and what it refuses. Cloudflare, the keyboard
+// and the hub's answer are stood in for; the folder it deploys from and the record it keeps are real files.
+import { describe, expect, it } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import own from "../../hub/wrangler.jsonc";
+import { config, deployed, hub, madeBy, nodeIsEnough, readRecord, slackManifest, type World } from "../src/hubtool";
+
+const ONE = "a".repeat(32),
+  TWO = "b".repeat(32),
+  V1 = "11111111-1111-4111-8111-111111111111",
+  V2 = "22222222-2222-4222-8222-222222222222";
+
+/** A world with a Cloudflare of two accounts, in which a deploy answers as Wrangler does. */
+function world(
+  over: Partial<World> & { answers?: (string | null)[]; there?: string | null; secrets?: string[]; live?: string } = {},
+) {
+  const dir = mkdtempSync(join(tmpdir(), "hypha-hubtool-"));
+  const calls: { args: string[]; account?: string; input?: string }[] = [],
+    said: string[] = [],
+    asked: [string, boolean][] = [],
+    answers = [...(over.answers ?? [])];
+  const vars: Record<string, string> = {};
+  let serving = over.there ?? null,
+    live = over.live;
+  const w: World = {
+    async wrangler(args, o) {
+      calls.push({ args, ...o });
+      const [a, b] = args;
+      if (a === "whoami")
+        return {
+          code: 0,
+          out: JSON.stringify({
+            loggedIn: true,
+            accounts: [
+              { id: ONE, name: "Mine" },
+              { id: TWO, name: "Work" },
+            ],
+          }),
+        };
+      if (a === "deployments" && b === "status")
+        return serving
+          ? { code: 0, out: JSON.stringify({ versions: [{ version_id: serving, percentage: 100 }] }) }
+          : { code: 1, out: "This Worker does not exist" };
+      if (a === "deploy") {
+        // As Cloudflare does with --keep-vars: what the file names is set, and the rest stays.
+        Object.assign(
+          vars,
+          (JSON.parse(readFileSync(join(w.stage, "wrangler.json"), "utf8")) as { vars?: Record<string, string> }).vars,
+        );
+        serving = serving === V1 ? V2 : V1;
+        live = w.release; // the hub then says the release it was given
+        return {
+          code: 0,
+          out: `Uploaded x\n  https://hypha-hub.example.workers.dev\nCurrent Version ID: ${serving}\n`,
+        };
+      }
+      if (a === "secret" && b === "list")
+        return { code: 0, out: JSON.stringify((over.secrets ?? []).map((name) => ({ name, type: "secret_text" }))) };
+      if (a === "secret" && b === "bulk") return { code: 0, out: "done" };
+      if (a === "rollback") return ((serving = args[1]!), (live = "0.13.9"), { code: 0, out: "rolled back" });
+      if (a === "versions" && b === "view")
+        return {
+          code: 0,
+          out: JSON.stringify({
+            resources: {
+              bindings: [
+                ...Object.entries(vars).map(([name, text]) => ({ name, type: "plain_text", text })),
+                ...(over.secrets ?? []).map((name) => ({ name, type: "secret_text" })),
+              ],
+            },
+          }),
+        };
+      if (a === "delete") return ((serving = null), { code: 0, out: "Successfully deleted" });
+      if (a === "kv" && args[2] === "list")
+        return {
+          code: 0,
+          out: JSON.stringify([
+            { id: "k1", title: "hypha-hub-oauth-kv" },
+            { id: "k2", title: "another-oauth-kv" },
+          ]),
+        };
+      if (a === "kv" && args[2] === "delete") return { code: 0, out: "deleted" };
+      return { code: 1, out: "not stood in for" };
+    },
+    async ask(question, hidden = false) {
+      asked.push([question, hidden]);
+      return answers.length ? answers.shift()! : null;
+    },
+    say: (line) => void said.push(line),
+    bundle: async () => '// hypha-hub {"wrangler":"4.173.1","node":">=22.19.0"}\nexport default {};\n',
+    health: async () => (live ? { ok: true, release: live } : null),
+    recordFile: join(dir, "home", "hub.json"),
+    stage: join(dir, "stage"),
+    release: "0.14.0",
+    ...over,
+  };
+  return { w, calls, said, asked, dir, run: (...rest: string[]) => hub(rest, w) };
+}
+
+describe("the configuration a hub is deployed from", () => {
+  it("is the hub's own, pointed at the built file and at the operator's account", () => {
+    const c = config({ account: ONE, name: "team-hub" });
+    expect(c).toMatchObject({
+      name: "team-hub",
+      account_id: ONE,
+      main: "worker/index.js",
+      no_bundle: true,
+      find_additional_modules: false,
+    });
+    // Everything else is what the hub's own file says: its bindings, its storage classes, its flags.
+    for (const key of [
+      "compatibility_date",
+      "compatibility_flags",
+      "durable_objects",
+      "kv_namespaces",
+      "migrations",
+      "observability",
+    ])
+      expect(c[key]).toEqual((own as Record<string, unknown>)[key]);
+    // Not its settings: the Worker keeps the ones it has, and a file that named the defaults would undo them.
+    expect(c.vars).toBeUndefined();
+    expect(config({ account: ONE, name: "h" }, { RETAIN_DAYS: "30" }).vars).toEqual({ RETAIN_DAYS: "30" });
+    expect(c.routes).toBeUndefined();
+    expect(c.$schema).toBeUndefined();
+    expect(config({ account: ONE, name: "h", domain: "hypha.example.com" }).routes).toEqual([
+      { pattern: "hypha.example.com", custom_domain: true },
+    ]);
+  });
+
+  it("fills the Slack app's manifest with the hub's address, everywhere it is named", () => {
+    const m = slackManifest("https://hypha.example.com");
+    expect(m).not.toContain("YOUR-HUB-ADDRESS");
+    const parsed = JSON.parse(m) as {
+      oauth_config: { redirect_urls: string[] };
+      settings: { event_subscriptions: { request_url: string } };
+    };
+    expect(parsed.oauth_config.redirect_urls).toEqual([
+      "https://hypha.example.com/oauth/slack/callback",
+      "https://hypha.example.com/pipeline/callback",
+    ]);
+    expect(parsed.settings.event_subscriptions.request_url).toBe("https://hypha.example.com/slack/events");
+    // The first paste has no events: the hub cannot answer Slack's check of their address yet.
+    const first = JSON.parse(slackManifest("https://hypha.example.com", true)) as { settings: Record<string, unknown> };
+    expect(first.settings.event_subscriptions).toBeUndefined();
+    expect(first.settings.interactivity).toEqual(JSON.parse(m).settings.interactivity);
+  });
+
+  it("reads what a deploy printed, what built the hub, and whether a Node is new enough", () => {
+    expect(deployed(`x\n  https://a-b.c.workers.dev\nCurrent Version ID: ${V1}\n`)).toEqual({
+      version: V1,
+      url: "https://a-b.c.workers.dev",
+    });
+    expect(deployed("failed")).toEqual({ version: null, url: null });
+    expect(madeBy('// hypha-hub {"release":"0.14.0","wrangler":"4.173.1","node":">=22.19.0"}\ncode')).toEqual({
+      release: "0.14.0",
+      wrangler: "4.173.1",
+      node: ">=22.19.0",
+    });
+    expect(madeBy('// hypha-hub {"wrangler":"4.173.1"}\ncode')).toBeNull();
+    expect(madeBy("code")).toBeNull();
+    expect([
+      nodeIsEnough("v22.19.0", ">=22.19.0"),
+      nodeIsEnough("v26.1.0", ">=22.19.0"),
+      nodeIsEnough("v22.18.9", ">=22.19.0"),
+      nodeIsEnough("v20.0.0", "^22"),
+    ]).toEqual([true, true, false, true]);
+  });
+});
+
+describe("hypha-host hub install", () => {
+  it("asks which account when the sign-in reaches two, says what it will make, and deploys only on a yes", async () => {
+    const t = world({ answers: ["2", "y"] });
+    expect(await t.run("install")).toBe(0);
+    expect(t.asked.map(([q]) => q)).toEqual(["Which one is the hub for? (number) ", "Go on? (y/n) "]);
+    expect(t.said.join("\n")).toContain("This creates a Worker named hypha-hub in Work");
+
+    const deploy = t.calls.find((c) => c.args[0] === "deploy")!;
+    expect(deploy.args).toEqual([
+      "deploy",
+      "--config",
+      "wrangler.json",
+      "--keep-vars",
+      "--message",
+      "Hypha hub 0.14.0",
+    ]);
+    expect(deploy.account).toBe(TWO);
+    // The folder it deployed from holds the built file alone in its folder, and the configuration: nothing else.
+    expect(readdirSync(t.w.stage).sort()).toEqual(["worker", "wrangler.json"]);
+    expect(readdirSync(join(t.w.stage, "worker"))).toEqual(["index.js"]);
+    expect(JSON.parse(readFileSync(join(t.w.stage, "wrangler.json"), "utf8"))).toMatchObject({
+      name: "hypha-hub",
+      account_id: TWO,
+      no_bundle: true,
+    });
+
+    const r = readRecord(t.w.recordFile)!;
+    expect(r).toMatchObject({
+      account: TWO,
+      name: "hypha-hub",
+      url: "https://hypha-hub.example.workers.dev",
+      release: "0.14.0",
+      version: V1,
+    });
+    expect(r.previous).toBeUndefined();
+    if (process.platform !== "win32") expect(statSync(t.w.recordFile).mode & 0o777).toBe(0o600);
+    expect(t.said).toContain("https://hypha-hub.example.workers.dev is Hypha 0.14.0.");
+    // No Slack values yet: it says what comes next.
+    expect(t.said.join("\n")).toContain("hypha-host hub manifest");
+  });
+
+  it("does nothing on any other answer, with nobody to ask, or for an account the sign-in does not reach", async () => {
+    const no = world({ answers: ["1", "n"] });
+    expect(await no.run("install")).toBe(1);
+    const nobody = world();
+    expect(await nobody.run("install", "--account", ONE)).toBe(1);
+    const elsewhere = world({ answers: ["y"] });
+    expect(await elsewhere.run("install", "--account", "c".repeat(32))).toBe(2);
+    const named = world({ answers: ["y"] });
+    expect(await named.run("install", "--account", ONE, "--name", "Not A Name")).toBe(2);
+    for (const t of [no, nobody, elsewhere, named]) {
+      expect(t.calls.some((c) => c.args[0] === "deploy")).toBe(false);
+      expect(existsSync(t.w.recordFile)).toBe(false);
+    }
+  });
+
+  it("takes over a Worker that is already there, keeping the version it found to go back to", async () => {
+    const t = world({
+      there: V1,
+      secrets: ["SLACK_SIGNING_SECRET", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "SLACK_BOT_TOKEN"],
+    });
+    expect(await t.run("install", "--account", ONE, "--yes")).toBe(0);
+    expect(t.said.join("\n")).toContain("A Worker named hypha-hub is already in Mine");
+    expect(readRecord(t.w.recordFile)).toMatchObject({ version: V2, previous: V1 });
+    expect(t.said.join("\n")).not.toContain("hypha-host hub manifest"); // it has its Slack values
+  });
+
+  it("says so when Wrangler is signed out, and when the deploy fails", async () => {
+    const out = world();
+    out.w.wrangler = async () => ({ code: 1, out: "You are not authenticated." });
+    expect(await out.run("install", "--yes")).toBe(1);
+    expect(out.said.join("\n")).toContain("hypha-host hub login");
+
+    const fails = world();
+    const real = fails.w.wrangler;
+    fails.w.wrangler = async (args, o) =>
+      args[0] === "deploy" ? { code: 1, out: "✘ [ERROR] A request to the Cloudflare API failed." } : real(args, o);
+    expect(await fails.run("install", "--account", ONE, "--yes")).toBe(1);
+    expect(fails.said.join("\n")).toContain("The deploy did not go through");
+    expect(existsSync(fails.w.recordFile)).toBe(false);
+  });
+});
+
+describe("hypha-host hub update, status and rollback", () => {
+  const installed = async (over: Parameters<typeof world>[0] = {}) => {
+    const t = world({ ...over });
+    expect(await t.run("install", "--account", ONE, "--yes")).toBe(0);
+    t.calls.length = t.said.length = 0;
+    return t;
+  };
+
+  it("has nothing to do without a hub installed from this machine", async () => {
+    const t = world();
+    for (const what of ["update", "status", "rollback", "secrets", "manifest"]) expect(await t.run(what)).toBe(1);
+    expect(t.calls).toEqual([]);
+  });
+
+  it("leaves a hub already on this release alone, and moves an older one, keeping what was serving", async () => {
+    const t = await installed();
+    expect(await t.run("update", "--yes")).toBe(0);
+    expect(t.said.join("\n")).toContain("already runs Hypha 0.14.0");
+    expect(t.calls.some((c) => c.args[0] === "deploy")).toBe(false);
+
+    t.w.release = "0.14.1";
+    expect(await t.run("update", "--yes")).toBe(0);
+    expect(t.calls.find((c) => c.args[0] === "deploy")!.args.at(-1)).toBe("Hypha hub 0.14.1");
+    expect(readRecord(t.w.recordFile)).toMatchObject({ release: "0.14.1", version: V2, previous: V1 });
+  });
+
+  it("says which release the hub runs and whether this program is newer", async () => {
+    const t = await installed();
+    expect(await t.run("status")).toBe(0);
+    expect(t.said.join("\n")).toContain("It runs Hypha 0.14.0.");
+    expect(t.said.join("\n")).toContain("That is this program's release.");
+    t.said.length = 0;
+    t.w.release = "0.15.0";
+    expect(await t.run("status")).toBe(0);
+    expect(t.said.join("\n")).toContain("To move the hub to it: hypha-host hub update");
+  });
+
+  it("goes back to the version serving before the last deploy, once there is one", async () => {
+    const t = await installed();
+    expect(await t.run("rollback", "--yes")).toBe(1); // deployed once: nothing to go back to
+    t.w.release = "0.14.1";
+    expect(await t.run("update", "--yes")).toBe(0);
+    expect(await t.run("rollback", "--yes")).toBe(0);
+    const back = t.calls.find((c) => c.args[0] === "rollback")!;
+    expect(back.args.slice(0, 4)).toEqual(["rollback", V1, "--name", "hypha-hub"]);
+    expect(readRecord(t.w.recordFile)).toMatchObject({ version: V1, previous: V2, release: "0.13.9" });
+  });
+
+  it("asks only for the Slack values the hub lacks, hidden, and hands them over on stdin in one request", async () => {
+    const t = await installed({ secrets: ["SLACK_SIGNING_SECRET"], answers: ["id-1", "", "xoxb-1"] });
+    expect(await t.run("secrets")).toBe(0);
+    expect(t.asked.map(([q, hidden]) => [q.split(" ")[0], hidden])).toEqual([
+      ["SLACK_CLIENT_ID", true],
+      ["SLACK_CLIENT_SECRET", true],
+      ["SLACK_BOT_TOKEN", true],
+    ]);
+    const bulk = t.calls.find((c) => c.args[1] === "bulk")!;
+    expect(bulk.args).toEqual(["secret", "bulk", "--name", "hypha-hub"]);
+    expect(JSON.parse(bulk.input!)).toEqual({ SLACK_CLIENT_ID: "id-1", SLACK_BOT_TOKEN: "xoxb-1" }); // the one left blank is not sent
+    // No value is in any argument, or in anything said.
+    expect(JSON.stringify(t.calls.map((c) => c.args)) + t.said.join("")).not.toContain("xoxb-1");
+
+    // Ctrl-C part-way (the keyboard gives nothing more): what was typed before it is not sent either.
+    const stopped = await installed({ answers: ["id-1", null] });
+    expect(await stopped.run("secrets")).toBe(1);
+    expect(stopped.calls.some((c) => c.args[1] === "bulk")).toBe(false);
+    // With nobody at the keyboard nothing is given, and it does not say the hub has them.
+    const nobody = await installed();
+    expect(await nobody.run("secrets")).toBe(1);
+    expect(nobody.said.join("\n")).toContain("Nothing was given");
+    expect(nobody.calls.some((c) => c.args[1] === "bulk")).toBe(false);
+    // With all four there, it asks nothing.
+    const full = await installed({
+      secrets: ["SLACK_SIGNING_SECRET", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "SLACK_BOT_TOKEN"],
+    });
+    expect(await full.run("secrets")).toBe(0);
+    expect(full.asked).toEqual([]);
+  });
+
+  it("says what to do when Cloudflare takes no secret because the hub was moved back", async () => {
+    const t = await installed({ answers: ["a", "b", "c", "d"] });
+    const real = t.w.wrangler;
+    t.w.wrangler = async (args, o) =>
+      args[1] === "bulk"
+        ? {
+            code: 1,
+            out: "Secret edit failed. You attempted to modify a secret, but the latest version of your Worker isn't currently deployed.",
+          }
+        : real(args, o);
+    expect(await t.run("secrets")).toBe(1);
+    expect(t.said.join("\n")).toContain("hypha-host hub update --force");
+  });
+
+  it("shows the hub's settings, and changes one: a plain value by a deploy that names it alone, the operators as a secret", async () => {
+    const t = await installed();
+    expect(await t.run("set")).toBe(0);
+    expect(t.said).toEqual([
+      "CLOSE_AFTER_HOURS  24 (not set)",
+      "RETAIN_DAYS  90 (not set)",
+      "SLASH_COMMAND  /hypha (not set)",
+      "OPERATORS  nobody",
+    ]);
+
+    t.calls.length = t.said.length = 0;
+    expect(await t.run("set", "RETAIN_DAYS", "30")).toBe(0);
+    expect(t.calls.find((c) => c.args[0] === "deploy")!.args).toContain("--keep-vars");
+    expect(JSON.parse(readFileSync(join(t.w.stage, "wrangler.json"), "utf8")).vars).toEqual({ RETAIN_DAYS: "30" });
+    // The next deploy does not name it, and the Worker keeps it.
+    t.w.release = "0.14.1";
+    expect(await t.run("update", "--yes")).toBe(0);
+    expect(JSON.parse(readFileSync(join(t.w.stage, "wrangler.json"), "utf8")).vars).toBeUndefined();
+    t.said.length = 0;
+    expect(await t.run("set")).toBe(0);
+    expect(t.said[1]).toBe("RETAIN_DAYS  30");
+
+    t.calls.length = 0;
+    expect(await t.run("set", "OPERATORS", "U012AB3CD,", "T1.U045EF6GH")).toBe(0);
+    expect(t.calls.some((c) => c.args[0] === "deploy")).toBe(false);
+    expect(JSON.parse(t.calls.find((c) => c.args[1] === "bulk")!.input!)).toEqual({
+      OPERATORS: "U012AB3CD, T1.U045EF6GH",
+    });
+
+    // What a setting does not take is refused before anything is asked of Cloudflare.
+    t.calls.length = 0;
+    for (const bad of [
+      ["RETAIN_DAYS", "0"],
+      ["RETAIN_DAYS", "721"],
+      ["CLOSE_AFTER_HOURS", "soon"],
+      ["SLASH_COMMAND", "hypha"],
+      ["OPERATORS", "chris"],
+      ["NOPE", "1"],
+    ])
+      expect(await t.run("set", ...bad)).toBe(2);
+    expect(t.calls).toEqual([]);
+  });
+
+  it("says so first when setting a value would also move the hub to this program's release", async () => {
+    const t = await installed({ answers: ["n"] });
+    t.w.release = "0.15.0";
+    expect(await t.run("set", "RETAIN_DAYS", "30")).toBe(1);
+    expect(t.said.join("\n")).toContain("the hub moves from 0.14.0 too");
+    expect(t.calls.some((c) => c.args[0] === "deploy")).toBe(false);
+  });
+
+  it("removes the hub only for its name typed, with the storage named for it and what is kept here", async () => {
+    const no = await installed({ answers: ["hypha"] });
+    expect(await no.run("remove")).toBe(1);
+    expect(no.calls.some((c) => c.args[0] === "delete")).toBe(false);
+    expect(existsSync(no.w.recordFile)).toBe(true);
+
+    const t = await installed({ answers: ["hypha-hub"] });
+    expect(await t.run("remove")).toBe(0);
+    expect(t.calls.find((c) => c.args[0] === "delete")!.args).toEqual(["delete", "hypha-hub", "--force"]);
+    // The namespace named for this Worker, and no other.
+    expect(t.calls.filter((c) => c.args[2] === "delete").map((c) => c.args)).toEqual([
+      ["kv", "namespace", "delete", "--namespace-id", "k1", "--skip-confirmation"],
+    ]);
+    expect(existsSync(t.w.recordFile)).toBe(false);
+    expect(existsSync(t.w.stage)).toBe(false);
+
+    // A Worker Cloudflare would not delete is still there: nothing is forgotten on this machine.
+    const stays = await installed();
+    const real = stays.w.wrangler;
+    stays.w.wrangler = async (args, o) => (args[0] === "delete" ? { code: 1, out: "no" } : real(args, o));
+    expect(await stays.run("remove", "--yes")).toBe(1);
+    expect(existsSync(stays.w.recordFile)).toBe(true);
+  });
+
+  it("does not put an older hub over a newer one, by update, install or a setting, unless told to", async () => {
+    const t = await installed();
+    t.w.release = "0.13.9"; // this program is behind the hub it installed
+    for (const run of [
+      ["update", "--yes"],
+      ["install", "--yes"],
+      ["set", "RETAIN_DAYS", "30"],
+    ]) {
+      t.said.length = 0;
+      expect(await t.run(...run)).toBe(1);
+      expect(t.said.join("\n")).toContain(
+        "newer than this program deploys (0.13.9). Update the program first: hypha-host update",
+      );
+    }
+    expect(t.calls.some((c) => c.args[0] === "deploy")).toBe(false);
+    expect(await t.run("update", "--yes", "--force")).toBe(0);
+    expect(t.calls.some((c) => c.args[0] === "deploy")).toBe(true);
+  });
+
+  it("says so when install is pointed at another hub than the one this machine installed", async () => {
+    const t = await installed();
+    expect(await t.run("install", "--name", "second-hub", "--yes")).toBe(0);
+    expect(t.said.join("\n")).toContain("This machine installed the hub hypha-hub before");
+    expect(readRecord(t.w.recordFile)).toMatchObject({ name: "second-hub" });
+  });
+
+  it("forgets a hub that was already deleted by hand, and nothing else that Cloudflare refuses", async () => {
+    const t = await installed();
+    const real = t.w.wrangler;
+    t.w.wrangler = async (args, o) =>
+      args[0] === "delete"
+        ? { code: 1, out: "This Worker does not exist on this account. [code: 10090]" }
+        : real(args, o);
+    expect(await t.run("remove", "--yes")).toBe(0);
+    expect(existsSync(t.w.recordFile)).toBe(false);
+  });
+});

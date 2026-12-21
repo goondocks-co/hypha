@@ -1,3 +1,4 @@
+import { version as RELEASE } from "../../../package.json";
 import { hook } from "./hook";
 import { identity, route } from "./oauth";
 import { sha256 } from "./people";
@@ -10,7 +11,8 @@ export { Links } from "./links";
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
-    if (url.pathname === "/health") return Response.json({ ok: true });
+    // Its release too: what `hypha-host hub status` and `hub update` read to know what is deployed.
+    if (url.pathname === "/health") return Response.json({ ok: true, release: RELEASE });
     // The hub's address alone, opened in a browser: the one page it has for people.
     if (url.pathname === "/" && req.method === "GET")
       return new Response(null, { status: 302, headers: { location: "/pipeline", "cache-control": "no-store" } });

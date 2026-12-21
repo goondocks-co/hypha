@@ -1,0 +1,811 @@
+// `hypha-host hub`: put a hub in the operator's own Cloudflare account, and keep it on the release of this
+// program.
+//
+// Hypha is open source and every team runs its own hub, so there is no hub of ours to update for them. What
+// this gives an operator is one command for the first install and the same program for every update after:
+// the hub's built code travels inside `hypha-host`, so the hub a host installs is the hub of that host's own
+// release, with no checkout, no Bun and no build on the operator's machine.
+//
+// Cloudflare is reached through Wrangler, one pinned version of it, the one that built the hub. It is kept in
+// a folder of Hypha's own and run with Node directly: a bare `npx wrangler` on a fresh machine downloads
+// whatever is current, and takes a secret typed on stdin as the answer to its question about installing.
+// Wrangler looks upwards from where it is run for a configuration file, so it is always run in a folder that
+// holds only what this program wrote.
+//
+// The account is asked for and never guessed: with two accounts in sight, a deploy to the one not meant is
+// worse than a refusal. It is kept with the Worker's name and what was last deployed in a small file only
+// its owner can read, and named on every call after.
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import base from "../../hub/wrangler.jsonc";
+import manifest from "../../hub/slack-manifest.json";
+import { home, state } from "./config";
+import { newer } from "./update";
+import { BUILT, VERSION } from "./version";
+
+/** What is kept of a hub this machine installed: enough to update it, look at it and go back one deploy. */
+export interface HubRecord {
+  account: string;
+  name: string;
+  /** The address people and hosts use: the Worker's own, or the operator's domain. */
+  url: string;
+  /** The operator's own domain, when the hub is served from one. */
+  domain?: string;
+  release: string;
+  /** Cloudflare's id of the version now serving, and of the one before it. */
+  version: string;
+  previous?: string;
+  deployedAt: string;
+}
+
+/** The secrets a hub needs for Slack, in the order the guide gives them, and where each is found. */
+export const SECRETS: [name: string, where: string][] = [
+  ["SLACK_SIGNING_SECRET", "Basic Information → App Credentials → Signing Secret"],
+  ["SLACK_CLIENT_ID", "Basic Information → App Credentials → Client ID"],
+  ["SLACK_CLIENT_SECRET", "Basic Information → App Credentials → Client Secret"],
+  ["SLACK_BOT_TOKEN", "Install App → Bot User OAuth Token"],
+];
+
+/**
+ * The settings an operator may change, what each takes, and what the hub goes by when it was never set. They
+ * are kept by the Worker itself and nowhere on this machine. OPERATORS is kept as a secret, as the Slack
+ * values are; the others are plain values of the Worker's.
+ */
+export const SETTINGS: Record<string, { takes: RegExp; says: string; unset: string; secret?: true }> = {
+  CLOSE_AFTER_HOURS: { takes: /^([1-9]\d?|[1-6]\d\d|7[01]\d|720)$/, says: "a number of hours, 1 to 720", unset: "24" },
+  RETAIN_DAYS: { takes: /^([1-9]\d?|[1-6]\d\d|7[01]\d|720)$/, says: "a number of days, 1 to 720", unset: "90" },
+  SLASH_COMMAND: { takes: /^\/[a-z0-9_-]{1,32}$/, says: "a command's name, such as /hypha2", unset: "/hypha" },
+  OPERATORS: {
+    takes: /^((T[A-Z0-9]+\.)?[UW][A-Z0-9]+)([\s,]+((T[A-Z0-9]+\.)?[UW][A-Z0-9]+))*$/,
+    says: "Slack member IDs, separated by commas or spaces",
+    unset: "nobody",
+    secret: true,
+  },
+};
+
+/** What the tool needs of the world, so that a test can stand in for Cloudflare, the keyboard and the disk. */
+export interface World {
+  /** Run Wrangler in the tool's own folder. `input` is written to its stdin, and is how a secret travels. */
+  wrangler(args: string[], o?: { account?: string; input?: string }): Promise<{ code: number; out: string }>;
+  /** Ask the person. A hidden answer is not shown as it is typed. Null when there is nobody to ask. */
+  ask(question: string, hidden?: boolean): Promise<string | null>;
+  say(line: string): void;
+  /** The hub's built code and the release it is of. */
+  bundle(): Promise<string>;
+  health(url: string): Promise<{ ok: boolean; release?: string } | null>;
+  /** Where the record is kept, and the folder Wrangler is run in. */
+  recordFile: string;
+  stage: string;
+  release: string;
+}
+
+export const readRecord = (file: string): HubRecord | null => {
+  try {
+    const r = JSON.parse(readFileSync(file, "utf8")) as HubRecord;
+    return r && typeof r.account === "string" && typeof r.name === "string" ? r : null;
+  } catch {
+    return null;
+  }
+};
+const writeRecord = (file: string, r: HubRecord): void => {
+  mkdirSync(dirname(file), { recursive: true });
+  const next = `${file}.next`;
+  writeFileSync(next, JSON.stringify(r, null, 2) + "\n", { mode: 0o600 });
+  renameSync(next, file);
+};
+
+/** A Worker's name as Cloudflare takes one. */
+const NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const ACCOUNT = /^[0-9a-f]{32}$/;
+const HOSTNAME = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/**
+ * The configuration Wrangler deploys from: the hub's own (`packages/hub/wrangler.jsonc`, carried in this
+ * program), pointed at the built file and at this operator's account. `no_bundle`, since the file is already
+ * built; with it Wrangler would sweep every file beside the entry into the Worker, so the entry sits alone in
+ * a folder and that sweep is turned off.
+ */
+export function config(
+  r: Pick<HubRecord, "account" | "name" | "domain">,
+  vars?: Record<string, string>,
+): Record<string, unknown> {
+  // Not the file's `vars`: a deploy keeps the settings the Worker has (`--keep-vars`), and writing the
+  // defaults here would put them back over what an operator set. A setting is in this file only on the
+  // deploy that sets it; one never set is not there, and the hub then goes by its default.
+  const { $schema: _, vars: __, ...rest } = base as Record<string, unknown>;
+  return {
+    ...rest,
+    name: r.name,
+    account_id: r.account,
+    main: "worker/index.js",
+    no_bundle: true,
+    find_additional_modules: false,
+    ...(r.domain && { routes: [{ pattern: r.domain, custom_domain: true }] }),
+    ...(vars && { vars }),
+  };
+}
+
+/**
+ * The Slack app's manifest with this hub's address in it, ready to paste. `first` leaves the events out: Slack
+ * asks the address given for them to answer when the manifest is saved, and a hub answers only once it has
+ * the app's signing secret, which Slack shows only once the app exists.
+ */
+export function slackManifest(url: string, first = false): string {
+  const m = structuredClone(manifest) as { settings: Record<string, unknown> };
+  if (first) delete m.settings.event_subscriptions;
+  return JSON.stringify(m, null, 2).replaceAll("YOUR-HUB-ADDRESS", new URL(url).host);
+}
+
+/** A release as two hubs are compared: its three numbers. `0.13.9+checkout` is `0.13.9`. */
+const plain = (release: string): string => /^\d+\.\d+\.\d+/.exec(release)?.[0] ?? release;
+
+/** Lay out the folder Wrangler deploys from. Emptied first: a file left from an earlier release would be served. */
+async function lay(
+  w: World,
+  r: Pick<HubRecord, "account" | "name" | "domain">,
+  vars?: Record<string, string>,
+): Promise<void> {
+  rmSync(w.stage, { recursive: true, force: true });
+  mkdirSync(join(w.stage, "worker"), { recursive: true });
+  writeFileSync(join(w.stage, "worker", "index.js"), await w.bundle());
+  writeFileSync(join(w.stage, "wrangler.json"), JSON.stringify(config(r, vars), null, 2) + "\n");
+}
+
+/** What a deploy said: the version now serving, and the Worker's own address when it printed one. */
+export function deployed(out: string): { version: string | null; url: string | null } {
+  return {
+    version: /Current Version ID:\s*([0-9a-f-]{36})/.exec(out)?.[1] ?? null,
+    url: /https:\/\/[a-z0-9.-]+\.workers\.dev/.exec(out)?.[0] ?? null,
+  };
+}
+
+/** The version serving all of a Worker's traffic. Null when the Worker is not there, or its traffic is split. */
+async function serving(w: World, account: string, name: string): Promise<string | null> {
+  const r = await w.wrangler(["deployments", "status", "--name", name, "--json"], { account });
+  if (r.code !== 0) return null;
+  try {
+    const versions = (
+      JSON.parse(r.out.slice(r.out.indexOf("{"))) as { versions?: { version_id: string; percentage: number }[] }
+    ).versions;
+    return versions?.find((v) => v.percentage === 100)?.version_id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The accounts this sign-in reaches. Null when Wrangler is not signed in. */
+async function accounts(w: World): Promise<{ id: string; name: string }[] | null> {
+  const r = await w.wrangler(["whoami", "--json"]);
+  try {
+    const d = JSON.parse(r.out.slice(r.out.indexOf("{"))) as {
+      loggedIn?: boolean;
+      accounts?: { id: string; name: string }[];
+    };
+    return d.loggedIn && d.accounts?.length ? d.accounts : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Wait for the hub at that address to say the release just deployed. A new workers.dev name takes a moment. */
+async function answers(w: World, url: string, release: string): Promise<string | null> {
+  let last: string | null = null;
+  for (let i = 0; i < 20; i++) {
+    const h = await w.health(url);
+    if (h?.ok && h.release) last = h.release;
+    if (last && plain(last) === plain(release)) return last;
+    await new Promise((r) => setTimeout(r, i < 3 ? 500 : 3000));
+  }
+  return last;
+}
+
+const flag = (rest: string[], name: string): string | undefined => {
+  const at = rest.indexOf(name);
+  return at < 0 ? undefined : rest[at + 1];
+};
+
+const USAGE = `hypha-host hub <what>
+
+  login          sign Wrangler in to Cloudflare, in a browser; logout signs it out
+  install [--account <id>] [--name <worker>] [--domain <host>] [--yes]
+                 put a hub in your Cloudflare account, or take over one that is already there
+  manifest [--first]
+                 print the Slack app's manifest with this hub's address in it; --first leaves its events out,
+                 for the first paste, before the hub has the app's values
+  secrets [--all]
+                 give the hub its Slack app's four values; --all asks again for those it already has
+  set [<NAME> <value>]
+                 show the hub's settings, or change one: ${Object.keys(SETTINGS).join(", ")}
+  status         which release the hub runs, and whether this program has a newer one
+  update [--yes] [--force]
+                 move that hub to this program's release; --force deploys it again though it is already there
+  rollback       go back to the version that was serving before the last deploy
+  log            show the hub's log as it is written, until Ctrl-C
+  remove         delete the hub, its data and what this command keeps on this machine`;
+
+/** One deploy, from laying out the folder to hearing the hub say its release. */
+async function deploy(
+  w: World,
+  r: Omit<HubRecord, "version" | "release" | "deployedAt" | "previous">,
+  before: string | null,
+  vars?: Record<string, string>,
+): Promise<HubRecord | null> {
+  await lay(w, r, vars);
+  w.say(`Deploying Hypha hub ${w.release} as ${r.name}…`);
+  const d = await w.wrangler(
+    ["deploy", "--config", "wrangler.json", "--keep-vars", "--message", `Hypha hub ${w.release}`],
+    { account: r.account },
+  );
+  const got = deployed(d.out);
+  if (d.code !== 0 || !got.version) {
+    w.say(d.out.trim());
+    w.say(
+      "The deploy did not go through. Nothing was changed on this machine; the hub is as it was unless the lines above say otherwise.",
+    );
+    return null;
+  }
+  const url = r.domain ? `https://${r.domain}` : (got.url ?? r.url);
+  const record: HubRecord = {
+    ...r,
+    url,
+    release: w.release,
+    version: got.version,
+    ...(before && before !== got.version && { previous: before }),
+    deployedAt: new Date().toISOString(),
+  };
+  // Written before the hub is asked: whatever the asking finds, this is what is deployed.
+  writeRecord(w.recordFile, record);
+  if (!url) {
+    w.say(
+      "Deployed, but Wrangler printed no address for it. Look for the Worker in Cloudflare's dashboard, then run: hypha-host hub install --domain <its host>",
+    );
+    return record;
+  }
+  const said = await answers(w, url, w.release);
+  if (!said)
+    w.say(`Deployed as version ${got.version}, but ${url}/health did not answer yet. Try: hypha-host hub status`);
+  else if (plain(said) !== plain(w.release))
+    w.say(`Deployed as version ${got.version}, but ${url} still says it is Hypha ${said}. Try: hypha-host hub status`);
+  else w.say(`${url} is Hypha ${said}.`);
+  return record;
+}
+
+export async function hub(rest: string[], w: World): Promise<number> {
+  const [what, ...args] = rest;
+  const yes = args.includes("--yes");
+  const had = readRecord(w.recordFile);
+  const none = () => (
+    w.say(
+      "No hub was installed from this machine. To install one, or take over one already there: hypha-host hub install",
+    ),
+    1
+  );
+
+  if (what === "manifest") {
+    if (!had?.url) return none();
+    console.log(slackManifest(had.url, args.includes("--first")));
+    return 0;
+  }
+
+  if (what === "status") {
+    if (!had) return none();
+    const h = had.url ? await w.health(had.url) : null;
+    w.say(`Hub ${had.name} at ${had.url || "(no address known)"}`);
+    w.say(
+      h?.release
+        ? `It runs Hypha ${h.release}.`
+        : h?.ok
+          ? "It answers, but does not say its release: it is older than Hypha 0.14.0."
+          : "It did not answer.",
+    );
+    w.say(`Last deployed from this machine: Hypha ${had.release}, ${had.deployedAt}.`);
+    const live = h?.release ?? had.release;
+    if (plain(live) !== plain(w.release))
+      w.say(`This program is Hypha ${w.release}. To move the hub to it: hypha-host hub update`);
+    else w.say("That is this program's release.");
+    return h?.ok ? 0 : 1;
+  }
+
+  if (what === "install") {
+    const name = flag(args, "--name") ?? had?.name ?? "hypha-hub";
+    const domain =
+      flag(args, "--domain")
+        ?.replace(/^https?:\/\//, "")
+        .replace(/\/$/, "") ?? had?.domain;
+    if (!NAME.test(name))
+      return (w.say(`"${name}" is not a name a Worker can have: lower-case letters, digits and hyphens.`), 2);
+    if (domain && !HOSTNAME.test(domain)) return (w.say(`"${domain}" is not a host name.`), 2);
+    const reach = await accounts(w);
+    if (!reach)
+      return (w.say("Wrangler is not signed in to Cloudflare. Sign in, then run this again: hypha-host hub login"), 1);
+    let account = flag(args, "--account") ?? had?.account;
+    if (!account && reach.length === 1) account = reach[0]!.id;
+    if (!account) {
+      w.say("This sign-in reaches more than one Cloudflare account:");
+      reach.forEach((a, i) => w.say(`  ${i + 1}. ${a.name}  ${a.id}`));
+      const pick = await w.ask("Which one is the hub for? (number) ");
+      account = reach[Number(pick) - 1]?.id;
+      if (!account) return (w.say("No account chosen. Name it with --account <id>."), 2);
+    }
+    if (!ACCOUNT.test(account) || !reach.some((a) => a.id === account))
+      return (w.say("That account is not one this sign-in reaches."), 2);
+    const before = await serving(w, account, name);
+    const whose = reach.find((a) => a.id === account)!.name;
+    const same = had?.account === account && had.name === name;
+    if (had && !same)
+      w.say(
+        `This machine installed the hub ${had.name} before. Going on makes ${name} the hub this command works on; ${had.name} stays in Cloudflare as it is.`,
+      );
+    if (same && !args.includes("--force") && (await downgrade(w, had))) return 1;
+    w.say(
+      before
+        ? `A Worker named ${name} is already in ${whose}. Going on deploys Hypha hub ${w.release} over it; its data, settings and secrets stay.`
+        : `This creates a Worker named ${name} in ${whose}, with its storage, and deploys Hypha hub ${w.release} to it.`,
+    );
+    if (!yes && !/^y(es)?$/i.test((await w.ask("Go on? (y/n) ")) ?? "")) return (w.say("Nothing was done."), 1);
+    const record = await deploy(w, { account, name, url: (same && had?.url) || "", ...(domain && { domain }) }, before);
+    if (!record) return 1;
+    const got = await secrets(w, record);
+    const missing = SECRETS.filter(([n]) => !got?.includes(n)).map(([n]) => n);
+    if (missing.length) {
+      w.say("");
+      w.say("Next, the Slack app (the guide's steps, with this hub's address filled in):");
+      w.say("  1. hypha-host hub manifest --first   and paste what it prints at https://api.slack.com/apps,");
+      w.say("     in Create New App, as a manifest. Create and install it to your workspace.");
+      w.say("  2. hypha-host hub secrets            gives the hub the app's four values.");
+      w.say(
+        "  3. hypha-host hub manifest           and paste it over the app's manifest (App Manifest), to add its events.",
+      );
+    }
+    return 0;
+  }
+
+  if (what === "update") {
+    if (!had) return none();
+    const before = await serving(w, had.account, had.name);
+    if (!before)
+      return (
+        w.say(
+          `The Worker ${had.name} was not found in the account it was installed to, or Wrangler is signed out there. Nothing was done.`,
+        ),
+        1
+      );
+    const h = had.url ? await w.health(had.url) : null;
+    if (!args.includes("--force") && (await downgrade(w, had, h))) return 1;
+    if (h?.release && plain(h.release) === plain(w.release) && !args.includes("--force"))
+      return (
+        w.say(
+          `${had.url} already runs Hypha ${h.release}. To deploy it again all the same: hypha-host hub update --force`,
+        ),
+        0
+      );
+    w.say(`${had.name}: Hypha ${h?.release ?? had.release} → ${w.release}. Its data, settings and secrets stay.`);
+    if (!yes && !/^y(es)?$/i.test((await w.ask("Go on? (y/n) ")) ?? "")) return (w.say("Nothing was done."), 1);
+    return (await deploy(w, had, before)) ? 0 : 1;
+  }
+
+  if (what === "rollback") {
+    if (!had) return none();
+    if (!had.previous) return (w.say("No earlier version is known: this machine has deployed this hub once."), 1);
+    w.say(
+      `${had.name} goes back to version ${had.previous}, the one serving before the last deploy from this machine.`,
+    );
+    if (!yes && !/^y(es)?$/i.test((await w.ask("Go on? (y/n) ")) ?? "")) return (w.say("Nothing was done."), 1);
+    const r = await w.wrangler(
+      ["rollback", had.previous, "--name", had.name, "--yes", "--message", "hypha-host hub rollback"],
+      {
+        account: had.account,
+      },
+    );
+    if (r.code !== 0) return (w.say(r.out.trim()), w.say("The hub was not moved back."), 1);
+    const h = had.url ? await w.health(had.url) : null;
+    writeRecord(w.recordFile, {
+      ...had,
+      version: had.previous,
+      previous: had.version,
+      release: h?.release ?? "the release before",
+      deployedAt: new Date().toISOString(),
+    });
+    w.say(h?.release ? `${had.url} is Hypha ${h.release}.` : "Moved back.");
+    return 0;
+  }
+
+  if (what === "secrets") {
+    if (!had) return none();
+    const have = await secrets(w, had);
+    if (!have) return (w.say("The hub's secrets could not be listed. Is Wrangler signed in?"), 1);
+    const all = args.includes("--all");
+    const give: Record<string, string> = {};
+    for (const [name, where] of SECRETS) {
+      if (have.includes(name) && !all) continue;
+      const v = await w.ask(`${name}  (${where}): `, true);
+      // Nobody to ask, or Ctrl-C: nothing is given, the ones already typed included.
+      if (v === null) return (w.say("Nothing was given, so nothing changed."), 1);
+      if (v.trim()) give[name] = v.trim();
+    }
+    if (!SECRETS.some(([name]) => !have.includes(name)) && !all)
+      return (w.say("The hub already has all four. To give them again: hypha-host hub secrets --all"), 0);
+    if (!Object.keys(give).length) return (w.say("Nothing was given, so nothing changed."), 1);
+    // All in one request, on stdin: never in the command's arguments, and never a client id without its secret.
+    const r = await w.wrangler(["secret", "bulk", "--name", had.name], {
+      account: had.account,
+      input: JSON.stringify(give),
+    });
+    if (r.code !== 0) return (w.say(refused(r.out)), 1);
+    w.say(`The hub has ${Object.keys(give).join(", ")}.`);
+    return 0;
+  }
+
+  if (what === "set") {
+    if (!had) return none();
+    const [name, ...words] = args.filter((a) => a !== "--yes");
+    const value = words.join(" ").trim();
+    if (!name) {
+      const now = await settings(w, had);
+      if (!now) return (w.say("The hub's settings could not be read. Is Wrangler signed in?"), 1);
+      for (const [n, s] of Object.entries(SETTINGS))
+        w.say(
+          `${n}  ${s.secret ? (now.secrets.includes(n) ? "set" : s.unset) : (now.vars[n] ?? `${s.unset} (not set)`)}`,
+        );
+      return 0;
+    }
+    const setting = SETTINGS[name];
+    if (!setting) return (w.say(`There is no setting ${name}. There are: ${Object.keys(SETTINGS).join(", ")}.`), 2);
+    if (!setting.takes.test(value)) return (w.say(`${name} takes ${setting.says}.`), 2);
+    if (setting.secret) {
+      const r = await w.wrangler(["secret", "bulk", "--name", had.name], {
+        account: had.account,
+        input: JSON.stringify({ [name]: value }),
+      });
+      if (r.code !== 0) return (w.say(refused(r.out)), 1);
+      w.say(`${name} is set.`);
+      return 0;
+    }
+    // A plain value of a Worker's changes only with a deploy, and what this program deploys is its own release.
+    const before = await serving(w, had.account, had.name);
+    if (!before)
+      return (w.say(`The Worker ${had.name} was not found, or Wrangler is signed out. Nothing was done.`), 1);
+    const h = had.url ? await w.health(had.url) : null;
+    if (await downgrade(w, had, h)) return 1;
+    if (h?.release && plain(h.release) !== plain(w.release)) {
+      w.say(
+        `Setting it deploys the hub, and this program deploys Hypha ${w.release}: the hub moves from ${h.release} too.`,
+      );
+      if (!yes && !/^y(es)?$/i.test((await w.ask("Go on? (y/n) ")) ?? "")) return (w.say("Nothing was done."), 1);
+    }
+    if (!(await deploy(w, had, before, { [name]: value }))) return 1;
+    w.say(`${name} is ${value}.`);
+    return 0;
+  }
+
+  if (what === "remove") {
+    if (!had) return none();
+    w.say(
+      `This deletes the Worker ${had.name} with every task, event and sign-in it holds, and its storage. It cannot be undone.`,
+    );
+    w.say("Take every host off first (the guide: Removing a host), and delete the app in Slack afterwards.");
+    if (!yes && (await w.ask(`Type the Worker's name to delete it: `))?.trim() !== had.name)
+      return (w.say("Nothing was done."), 1);
+    const gone = await w.wrangler(["delete", had.name, "--force"], { account: had.account });
+    // A Worker already deleted by hand is gone all the same; any other refusal leaves everything as it is.
+    if (gone.code !== 0 && !/does not exist on this account/.test(gone.out))
+      return (w.say(gone.out.trim()), w.say("The Worker was not deleted. Nothing was changed on this machine."), 1);
+    // Its sign-in storage is a namespace of its own, which deleting a Worker leaves. Only the one named for this
+    // Worker is touched.
+    const title = `${had.name}-oauth-kv`;
+    let left = `Its storage namespace, ${title}, could not be looked for: see Cloudflare's dashboard, under KV.`;
+    const list = await w.wrangler(["kv", "namespace", "list"], { account: had.account });
+    try {
+      const all = JSON.parse(list.out.slice(list.out.indexOf("["))) as { id: string; title: string }[];
+      const kv = all.find((n) => n.title === title);
+      if (!kv) left = "";
+      else {
+        const d = await w.wrangler(["kv", "namespace", "delete", "--namespace-id", kv.id, "--skip-confirmation"], {
+          account: had.account,
+        });
+        left =
+          d.code === 0
+            ? ""
+            : `Its storage namespace, ${title}, was not deleted: delete it in Cloudflare's dashboard, under KV.`;
+      }
+    } catch {}
+    rmSync(w.recordFile, { force: true });
+    rmSync(w.stage, { recursive: true, force: true });
+    w.say(`The hub ${had.name} is deleted.`);
+    if (left) w.say(left);
+    return left ? 1 : 0;
+  }
+
+  w.say(USAGE);
+  return what && what !== "--help" && what !== "-h" ? 2 : 0;
+}
+
+/**
+ * True, and said, when the hub runs a newer release than this program would deploy: its data has been brought
+ * up to date for that release, and an older hub over it is not something to do by accident.
+ */
+async function downgrade(w: World, r: HubRecord, asked?: { release?: string } | null): Promise<boolean> {
+  const h = asked === undefined ? (r.url ? await w.health(r.url) : null) : asked;
+  if (!h?.release || !newer(plain(h.release), plain(w.release))) return false;
+  w.say(
+    `${r.url} runs Hypha ${h.release}, newer than this program deploys (${w.release}). Update the program first: hypha-host update. Nothing was done.`,
+  );
+  return true;
+}
+
+/** Why Cloudflare refused a secret, in words that say what to do. */
+function refused(out: string): string {
+  // After a rollback the newest version is not the one serving, and Cloudflare takes no secret then.
+  return /latest version of your Worker isn't currently deployed/.test(out)
+    ? "Cloudflare takes a secret only while the Worker's newest version is the one serving, and this hub was moved back to an earlier one. Deploy it again first (hypha-host hub update --force), then give this again."
+    : "The hub did not take it. Nothing was changed.";
+}
+
+/** The settings the Worker holds: its plain values, and the names of its secrets. Null when they cannot be read. */
+async function settings(w: World, r: HubRecord): Promise<{ vars: Record<string, string>; secrets: string[] } | null> {
+  const id = await serving(w, r.account, r.name);
+  if (!id) return null;
+  const v = await w.wrangler(["versions", "view", id, "--name", r.name, "--json"], { account: r.account });
+  if (v.code !== 0) return null;
+  try {
+    const bindings =
+      (
+        JSON.parse(v.out.slice(v.out.indexOf("{"))) as {
+          resources?: { bindings?: { name: string; type: string; text?: string }[] };
+        }
+      ).resources?.bindings ?? [];
+    return {
+      vars: Object.fromEntries(bindings.filter((b) => b.type === "plain_text").map((b) => [b.name, b.text ?? ""])),
+      secrets: bindings.filter((b) => b.type === "secret_text").map((b) => b.name),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The names of the secrets the hub holds. Null when they could not be listed. */
+async function secrets(w: World, r: HubRecord): Promise<string[] | null> {
+  const l = await w.wrangler(["secret", "list", "--name", r.name], { account: r.account });
+  if (l.code !== 0) return null;
+  try {
+    return (JSON.parse(l.out.slice(l.out.indexOf("["))) as { name: string }[]).map((s) => s.name);
+  } catch {
+    return null;
+  }
+}
+
+// ---------- the real world ----------
+
+/** A version range of the one shape Wrangler states its Node in: `>=22.19.0`. Anything else is not judged. */
+export function nodeIsEnough(has: string, needs: string): boolean {
+  const want = /^>=\s*(\d+)\.(\d+)\.(\d+)$/.exec(needs.trim()),
+    got = /^v?(\d+)\.(\d+)\.(\d+)/.exec(has.trim());
+  if (!want || !got) return true;
+  for (let i = 1; i <= 3; i++) if (Number(got[i]) !== Number(want[i])) return Number(got[i]) > Number(want[i]);
+  return true;
+}
+
+const hubDir = join(import.meta.dir, "..", "..", "hub");
+
+/** What the built hub's first line says of it: its release, the Wrangler that built it, the Node that Wrangler needs. */
+export function madeBy(bundle: string): { release: string; wrangler: string; node: string } | null {
+  const m = /^\/\/ hypha-hub (\{.*\})\n/.exec(bundle);
+  try {
+    const d = m && (JSON.parse(m[1]!) as Record<string, unknown>);
+    return d && typeof d.release === "string" && typeof d.wrangler === "string" && typeof d.node === "string"
+      ? { release: d.release, wrangler: d.wrangler, node: d.node }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The hub's built code and what built it. In a release it is in the program; from a checkout it is built now. */
+async function built(): Promise<{ bundle: string; release: string; wrangler: string; node: string }> {
+  let bundle: string;
+  if (BUILT)
+    bundle = ((await import("../../hub/dist/hub.bundle", { with: { type: "text" } })) as { default: string }).default;
+  else {
+    const made = Bun.spawnSync([process.execPath, join(hubDir, "..", "..", "scripts", "build-hub.ts")], {
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    if (made.exitCode !== 0) throw new Error("the hub could not be built from this checkout");
+    bundle = readFileSync(join(hubDir, "dist", "hub.bundle"), "utf8");
+  }
+  const by = madeBy(bundle);
+  if (!by) throw new Error("its copy of the hub does not say what built it");
+  return { bundle, ...by };
+}
+
+/** Where the pinned Wrangler is, installing it into Hypha's own folder first if the person agrees. */
+async function tool(version: string, ask: World["ask"], say: World["say"]): Promise<string | null> {
+  if (!BUILT) return join(dirname(Bun.resolveSync("wrangler/package.json", hubDir)), "bin", "wrangler.js");
+  const dir = join(state(), "tools", `wrangler-${version}`),
+    entry = join(dir, "node_modules", "wrangler", "bin", "wrangler.js");
+  if (existsSync(entry)) return entry;
+  say(
+    `Cloudflare is reached with its own tool, Wrangler. This needs Wrangler ${version}, kept in ${dir} (nothing is installed anywhere else).`,
+  );
+  if (!/^y(es)?$/i.test((await ask("Install it there with npm? (y/n) ")) ?? "")) return null;
+  const stage = `${dir}.new`;
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(stage, { recursive: true });
+  // No Cloudflare value goes to npm: it is given a short list of what it needs.
+  const {
+    CLOUDFLARE_API_TOKEN: _a,
+    CLOUDFLARE_API_KEY: _b,
+    CLOUDFLARE_EMAIL: _c,
+    CLOUDFLARE_ACCOUNT_ID: _d,
+    ...env
+  } = process.env;
+  const npm = Bun.spawnSync(
+    [
+      process.platform === "win32" ? "npm.cmd" : "npm",
+      "install",
+      "--prefix",
+      stage,
+      "--global=false",
+      "--no-audit",
+      "--no-fund",
+      "--package-lock=false",
+      `wrangler@${version}`,
+    ],
+    { stdout: "pipe", stderr: "pipe", env },
+  );
+  if (npm.exitCode !== 0 || !existsSync(join(stage, "node_modules", "wrangler", "bin", "wrangler.js"))) {
+    say(npm.stderr.toString().trim().split("\n").slice(-5).join("\n"));
+    say("Wrangler could not be installed.");
+    rmSync(stage, { recursive: true, force: true });
+    return null;
+  }
+  rmSync(dir, { recursive: true, force: true });
+  renameSync(stage, dir);
+  // One Wrangler is kept: the one of an earlier release is of no use to this one.
+  for (const old of readdirSync(dirname(dir)))
+    if (old.startsWith("wrangler-") && old !== `wrangler-${version}`)
+      rmSync(join(dirname(dir), old), { recursive: true, force: true });
+  return entry;
+}
+
+/** One line from the keyboard. Hidden: nothing typed is shown. Null when there is no keyboard. */
+async function ask(question: string, hidden = false): Promise<string | null> {
+  if (!process.stdin.isTTY) return null;
+  process.stderr.write(question);
+  const stdin = process.stdin;
+  if (hidden) stdin.setRawMode(true);
+  stdin.resume();
+  try {
+    return await new Promise<string | null>((done) => {
+      let line = "";
+      const end = (v: string | null) => (stdin.off("data", on), done(v));
+      const on = (chunk: Buffer) => {
+        for (const ch of chunk.toString("utf8")) {
+          if (ch === "\u0003") return end(null);
+          if (ch === "\r" || ch === "\n") return end(line);
+          if (ch === "\u007f" || ch === "\b") line = line.slice(0, -1);
+          else line += ch;
+        }
+      };
+      stdin.on("data", on);
+    });
+  } finally {
+    if (hidden) (stdin.setRawMode(false), process.stderr.write("\n"));
+    stdin.pause();
+  }
+}
+
+/** `hypha-host hub …` as a person runs it. */
+export async function main(rest: string[]): Promise<number> {
+  // Not console.error, which a terminal shows in red: most of what is said here is not an error.
+  const say = (line: string) => void process.stderr.write(line + "\n");
+  const recordFile = join(home(), "hub.json"),
+    stage = join(state(), "hub-deploy");
+  // What needs neither Cloudflare nor the built hub is answered without them.
+  const quiet: World = {
+    wrangler: async () => ({ code: 1, out: "" }),
+    ask,
+    say,
+    bundle: async () => "",
+    health: async () => null,
+    recordFile,
+    stage,
+    release: VERSION,
+  };
+  if (!rest[0] || rest[0] === "-h" || rest[0] === "--help" || rest[0] === "manifest") return hub(rest, quiet);
+  let made: Awaited<ReturnType<typeof built>> | null = null;
+  const get = async () => (made ??= await built());
+  const health: World["health"] = async (url) => {
+    try {
+      const r = await fetch(new URL("/health", url), { signal: AbortSignal.timeout(8000) });
+      return r.ok ? ((await r.json()) as { ok: boolean; release?: string }) : null;
+    } catch {
+      return null;
+    }
+  };
+  // The release this program would deploy. From a checkout that is the checkout's, with nothing built to ask.
+  if (rest[0] === "status")
+    return hub(rest, {
+      ...quiet,
+      health,
+      release: BUILT
+        ? await get().then(
+            (m) => m.release,
+            () => VERSION,
+          )
+        : VERSION,
+    });
+  let info: { release: string; wrangler: string; node: string };
+  try {
+    info = await get();
+  } catch (e) {
+    say(`This program does not carry the hub: ${(e as Error).message}.`);
+    return 1;
+  }
+  const node = Bun.spawnSync(["node", "--version"], { stdout: "pipe", stderr: "ignore" });
+  const has = node.exitCode === 0 ? node.stdout.toString().trim() : "";
+  if (!has || !nodeIsEnough(has, info.node)) {
+    say(
+      `Wrangler ${info.wrangler} needs Node ${info.node || "installed"}${has ? `; this machine has ${has}` : ", and none was found"}. Install Node from https://nodejs.org and run this again.`,
+    );
+    return 1;
+  }
+  // --yes is the person's word for the whole command, the tool it needs included.
+  const entry = await tool(info.wrangler, rest.includes("--yes") ? async () => "y" : ask, say);
+  if (!entry) return 1;
+  mkdirSync(stage, { recursive: true });
+  const wrangler: World["wrangler"] = async (args, o) => {
+    const p = Bun.spawn(["node", entry, ...args], {
+      cwd: stage,
+      stdin: o?.input == null ? "ignore" : "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        ...process.env,
+        WRANGLER_HIDE_BANNER: "true",
+        WRANGLER_SEND_METRICS: "false",
+        NO_COLOR: "1",
+        FORCE_COLOR: "0",
+        ...(o?.account && { CLOUDFLARE_ACCOUNT_ID: o.account }),
+      },
+    });
+    if (o?.input != null && p.stdin) (p.stdin.write(o.input), p.stdin.end());
+    const [out, err, code] = await Promise.all([
+      new Response(p.stdout).text(),
+      new Response(p.stderr).text(),
+      p.exited,
+    ]);
+    return { code, out: out + err };
+  };
+  // What is Wrangler's own, with the terminal handed to it: its sign-in, and the hub's log.
+  if (rest[0] === "login" || rest[0] === "logout" || rest[0] === "log") {
+    const had = readRecord(recordFile);
+    if (rest[0] === "log" && !had) return hub(["status"], { ...quiet, health });
+    const p = Bun.spawn(["node", entry, ...(had && rest[0] === "log" ? ["tail", had.name] : [rest[0]])], {
+      cwd: stage,
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+      env: {
+        ...process.env,
+        WRANGLER_SEND_METRICS: "false",
+        ...(had && rest[0] === "log" && { CLOUDFLARE_ACCOUNT_ID: had.account }),
+      },
+    });
+    return p.exited;
+  }
+  const code = await hub(rest, {
+    wrangler,
+    ask,
+    say,
+    bundle: async () => (await get()).bundle,
+    health,
+    recordFile,
+    stage,
+    release: info.release,
+  });
+  // A hub removed leaves nothing of this command's on the machine: the Wrangler it installed goes too.
+  if (rest[0] === "remove" && code === 0 && !readRecord(recordFile))
+    rmSync(join(state(), "tools"), { recursive: true, force: true });
+  return code;
+}

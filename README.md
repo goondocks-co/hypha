@@ -59,7 +59,8 @@ flowchart LR
 
 ## Start
 
-1. **The hub**, once per Slack workspace: deploy the Worker and make the Slack app.
+1. **The hub**, once per Slack workspace: `hypha-host hub install` puts the Worker in your Cloudflare account
+   and walks you through the Slack app; `hypha-host hub update` keeps it current.
 2. **A host**, once per machine that takes work: install `hypha-host` (one file from the newest
    [release](https://github.com/goondocks-co/hypha/releases)), sign it in, and tell it which projects it has.
 3. **A cloud bot**: [connect a Grok Bot](#connect-a-grok-bot) to take work under your Slack identity.
