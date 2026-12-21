@@ -166,6 +166,26 @@ describe("finding out how to sign in", () => {
 });
 
 describe("signing in through a browser", () => {
+  it("escapes the program in the shared card and fills only the approval button", async () => {
+    const client = await register('A <program> & "tool"');
+    const { html } = await authorize(client, null, "deny");
+    const name = "A &#60;program&#62; &#38; &#34;tool&#34;";
+    expect(html).toContain(`<h1>Connect ${name} to Hypha?</h1>`);
+    expect(html).toContain(`<strong>${name}</strong>`);
+    expect(html).toContain('<button class="go" name="decision" value="approve">Continue with Slack</button>');
+    expect(html).toContain('<button name="decision" value="deny">Cancel</button>');
+    const error = await get("/authorize?client_id=%3Cbad%3E");
+    expect(error.status).toBe(400);
+    const failed = await error.text();
+    expect(failed).not.toContain("<bad>");
+    expect(failed).toContain("Sign-in failed");
+    for (const page of [html, failed]) {
+      expect(page).toContain('<span class="cap">Hub</span>Sign-in</div></header>');
+      expect(page).toContain('<main class="notice card">');
+      expect(page).not.toContain("<nav");
+    }
+  });
+
   it("makes an ordinary sign-in for the person Slack names, and the client's token acts as it", async () => {
     const hub = env.HUB.getByName("T0BROWSER");
     await hub.sawPerson("U1"); // the workspace uses Hypha

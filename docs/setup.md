@@ -280,8 +280,8 @@ Open the page, `http://127.0.0.1:7878`. There:
 - leave the rest until you need it. "Reference" below lists every setting.
 
 `/hypha` in Slack now lists the machine, and the app's Home tab shows it under "Your agents". Both say
-beside a host which release of `hypha-host` it runs, as in `(host 0.11.1)`, and so does the line of hosts
-under the pipeline page: a machine that has moved itself to a release shows it there within a minute of
+beside a host which release of `hypha-host` it runs, as in `(host 0.11.1)`, and so does Hosts
+in the pipeline: a machine that has moved itself to a release shows it there within a minute of
 starting again. One that reads "older than the hub" has not moved yet. One that reads "newer than the hub"
 has moved past the hub: Home then says so at its top, to the host's owner and to each operator, and whoever
 deployed the hub runs `hypha-host update`, then `hypha-host hub update`. A host on a release before this one
@@ -626,7 +626,7 @@ branch the work is on, or a note that nothing was committed. `/hypha cancel T-n`
 A message sent to the app itself works the same way, without a channel: that work is yours alone, and Hypha
 picks only among your own hosts.
 
-`/hypha pipeline` gives the address of a page that shows open work and what finished in the last seven days.
+`/hypha pipeline` gives the address of Board for open work, Finished for the last seven days, and Hosts.
 
 ### Pull requests
 

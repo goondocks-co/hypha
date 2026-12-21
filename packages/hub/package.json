@@ -11,6 +11,7 @@
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.4.2",
     "@hypha/protocol": "workspace:*",
+    "@hypha/ui": "workspace:*",
     "@modelcontextprotocol/server": "2.5.0",
     "agents": "^0.36.0",
     "zod": "^4.6.7"

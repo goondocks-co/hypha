@@ -1,4 +1,4 @@
-// The pipeline page: what Hypha is doing, on one read-only page.
+// The pipeline shows what Hypha is doing on three read-only pages.
 //
 // Hypha keeps no backlog. Its pipeline starts when someone opens a task and ends when the task has a result.
 // In between a task waits for a person, waits for a host, or is being worked on. The page shows that, and
@@ -9,11 +9,12 @@
 // run, or it was opened in a channel that Slack says they are in. A browser gets to the page by signing in
 // with Slack; what that yields reads this page and does nothing else.
 import { ICON, isTerminal, type Actor, type Task, type TerminalState } from "@hypha/protocol";
+import { esc, frame, header, menu, notice, STYLE } from "@hypha/ui";
 import * as channels from "./channels";
 import { first, rows, type Ctx } from "./db";
 import * as people from "./people";
 import * as pools from "./pools";
-import { shown } from "./release";
+import { RELEASE, older, said } from "./release";
 import * as routing from "./routing";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
@@ -109,6 +110,7 @@ export interface Card {
   stage: Stage;
   state: Task["state"];
   stalled: boolean;
+  held: boolean;
   ask: string;
   project: string | null;
   /** Who opened it, the host it is on and whose that is, and who it waits for. */
@@ -136,9 +138,18 @@ export interface Board {
   at: number;
   viewer: string;
   cards: Card[];
-  /** `release`: what the host says it runs, as it is shown. Empty when it says none. */
-  hosts: { name: string; whose: string; release: string; here: boolean; taking: boolean }[];
+  hosts: {
+    name: string;
+    whose: string;
+    release: string | null;
+    state: keyof typeof STATES;
+    projects: string[];
+    harnesses: string[];
+  }[];
 }
+
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && !!v) : [];
 
 const nameOf = (c: Ctx, person: string): string =>
   (first(c, "SELECT name FROM people WHERE id = ?", person)?.name as string | null) || person;
@@ -162,6 +173,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
     byId = new Map(all.map((t) => [t.id, t]));
   const used = usage.sum(usage.used(c), (u) => u.taskId);
   const card = (t: Task): Card => {
+    const held = tasks.leaseCurrent(c, t);
     const stage: Stage = isTerminal(t.state)
       ? "finished"
       : t.state === "submitted"
@@ -182,7 +194,8 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
       stage,
       state: t.state,
       // A holder with no heartbeat that waits for a task opened under its own is not late, whatever the clock says.
-      stalled: t.state === "working" && !!t.lease && !tasks.leaseCurrent(c, t),
+      held,
+      stalled: t.state === "working" && !!t.lease && !held,
       ask: plain(c, t.ask).slice(0, 400),
       project: t.project,
       by: says(c, t.createdBy),
@@ -221,32 +234,40 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
       .map((h) => ({
         name: h.name,
         whose: pools.of(c, h.name) ? `pool ${pools.of(c, h.name)}` : nameOf(c, h.owner),
-        release: shown(h.card),
-        here: h.here,
-        taking: h.available,
+        release: said(h.card),
+        state: !h.here ? "away" : h.available ? "taking" : "paused",
+        projects: strings(h.card.projects),
+        harnesses: strings(h.card.harnesses),
       })),
   };
 }
 
 // ---------- the page ----------
 
-export const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
-
-const STYLE = `
-:root{--bg:#f6f5f2;--card:#fff;--ink:#1f1d1a;--dim:#6b665e;--line:#dedad2;--wait:#9a5b00;--work:#1d5fb8;--ok:#2c7a4b;--bad:#b3261e}
-@media (prefers-color-scheme:dark){:root{--bg:#161513;--card:#211f1c;--ink:#ece9e3;--dim:#a39d92;--line:#35322d;--wait:#e3a44b;--work:#7fb0f0;--ok:#72c492;--bad:#f08a80}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif;padding:16px}
-h1{font-size:18px;margin:0 0 4px}.top{color:var(--dim);margin:0 0 12px;display:flex;gap:12px;flex-wrap:wrap;align-items:baseline}.top form{margin:0}.top button{font:inherit;color:inherit;background:none;border:0;padding:0;text-decoration:underline;cursor:pointer}footer a{color:inherit}
-nav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px}nav a{padding:3px 10px;border:1px solid var(--line);border-radius:999px;color:var(--ink);text-decoration:none;background:var(--card)}nav a.on{border-color:var(--ink);font-weight:600}
-main{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:start}@media (max-width:980px){main{grid-template-columns:1fr}}
-h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;margin:0}h2 small{color:var(--dim);font-weight:400}.hint{color:var(--dim);font-size:12px;margin:2px 0 8px}
-article{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--line);border-radius:6px;padding:9px 10px;margin:0 0 8px;overflow-wrap:anywhere}
-article.needs{border-left-color:var(--wait)}article.working{border-left-color:var(--work)}article.stalled,article.failed{border-left-color:var(--bad)}article.completed{border-left-color:var(--ok)}
-article.part{margin:6px 0 0;background:transparent}
-header{display:flex;gap:6px;align-items:baseline}header span{margin-left:auto;color:var(--dim);font-size:12px}
-.tag{font-style:normal;font-size:11px;padding:0 6px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}.tag.completed{color:var(--ok)}.tag.failed,.tag.stalled{color:var(--bad)}
-p{margin:4px 0}.wait{color:var(--wait)}.last{color:var(--dim);font-size:12px}footer{color:var(--dim);font-size:12px;margin-top:4px}.none{color:var(--dim)}
-.hosts{color:var(--dim);font-size:12px;margin-top:18px}.sign{max-width:32rem;margin:4rem auto}.sign a{color:inherit}`;
+const PAGE = `${STYLE}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:21px}
+.needs .count{background:#efc58a;color:#2a2233;border-color:transparent}
+article{margin:10px 0;padding:12px 14px;font-size:14px}
+.needs article{border-top:3px solid var(--amber);padding-top:10px}
+article h3{margin:6px 0 3px;font-size:15px}
+article .row{gap:8px}
+article p{font-size:13.5px;line-height:1.4}
+article summary,.log summary{color:var(--muted);font-size:13px;margin-top:6px}
+footer,.extra{border-top:1px solid var(--line);padding-top:9px;margin-top:9px}
+.more{display:block;text-align:center;padding:6px;font-size:14px}
+.host .entry{grid-template-columns:1.1fr 1fr 1.3fr 1fr 1.5fr}
+.history .entry{grid-template-columns:85px 95px 1fr 140px 55px}
+.pages{justify-content:space-between;margin-top:14px}
+@media(max-width:890px){
+.grid{grid-template-columns:1fr;gap:26px}.entry.cap{display:none}
+.host .entry,.history .entry{grid-template-columns:1fr auto;gap:8px}
+.entry>div:nth-child(n+3){grid-column:1/-1}.entry time{grid-area:1/2}
+.history .entry{grid-template-columns:auto 1fr auto}.history time{grid-area:1/3}
+.entry [data-label]:before{content:attr(data-label) "  ";color:var(--muted);font-weight:600;margin-right:6px}
+.filters{gap:2px}.filters a,.filters span{padding:9px 8px}
+}
+.pages{margin-bottom:12px}
+`;
 
 const HEADERS = {
   "content-type": "text/html; charset=utf-8",
@@ -261,47 +282,237 @@ const HEADERS = {
 };
 /** A whole document around a page's body. */
 const doc = (title: string, body: string, refresh = false): string =>
-  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="30">' : ""}<title>${esc(title)}</title>${ICON}<style>${STYLE}</style>${body}`;
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="30">' : ""}<title>${esc(title)}</title>${ICON}<style>${refresh ? PAGE : STYLE}</style>${body}`;
 const html = (title: string, body: string, status = 200, more: [string, string][] = [], refresh = false): Response => {
   const headers = new Headers(HEADERS);
   for (const [k, v] of more) headers.append(k, v);
-  return new Response(doc(title, body, refresh), { status, headers });
+  const content = refresh
+    ? body
+    : notice(header("Hub", "Sign-in"), title, body, status === 401 ? "" : "Sign-in failed");
+  return new Response(doc(title, content, refresh), { status, headers });
 };
 
 const MARK: Record<TerminalState, string> = {
-  completed: "done",
-  failed: "failed",
-  canceled: "stopped",
-  rejected: "not taken",
+  completed: "Done",
+  failed: "Failed",
+  canceled: "Stopped",
+  rejected: "Not taken",
 };
+const STAGES = { needs: "Needs a person", queued: "Queued", working: "Working", finished: "Finished" };
+const STATES = { taking: "Taking work", away: "Away", paused: "Not taking work" };
+const VIEWS = { board: "Board", finished: "Finished", hosts: "Hosts" };
+type View = keyof typeof VIEWS;
 
-/** The board as a page. No script: the page reloads itself. */
-export function render(b: Board, project: string | null): string {
-  const ago = (t: number) => {
-    const m = Math.round((b.at - t) / 60_000);
-    return m < 1 ? "now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
+const taskNumber = (t: Card) =>
+  t.thread
+    ? `<a class="id" href="${esc(t.thread)}" rel="noreferrer">${esc(t.id)}</a>`
+    : `<b class="id">${esc(t.id)}</b>`;
+const ask = (t: Card) => esc(t.ask.length > 180 ? `${t.ask.slice(0, 180)}…` : t.ask);
+const tag = (label: string, color = "") => `<span class="tag ${color}">${esc(label)}</span>`;
+const result = (state: TerminalState) =>
+  tag(MARK[state], state === "completed" ? "ok" : state === "failed" ? "bad" : "");
+const blank = (title: string, message = "") =>
+  `<div class="blank card"><h2>${title}</h2><p class="dim">${message}</p></div>`;
+
+function details(t: Card, at: number): string {
+  const facts = [
+    `From ${esc(t.by)}`,
+    t.on ? `on ${esc(t.on)}${t.whose ? ` (${esc(t.whose)})` : ""}` : "no host yet",
+    t.usd ? `$${t.usd.toFixed(2)}` : "",
+    t.unpriced ? `${t.unpriced.toLocaleString("en-US")} tokens not counted` : "",
+    t.thread ? `<a href="${esc(t.thread)}" rel="noreferrer">Thread</a>` : "",
+    t.link
+      ? `<a href="${esc(t.link)}" rel="noreferrer">${/\/pull\/\d+/.test(t.link) ? "Pull request" : "Link"}</a>`
+      : "",
+  ];
+  const summary = t.stage === "finished" ? t.result || "Details" : [t.project, t.by].filter(Boolean).join(" · ");
+  return `<details><summary>${esc(summary)}</summary><footer>${facts.filter(Boolean).join(" · ")}${t.parts.map((p) => `<div class="extra">Subtask · ${STAGES[p.stage]}${card(p, at)}</div>`).join("")}</footer></details>`;
+}
+
+function ago(at: number, updated: number) {
+  const m = Math.round((at - updated) / 60000);
+  return m < 1
+    ? "now"
+    : m < 60
+      ? `${m} min ago`
+      : m < 1440
+        ? `${Math.round(m / 60)} h ago`
+        : `${Math.round(m / 1440)} d ago`;
+}
+
+function card(t: Card, at: number): string {
+  const badge = isTerminal(t.state)
+    ? result(t.state)
+    : t.stalled
+      ? tag("Not reporting", "bad")
+      : t.waits.length
+        ? tag(`Waits for ${tasks.listed(t.waits)}`, "warn")
+        : "";
+  const waiting = t.waitingFor
+    ? `<p class="warn">Waiting for <b>${esc(t.waitingFor)}</b>${t.gate ? ` to say whether this may run on ${esc(t.on ?? "their host")}` : t.approval ? " to say yes or no" : " to answer"}${t.question ? ` · ${esc(t.question)}` : ""}</p>`
+    : "";
+  const status = [!waiting && (t.on || "No host yet"), t.last].filter(Boolean).join(" · ");
+  return `<div class="row">${taskNumber(t)}${badge}<time>${ago(at, t.updated)}</time></div><h3>${ask(t)}</h3>${waiting}${status && t.stage !== "finished" ? `<p class="${t.stage === "working" ? "ok" : "dim"}">${esc(status)}</p>` : ""}${details(t, at)}`;
+}
+
+const current = (active: boolean) => (active ? ' aria-current="page"' : "");
+function filters(labels: Record<string, string>, values: string[], selected: string, link: (value: string) => string) {
+  return `<div class="filters">${Object.entries({ "": "All", ...labels })
+    .map(
+      ([value, label]) =>
+        `<a href="${link(value)}"${current(value === selected)}>${label} <b>${value ? values.filter((v) => v === value).length : values.length}</b></a>`,
+    )
+    .join("")}</div>`;
+}
+
+const pageSize = 10;
+function history(
+  cards: Card[],
+  at: number,
+  filter: string,
+  page: string,
+  link: (result: string, page?: number) => string,
+) {
+  const matches = cards.filter((t) => !filter || t.state === filter);
+  const top = `<p class="dim">Last seven days · Newest first · Open a task number for its thread.</p>${filters(
+    MARK,
+    cards.map((t) => t.state),
+    filter,
+    link,
+  )}`;
+  if (!matches.length) return top + blank("No finished work here");
+  const n = /^[1-9]\d*$/.test(page) ? Math.min(Number(page), Math.ceil(matches.length / pageSize)) : 1;
+  const start = (n - 1) * pageSize,
+    end = Math.min(matches.length, start + pageSize);
+  const pages = `<div class="row pages">${n > 1 ? `<a class="button" href="${link(filter, n - 1)}">← Newer</a>` : "<small>← Newer</small>"}<small>${start + 1}–${end} of ${matches.length}</small>${end < matches.length ? `<a class="button" href="${link(filter, n + 1)}">Older →</a>` : "<small>Older →</small>"}</div>`;
+  const rows = matches.slice(start, end).map(
+    (t) => `<div class="entry"><div>${taskNumber(t)}</div><div>${isTerminal(t.state) ? result(t.state) : ""}</div>
+<div><strong>${ask(t)}</strong>${details(t, at)}</div><div>${esc(t.project ?? "")}<small>${esc(t.by)}</small></div><time>${ago(at, t.updated)}</time></div>`,
+  );
+  return `${top}${pages}<div class="card log history"><div class="entry cap"><div>Task</div><div>Result</div><div>Request / Outcome</div><div>Project / From</div><div>Updated</div></div>${rows.join("")}</div>${pages}`;
+}
+
+function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: string, link: (state: string) => string) {
+  if (!hosts.length) return blank("No hosts yet", "Hosts will appear here when they first report to the hub.");
+  const behind = hosts.filter((h) => h.release && older(h.release)).length;
+  const top = `<p class="dim">Hub ${esc(RELEASE)}${behind ? ` · <strong class="warn">${behind} older than the hub</strong>` : ""} · Only work you can see is shown.</p>${filters(
+    STATES,
+    hosts.map((h) => h.state),
+    filter,
+    link,
+  )}`;
+  const rows = hosts
+    .filter((h) => !filter || filter === h.state)
+    .map((h) => {
+      const note =
+        h.release && (older(h.release) ? "Older than the hub" : older(RELEASE, h.release) ? "Newer than the hub" : "");
+      const work = held
+        .get(h.name)
+        ?.map((t) => `${taskNumber(t)} ${ask(t)}`)
+        .join("<br>");
+      return `<div class="entry"><div><strong>${esc(h.name)}</strong><small>${esc(h.whose)}</small></div><div>${tag(STATES[h.state], h.state === "taking" ? "ok" : h.state === "away" ? "bad" : "warn")}</div>
+<div data-label="Release">${esc(h.release ?? "Not reported")}${note ? `<small class="warn">${note}</small>` : ""}</div>
+<div data-label="Leads with">${esc(h.harnesses.join(", ") || "—")}</div><div data-label="Working on">${work || "<small>None visible</small>"}</div></div>`;
+    });
+  return (
+    top +
+    (rows.length
+      ? `<div class="card log host"><div class="entry cap"><div>Host / Owner</div><div>State</div><div>Release</div><div>Leads with</div><div>Working on</div></div>${rows.join("")}</div>`
+      : blank("No hosts in this state"))
+  );
+}
+
+/** All counts start with this person's board. A host's own totals may include someone else's work. */
+export function render(b: Board, q = new URLSearchParams()): string {
+  const choice = (key: string, allowed: string[]) => {
+    const value = q.get(key) ?? "";
+    return allowed.includes(value) ? value : "";
   };
-  const projects = [...new Set(b.cards.map((t) => t.project).filter((p): p is string => !!p))].sort();
-  const shown = b.cards.filter((t) => !project || t.project === project);
-  const card = (
-    t: Card,
-    part = false,
-  ): string => `<article class="${part ? "part " : ""}${t.stage} ${t.stalled ? "stalled" : esc(t.state)}">
-<header><b>${esc(t.id)}</b>${isTerminal(t.state) ? ` <i class="tag ${esc(t.state)}">${esc(MARK[t.state])}</i>` : t.stalled ? ' <i class="tag stalled">not reporting</i>' : t.waits.length ? ` <i class="tag">waits for ${esc(tasks.listed(t.waits))}</i>` : ""}<span>${esc(ago(t.updated))}</span></header>
-<p class="ask">${esc(t.ask.length > 180 ? `${t.ask.slice(0, 180)}…` : t.ask)}</p>
-${t.waitingFor ? `<p class="wait">Waiting for <b>${esc(t.waitingFor)}</b>${t.gate ? ` to say whether this may run on ${esc(t.on ?? "their host")}` : t.approval ? " to say yes or no" : " to answer"}${t.question ? `: ${esc(t.question)}` : ""}</p>` : ""}
-${t.last && t.stage !== "finished" ? `<p class="last">${esc(t.last)}</p>` : ""}${t.result ? `<p class="last">${esc(t.result)}</p>` : ""}
-<footer>${[t.project && !project && !part ? esc(t.project) : "", `from ${esc(t.by)}`, t.on ? `on ${esc(t.on)}${t.whose ? ` (${esc(t.whose)})` : ""}` : "no host yet", t.usd ? `$${t.usd.toFixed(2)}` : "", t.unpriced ? `${t.unpriced.toLocaleString("en-US")} tokens not counted` : ""].filter(Boolean).join(" · ")}${t.thread ? ` · <a href="${esc(t.thread)}" rel="noreferrer">thread</a>` : ""}${t.link ? ` · <a href="${esc(t.link)}" rel="noreferrer">${/\/pull\/\d+/.test(t.link) ? "pull request" : "link"}</a>` : ""}</footer>
-${t.parts.length ? `<div class="parts">${t.parts.map((p) => card(p, true)).join("")}</div>` : ""}</article>`;
-  const col = (title: string, hint: string, stage: Stage) => {
-    const ts = shown.filter((t) => t.stage === stage);
-    return `<section><h2>${title} <small>${ts.length}</small></h2><p class="hint">${hint}</p>${ts.map((t) => card(t)).join("") || '<p class="none">Nothing.</p>'}</section>`;
+  const view = (choice("view", Object.keys(VIEWS)) as View | "") || "board";
+  const visible: Card[] = [];
+  function visit(t: Card) {
+    visible.push(t);
+    t.parts.forEach(visit);
+  }
+  b.cards.forEach(visit);
+  const projects = [
+    ...new Set(
+      [...visible.map((t) => t.project), ...b.hosts.flatMap((h) => h.projects)].filter((p): p is string => !!p),
+    ),
+  ].sort();
+  const project = choice("project", projects);
+  const key = view === "hosts" ? "state" : view === "finished" ? "result" : "more";
+  const filter = choice(
+    key,
+    view === "hosts" ? Object.keys(STATES) : view === "finished" ? Object.keys(MARK) : ["needs", "queued", "working"],
+  );
+  const address = (to: View, value = "", page = 1, p = project) => {
+    const params = new URLSearchParams({ view: to });
+    if (p) params.set("project", p);
+    if (value) params.set(key, value);
+    if (page > 1) params.set("page", String(page));
+    return "/pipeline?" + params;
   };
-  return `<h1>Hypha pipeline</h1>
-<div class="top"><span>Signed in as ${esc(b.viewer)}. Read-only: to answer, approve or stop, open the thread. Reloads every 30 seconds.</span><form method="post" action="/pipeline/out"><button>Sign out</button></form></div>
-<nav><a href="/pipeline" class="${project ? "" : "on"}">All projects</a>${projects.map((p) => `<a href="/pipeline?project=${encodeURIComponent(p)}" class="${p === project ? "on" : ""}">${esc(p)}</a>`).join("")}</nav>
-<main>${col("Needs a person", "Waiting for a yes or an answer.", "needs")}${col("Queued", "Opened, and no host has taken it yet.", "queued")}${col("Working", "A host holds it.", "working")}${col("Finished", "In the last seven days.", "finished")}</main>
-<p class="hosts">Hosts: ${b.hosts.map((h) => `${esc(h.name)} (${esc(h.whose)}${h.release ? `, ${esc(h.release)}` : ""}${h.here ? (h.taking ? "" : ", not taking work") : ", away"})`).join(" · ") || "none"}</p>`;
+  const link = (value: string, page = 1) => esc(address(view, value, page));
+  // Keep a part under its parent unless the project picker leaves its parent out.
+  const matching = (t: Card): Card[] => (t.project === project ? [t] : t.parts.flatMap(matching));
+  const cards = project ? b.cards.flatMap(matching).sort((a, b) => b.updated - a.updated) : b.cards;
+  const open = cards.filter((t) => t.stage !== "finished"),
+    finished = cards.filter((t) => t.stage === "finished");
+  // A host can still hold a task after its owner removes the checkout. A part can also have
+  // a project of its own when the task above it has none.
+  const held = new Map<string, Card[]>();
+  for (const t of visible) {
+    if (t.held && t.on && (!project || t.project === project)) {
+      const list = held.get(t.on) ?? [];
+      list.push(t);
+      held.set(t.on, list);
+    }
+  }
+  const hosts = b.hosts.filter((h) => !project || h.projects.includes(project) || held.has(h.name));
+  const top = header(
+    "Hub",
+    "Pipeline",
+    `<form class="end" method="post" action="/pipeline/out"><span class="dim">Signed in as <strong>${esc(b.viewer)}</strong></span><button>Sign out</button></form>`,
+  );
+  const item = (to: View, count: number, path: string) => ({
+    label: VIEWS[to],
+    href: address(to),
+    current: view === to,
+    count,
+    path,
+  });
+  const nav = menu(
+    [
+      item("board", open.length, "M3 4h18v16H3z M9 4v16M15 4v16"),
+      item("finished", finished.length, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12l3 3 5-6"),
+      item("hosts", hosts.length, "M3 4h18v6H3zM3 14h18v6H3zM6 7h3M6 17h3"),
+    ],
+    "Pipeline",
+  );
+  const selected = esc(project || "All projects");
+  const picker = projects.length
+    ? `<details class="picker"><summary aria-label="Project, ${selected}">${selected}</summary><div class="choices">${["", ...projects].map((p) => `<a href="${esc(address(view, filter, 1, p))}"${current(p === project)}>${esc(p || "All projects")}</a>`).join("")}</div></details>`
+    : "";
+  const page = (body: string) => frame(top, nav, `<div class="top"><h1>${VIEWS[view]}</h1>${picker}</div>${body}`);
+  if (view === "finished") return page(history(finished, b.at, filter, q.get("page") ?? "", link));
+  if (view === "hosts") return page(machines(hosts, held, filter, link));
+  const column = (stage: Stage, hint: string) => {
+    const list = open.filter((t) => t.stage === stage);
+    const full = filter === stage;
+    const more =
+      list.length > 3
+        ? `<a class="more" href="${link(full ? "" : stage)}">${full ? "Show fewer" : `Show ${list.length - 3} more →`}</a>`
+        : "";
+    return `<section class="${stage}"><h2>${STAGES[stage]} <span class="count">${list.length}</span></h2>${open.length ? `<p class="dim">${list.length ? hint : "Nothing."}</p>` : ""}${(full ? list : list.slice(0, 3)).map((t) => `<article class="card">${card(t, b.at)}</article>`).join("")}${more}</section>`;
+  };
+  const summary = hosts.length
+    ? `${hosts.filter((h) => h.state === "taking").length} of ${hosts.length} host${hosts.length === 1 ? "" : "s"} taking work · ${hosts.filter((h) => h.state === "away").length} away`
+    : "No hosts yet";
+  return page(`<p><a href="${esc(address("hosts"))}">${summary} →</a></p>
+<p class="dim">Read-only · Open a task number to answer, approve or stop in its thread. The live board refreshes every 30 seconds.</p>
+<div class="grid">${column("needs", "Waiting for approval or an answer.")}${column("queued", "No host has taken these yet.")}${column("working", "A host holds each task.")}</div>
+${open.length ? "" : blank("Nothing in flight", `<a href="${esc(address("finished"))}">See finished work</a>`)}`);
 }
 
 // ---------- the routes ----------
@@ -350,23 +561,19 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
   const signInPage = (status: number, note = "") =>
     html(
       "Hypha pipeline",
-      `<div class="sign"><h1>Hypha pipeline</h1>${note ? `<p>${esc(note)}</p>` : ""}<p>What Hypha is doing, for the work you may see. <a href="/pipeline/in">Sign in with Slack</a>.</p></div>`,
+      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>What Hypha is doing, for the work you may see.</p><p class="actions"><a class="button go" href="/pipeline/in">Sign in with Slack</a></p>`,
       status,
     );
 
   if (p === "/pipeline" && req.method === "GET") {
     const m = cookie(req, SESSION)?.match(OWN);
-    const body = m ? await env.HUB.getByName(m[1]!).pipeline(m[1]!, m[2]!, url.searchParams.get("project")) : null;
+    const body = m ? await env.HUB.getByName(m[1]!).pipeline(m[1]!, m[2]!, url.search) : null;
     return body ? html("Hypha pipeline", body, 200, [], true) : signInPage(401);
   }
 
   if (p === "/pipeline/in" && req.method === "GET") {
     if (!env.SLACK_CLIENT_ID || !env.SLACK_CLIENT_SECRET)
-      return html(
-        "Sign-in is not set up yet",
-        '<div class="sign"><h1>Sign-in is not set up yet</h1><p>This Hypha has no Slack sign-in configured.</p></div>',
-        503,
-      );
+      return html("Sign-in is not set up yet", "<p>This Hypha has no Slack sign-in configured.</p>", 503);
     // The state ties Slack's answer to the browser that started here; the nonce ties the identity to this request.
     const state = crypto.randomUUID(),
       nonce = crypto.randomUUID();
@@ -396,7 +603,7 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     if (secret === null)
       return html(
         "Hypha is not in that workspace",
-        '<div class="sign"><h1>Hypha is not in that workspace</h1><p>You signed in with a Slack workspace where Hypha has not been used.</p></div>',
+        "<p>You signed in with a Slack workspace where Hypha has not been used.</p>",
         403,
         [done],
       );
