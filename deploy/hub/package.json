@@ -1,0 +1,14 @@
+{
+  "name": "hypha-hub-install",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "deploy": "node --experimental-strip-types deploy.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}

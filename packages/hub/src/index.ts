@@ -9,8 +9,15 @@ export { Hub } from "./hub";
 export { Links } from "./links";
 
 export default {
+  async scheduled(_event: ScheduledController, env: Env) {
+    await env.LINKS.getByName("updates").checkUpdates();
+  },
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
+    if (req.method === "GET" && url.pathname === "/updates") {
+      const status = await env.LINKS.getByName("updates").updateStatus(req.headers.get("Hypha-Build") ?? "");
+      return Response.json(status, { status: status ? 200 : 409, headers: { "cache-control": "no-store" } });
+    }
     // Its release too: what `hypha-host hub status` and `hub update` read to know what is deployed.
     if (url.pathname === "/health") return Response.json({ ok: true, release: RELEASE });
     // The hub's address alone, opened in a browser: the one page it has for people.

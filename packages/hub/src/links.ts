@@ -5,6 +5,7 @@
 // and not in any workspace's.
 import { DurableObject } from "cloudflare:workers";
 import type { Result } from "@hypha/protocol";
+import { updater } from "./updates/cloudflare";
 import { secret, sha256 } from "./people";
 
 const LINK_MS = 10 * 60 * 1000;
@@ -24,6 +25,19 @@ export class Links extends DurableObject<Env> {
   }
   private get sql() {
     return this.ctx.storage.sql;
+  }
+
+  // A separate named instance coordinates builds across all workspaces, independent of sign-in traffic.
+  checkUpdates() {
+    return updater(this.env, this.ctx.storage).check(true);
+  }
+
+  alarm() {
+    return updater(this.env, this.ctx.storage).check(false);
+  }
+
+  updateStatus(build: string) {
+    return updater(this.env, this.ctx.storage).inspect(build);
   }
 
   async start(label: string): Promise<{ device: string; code: string; expires: number }> {

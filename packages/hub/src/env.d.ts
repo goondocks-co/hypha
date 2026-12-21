@@ -12,6 +12,10 @@ declare namespace Cloudflare {
     SLASH_COMMAND?: string;
     /** The operators: Slack member IDs, separated by commas or spaces. They may take back anyone's sign-ins. */
     OPERATORS?: string;
+    DEPLOY_HOOK?: string;
+    AUTO_UPDATE?: string;
+    HYPHA_BUILD?: string;
+    HYPHA_RELEASE?: string;
   }
 }
 

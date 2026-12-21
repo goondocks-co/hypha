@@ -1,0 +1,40 @@
+{
+  "name": "hypha-hub",
+  "main": "dist/index.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "triggers": {
+    "crons": ["17 4 * * *"],
+  },
+  "observability": {
+    "enabled": true,
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "HUB",
+        "class_name": "Hub",
+      },
+      {
+        "name": "LINKS",
+        "class_name": "Links",
+      },
+    ],
+    "code_update_strategy": {
+      "mode": "immediate",
+    },
+  },
+  "kv_namespaces": [
+    {
+      "binding": "OAUTH_KV",
+    },
+  ],
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["Hub", "Links"],
+    },
+  ],
+  "no_bundle": true,
+  "find_additional_modules": false,
+}
