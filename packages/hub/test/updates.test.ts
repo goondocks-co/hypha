@@ -1,7 +1,7 @@
 import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { expect, it, vi } from "vitest";
 import { approved, check, type Installation, type Journal, type Store } from "../src/updates/manager";
-import { installation, trigger } from "../src/updates/cloudflare";
+import { installation, trigger, updater } from "../src/updates/cloudflare";
 import { RELEASE } from "../src/release";
 import type { Release } from "../../../deploy/hub/release";
 
@@ -197,4 +197,29 @@ it("requires a complete target and never falls back to the hook on a partial dir
     { AUTO_UPDATE: "off" },
   ])
     expect(installation({ ...settings, ...bad }).automatic).toBe(false);
+});
+
+it("constructs valid Worker requests without following redirects for hooks or Slack notices", async () => {
+  const hook = "https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/synthetic";
+  const calls: string[] = [];
+  const transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const req = new Request(input, init);
+    expect(req.redirect).toBe("manual");
+    calls.push(req.url);
+    if (req.url === hook) return Response.json({ success: true, result: { build_uuid: build } });
+    return Response.json({ ok: true, team_id: "TTEST" });
+  });
+  try {
+    await expect(trigger(hook)).resolves.toBe(build);
+    await runInDurableObject(env.LINKS.getByName("notice"), async (_obj, state) => {
+      state.storage.kv.put("updates", { serving: "999999999.0.0" });
+      const settings = { ...env, SLACK_API: "https://slack.test", SLACK_BOT_TOKEN: "synthetic", OPERATORS: "UTEST" };
+      await updater(settings, state.storage).check(false);
+    });
+    expect(calls).toEqual([hook, "https://slack.test/auth.test", "https://slack.test/chat.postMessage"]);
+    transport.mockResolvedValueOnce(Response.redirect("https://example.org/", 307));
+    await expect(trigger(hook)).rejects.toThrow("Build refused.");
+  } finally {
+    transport.mockRestore();
+  }
 });

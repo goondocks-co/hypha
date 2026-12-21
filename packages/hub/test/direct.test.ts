@@ -39,7 +39,10 @@ async function fixture(fault = "") {
     }
     expect(url.startsWith(api + "/")).toBe(true);
     expect(headers.get("authorization")).toBe("Bearer " + target.token);
-    expect(init?.redirect).toBe("error");
+    // Exercise workerd's Request parser even though the API response is simulated.
+    const request = new Request(input, init);
+    expect(request.redirect).toBe("manual");
+    if (fault === "redirect") return Response.redirect("https://example.org/", 307);
     const result = (result: unknown) => Response.json({ success: true, result });
     const staged = latest === uploaded;
     const path = url.slice(api.length);
@@ -105,7 +108,7 @@ it.each(["ready", "propagating"])("stages once and promotes only the verified in
   await f.run();
   expect(f.changes).toEqual(["/versions?bindings_inherit=strict", "/deployments"]);
 });
-it.each(["off", "split", "unpublished", "digest", "expired", "race", "drift", "lost-secret"])(
+it.each(["redirect", "off", "split", "unpublished", "digest", "expired", "race", "drift", "lost-secret"])(
   "does not switch traffic on %s",
   async (fault) => {
     const f = await fixture(fault);

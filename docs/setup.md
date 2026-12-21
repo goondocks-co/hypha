@@ -59,7 +59,7 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.17.0 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.17.1 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -74,7 +74,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.17.0" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.17.1" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -91,7 +91,7 @@ Expect **Unchanged** on the second plan. If the Worker has no update token yet, 
 - On an existing hub, the installer manages `HYPHA_ACCOUNT_ID`, `HYPHA_WORKER_NAME` and
   `AUTO_UPDATE`. Settings changes redeploy the signed bundle for the installed release and
   retain the serving storage, Slack configuration and other bindings. Leave the existing Slack app in place.
-- `minimumRelease` is optional. Use the example above to upgrade a 0.16.0 hub. If the installed
+- `minimumRelease` is optional. Use the example above to upgrade a 0.16.0 or 0.17.0 hub. If the installed
   version is lower, the installer requires a signed rollback review for that exact upgrade.
   It leaves newer versions in place. Omit this field for settings-only changes on existing hubs.
   For older, unstamped or incompatible hubs, follow the manual update instructions below first.
@@ -212,7 +212,12 @@ code and thereby use its bindings. Keep it private.
 In the Worker's **Settings → Variables and Secrets**, add a **Secret** named `UPDATE_TOKEN` and
 deploy it. You can also run `npx wrangler secret put UPDATE_TOKEN --name hypha-hub` from
 `deploy/hub` with your Worker name and enter it at the prompt. Keep it out of shell arguments and
-Git. Rerun plan to check for the binding. The setup page reports configuration, and the first eligible
+Git. With 1Password CLI you can pipe a saved field directly to Wrangler. Substitute your secret
+reference and Worker name. Run this only when adding or rotating a token.
+
+    op read "op://Vault/Hypha updater/credential" | npx wrangler secret put UPDATE_TOKEN --name hypha-hub
+
+Rerun plan to check for the binding. The setup page reports configuration, and the first eligible
 deployment tests the token's permissions. To pause updates, set `automatic` to `false` and apply.
 To remove deployment access, revoke the token in Cloudflare too.
 
