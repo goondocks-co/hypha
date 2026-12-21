@@ -2,7 +2,7 @@ name: ci
 
 # Every pull request and push to main runs all of it. It also runs once a week, so a fault that arrives
 # without a change here (an advisory against a locked package, a new runner image) still shows. A release
-# runs it too, on the commit its tag names, before it builds anything (release.yml).
+# runs it too, on the commit its tag names, before it publishes anything (release.yml).
 on:
   push: { branches: [main] }
   pull_request:
@@ -10,6 +10,13 @@ on:
     - cron: "23 7 * * 1"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      version: { type: string, required: true }
+      sha256: { type: string, required: true }
+
+env:
+  RELEASE_SHA: ${{ inputs.sha256 }}
+  TEST_VERSION: ${{ inputs.version || '0.0.0-rc.0' }}
 
 permissions:
   contents: read
@@ -47,10 +54,14 @@ jobs:
           ./install
           "$HYPHA_BIN/hypha-host" --help
       # What a release publishes, built the way a release builds it: one file with no source beside it.
+      - uses: actions/download-artifact@v8
+        if: inputs.version
+        with: { name: hub, path: packages/hub/dist }
       - name: The host compiles to one file, which runs
         run: |
-          scripts/build-host.sh 0.0.0-rc.0 "$RUNNER_TEMP/hypha-host"
-          test "$("$RUNNER_TEMP/hypha-host" --version)" = 0.0.0-rc.0
+          if [ -n "$RELEASE_SHA" ]; then export HYPHA_HUB_SHA256="$RELEASE_SHA"; fi
+          scripts/build-host.sh "$TEST_VERSION" "$RUNNER_TEMP/hypha-host"
+          test "$("$RUNNER_TEMP/hypha-host" --version)" = "$TEST_VERSION"
           "$RUNNER_TEMP/hypha-host" relay 18999 "$RUNNER_TEMP/none" -- true
           # The client for a turn over the Agent Client Protocol is in the file, with the protocol's library.
           test "$("$RUNNER_TEMP/hypha-host" acp-turn || true)" = '{"t":"error","message":"usage: acp-turn <settings file> <prompt> [session]"}'
@@ -87,10 +98,14 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run --filter @hypha/protocol --filter @hypha/ui --filter @hypha/host --filter @hypha/plugin --filter @hypha/codex check
       - run: bun run --filter @hypha/ui --filter @hypha/host --filter @hypha/plugin --filter @hypha/codex test
+      - uses: actions/download-artifact@v8
+        if: inputs.version
+        with: { name: hub, path: packages/hub/dist }
       - name: The host compiles to one file, which runs
         run: |
-          scripts/build-host.sh 0.0.0-rc.0 "$RUNNER_TEMP/hypha-host.exe"
-          test "$("$RUNNER_TEMP/hypha-host.exe" --version | tr -d '\r')" = 0.0.0-rc.0
+          if [ -n "$RELEASE_SHA" ]; then export HYPHA_HUB_SHA256="$RELEASE_SHA"; fi
+          scripts/build-host.sh "$TEST_VERSION" "$RUNNER_TEMP/hypha-host.exe"
+          test "$("$RUNNER_TEMP/hypha-host.exe" --version | tr -d '\r')" = "$TEST_VERSION"
           test "$("$RUNNER_TEMP/hypha-host.exe" acp-turn | tr -d '\r' || true)" = '{"t":"error","message":"usage: acp-turn <settings file> <prompt> [session]"}'
       # The file carries the hub and can deploy it: it installs the Wrangler that built the hub into a folder
       # of its own and asks Cloudflare who is signed in. Nobody is, here, and that is as far as it goes.
@@ -126,7 +141,7 @@ jobs:
             $env:HYPHA_DOWNLOAD_BASE = "http://127.0.0.1:18998"
             $env:HYPHA_BIN = Join-Path $env:RUNNER_TEMP "bin"
             ./install.ps1
-            if ((& "$env:HYPHA_BIN\hypha-host.exe" --version) -ne "0.0.0-rc.0") { throw "the installed host does not run" }
+            if ((& "$env:HYPHA_BIN\hypha-host.exe" --version) -ne $env:TEST_VERSION) { throw "the installed host does not run" }
             "0000  hypha-host-windows-$arch.exe" | Set-Content "$files\SHA256SUMS"
             $env:HYPHA_BIN = Join-Path $env:RUNNER_TEMP "bin2"
             ./install.ps1
@@ -144,9 +159,14 @@ jobs:
       - run: bun run format:check
       - name: The scripts are clean shell
         run: shellcheck -S style install install.sh scripts/build-host.sh
+      - uses: actions/download-artifact@v8
+        if: inputs.version
+        with: { name: hub, path: packages/hub/dist }
       - name: The hub builds as it deploys
-        working-directory: packages/hub
-        run: bunx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/hub"
+        if: ${{ !inputs.version }}
+        run: bun scripts/build-hub.ts "$TEST_VERSION"
+      - run: bun test scripts/hub-manifest.test.ts
+      - run: node --test scripts/sign-hub.test.mjs
       - name: Nothing generated is left uncommitted
         run: test -z "$(git status --porcelain)" || { git status --porcelain; exit 1; }
 

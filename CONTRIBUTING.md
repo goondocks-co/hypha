@@ -82,6 +82,18 @@ The workflow refuses a release tag when any of the three is missing, and a test 
 headings, the three versions and the two refs to that shape. A pull request with a change a user would notice adds one line
 for it under Unreleased, written for that user.
 
+Enable **Immutable releases** in the GitHub repository settings before tagging. Protect the `release`
+environment with reviewer approval and restrict it to reviewed version tags. Keep `HYPHA_HUB_SIGNING_KEY`
+there as an Ed25519 PKCS8 PEM. The matching public key in `deploy/hub/public-key.json` is a JSON string
+containing base64 SPKI DER.
+The signing job refuses a missing or mismatched key. Each release includes the same `hub.bundle` carried
+by every host, its `hub.json` manifest and `hub.sig`, the signature over the manifest including its final newline.
+Add a version without its leading v to `rollbackReviewed` in `scripts/hub-manifest.ts` only after reviewing
+that the previous Worker can safely read and write data left by that version. Otherwise rollback defaults to unsafe.
+
+The workflow stages all files in a draft. If publication stops, inspect and remove only the unpublished draft
+before retrying. A published release cannot be replaced.
+
 A tag is never moved or reused. If a release is wrong, the next version fixes it.
 
 **A release reaches machines before its hub and its plugins do.** The program updates itself; a hub is
