@@ -18,6 +18,9 @@ release they lead to.
 - Messages reach a lead while it is working, in Claude Code and Codex, not only between turns.
 - The pipeline has a Leads page: who is here, what each lead is working on, its workers, tasks and
   conversations.
+- A hub retries a signed update that stops before requesting a traffic switch, up to three attempts in all.
+  If Cloudflare received the upload but its reply was lost, the hub stops for operator review.
+- `/updates` says which step an update reached and which one stopped it, even after a later attempt succeeds.
 
 ## v0.17.1 — 2026-12-21
 
