@@ -225,9 +225,27 @@ The hub checks the signed manifest, the exact installed version's rollback eligi
 checksum. It uploads an inactive Worker version, checks that storage and bindings match and that
 the serving deployment has stayed the same, then switches traffic. It checks the running code and
 a Durable Object after the switch. Check **Deployments** if the hub cannot confirm an update within
-30 minutes. Failed or rolled back releases stay paused. If the latest upload differs from the serving
-version, review the inactive version and redeploy a known good release with the intended settings
-before trying again. A rollback in Cloudflare restores the old code, settings and secrets together.
+30 minutes.
+
+If the hub stops before requesting the switch, it tries again at the next daily check, up to three
+attempts per release. See `/updates` for the last completed step and where the attempt stopped.
+After a later attempt succeeds, the page keeps the time and details of the last stop until another
+stop replaces it. Slack reports the outcome without repeating that history. A refused or unconfirmed
+switch, a failed health check or a rollback pauses that release without another deployment attempt.
+A newer release gets its own three attempts.
+
+Cloudflare inherits settings and secrets from the newest upload. The hub can continue past its
+own inactive upload only while the same version still serves traffic. It checks the upload against
+the version ID Cloudflare returned and reads the bindings again. If the response was lost and
+the upload arrived, the hub cannot confirm its identity. Another upload can copy the same release
+and build stamps while changing a secret. The hub stops before uploading again in that case.
+If nothing arrived, the next check can proceed from the serving version or the last confirmed
+upload. The hub verifies a fresh signed bundle before each new upload.
+
+If updates pause at **check latest version** because the newest upload differs from the serving
+version, review **Deployments** and redeploy a known good release with the intended settings and
+secrets. This restores a safe starting point for later releases. A rollback in Cloudflare restores
+the old code, settings and secrets together.
 Stored data stays in place. Review storage compatibility first.
 
 **Existing Workers Builds installations.** A connected installation repository, a production branch
