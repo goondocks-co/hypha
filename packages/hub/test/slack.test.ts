@@ -31,6 +31,11 @@ const mention = (id: string, text: string, over: Record<string, unknown> = {}) =
   api_app_id: "A1",
   event: { type: "app_mention", user: "U1", channel: "C1", text: `<@UBOT> ${text}`, ts: "50.0", ...over },
 });
+const opened = (id: string, user: string, tab = "home") => ({
+  event_id: id,
+  api_app_id: "A1",
+  event: { type: "app_home_opened", user, channel: "D1", tab },
+});
 /** The id of the event in which a task last asked a person something: what its buttons carry. */
 const asking = (c: Ctx, id: string) =>
   c.sql.exec("SELECT MAX(id) AS id FROM events WHERE task_id = ? AND type IN ('asked', 'gate_asked')", id).one()
@@ -428,11 +433,6 @@ describe("out: when Slack will not take a post", () => {
 });
 
 describe("out: a person's Home", () => {
-  const opened = (id: string, user: string, tab = "home") => ({
-    event_id: id,
-    api_app_id: "A1",
-    event: { type: "app_home_opened", user, channel: "D1", tab },
-  });
   const published = (calls: Call[], user: string) =>
     calls.filter((x) => x.method === "views.publish" && x.body.user_id === user);
   const text = (view: any) =>
@@ -492,6 +492,30 @@ describe("out: a person's Home", () => {
       expect(here).toContain(`\`host-new\` (host ${RELEASE}, <@U1>)`);
       expect(here).toContain("`host-old` (host 0.0.1, older than the hub, <@U1>)");
       expect(here).toContain("`host-mute` (host, <@U1>)");
+    }));
+
+  it("shows one update notice for the newest host its reader owns, or in the workspace for an operator", () =>
+    world(async ({ c }) => {
+      const major = Number.parseInt(RELEASE, 10) + 1;
+      const ownNewest = `${major}.9.9-rc.1`,
+        workspaceNewest = `${major}.10.0+checkout`;
+      people.declare(c, "U1", { name: "host-a", kind: "host", card: { version: `${major}.2.0` } });
+      people.declare(c, "U1", { name: "host-b", kind: "host", card: { version: ownNewest } });
+      people.declare(c, "U2", { name: "host-c", kind: "host", card: { version: workspaceNewest } });
+      people.declare(c, "U4", { name: "host-d", kind: "host", card: { version: `${RELEASE}+checkout` } });
+      people.declare(c, "U4", { name: "session-a", kind: "session", card: { version: `${major + 1}.0.0` } });
+      const now = later(c, people.PRESENT_MS + 1);
+      const notice = (person: string) =>
+        text(slack.homeView(now, person, ["U3"]))
+          .split("\n")
+          .filter((line: string) => line.includes("hypha-host hub update"));
+      const line = (version: string) =>
+        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${version}\`. Whoever deployed the hub updates it with \`hypha-host update\`, then \`hypha-host hub update\`.`;
+      expect(notice("U1")).toEqual([line(ownNewest)]);
+      expect(text(slack.homeView(now, "U1")).split("\n")[0]).toBe(line(ownNewest));
+      expect(notice("U3")).toEqual([line(workspaceNewest)]);
+      expect(notice("U4")).toEqual([]);
+      expect(slack.onCommand(c, "U1", "").text).toContain(`\`host-b\` (host ${ownNewest}, newer than the hub, <@U1>)`);
     }));
 
   it("lists the agents that are here before the ones that are away, however many of those there are", () =>
@@ -584,7 +608,6 @@ describe("out: a person's Home", () => {
       );
       // A bare word is a sign-in's label, also one that reads like a member ID or a name.
       expect(slack.onCommand(c, "U1", "unlink U2", "", ["U1"]).text).toContain("Nothing to take back.");
-      expect(slack.onCommand(c, "U1", "unlink @bo", "", ["U1"]).text).toContain("Nothing to take back.");
       expect(kept()).toEqual(["laptop", "vm", "old pc"]);
       expect(text(published(calls, "U2").at(-1)!.body.view)).not.toContain("operator");
 
@@ -772,6 +795,18 @@ describe("in: what people say", () => {
       tasks.create(c, { ask: "x", createdBy: "person:U1" });
       expect(slack.onCommand(c, "U1", "cancel t-1").text).toBe("T-1 is stopped.");
       expect(slack.onCommand(c, "U1", "cancel T-9").text).toBe("That task is not yours to stop.");
+    }));
+
+  it("asks people who type a name after unlink to pick it in Slack and leaves every sign-in in place", () =>
+    world(async ({ c }) => {
+      await people.issue(c, "U1", "mac");
+      await people.issue(c, "U2", "laptop");
+      const guidance =
+        "A person is named by picking them from the list Slack shows as you type `@`: a name typed out in full is not read as one. Nothing was taken back.";
+      expect(slack.onCommand(c, "U1", "unlink @sam", "", ["U1"]).text).toBe(guidance);
+      expect(slack.onCommand(c, "U2", "unlink @sam laptop", "", ["U1"]).text).toBe(guidance);
+      expect(people.signIns(c, "U1").map((s) => s.label)).toEqual(["mac"]);
+      expect(people.signIns(c, "U2").map((s) => s.label)).toEqual(["laptop"]);
     }));
 
   it("uses the same refusal for a private task and an unknown task in stop and go commands", () =>
@@ -1115,6 +1150,37 @@ describe("the hub's own calls to Slack", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("publishes the hub update notice to an operator named for this workspace", async () => {
+    const hub = await used(env.HUB.getByName("T0RELEASE"));
+    const newest = `${Number.parseInt(RELEASE, 10) + 1}.0.0`;
+    const calls: Call[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ method: new URL(String(input)).pathname, body: JSON.parse(String(init?.body)) });
+      return Response.json({ ok: true });
+    });
+    await runInDurableObject(hub, (obj, state) => {
+      (obj as any).env = {
+        ...(obj as any).env,
+        OPERATORS: "T0RELEASE.U2 T0OTHER.U3",
+        SLACK_BOT_TOKEN: "xoxb-made-up",
+        SLACK_API: "https://slack.example.test/api/",
+      };
+      people.declare({ sql: state.storage.sql, now: Date.now }, "U1", {
+        name: "host-a",
+        kind: "host",
+        card: { version: newest },
+      });
+    });
+    await hub.slackEvent(opened("E1", "U2"));
+    await hub.slackEvent(opened("E2", "U3"));
+    await expect
+      .poll(() => calls.map(({ method, body }) => `${method} ${body.user_id}`).sort())
+      .toEqual(["/api/views.publish U2", "/api/views.publish U3"]);
+    const view = (user: string) => calls.find((x) => x.body.user_id === user)!.body.view;
+    expect(view("U2").blocks[0].text.text).toContain(`and a host runs \`${newest}\`.`);
+    expect(JSON.stringify(view("U3").blocks)).not.toContain("hypha-host hub update");
   });
 
   it("bounds the time it can spend reading channel members from Slack", async () => {

@@ -282,7 +282,9 @@ Open the page, `http://127.0.0.1:7878`. There:
 `/hypha` in Slack now lists the machine, and the app's Home tab shows it under "Your agents". Both say
 beside a host which release of `hypha-host` it runs, as in `(host 0.11.1)`, and so does the line of hosts
 under the pipeline page: a machine that has moved itself to a release shows it there within a minute of
-starting again. One that reads "older than the hub" has not moved yet. A host on a release before this one
+starting again. One that reads "older than the hub" has not moved yet. One that reads "newer than the hub"
+has moved past the hub: Home then says so at its top, to the host's owner and to each operator, and whoever
+deployed the hub runs `hypha-host update`, then `hypha-host hub update`. A host on a release before this one
 says none and is listed as it was.
 
 The host is called what the machine is called (on a Mac, its local network name in Sharing settings): the
@@ -301,6 +303,10 @@ A Windows host takes only your own work: a task you
 opened, or one an agent of yours opened. It refuses other people's work and cannot serve a pool, and says why
 when it is offered either. The keys the page can keep are lent only to confined tasks, so on Windows none
 is used. Read [safety.md](safety.md) before you run one on a machine that holds things an agent should not reach.
+
+The host runs only while you are signed in to Windows. Its task in Task Scheduler is your own and runs in your
+session: it starts when you sign in, and until you have signed in after a restart, or once you sign out, the
+machine is away and takes no work.
 
 It needs:
 

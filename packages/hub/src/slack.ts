@@ -10,7 +10,7 @@ import * as people from "./people";
 import * as pipeline from "./pipeline";
 import { DAY_MS } from "./retention";
 import * as pools from "./pools";
-import { shown } from "./release";
+import { older, RELEASE, said as releaseSaid, shown } from "./release";
 import * as routing from "./routing";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
@@ -279,7 +279,12 @@ function retry(c: Ctx, row: Row, error: unknown) {
   };
 }
 
-export async function project(c: Ctx, send: Send, activeThread?: (context: string | null) => void): Promise<void> {
+export async function project(
+  c: Ctx,
+  send: Send,
+  activeThread?: (context: string | null) => void,
+  operators: string[] = [],
+): Promise<void> {
   const from = cursor(c);
   const to = Number(first(c, "SELECT MAX(id) AS id FROM events WHERE id > ?", from)?.id ?? from);
   if (to > from) {
@@ -357,7 +362,7 @@ export async function project(c: Ctx, send: Send, activeThread?: (context: strin
     c.sql.exec("DELETE FROM slack_outbox WHERE event_id = ?", e.id);
     c.sql.exec("DELETE FROM slack_posts WHERE id = ?", `event:${e.id}`);
   }
-  await homes(c, send);
+  await homes(c, send, operators);
   if (!first(c, "SELECT 1 FROM slack_outbox WHERE failure_deadline IS NOT NULL LIMIT 1")) {
     c.sql.exec("DELETE FROM meta WHERE k = 'slack_error'");
   }
@@ -562,7 +567,11 @@ const listed = (lines: string[], none: string) =>
 const ENDED_SHOWN_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** A person's Home: what is waiting on them, their open work, their agents and what they have signed in. */
-export function homeView(c: Ctx, person: string): { type: "home"; blocks: Record<string, any>[] } {
+export function homeView(
+  c: Ctx,
+  person: string,
+  operators: string[] = [],
+): { type: "home"; blocks: Record<string, any>[] } {
   const names = new Set(people.agentsOf(c, person));
   const mine = (a: string | null | undefined) =>
     !!a && (a === `person:${person}` || names.has(a.replace(/^agent:/, "")));
@@ -638,6 +647,18 @@ export function homeView(c: Ctx, person: string): { type: "home"; blocks: Record
   const agents = [...names]
     .map((n) => people.agent(c, n)!)
     .sort((a, b) => order(a) - order(b) || (order(a) === 2 ? b.seenAt - a.seenAt : 0) || a.name.localeCompare(b.name));
+  let newest = RELEASE;
+  for (const a of operators.includes(person) ? people.agents(c) : agents) {
+    const release = a.kind === "host" ? releaseSaid(a.card) : null;
+    if (release && older(newest, release)) newest = release;
+  }
+  if (newest !== RELEASE) {
+    blocks.unshift(
+      section(
+        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${newest}\`. Whoever deployed the hub updates it with \`hypha-host update\`, then \`hypha-host hub update\`.`,
+      ),
+    );
+  }
   blocks.push(
     { type: "divider" },
     header("Your agents"),
@@ -688,7 +709,7 @@ export function homeView(c: Ctx, person: string): { type: "home"; blocks: Record
 }
 
 /** Retry each Home independently. Publishing replaces the view, and a change during a call is still due. */
-async function homes(c: Ctx, send: Send): Promise<void> {
+async function homes(c: Ctx, send: Send, operators: string[]): Promise<void> {
   for (const r of rows(c, "SELECT person FROM slack_home WHERE stale = 1 AND retry_at <= ?", c.now())) {
     const person = r.person as string;
     const current = first(
@@ -698,7 +719,7 @@ async function homes(c: Ctx, send: Send): Promise<void> {
     )!;
     let hold = 0;
     try {
-      await call(send, "views.publish", { user_id: person, view: homeView(c, person) });
+      await call(send, "views.publish", { user_id: person, view: homeView(c, person, operators) });
     } catch (err) {
       const next = retry(c, current, err);
       if (next) {
@@ -990,7 +1011,11 @@ export function onCommand(
     case "link":
       return arg ? { text: "", link: arg } : { text: "Give the code the machine showed: `/hypha link ABCD-EFGH`" };
     case "unlink": {
-      // A person is named the way Slack sends one, never by a bare word: a bare word is a sign-in's label.
+      // Slack sends a member ID only when someone picks a person. A typed @name is not a sign-in label.
+      if (arg.startsWith("@"))
+        return {
+          text: "A person is named by picking them from the list Slack shows as you type `@`: a name typed out in full is not read as one. Nothing was taken back.",
+        };
       const [, other, label] = rest.match(/^<@([UW][A-Z0-9]+)(?:\|[^>]*)?>(?:\s+(.+))?$/) ?? [];
       if (other && other !== user) return { text: unlinkOther(c, user, other, label, operators) };
       if (other) rest = label ?? ""; // their own name: as if it were not there
