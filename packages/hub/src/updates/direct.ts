@@ -25,12 +25,46 @@ export function destination(env: Env): Destination | null {
   return { account, name, token };
 }
 
+export type Step =
+  | "preflight"
+  | "read deployment"
+  | "read bindings"
+  | "download"
+  | "check latest version"
+  | "recheck deployment"
+  | "upload"
+  | "read upload"
+  | "check bindings"
+  | "check latest upload"
+  | "check deployment"
+  | "switch"
+  | "health";
+
+export type Upload = { serving: string; build: string; release: string; id: string };
+export type Checkpoint = (step: Step, upload?: Upload) => void;
+
+export class DeploymentError extends Error {
+  constructor(readonly code: number | "mismatch" | "expired" | "refused") {
+    super("Cannot confirm the hub deployment.");
+  }
+}
+
 function requireState(value: unknown): asserts value {
-  if (!value) throw new Error("Cannot confirm the hub deployment.");
+  if (!value) throw new DeploymentError("mismatch");
+}
+
+function versionId(id: unknown): id is string {
+  return typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
 }
 
 function variable(rows: Binding[], name: string) {
   return rows.find((b) => b.name === name && b.type === "plain_text")?.text;
+}
+
+// JSON object order has no meaning, but array order and nested null values matter.
+function canonical(_key: string, value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
 // Compare binding identities, never secret contents. Only the two deployment stamps may change.
@@ -39,6 +73,7 @@ function unchanged(rows: Binding[]) {
     rows
       .filter((b) => b.name !== "HYPHA_RELEASE" && b.name !== "HYPHA_BUILD")
       .map((b) => [b.name, b.type, b.text, b.json, b.namespace_id, b.class_name])
+      .map((row) => JSON.stringify(row, canonical))
       .sort(),
   );
 }
@@ -52,9 +87,22 @@ export async function deployDirect(
   attempt: string,
   active: () => boolean,
   get = fetch,
+  progress: Checkpoint = () => {},
+  prior?: Upload,
 ) {
   const { account, name, token } = target;
   const root = "https://api.cloudflare.com/client/v4/accounts/" + account + "/workers/scripts/" + name;
+  function begin(step: Step, upload?: Upload) {
+    // Record the boundary before I/O can interrupt this invocation.
+    // Do not mark a write as requested if its deadline has already passed.
+    const write = step === "switch" || step === "upload";
+    if (write) requireActive();
+    progress(step, upload);
+    if (!write) requireActive();
+  }
+  function requireActive() {
+    if (!active()) throw new DeploymentError("expired");
+  }
   async function api<T>(path: string, body?: FormData | string, retries = 0): Promise<T> {
     const headers = new Headers({ authorization: "Bearer " + token });
     if (typeof body === "string") headers.set("content-type", "application/json");
@@ -68,11 +116,13 @@ export async function deployDirect(
     if (r.status === 404 && !body && retries > 0 && active()) {
       await r.body?.cancel();
       await new Promise((resolve) => setTimeout(resolve, 1000));
+      requireActive();
       return api<T>(path, undefined, retries - 1);
     }
-    requireState(r.ok);
+    if (!r.ok) throw new DeploymentError(r.status);
     const data = await r.json<{ success: boolean; result: T }>();
-    requireState(data.success && data.result);
+    if (data.success === false) throw new DeploymentError("refused");
+    requireState(data.success === true && data.result);
     return data.result;
   }
   async function current() {
@@ -83,18 +133,37 @@ export async function deployDirect(
     return { id: d.id, version: v.version_id };
   }
   async function bindings(id: string, retries = 0) {
-    requireState(/^[a-f0-9-]{36}$/i.test(id));
+    requireState(versionId(id));
     const version = await api<Version>("/versions/" + id, undefined, retries);
     requireState(version.id === id);
     return version.resources.bindings;
   }
-  async function latest(id: string) {
+  async function newest() {
     const { items } = await api<{ items: { id: string }[] }>("/versions");
-    requireState(items[0]?.id === id);
+    const id = items[0]?.id;
+    requireState(id);
+    return id;
+  }
+  async function latest(id: string, previous?: string, retries = 2): Promise<void> {
+    const head = await newest();
+    // Only the known predecessor can be a lagging list. Another upload is a conflict.
+    if (previous && head === previous && retries > 0) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      requireActive();
+      return latest(id, previous, retries - 1);
+    }
+    requireState(head === id);
   }
 
-  requireState(active() && compatible(release) && newer(release.release, from) && release.rollbackFrom.includes(from));
+  begin("preflight");
+  requireState(compatible(release) && newer(release.release, from) && release.rollbackFrom.includes(from));
+  begin("read deployment");
   const before = await current();
+  async function recheck() {
+    const now = await current();
+    requireState(now.id === before.id && now.version === before.version);
+  }
+  begin("read bindings");
   const rows = await bindings(before.version);
   const kv = rows.find((b) => b.name === "OAUTH_KV" && b.type === "kv_namespace")?.namespace_id;
   requireState(
@@ -115,6 +184,7 @@ export async function deployDirect(
     );
     return { type: "durable_object_namespace", name, class_name };
   });
+  begin("download");
   const bytes = await download(release, get);
   const form = new FormData();
   form.set(
@@ -134,18 +204,40 @@ export async function deployDirect(
   );
   form.set("index.js", new File([bytes], "index.js", { type: "application/javascript+module" }));
   // Inheritance uses the latest upload, which may differ from the serving Worker after a rollback.
-  await latest(before.version);
-  requireState(active() && (await current()).id === before.id && active());
+  begin("check latest version");
+  // While the version it was made from still serves, the upload of an earlier attempt must be the newest. A list
+  // that does not show it yet would let another inherit from it unchecked.
+  const leftover = prior?.serving === before.version ? prior : undefined;
+  const source = leftover?.id ?? before.version;
+  await latest(source, leftover && before.version);
+  if (leftover) {
+    // A later upload can inherit both stamps and change a secret. Only the upload response proves identity.
+    const kept = await bindings(source);
+    requireState(
+      variable(kept, "HYPHA_BUILD") === leftover.build &&
+        variable(kept, "HYPHA_RELEASE") === leftover.release &&
+        unchanged(kept) === unchanged(rows),
+    );
+    await latest(source);
+  }
+  begin("recheck deployment");
+  await recheck();
+  begin("upload");
   const uploaded = await api<{ id: string }>("/versions?bindings_inherit=strict", form);
-  requireState(uploaded.id && uploaded.id !== before.version);
+  requireState(versionId(uploaded.id) && uploaded.id !== before.version && uploaded.id !== source);
+  begin("read upload", { serving: before.version, build: attempt, release: release.release, id: uploaded.id });
   const staged = await bindings(uploaded.id, 2);
+  begin("check bindings");
   requireState(
     unchanged(rows) === unchanged(staged) &&
       variable(staged, "HYPHA_RELEASE") === release.release &&
       variable(staged, "HYPHA_BUILD") === attempt,
   );
-  await latest(uploaded.id);
-  requireState((await current()).id === before.id && active());
+  begin("check latest upload");
+  await latest(uploaded.id, source);
+  begin("check deployment");
+  await recheck();
+  begin("switch");
   await api(
     "/deployments",
     JSON.stringify({
@@ -155,4 +247,5 @@ export async function deployDirect(
       code_update_strategy: { mode: "immediate" },
     }),
   );
+  progress("health");
 }
