@@ -52,11 +52,10 @@ Work on a given repository from one workspace only. Task branches use the task n
 so two hubs would use the same names. Each Worker holds one Slack app’s secrets. A second workspace
 needs its own hub.
 
-### Install from a browser (unreleased trial)
+### Install from a browser (trial)
 
-Use a disposable account and workspace for this trial. It needs a public installer with the Hypha signing
-key pinned and a stable release with signed hub files. Until those are available, use the command below.
-The browser route and automatic updates still need a live trial.
+Use a disposable account and workspace for this trial. For an existing hub, continue to use
+the command below. The complete browser setup and automatic update path still need a live trial.
 
 1. Open [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/goondocks-co/hypha/tree/main/deploy/hub).
    Choose a new Worker name. Keep the repository Cloudflare creates connected to Workers Builds.
