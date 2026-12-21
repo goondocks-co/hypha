@@ -296,10 +296,13 @@ it("lists a session another launched as that one's worker, without taking the na
   expect(out).toStartWith('You are listed in Hypha as agent "app-ann-w-bbbb"');
   expect(hub.calls[0]!.fields).toMatchObject({ kind: "worker", lead: "app-ann", available: "0" });
   expect(hub.calls[0]!.fields.agent).toBeUndefined();
-  // A session's own mark, seen by its own hooks, makes it nobody's worker.
+  // A different session with only its own mark has no launcher.
   choose("reachable");
   hub.given = ["signed in"];
-  await run(["declare"], { env: { BAGGAGE: "hypha.agent=app-ann,hypha.sid=0a1b" } });
+  await run(["declare"], {
+    input: stdin({ session_id: "0a1b-independent" }),
+    env: { BAGGAGE: "hypha.agent=app-ann,hypha.sid=0a1b" },
+  });
   expect(hub.calls[1]!.fields).toMatchObject({ kind: "session", available: "1" });
   expect(hub.calls[1]!.fields.lead).toBeUndefined();
 });

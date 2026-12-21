@@ -8,6 +8,12 @@ import { tripped } from "./messages";
 import * as people from "./people";
 import { deliver, record } from "./tasks";
 
+const audience = (c: Ctx, id: string) =>
+  first(c, "SELECT channel FROM slack_threads WHERE context_id=?", id)?.channel as string | undefined;
+
+const takesTasksOnly = (a: people.Agent) => a.kind === "host" || a.kind === "lead";
+const useTask = "Write to a session or use create_task to send work to a host.";
+
 export function participants(c: Ctx, id: string) {
   return rows(
     c,
@@ -17,18 +23,20 @@ export function participants(c: Ctx, id: string) {
     id,
   ).map((r) => {
     const a = (r.current && people.agent(c, String(r.current))) || undefined;
+    const tasksOnly = !!a && takesTasksOnly(a);
     return {
       member: Number(r.member),
       address: String(r.address),
       original: String(r.name),
+      tasksOnly,
       info: {
         name: a?.name ?? String(r.name),
         owner: String(r.owner),
         working_on: a?.working_on ?? null,
         here: a?.here ?? false,
         ...(!a?.here && a && { away_since: a.seenAt }),
-        ended: !a || (!a.available && a.card.ended === true),
-        available: a?.available ?? false,
+        ended: !a || (a.kind === "session" && !a.available && a.card.ended === true),
+        available: !!a?.available && !tasksOnly,
       },
     };
   });
@@ -40,7 +48,13 @@ const missing = (id: string) => ({
 });
 
 function described(c: Ctx, viewer: string, p: ReturnType<typeof participants>[number]) {
-  return { ...p.info, owner: people.whose(c, viewer, p.info.owner) };
+  const owner = people.whose(c, viewer, p.info.owner);
+  // A participant keeps the name used in the exchange. Its later name and presence belong to the
+  // live directory, just like its work. Never look up a replacement by the old name.
+  if (p.info.owner === viewer) return { ...p.info, owner };
+  const a = directory.visible(c, viewer, undefined, p.info.name)[0];
+  if (!a || directory.address(c, a.name) !== p.address) return { name: p.original, owner };
+  return { ...p.info, working_on: a.working_on ?? null, owner };
 }
 
 export function mine(c: Ctx, address: string, viewer: string) {
@@ -56,13 +70,13 @@ export function mine(c: Ctx, address: string, viewer: string) {
   }));
 }
 
-export function audience(c: Ctx, viewer: string, channel: string | undefined, mine: boolean, firstOwner: string) {
+export function access(c: Ctx, viewer: string, channel: string | undefined, mine: boolean, firstOwner: string) {
   const shared = channels.isChannel(channel) && channels.inChannel(c, channel, viewer);
   return { visible: mine || shared, link: shared || (!channels.isChannel(channel) && firstOwner === viewer) };
 }
 
 export async function readable(c: Ctx, person: string, me: string, id: string, address: string, slack?: channels.Read) {
-  const channel = first(c, "SELECT channel FROM slack_threads WHERE context_id=?", id)?.channel as string | undefined;
+  const channel = audience(c, id);
   if (slack && channels.isChannel(channel) && !participants(c, id).some((p) => p.info.owner === person))
     await channels.learnMembers(c, slack, channel);
   const all = participants(c, id);
@@ -74,7 +88,7 @@ export async function readable(c: Ctx, person: string, me: string, id: string, a
     // only speaks for itself, even if it has since traded the freed name for another.
     const mine = all.some((p) => p.info.owner === person);
     if (mine && first(c, "SELECT session FROM agents WHERE name=?", me)?.session) return [];
-    if (!audience(c, person, channel, mine, all[0]!.info.owner).visible) return [];
+    if (!access(c, person, channel, mine, all[0]!.info.owner).visible) return [];
   }
   return all;
 }
@@ -89,12 +103,17 @@ export async function read(
   const id = d.conversation,
     address = directory.address(c, me);
   if (!address) return { ok: false, error: "not_yours", message: "Use one of your own agents." };
+  await directory.learn(c, slack);
+  if (directory.address(c, me) !== address)
+    return { ok: false, error: "not_yours", message: "Use one of your own agents." };
   if (!id)
     return d.before
       ? { ok: false, error: "invalid", message: "Give the conversation to read before that message." }
       : { ok: true, conversations: mine(c, address, person) };
   const all = await readable(c, person, me, id, address, slack);
   if (!all.length) return missing(id);
+  const roster = all.map((p) => described(c, person, p));
+  const names = new Map(all.map((p, i) => [p.member, roster[i]!.name]));
   const page = rows(
     c,
     `SELECT id,at,actor,data FROM events WHERE conversation=? AND type='message'
@@ -107,19 +126,18 @@ export async function read(
     .reverse()
     .map((r) => {
       const data = JSON.parse(String(r.data));
-      const name = (member: number) => all.find((p) => p.member === member)?.info.name;
       return {
         id: r.id,
         at: r.at,
-        from: name(data.sender) ?? people.whose(c, person, String(r.actor).slice(7)),
-        to: name(data.recipient),
+        from: names.get(data.sender) ?? people.whose(c, person, String(r.actor).slice(7)),
+        to: names.get(data.recipient),
         text: data.text,
       };
     });
   return {
     ok: true,
     conversation: id,
-    participants: all.map((p) => described(c, person, p)),
+    participants: roster,
     messages,
     ...(page.length > 50 && { before: messages[0]!.id }),
   };
@@ -160,21 +178,39 @@ export async function send(
 
   const intended = to && directory.address(c, to);
   const project = directory.projectOf(to ? people.agent(c, to) : undefined) || directory.projectOf(people.agent(c, me));
+  const channel = id && audience(c, id);
   if (to && project) await directory.learn(c, slack, project);
+  else if (id) await directory.learn(c, slack);
+  if (to && slack && channels.isChannel(channel)) await channels.learnMembers(c, slack, channel);
   const from = people.agent(c, me);
   if (!from || from.owner !== person || self !== directory.address(c, me))
     return { ok: false, error: "not_yours", message: "Your agent changed. Check whoami." };
   const members = id ? participants(c, id) : [];
   if (id && !members.some((p) => p.address === self)) return missing(id);
   let target: people.Agent | undefined;
+  let opening: string | undefined;
   if (to !== undefined) {
     const a = directory.visible(c, person, undefined, to)[0];
     // A name can change hands during the membership read. Never give the new holder the invitation.
     if (!a || !intended || directory.address(c, to) !== intended)
       return { ok: false, error: "not_found", message: `There is no agent named ${to}.` };
-    if (!a.available && !members.some((p) => p.address === intended && p.info.ended))
+    if (takesTasksOnly(a)) return { ok: false, error: "invalid", message: useTask };
+    const previous = members.find((p) => p.address === intended);
+    if (!a.available && !previous?.info.ended)
       return { ok: false, error: "invalid", message: `${to} is not reachable.` };
     if (to === me) return { ok: false, error: "invalid", message: "Write to another agent." };
+    // Slack changes a DM's destination from a user id to a channel id after posting.
+    // The first participant still identifies its owner.
+    if (
+      !previous &&
+      channel &&
+      !(channels.isChannel(channel) ? channels.inChannel(c, channel, a.owner) : members[0]?.info.owner === a.owner)
+    )
+      return {
+        ok: false,
+        error: "invalid",
+        message: `This thread is not shared with ${to}'s owner. Start another conversation with ${to}.`,
+      };
     target = a;
     if (!id) {
       const pair = first(
@@ -185,6 +221,7 @@ export async function send(
         intended,
       );
       id = pair ? String(pair.conversation) : open(c, from, a, directory.projectOf(a) || directory.projectOf(from));
+      if (!pair) opening = introduction(c, id, [from, a]);
     }
   }
   if (!id) return { ok: false, error: "invalid", message: "Give an agent in to or a conversation." };
@@ -192,47 +229,69 @@ export async function send(
   if (why) return { ok: false, error: "too_busy", message: why };
   if (target) join(c, id, target);
   const all = participants(c, id);
+  const sender = all.find((p) => p.address === self)!;
   record(
     c,
     null,
     "message",
-    `agent:${me}`,
+    `agent:${sender.original}`,
     {
       text: d.text,
-      sender: all.find((p) => p.address === self)!.member,
+      sender: sender.member,
+      ...(opening && { introduction: opening }),
       recipient: all.find((p) => p.address === intended)?.member,
     },
     id,
   );
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
-  const sent = all.filter((p) => p.address !== self && (!target || p.address === intended));
+  const recipients = all.filter((p) => p.address !== self && (!target || p.address === intended));
+  const sent = recipients.filter((p) => p.info.available || p.info.ended);
+  const skipped = recipients
+    .filter((p) => !p.info.available && !p.info.ended)
+    .map((p) => ({ name: described(c, person, p).name, reason: p.tasksOnly ? useTask : "not reachable" }));
   for (const p of sent)
     deliver(
       c,
       p.info.name,
       "message",
       null,
-      { from: me, whose: people.whose(c, p.info.owner, person), text: d.text, conversation: id },
+      {
+        from: described(c, p.info.owner, sender).name,
+        whose: people.whose(c, p.info.owner, person),
+        text: d.text,
+        conversation: id,
+      },
       { address: p.address, conversation: id },
     );
   return {
     ok: true,
     conversation: id,
-    recipients: sent.map(({ info: a }) => ({
-      name: a.name,
-      owner: people.whose(c, person, a.owner),
-      state: a.ended ? "ended" : a.here ? "here" : "away",
-      ...(!a.here && !a.ended && { since: new Date(a.away_since!).toISOString() }),
-    })),
+    ...(skipped.length && { skipped }),
+    recipients: sent.map((p) => {
+      const a = described(c, person, p);
+      if (!("here" in a)) return a;
+      return {
+        name: a.name,
+        owner: a.owner,
+        state: a.ended ? "ended" : a.here ? "here" : "away",
+        ...(!a.here && !a.ended && { since: new Date(a.away_since!).toISOString() }),
+      };
+    }),
   };
 }
 
-export function introduction(c: Ctx, id: string) {
+// Save the opening on its event. The queue may run after a move or a change of name, and sharing
+// the recipient's project does not by itself share the sender's work in a different project.
+function introduction(c: Ctx, id: string, agents: people.Agent[]) {
+  const channel = audience(c, id);
   return (
     id +
     " · " +
-    participants(c, id)
-      .map(({ info: a }) => `${a.name} (${people.nameOf(c, a.owner)})${a.working_on ? " — " + a.working_on : ""}`)
+    agents
+      .map((a) => {
+        const shared = channel && (channel === a.owner || channels.project(c, channel, directory.projectOf(a)));
+        return `${a.name} (${people.nameOf(c, a.owner)})${shared && a.working_on ? " — " + a.working_on : ""}`;
+      })
       .join("\n")
   );
 }

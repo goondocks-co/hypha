@@ -12,7 +12,8 @@ call and do not choose another. Your agents can see your sessions.
 Others can see them only in projects attached to a Slack channel they belong to.
 
 When you begin a piece of work and when it changes, use `declare` with `working_on`. Write one line,
-nothing private. Read what the other leads say. If their work could touch what you are about to change
+nothing private. It stays until you change it or this session ends, so leave it while you pause or wait
+for your person. Read what the other leads say. If their work could touch what you are about to change
 or decide, write to them with `message` before you build it. Settle who does what. You need no
 introduction from your person. If nothing overlaps, say nothing to them. Use `conversation` to read
 an exchange again, including after compaction.

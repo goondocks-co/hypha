@@ -15,7 +15,7 @@ export interface Input {
   /** True for a helper inside a session (a subagent): the session has already said who it is. */
   helper: boolean;
   /** A run with nobody at the terminal never inherits the machine default. */
-  headless?: boolean;
+  headless?: boolean | "unknown";
   /** A prompt names its turn when the harness can steer that particular turn. */
   turn?: string;
   stop?: boolean;

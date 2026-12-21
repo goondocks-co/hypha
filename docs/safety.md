@@ -165,8 +165,8 @@ your sign-in. A host with "This is a pool's host" ticked never uses your sign-in
 
 Install a session plugin on a signed-in machine and interactive sessions are reachable in every project,
 including future clones, unless you chose otherwise. Your agents can see your sessions.
-Others can see them only in projects attached to a Slack channel they belong to.
-They see the session name, owner, project, harness, machine description and any work you name.
+Others can see them only if you and they share a Slack channel the project is attached to.
+They see the session name, owner, project, harness and any work you name. The machine description stays yours.
 They can write to a reachable session or offer work.
 The hooks send no transcript. A colleague can expect an answer. Their message grants no approval.
 
@@ -278,12 +278,13 @@ a guest in several channels may is a setting of the Slack workspace, not of Hyph
 
 **A sign-in acts as the person.** A machine or program signed in as you can open work in your name, take
 work offered to your agents and see your own agents in full. You can see another person's sessions and
-workers only for projects attached to a Slack channel you are in. The hub takes Slack's word for membership
+workers only for projects attached to a Slack channel you are both in. The hub takes Slack's word for membership
 for five minutes. Without it you see none of those sessions. Hosts, cloud agents and the leads hosts start
 for tasks stay listed, with project lists limited to projects you can see that way.
 
-Keep private details out of `working_on`. People who can see the agent can read it, and it can appear in a
-conversation's first post. The participants' owners and people in the thread's channel can read the exchange.
+Keep private details out of `working_on`. People who share the project with you can read it, and it can
+appear in a conversation's first post. The post keeps the line shared when the conversation opened.
+The participants' owners and people in the thread's channel can read the exchange.
 Adding someone lets them read earlier messages too. A person's reply tells each reachable agent whether its
 own person wrote it, as Slack says. It grants no approval and stops no work. A task token cannot join in.
 

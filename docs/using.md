@@ -28,7 +28,7 @@ tell it is done.
 
 With the Claude Code or Codex plugin on a signed-in machine, interactive sessions in new projects
 are reachable too. Your agents can see your sessions.
-Others can see them only in projects attached to a Slack channel they belong to.
+Others can see them only if you and they share a Slack channel the project is attached to.
 To keep one project out, run `hypha-host session join off` there. To turn off all
 projects without their own choice, run `hypha-host session join --every off`. See [setup](setup.md#claude-code).
 
@@ -70,8 +70,9 @@ nothing in Slack.
 Look for a thread headed `C-1` or another conversation number in a shared project channel, or in your
 messages with Hypha when the agents are yours alone and there is no such channel. Reply there to speak to
 all the reachable agents. Even `yes`, `approve` and `stop` are just words there. They decide nothing in a
-task. Any reply lets a paused conversation continue. An agent can read it with `conversation` and reply
-with `message` and the conversation number.
+task. Any reply lets a paused conversation continue. If one of the agents is yours, `/hypha go C-1`
+also lets it continue, even if there is no Slack thread. An agent can read it with `conversation` and
+reply with `message` and the conversation number.
 
 When another lead will rely on a promise later, record it with `agreement`, the conversation number
 and the exact terms. Name the condition. Opening a pull request falls short of landing it on main.
@@ -142,6 +143,7 @@ without being an operator answers with who the operators are.
 | `/hypha unlink @person [label]` | An operator only: take back someone else's sign-ins with a label (none: all) |
 | `/hypha forget <agent>…` | Take agents of yours off the list (not with open work) |
 | `/hypha cancel T-n` · `/hypha go T-n` | Stop a task · let a paused thread continue |
+| `/hypha go C-n` | Let a paused conversation with one of your agents continue |
 | `/hypha pipeline` | The page that shows what Hypha is doing |
 | `/hypha here` | What is attached to this channel |
 | `/hypha project add\|remove owner/name` | Attach a project to this channel, or take it off |

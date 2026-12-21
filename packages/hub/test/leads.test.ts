@@ -3,6 +3,8 @@ import { expect, it } from "vitest";
 import * as api from "../src/api";
 import * as people from "../src/people";
 import { peers } from "../src/peers";
+import { rows } from "../src/db";
+import * as directory from "../src/directory";
 import { board, render } from "../src/pipeline";
 import { world, PROJECT, type World } from "./sharing";
 
@@ -205,4 +207,96 @@ it("shows leads, workers, tasks and thread links only in the viewer's own scope"
     await ann("message", { agent: "alpha", to: "gamma", text: "Shared" });
     await w.shown();
     expect(page(w, "U2")).toMatch(/thread\/C1-.*?gamma<\/a>/);
+  }));
+
+it("keeps changed lines and endings beyond twelve for the next ordinary poll", () =>
+  world(async (w) => {
+    const { ann, agent, poll } = await reader(w);
+    await ann("declare", { agent, working_on: "Following" });
+    for (let i = 0; i < 28; i++) await ann("declare", lead("peer-" + i));
+    const first = await poll();
+    expect((await poll(first.mark)).body).toBe("");
+    for (let i = 0; i < 28; i++)
+      await ann(
+        "declare",
+        i < 14
+          ? { agent: "peer-" + i, working_on: "Build " + i }
+          : { agent: "peer-" + i, available: false, card: { project: PROJECT, ended: true } },
+      );
+    const one = await poll(first.mark);
+    const two = await poll(one.mark);
+    const three = await poll(two.mark);
+    expect(one.body).toMatch(/16 more.*follow/i);
+    expect(two.body).toMatch(/4 more.*follow/i);
+    expect(three.body).not.toContain("more");
+    const names = [one, two, three].flatMap((r) => r.body.match(/peer-\d+/g) ?? []);
+    expect(names).toHaveLength(28);
+    expect(new Set(names).size).toBe(28);
+    expect((await poll(three.mark)).body).toBe("");
+  }));
+
+it("answers whoever says its work with what other leads it may see are doing", () =>
+  world(async (w) => {
+    const ann = await w.as("U1"),
+      bob = await w.as("U2"),
+      eve = await w.as("U3");
+    w.cmd("U1", "C1", "project add " + PROJECT);
+    w.slackSays.members.C1 = ["U1", "U2"];
+    // Neither knew of the other as it began. The one that speaks second is told.
+    const first = await ann("declare", { ...lead("alpha"), working_on: "Rounding in the cart" });
+    expect(first).not.toHaveProperty("other_leads");
+    const second = await bob("declare", { ...lead("beta"), working_on: "Euros at checkout" });
+    expect(second.other_leads).toEqual([
+      { name: "alpha", owner: "U1", here: true, working_on: "Rounding in the cart" },
+    ]);
+    expect(second.next).toContain("write to them with message");
+    // Someone who shares no channel is told of nobody, and nobody of them.
+    expect(await eve("declare", { ...lead("gamma"), working_on: "Hidden" })).not.toHaveProperty("other_leads");
+    // A lead of another project, one that has said nothing and one that only stays listed add nothing.
+    await ann("declare", { ...lead("elsewhere"), card: { project: "acme/other" }, working_on: "Another repository" });
+    await ann("declare", lead("silent"));
+    expect((await bob("declare", { agent: "beta", working_on: "Euros" })).other_leads).toHaveLength(1);
+    expect(await bob("declare", { agent: "beta" })).not.toHaveProperty("other_leads");
+    expect((await ann("declare", { agent: "alpha", working_on: "Rounding" })).other_leads).toEqual([
+      { name: "beta", owner: "U2", here: true, working_on: "Euros" },
+    ]);
+  }));
+
+it("asks Slack about several channels at once, only those of a named project, and does not wait for a silent one", () =>
+  world(async (w) => {
+    for (let i = 0; i < 20; i++) w.cmd("U1", "C" + i, "project add acme/repo-" + i);
+    let now = 0,
+      most = 0;
+    const asked: string[] = [];
+    const read = async (_method: string, p: Record<string, string>) => {
+      asked.push(p.channel!);
+      most = Math.max(most, ++now);
+      await new Promise((r) => setTimeout(r, 1));
+      now--;
+      return { ok: true, members: ["U1"] };
+    };
+    await directory.learn(w.c, read, "Acme/Repo-3");
+    expect(asked).toEqual(["C3"]);
+    await directory.learn(w.c, read);
+    expect(asked).toHaveLength(20);
+    expect(most).toBe(6);
+    w.clock.at += 600_000;
+    const silent: string[] = [];
+    await directory.learn(w.c, (_m, p) => (silent.push(p.channel!), new Promise(() => {})), undefined, 20);
+    expect(silent).toHaveLength(6);
+    expect(directory.knows(w.c, "U1", "U2", "acme/repo-3")).toBe(false);
+  }));
+
+it("keeps a few marks for each reader, however often the others change", () =>
+  world(async (w) => {
+    const { ann, poll } = await reader(w);
+    const marks = [(await poll()).mark];
+    for (let i = 0; i < 9; i++) {
+      await ann("declare", { ...lead("busy"), working_on: "Step " + i });
+      marks.push((await poll(marks.at(-1))).mark);
+    }
+    expect(rows(w.c, "SELECT id FROM peer_marks")).toHaveLength(4);
+    // An answer lost on the way is told again from the mark before it. One long gone gets the whole list.
+    expect((await poll(marks.at(-2))).body).toContain("Changed: busy");
+    expect((await poll(marks[0])).body).toContain("Tasks at work");
   }));

@@ -339,7 +339,10 @@ export class Hub extends DurableObject<Env> {
         error: "not_yours" as const,
         message: "A task's own token cannot set a wake address. Use your person's sign-in.",
       };
-    return this.finish(wake.set(this.c, who.person, agent, url, key));
+    const name = agent.toLowerCase();
+    await directory.learnFor(this.c, this.read, who.person, name);
+    if (!directory.visible(this.c, who.person, undefined, name).length) return wake.missing(name);
+    return this.finish(wake.set(this.c, who.person, name, url, key));
   }
 
   // What the Worker's own routes and the Slack side use. None of these is reachable with a token alone.

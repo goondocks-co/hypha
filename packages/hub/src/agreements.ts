@@ -181,7 +181,7 @@ export function* entries(c: Ctx, viewer: string, address?: string) {
     const conversation = String(row.conversation);
     const all = cache.get(conversation) ?? conversations.participants(c, conversation);
     cache.set(conversation, all);
-    const audience = conversations.audience(
+    const audience = conversations.access(
       c,
       viewer,
       String(row.channel ?? ""),

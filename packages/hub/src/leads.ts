@@ -1,7 +1,7 @@
 // The Leads page starts with the same directory as peer news. A conversation can be private even
 // when the viewer can see both agents, and the channel for a project can change after it was opened.
 import { esc } from "@hypha/ui";
-import { audience } from "./conversations";
+import { access } from "./conversations";
 import { rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as people from "./people";
@@ -70,9 +70,9 @@ export function roster(
   }
   for (const g of groups.values()) {
     if (g.members.length < 2) continue;
-    const access = audience(c, viewer, g.channel, g.mine, g.owner);
-    if (!access.visible) continue;
-    const link = g.ts && access.link ? thread(g.channel, g.ts) : null;
+    const audience = access(c, viewer, g.channel, g.mine, g.owner);
+    if (!audience.visible) continue;
+    const link = g.ts && audience.link ? thread(g.channel, g.ts) : null;
     for (const lead of g.members)
       lead.talking.push({ names: g.members.filter((a) => a !== lead).map((a) => a.name), thread: link });
   }

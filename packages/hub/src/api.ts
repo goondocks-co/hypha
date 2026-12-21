@@ -20,6 +20,7 @@ import * as conversations from "./conversations";
 import * as directory from "./directory";
 import * as messages from "./messages";
 import * as people from "./people";
+import * as peers from "./peers";
 import * as pipeline from "./pipeline";
 import * as routing from "./routing";
 import * as tasks from "./tasks";
@@ -187,16 +188,28 @@ export async function call(
       };
     case "declare": {
       const d = a as ToolArgs<"declare">;
-      return people.declare(c, who.person, {
+      const said = people.declare(c, who.person, {
         name: me,
         ...(d.kind && { kind: who.taskId ? "lead" : d.kind }),
         ...(d.card && { card: d.card }),
         ...(d.working_on !== undefined && { working_on: d.working_on }),
         ...(d.available !== undefined && { available: d.available }),
       });
+      if (!said.ok || who.taskId || !d.working_on) return said;
+      // The line is written before anything is waited for, so of two who speak at once one reads the other's.
+      await directory.learn(c, read, directory.projectOf(said.agent));
+      if (!people.current(c, who) || !people.mayActAs(c, who, me)) return said;
+      const others = peers.others(c, who.person, me);
+      return {
+        ...said,
+        ...(others.length && {
+          other_leads: others,
+          next: "If their work could touch what you are about to change or decide, write to them with message before you build it. If nothing overlaps, say nothing to them.",
+        }),
+      };
     }
     case "agents":
-      await directory.learn(c, read);
+      await directory.learn(c, read, (a as ToolArgs<"agents">).project);
       if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
       return { ok: true, agents: directory.visible(c, who.person, (a as ToolArgs<"agents">).project) };
     case "agreement":
@@ -209,6 +222,11 @@ export async function call(
     }
     case "create_task": {
       const d = a as ToolArgs<"create_task">;
+      if (d.assignee) {
+        await directory.learnFor(c, read, who.person, d.assignee.toLowerCase());
+        if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
+        if (!people.mayActAs(c, who, me)) return no("not_yours", "Your agent changed. Check whoami.");
+      }
       if (who.taskId && !d.parent_id) d.parent_id = who.taskId;
       if (d.parent_id) {
         if (!inScope(c, who, d.parent_id)) return no("not_yours", `This token is for ${who.taskId} only.`);
@@ -305,12 +323,18 @@ export async function call(
       if (d.task_id === undefined) return conversations.send(c, who.person, me, d, read);
       if (d.conversation !== undefined) return no("invalid", "Give task_id or conversation, never both.");
       if (d.to === undefined) return no("invalid", "Give to with task_id.");
+      const to = d.to.toLowerCase();
+      await directory.learnFor(c, read, who.person, to);
       // A thread is written in by those with a part in it: who may see the task, and an agent already written to there.
       const t = tasks.get(c, d.task_id);
       if (!who.taskId && t && read) await pipeline.learnVisibility(c, read, who.person, t);
       if (!t || (!who.taskId && !pipeline.sees(c, who.person, t) && !tasks.addressed(c, me, t.contextId)))
         return no("not_found", `There is no task ${d.task_id}.`);
-      return messages.message(c, me, d.to.toLowerCase(), d.text, d.task_id);
+      if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
+      if (!people.mayActAs(c, who, me)) return no("not_yours", "Your agent changed. Check whoami.");
+      if (!directory.visible(c, who.person, undefined, to).length)
+        return no("not_found", `There is no agent named ${to}.`);
+      return messages.message(c, me, to, d.text, d.task_id);
     }
     case "task_token": {
       const d = a as ToolArgs<"task_token">;

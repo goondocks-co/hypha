@@ -927,8 +927,10 @@ describe("a session named in Slack", () => {
   it("is offered the work when it takes messages, and is not when it is only listed", () =>
     world(async (w) => {
       const { say, c } = w;
-      people.declare(c, "U1", { name: "app-u1", kind: "session", available: true, card: {} });
-      people.declare(c, "U1", { name: "site-u1", kind: "session", available: false, card: {} });
+      w.cmd("U1", "C1", "project add " + PROJECT);
+      w.slackSays.members.C1 = ["U1", "U2"];
+      people.declare(c, "U1", { name: "app-u1", kind: "session", available: true, card: { project: PROJECT } });
+      people.declare(c, "U1", { name: "site-u1", kind: "session", available: false, card: { project: PROJECT } });
       let t = await say("U2", "C1", "app-u1: is the build green?");
       expect(t).toMatchObject({ state: "submitted", assignee: "app-u1", ask: "is the build green?" });
       expect(offers(w, "app-u1")).toEqual([t.id]);
@@ -936,7 +938,12 @@ describe("a session named in Slack", () => {
       w.host("U2", "my-laptop");
       t = await say("U2", "C1", "site-u1: is the build green?");
       expect(t).toMatchObject({ state: "rejected", assignee: null, result: expect.stringContaining("site-u1") });
-      people.declare(c, "U1", { name: "app-u1", kind: "session", available: false, card: { ended: true } });
+      people.declare(c, "U1", {
+        name: "app-u1",
+        kind: "session",
+        available: false,
+        card: { project: PROJECT, ended: true },
+      });
       expect((await say("U2", "C1", "app-u1, check again")).state).toBe("rejected");
       expect(offers(w, "app-u1")).toHaveLength(1);
       expect(offers(w, "site-u1")).toEqual([]);
@@ -954,6 +961,8 @@ describe("a session named in Slack", () => {
   it("uses the session project ahead of the channel default and refuses conflicting requests", () =>
     world(async (w) => {
       w.cmd("U2", "C1", "project add acme/site");
+      w.cmd("U1", "C2", "project add " + PROJECT);
+      w.slackSays.members.C2 = ["U1", "U2"];
       w.host("U2", "my-laptop", { projects: ["acme/site", PROJECT] });
       people.declare(w.c, "U1", { name: "codex-app", kind: "session", available: true, card: { project: PROJECT } });
       const first = await w.say("U2", "C1", "Codex-App: say hello");
@@ -972,7 +981,7 @@ describe("a session named in Slack", () => {
     world(async (w) => {
       w.cmd("U2", "C1", "project add acme/site");
       for (const kind of ["session", "cloud"] as const) {
-        people.declare(w.c, "U1", {
+        people.declare(w.c, kind === "session" ? "U2" : "U1", {
           name: "my-" + kind,
           kind,
           available: true,

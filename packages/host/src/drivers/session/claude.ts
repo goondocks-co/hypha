@@ -115,7 +115,7 @@ export const claude: SessionDriver = {
           // Every skill the session loads comes by here; the program answers for Hypha's own and no other.
           { matcher: "Skill", hooks: [run("skill", { timeout: 10 })] },
           // Context on a real tool result can never start a turn, even after an interrupt.
-          { hooks: [run("news", { timeout: 5 })] },
+          { hooks: [run("news", { timeout: 8 })] },
         ],
         Stop: [{ hooks: [wait] }],
         SessionEnd: [{ hooks: [run("end", { timeout: 3 })] }],

@@ -45,10 +45,14 @@ async function pair(w: World, shared = true) {
   };
   const a = await lead("U1", "alpha"),
     b = await lead("U2", "beta");
-  const to = "beta";
+  // Without a shared channel, only Bob can invite his own session. His cloud agent
+  // is listed even then and can start an exchange without a Slack thread.
+  if (!shared) await b.call("declare", { agent: "cloud", kind: "cloud", available: true });
+  const to = shared ? "beta" : "cloud";
   expect(await a.call("message", { agent: "alpha", to, text: "Can we agree on the order?" })).toMatchObject({
     conversation,
   });
+  if (!shared) await b.call("message", { agent: "cloud", conversation, to: "beta", text: "Join us." });
   return { a, b, lead };
 }
 
@@ -209,7 +213,7 @@ it("keeps a party through absence, an ending, name reuse and a return", () =>
 it.each([true, false])("uses the conversation's readers and thread with a shared channel: %s", (shared) =>
   world(async (w) => {
     const { a, b, lead } = await pair(w, shared);
-    await a.call("agreement", proposal);
+    await a.call("agreement", { ...proposal, with: ["beta"] });
     await w.shown();
     const visitor = await lead("U3", "visitor");
     expect(!!(await visitor.read())).toBe(shared);

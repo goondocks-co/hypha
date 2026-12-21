@@ -297,7 +297,7 @@ export function touch(c: Ctx, name: string): void {
 export const WORKER_KEPT_MS = 24 * 60 * 60 * 1000;
 
 /** Take agents off the list: their owner's to do, and not while one has work. One that declares again is listed again. Returns what to tell the person. */
-export function forget(c: Ctx, person: string, names: string[]): string {
+export function forget(c: Ctx, person: string, names: string[], visible: (name: string) => Agent | undefined): string {
   if (!names.length)
     return `Name the agent to take off the list: \`/hypha forget <agent>\`. Yours: ${
       agentsOf(c, person)
@@ -307,7 +307,7 @@ export function forget(c: Ctx, person: string, names: string[]): string {
   return names
     .map((raw) => {
       const name = raw.toLowerCase(),
-        a = agent(c, name);
+        a = visible(name);
       if (!a) return `There is no agent named \`${name}\`.`;
       if (a.owner !== person) return `\`${name}\` is <@${a.owner}>'s to take off the list.`;
       const busy = rows(

@@ -12,6 +12,9 @@ import * as tasks from "./tasks";
 type Lead = { name: string; owner: string; address: string; work?: string; returned: number };
 type Mark = { leads: Lead[]; initial: boolean; ended?: string[]; asked?: number };
 const LIMIT = 12;
+/** A reader comes back with its newest mark, or with one a little older when an answer was lost on the way. One
+ * whose mark is gone is only told the whole list again. */
+const MARKS_KEPT = 4;
 const HOUR = 3600000;
 
 function working(c: Ctx, project: string) {
@@ -20,6 +23,28 @@ function working(c: Ctx, project: string) {
     `SELECT id FROM tasks WHERE holder IS NOT NULL AND ${tasks.OPEN_SQL} AND lower(project)=lower(?) ORDER BY created_at`,
     project,
   ).map((r) => tasks.get(c, String(r.id))!);
+}
+
+/**
+ * What the other leads of a session's project say they work on, newest first. Two leads can begin in the same
+ * second, each before the other has said anything, and the next news of peers may come after both have built.
+ * So whoever says its own work is answered with theirs: the later of the two always learns of the earlier.
+ */
+export function others(c: Ctx, person: string, me: string) {
+  const project = directory.projectOf(people.agent(c, me)!);
+  if (!project) return [];
+  return directory
+    .leads(directory.visible(c, person, project))
+    .filter(
+      (a) =>
+        a.name !== me &&
+        a.working_on &&
+        directory.projectOf(a).toLowerCase() === project.toLowerCase() &&
+        directory.state(a, c.now()) !== "quiet",
+    )
+    .sort((a, b) => b.said_at! - a.said_at!)
+    .slice(0, LIMIT)
+    .map((a) => ({ name: a.name, owner: people.whose(c, person, a.owner), here: a.here, working_on: a.working_on! }));
 }
 
 export async function peers(
@@ -70,7 +95,15 @@ export async function peers(
         .leads(directory.visible(c, who.person, project))
         .filter((a) => a.name !== me && directory.projectOf(a).toLowerCase() === project.toLowerCase())
     : [];
-  const addresses = new Map(rows(c, "SELECT name,address,returned_at FROM directory").map((r) => [String(r.name), r]));
+  const addresses = new Map(
+    rows(c, "SELECT name,address,returned_at,json_extract(card,'$.project') AS project FROM directory").map((r) => [
+      String(r.name),
+      r,
+    ]),
+  );
+  const projects = new Map(
+    [...addresses.values()].map((a) => [String(a.address), String(a.project ?? "").toLowerCase()]),
+  );
   const next = new Map(previous?.map((a) => [a.address, a]));
   const absent = new Map(next);
   const news: string[] = [];
@@ -91,7 +124,7 @@ export async function peers(
     if (turn && (!lead.work || old?.work === lead.work || news.length === LIMIT)) continue;
     const joined = !old || (old.returned ?? 0) !== lead.returned;
     if (!joined && old.name === lead.name && old.work === lead.work) continue;
-    next.set(lead.address, lead);
+    if (initial || news.length < LIMIT) next.set(lead.address, lead);
     const label = previous ? (joined ? "Joined: " : "Changed: ") : "";
     news.push(
       `${label}${a.name} (${people.whose(c, who.person, a.owner)}, ${a.here ? "here" : "away"}, ${a.available ? "reachable" : "not reachable"})` +
@@ -103,27 +136,37 @@ export async function peers(
   const involved = turn ? [] : [...agreements.entries(c, who.person, String(address))];
   const ended = new Set(Array.isArray(saved) ? [] : saved?.ended);
   if (!turn) {
-    const shared = absent.size && directory.shared(c, project, [who.person]);
     // A party may be outside this project's directory. Its presence in the agreement
     // lets us report its ending and return, without showing its other work.
     const parties = new Map(involved.flatMap((e) => e.parties.map((p) => [p.address, p] as const)));
     for (const key of ended) if (!parties.has(key)) ended.delete(key);
     for (const old of absent.values()) {
-      if (old.owner !== who.person && !shared && !parties.has(old.address)) continue;
-      next.delete(old.address);
-      if (!parties.has(old.address)) news.push(`Ended: ${old.name} (${people.whose(c, who.person, old.owner)}).`);
+      if (parties.has(old.address)) continue;
+      if (!directory.knows(c, who.person, old.owner, project)) continue;
+      // A move to a private project is not an ending.
+      const current = projects.get(old.address);
+      if (old.owner !== who.person && current !== undefined && current !== project.toLowerCase()) continue;
+      if (initial || news.length < LIMIT) next.delete(old.address);
+      news.push(`Ended: ${old.name} (${people.whose(c, who.person, old.owner)}).`);
     }
     for (const [key, p] of parties) {
       if (p.info.ended === ended.has(key)) continue;
       const name = `${p.info.name} (${people.whose(c, who.person, p.info.owner)})`;
       if (!p.info.ended) {
+        if (!next.has(key) && news.length >= LIMIT) continue;
         ended.delete(key);
         if (!next.has(key)) news.push(`Joined: ${name}.`);
         continue;
       }
-      ended.add(key);
-      if (initial) continue;
       const touched = involved.filter((e) => e.parties.some((p) => p.address === key));
+      if (initial) {
+        if (touched.some((e) => involved.indexOf(e) < LIMIT)) ended.add(key);
+        continue;
+      }
+      if (news.length < LIMIT) {
+        next.delete(key);
+        ended.add(key);
+      }
       const waits = touched.slice(0, LIMIT).map(({ agreement: a }) => {
         const terms = a.terms;
         const first = terms.split(/[\n\r\u2028\u2029]/, 1)[0]!.slice(0, 120);
@@ -131,7 +174,7 @@ export async function peers(
       });
       if (touched.length > LIMIT)
         waits.push(`${touched.length - LIMIT} more. Call agreement with agent "${me}" alone.`);
-      news.unshift([`Ended: ${name}.`, ...waits].join("\n"));
+      news.push([`Ended: ${name}.`, ...waits].join("\n"));
     }
     const self = people.agent(c, me)!;
     const age = c.now() - (self.said_at ?? c.now());
@@ -148,7 +191,11 @@ export async function peers(
   }
   lines.push(...news.slice(0, LIMIT));
   if (news.length > LIMIT)
-    lines.push(`${news.length - LIMIT} more. Call agents with project ${JSON.stringify(project)}.`);
+    lines.push(
+      initial
+        ? `${news.length - LIMIT} more. Call agents with project ${JSON.stringify(project)}.`
+        : `${news.length - LIMIT} more. The rest follows on the next call.`,
+    );
   if (initial && !turn) {
     if (!news.length && !previous) lines.push("Other leads: none.");
     const held = working(c, project).filter((t) => pipeline.sees(c, who.person, t));
@@ -183,5 +230,11 @@ export async function peers(
     latest?.roster === snapshot
       ? latest.id
       : first(c, "INSERT INTO peer_marks(reader,roster,at) VALUES(?,?,?) RETURNING id", reader, snapshot, c.now())!.id;
+  c.sql.exec(
+    "DELETE FROM peer_marks WHERE reader=? AND id NOT IN (SELECT id FROM peer_marks WHERE reader=? ORDER BY id DESC LIMIT ?)",
+    reader,
+    reader,
+    MARKS_KEPT,
+  );
   return { ok: true, body: lines.join("\n"), mark: String(mark) };
 }
