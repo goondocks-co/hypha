@@ -86,7 +86,9 @@ On the machine, the command keeps one small file, `~/.config/hypha/hub.json`, re
 account's ID, the Worker's name, its address and what was last deployed. It holds no secret. The hub is
 updated from the machine that has that file. On any other machine, `hypha-host hub install` with the same
 account and name finds the Worker and takes it over: it deploys over it, and the hub's data, settings and
-secrets stay. A hub that was deployed from a checkout of this repository is taken over the same way.
+secrets stay. A hub that was deployed from a checkout of this repository is taken over the same way. No command
+here puts an older hub over a newer one: when the hub runs a newer release than the program, it says so and
+stops (`--force` deploys all the same).
 
 Then the Slack app. The order matters: Slack shows the app's secrets only once the app exists, and the hub
 answers Slack's check of the Events address only once it has the app's signing secret. So the app is made
@@ -165,7 +167,7 @@ host's page and a session's status (`/hypha:status`) show it. When it is older t
 both say so, with the command to run.
 
 To remove the hub: take every host off first (see "Removing a host"). Then `hypha-host hub remove`. It asks
-you to type the Worker's name, then deletes the Worker with its Durable Objects, the KV namespace that was
+you to type the Worker's name (`--yes` does not stand in for it), then deletes the Worker with its Durable Objects, the KV namespace that was
 made for it (named after the Worker and ending `-oauth-kv`; no other is touched), and what the command kept
 on the machine: `hub.json` and the Wrangler it installed. Your Cloudflare sign-in is Wrangler's and not
 Hypha's: `hypha-host hub logout`, run before `hub remove`, ends it. Delete the app in Slack at

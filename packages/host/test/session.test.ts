@@ -844,7 +844,7 @@ it("says why a session is or is not in Hypha, one line for each thing that has t
   // A hub is updated by whoever deployed it. One older than this program works with: said, and what to do.
   hub.release = "0.4.0";
   expect((await status())[3]).toBe(
-    `Hub: ${hub.origin} (answers) This hub says it is Hypha 0.4.0. This hypha-host (${VERSION}) works with hubs from ${HUB_FROM} on, so some of what it asks may be refused or go unanswered. Whoever deployed the hub updates it, on the machine it was installed from: hypha-host hub update ("The hub" in the setup guide says more).`,
+    `Hub: ${hub.origin} (answers) This hub says it is Hypha 0.4.0. This hypha-host (${VERSION}) works with hubs from ${HUB_FROM} on, so some of what it asks may be refused or go unanswered. Whoever deployed the hub updates it with hypha-host hub update; the first time, hypha-host hub install takes over the hub that is there ("The hub" in the setup guide says more).`,
   );
   // The oldest it works with is not too old, and one that does not say what it is is not guessed at.
   hub.release = HUB_FROM;

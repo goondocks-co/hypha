@@ -309,7 +309,7 @@ describe(`the hub of ${HELD}, kept as text`, () => {
 describe("a hub older than the program works with", () => {
   it("is said in plain words with what to do, and a hub that is not is not", () => {
     expect(behind("0.4.0")).toBe(
-      `This hub says it is Hypha 0.4.0. This hypha-host (${VERSION}) works with hubs from ${HUB_FROM} on, so some of what it asks may be refused or go unanswered. Whoever deployed the hub updates it, on the machine it was installed from: hypha-host hub update ("The hub" in the setup guide says more).`,
+      `This hub says it is Hypha 0.4.0. This hypha-host (${VERSION}) works with hubs from ${HUB_FROM} on, so some of what it asks may be refused or go unanswered. Whoever deployed the hub updates it with hypha-host hub update; the first time, hypha-host hub install takes over the hub that is there ("The hub" in the setup guide says more).`,
     );
     expect(behind("0.5.0-rc.1")).not.toBeNull();
     for (const release of [HUB_FROM, "0.5.1", "0.6.0", "1.0.0-beta.1", null, "", "a made-up name"])

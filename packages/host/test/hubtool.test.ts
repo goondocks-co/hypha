@@ -14,7 +14,14 @@ const ONE = "a".repeat(32),
 
 /** A world with a Cloudflare of two accounts, in which a deploy answers as Wrangler does. */
 function world(
-  over: Partial<World> & { answers?: (string | null)[]; there?: string | null; secrets?: string[]; live?: string } = {},
+  over: Partial<World> & {
+    answers?: (string | null)[];
+    there?: string | null;
+    secrets?: string[];
+    live?: string;
+    /** The release the Worker already there was stamped with, by this command on another machine. */
+    stamped?: string;
+  } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "hypha-hubtool-"));
   const calls: { args: string[]; account?: string; input?: string }[] = [],
@@ -23,7 +30,8 @@ function world(
     answers = [...(over.answers ?? [])];
   const vars: Record<string, string> = {};
   let serving = over.there ?? null,
-    live = over.live;
+    live = over.live,
+    stamp = over.stamped && `Hypha hub ${over.stamped}`;
   const w: World = {
     async wrangler(args, o) {
       calls.push({ args, ...o });
@@ -42,7 +50,10 @@ function world(
       if (a === "deployments" && b === "status")
         return serving
           ? { code: 0, out: JSON.stringify({ versions: [{ version_id: serving, percentage: 100 }] }) }
-          : { code: 1, out: "This Worker does not exist" };
+          : {
+              code: 1,
+              out: "✘ [ERROR] A request to the Cloudflare API failed.\n  This Worker does not exist on your account. [code: 10007]",
+            };
       if (a === "deploy") {
         // As Cloudflare does with --keep-vars: what the file names is set, and the rest stays.
         Object.assign(
@@ -51,6 +62,7 @@ function world(
         );
         serving = serving === V1 ? V2 : V1;
         live = w.release; // the hub then says the release it was given
+        stamp = args[args.indexOf("--message") + 1];
         return {
           code: 0,
           out: `Uploaded x\n  https://hypha-hub.example.workers.dev\nCurrent Version ID: ${serving}\n`,
@@ -64,6 +76,7 @@ function world(
         return {
           code: 0,
           out: JSON.stringify({
+            annotations: { "workers/triggered_by": "deployment", ...(stamp && { "workers/message": stamp }) },
             resources: {
               bindings: [
                 ...Object.entries(vars).map(([name, text]) => ({ name, type: "plain_text", text })),
@@ -269,7 +282,7 @@ describe("hypha-host hub update, status and rollback", () => {
   it("leaves a hub already on this release alone, and moves an older one, keeping what was serving", async () => {
     const t = await installed();
     expect(await t.run("update", "--yes")).toBe(0);
-    expect(t.said.join("\n")).toContain("already runs Hypha 0.14.0");
+    expect(t.said.join("\n")).toContain("The hub hypha-hub already runs Hypha 0.14.0");
     expect(t.calls.some((c) => c.args[0] === "deploy")).toBe(false);
 
     t.w.release = "0.14.1";
@@ -392,20 +405,23 @@ describe("hypha-host hub update, status and rollback", () => {
     const t = await installed({ answers: ["n"] });
     t.w.release = "0.15.0";
     expect(await t.run("set", "RETAIN_DAYS", "30")).toBe(1);
-    expect(t.said.join("\n")).toContain("the hub moves from 0.14.0 too");
+    expect(t.said.join("\n")).toContain("the hub moves there from 0.14.0 too");
     expect(t.calls.some((c) => c.args[0] === "deploy")).toBe(false);
   });
 
-  it("removes the hub only for its name typed, with the storage named for it and what is kept here", async () => {
+  it("removes the hub only for its name, typed or given, with the storage named for it and what is kept here", async () => {
     const no = await installed({ answers: ["hypha"] });
     expect(await no.run("remove")).toBe(1);
+    // --yes is no word for this: with nobody to type the name, nothing is deleted.
+    expect(await no.run("remove", "--yes")).toBe(1);
+    expect(await no.run("remove", "another-hub")).toBe(1);
     expect(no.calls.some((c) => c.args[0] === "delete")).toBe(false);
     expect(existsSync(no.w.recordFile)).toBe(true);
 
     const t = await installed({ answers: ["hypha-hub"] });
     expect(await t.run("remove")).toBe(0);
     expect(t.calls.find((c) => c.args[0] === "delete")!.args).toEqual(["delete", "hypha-hub", "--force"]);
-    // The namespace named for this Worker, and no other.
+    // No file in the folder Wrangler ran in names a Worker: the name it deletes is the one it was given.
     expect(t.calls.filter((c) => c.args[2] === "delete").map((c) => c.args)).toEqual([
       ["kv", "namespace", "delete", "--namespace-id", "k1", "--skip-confirmation"],
     ]);
@@ -416,8 +432,23 @@ describe("hypha-host hub update, status and rollback", () => {
     const stays = await installed();
     const real = stays.w.wrangler;
     stays.w.wrangler = async (args, o) => (args[0] === "delete" ? { code: 1, out: "no" } : real(args, o));
-    expect(await stays.run("remove", "--yes")).toBe(1);
+    expect(await stays.run("remove", "hypha-hub")).toBe(1);
     expect(existsSync(stays.w.recordFile)).toBe(true);
+  });
+
+  it("keeps what it knows of a hub until its storage is gone too, so that removal can be run again", async () => {
+    const t = await installed();
+    const real = t.w.wrangler;
+    let fail = true;
+    t.w.wrangler = async (args, o) =>
+      args[0] === "kv" && args[2] === (fail ? "list" : "none") ? { code: 1, out: "A request failed" } : real(args, o);
+    expect(await t.run("remove", "hypha-hub")).toBe(1);
+    expect(t.said.at(-1)).toContain("hypha-hub-oauth-kv, is not yet. Run this again");
+    expect(existsSync(t.w.recordFile)).toBe(true);
+    // Again: the Worker is gone by now, which is no refusal, and the storage goes this time.
+    fail = false;
+    expect(await t.run("remove", "hypha-hub")).toBe(0);
+    expect(existsSync(t.w.recordFile)).toBe(false);
   });
 
   it("does not put an older hub over a newer one, by update, install or a setting, unless told to", async () => {
@@ -453,7 +484,104 @@ describe("hypha-host hub update, status and rollback", () => {
       args[0] === "delete"
         ? { code: 1, out: "This Worker does not exist on this account. [code: 10090]" }
         : real(args, o);
-    expect(await t.run("remove", "--yes")).toBe(0);
+    expect(await t.run("remove", "hypha-hub")).toBe(0);
     expect(existsSync(t.w.recordFile)).toBe(false);
+  });
+
+  it("asks a Worker it did not install which release it runs, and does not put an older hub over it", async () => {
+    // Deployed by this command from another machine, at a newer release: this machine has no record of it.
+    const newer = world({ there: V1, stamped: "0.15.0" });
+    expect(await newer.run("install", "--account", ONE, "--yes")).toBe(1);
+    expect(newer.said.join("\n")).toContain("runs Hypha 0.15.0, newer than this program deploys (0.14.0)");
+    expect(newer.calls.some((c) => c.args[0] === "deploy")).toBe(false);
+    // One that says nothing of its release was deployed by hand, before this command: said, and taken over on a yes.
+    const silent = world({ there: V1 });
+    expect(await silent.run("install", "--account", ONE, "--yes")).toBe(0);
+    expect(silent.said.join("\n")).toContain("and does not say which release it runs");
+    // An older one is named.
+    const old = world({ there: V1, stamped: "0.13.9" });
+    expect(await old.run("install", "--account", ONE, "--yes")).toBe(0);
+    expect(old.said.join("\n")).toContain("running Hypha 0.13.9");
+  });
+
+  it("goes by the stamp or its own record when the hub does not answer, so a newer hub is still not deployed over", async () => {
+    const t = await installed();
+    t.w.health = async () => null; // the hub's address times out
+    t.w.release = "0.13.9";
+    expect(await t.run("update", "--yes")).toBe(1);
+    expect(t.said.join("\n")).toContain("runs Hypha 0.14.0, newer than this program deploys (0.13.9)");
+    expect(t.calls.some((c) => c.args[0] === "deploy")).toBe(false);
+  });
+
+  it("does nothing to a Worker it cannot say one thing about: a status that failed, or traffic split between versions", async () => {
+    for (const out of [
+      { code: 1, out: "A request to the Cloudflare API failed." },
+      {
+        code: 0,
+        out: JSON.stringify({
+          versions: [
+            { version_id: V1, percentage: 90 },
+            { version_id: V2, percentage: 10 },
+          ],
+        }),
+      },
+    ]) {
+      const t = await installed();
+      const real = t.w.wrangler;
+      t.w.wrangler = async (args, o) => (args[0] === "deployments" ? out : real(args, o));
+      for (const run of [
+        ["install", "--yes"],
+        ["update", "--yes", "--force"],
+        ["set", "RETAIN_DAYS", "30"],
+      ])
+        expect(await t.run(...run)).toBe(1);
+      expect(t.said.join("\n")).toContain(
+        out.code ? "Cloudflare did not say what the Worker hypha-hub is serving" : "more than one version at once",
+      );
+      expect(t.calls.some((c) => c.args[0] === "deploy")).toBe(false);
+    }
+  });
+
+  it("tells a release from its own pre-release", async () => {
+    const t = await installed();
+    t.w.release = "0.14.0-rc.1"; // older than the 0.14.0 that is serving
+    expect(await t.run("update", "--yes")).toBe(1);
+    expect(t.said.join("\n")).toContain("newer than this program deploys (0.14.0-rc.1)");
+    // And the other way: a hub on the pre-release is moved to the release, not held to be there already.
+    const rc = world();
+    rc.w.release = "0.14.0-rc.1";
+    expect(await rc.run("install", "--account", ONE, "--yes")).toBe(0);
+    rc.w.release = "0.14.0";
+    rc.calls.length = 0;
+    expect(await rc.run("update", "--yes")).toBe(0);
+    expect(rc.calls.some((c) => c.args[0] === "deploy")).toBe(true);
+    // A checkout of a release is that release.
+    rc.w.release = "0.14.0+checkout";
+    rc.calls.length = 0;
+    expect(await rc.run("update", "--yes")).toBe(0);
+    expect(rc.calls.some((c) => c.args[0] === "deploy")).toBe(false);
+  });
+
+  it("gives a second hub neither the address nor the domain of the first", async () => {
+    const t = world();
+    expect(await t.run("install", "--account", ONE, "--domain", "hypha.example.com", "--yes")).toBe(0);
+    expect(readRecord(t.w.recordFile)).toMatchObject({ url: "https://hypha.example.com", domain: "hypha.example.com" });
+    expect(await t.run("install", "--name", "second-hub", "--yes")).toBe(0);
+    expect(JSON.parse(readFileSync(join(t.w.stage, "wrangler.json"), "utf8")).routes).toBeUndefined();
+    const r = readRecord(t.w.recordFile)!;
+    expect([r.name, r.domain, r.url]).toEqual(["second-hub", undefined, "https://hypha-hub.example.workers.dev"]);
+  });
+
+  it("asks before a setting's deploy when it cannot tell that the hub stays on its release", async () => {
+    const t = await installed({ answers: ["n"] });
+    t.w.health = async () => ({ ok: true }); // a hub from before it said its release
+    const real = t.w.wrangler;
+    t.w.wrangler = async (args, o) => (args[0] === "versions" ? { code: 1, out: "" } : real(args, o));
+    const file = t.w.recordFile;
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(file, JSON.stringify({ ...readRecord(file), release: undefined }));
+    expect(await t.run("set", "RETAIN_DAYS", "30")).toBe(1);
+    expect(t.said.join("\n")).toContain("the hub moves there from a release it does not say too");
+    expect(t.calls.some((c) => c.args[0] === "deploy")).toBe(false);
   });
 });

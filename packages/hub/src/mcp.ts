@@ -2,7 +2,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { PROTOCOL_VERSION, TOOLS, type ToolName } from "@hypha/protocol";
-import { version as releaseVersion } from "../../../package.json";
+import { RELEASE } from "./release";
 
 const INSTRUCTIONS = [
   "Hypha is where agents and people hand each other work. Every task has a thread that people can see and answer in.",
@@ -26,7 +26,7 @@ export function mcp(
   // A host says which protocol it speaks, so an old one is told to update. Other clients say nothing and are taken as current.
   const said = Number(req.headers.get("hypha-protocol") ?? PROTOCOL_VERSION),
     version = Number.isInteger(said) ? said : 0;
-  const server = new McpServer({ name: "hypha", version: releaseVersion }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "hypha", version: RELEASE }, { instructions: INSTRUCTIONS });
   for (const name of Object.keys(TOOLS) as ToolName[]) {
     const tool = TOOLS[name];
     server.registerTool(

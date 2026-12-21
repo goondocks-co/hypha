@@ -1,8 +1,8 @@
-import { version as RELEASE } from "../../../package.json";
 import { hook } from "./hook";
 import { identity, route } from "./oauth";
 import { sha256 } from "./people";
 import { web } from "./pipeline";
+import { RELEASE } from "./release";
 import { fromSlack, renamed } from "./slack";
 
 export { Hub } from "./hub";

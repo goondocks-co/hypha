@@ -32,7 +32,7 @@ export const HUB_FROM = "0.5.0";
 /** What to tell a person whose hub is older than that, and what to do about it. Null when it is not, or did not say. */
 export const behind = (release: string | null): string | null =>
   release && /^\d+\.\d+\.\d+/.test(release) && newer(HUB_FROM, release)
-    ? `This hub says it is Hypha ${release}. This hypha-host (${VERSION}) works with hubs from ${HUB_FROM} on, so some of what it asks may be refused or go unanswered. Whoever deployed the hub updates it, on the machine it was installed from: hypha-host hub update ("The hub" in the setup guide says more).`
+    ? `This hub says it is Hypha ${release}. This hypha-host (${VERSION}) works with hubs from ${HUB_FROM} on, so some of what it asks may be refused or go unanswered. Whoever deployed the hub updates it with hypha-host hub update; the first time, hypha-host hub install takes over the hub that is there ("The hub" in the setup guide says more).`
     : null;
 
 /**
