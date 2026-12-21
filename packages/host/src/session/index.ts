@@ -423,7 +423,8 @@ async function peers(k: string, e: Listed, at: At, turn = false, stop?: AbortSig
 
 async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[]): Promise<place.Entry | null> {
   const k = place.key(d.name, input.session),
-    s = standing(place.project(input.cwd).name, input, io.env, place.entry(k)),
+    before = place.entry(k),
+    s = standing(place.project(input.cwd).name, input, io.env, before),
     quiet = !!pending,
     say = (text: string) => (pending ? pending.push(text) : io.out(d.say("declare", text)));
   if (!quiet) {
@@ -443,7 +444,7 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
       project: s.project,
       ...(s.lead !== null && { lead: s.lead }),
       ...(s.provisional && { provisional: true as const }),
-      ...(input.headless === true && { headless: true as const }),
+      ...((input.headless === true || before?.headless) && { headless: true as const }),
     };
     place.record(k, off);
     return off;
