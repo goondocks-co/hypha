@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaults } from "../src/config";
@@ -7,6 +7,7 @@ import { harnessFacts } from "../src/drivers";
 import { models } from "../src/models";
 import { serve } from "../src/page";
 import { read } from "../src/secrets";
+import { windows } from "./shell";
 
 const secretsDir = join(mkdtempSync(join(tmpdir(), "hypha-page-")), "secrets"),
   cfg = { ...defaults(), name: "mac", hub: "https://hub.example.test" };
@@ -303,34 +304,55 @@ function modelPage(ms = 15_000) {
     config = defaults();
   let time = 0,
     changes = 0;
-  const env = { PATH: dir, HOME: dir, TERM: "dumb", CODEX_HOME: join(dir, "other-account"), STARTS: log };
+  const env = {
+    PATH: dir,
+    HOME: dir,
+    TERM: "dumb",
+    CODEX_HOME: join(dir, "other-account"),
+    STARTS: log,
+    ...(windows && process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }),
+  };
+  // The Windows resolver reads the npm shim and starts its interpreter directly. Use the test's own Bun
+  // beside the shim so the fixture also works on a machine that has Bun without Node.
+  if (windows) copyFileSync(process.execPath, join(dir, "node.exe"));
+  function standIn(name: string, script: string) {
+    const file = `${name}.cjs`;
+    writeFileSync(join(dir, file), script);
+    if (windows) writeFileSync(join(dir, `${name}.cmd`), `"%_prog%"  "%dp0%\\${file}" %*\r\n`);
+    else
+      writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${join(dir, file)}" "$@"\n`, {
+        mode: 0o755,
+      });
+  }
   function codex(reply: string, signedIn = true) {
     // Both commands have to use the same environment and the unnamed account.
-    writeFileSync(
-      join(dir, "codex"),
-      `#!/bin/sh
-[ -z "$CODEX_HOME" ] && [ "$TERM" = dumb ] || exit 99
-case "$*" in
-  "login status") exit ${signedIn ? 0 : 1} ;;
-  "debug models") printf '%s\\n' codex >> "$STARTS"; ${reply} ;;
-  *) exit 98 ;;
-esac
+    standIn(
+      "codex",
+      `
+if (process.env.CODEX_HOME || process.env.TERM !== "dumb") process.exit(99);
+switch (process.argv.slice(2).join(" ")) {
+  case "login status": process.exit(${signedIn ? 0 : 1});
+  case "debug models":
+    require("node:fs").appendFileSync(process.env.STARTS, "codex\\n");
+    ${reply}
+    break;
+  default: process.exit(98);
+}
 `,
-      { mode: 0o755 },
     );
   }
-  writeFileSync(
-    join(dir, "claude"),
-    `#!/bin/sh
-case "$*" in
-  "auth status") exit 0 ;;
-  "--help") printf '%s\\n' "  --model <model>  an alias for the latest model (e.g. 'sonnet')" ;;
-  *) exit 98 ;;
-esac
+  standIn(
+    "claude",
+    `
+switch (process.argv.slice(2).join(" ")) {
+  case "auth status": process.exit(0);
+  case "--help": console.log("  --model <model>  an alias for the latest model (e.g. 'sonnet')"); break;
+  default: process.exit(98);
+}
 `,
-    { mode: 0o755 },
   );
-  const good = () => codex(`printf '%s\\n' '{"models":[{"slug":"example"},{"slug":"hidden","visibility":"hide"}]}'`);
+  const good = () =>
+    codex('console.log(JSON.stringify({ models: [{ slug: "example" }, { slug: "hidden", visibility: "hide" }] }));');
   good();
   const server = serve(
     {
@@ -345,11 +367,11 @@ esac
   );
   modelPages.push(() => {
     server.stop(true);
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   });
   const at = `http://127.0.0.1:${server.port}`;
   return {
-    dir,
+    commandPath: (name: string) => join(dir, windows ? `${name}.cmd` : name),
     config,
     changes: () => changes,
     good,
@@ -369,16 +391,19 @@ esac
   };
 }
 
-describe.skipIf(process.platform === "win32")("model discovery on the host's own page", () => {
+describe("model discovery on the host's own page", () => {
   it("asks on demand, coalesces concurrent requests, and keeps a list for ten minutes", async () => {
     const m = modelPage();
-    expect(await m.state()).toMatchObject({
+    const state = await m.state();
+    expect(state).toMatchObject({
       harnessDetails: {
-        claude: { path: join(m.dir, "claude"), canConfine: true, reportsCost: true },
-        codex: { path: join(m.dir, "codex"), canConfine: true, reportsCost: false },
+        claude: { canConfine: true, reportsCost: true },
+        codex: { canConfine: true, reportsCost: false },
       },
       harnessVersions: { codex: "1.2.3" },
     });
+    for (const name of ["claude", "codex"])
+      expect(realpathSync(state.harnessDetails[name].path)).toBe(realpathSync(m.commandPath(name)));
     expect(m.starts()).toEqual([]);
     const expected = { ok: true, asked: "codex debug models", open: false, ids: ["example"] };
     expect(await Promise.all([m.get("codex").then((r) => r.json()), m.get("codex").then((r) => r.json())])).toEqual([
@@ -395,7 +420,7 @@ describe.skipIf(process.platform === "win32")("model discovery on the host's own
 
   it("checks the default account and skips the list when it is signed out", async () => {
     const m = modelPage();
-    m.codex("exit 99", false);
+    m.codex("process.exit(99);", false);
     expect(await (await m.get("codex")).json()).toEqual({
       ok: false,
       asked: "codex debug models",
@@ -408,7 +433,7 @@ describe.skipIf(process.platform === "win32")("model discovery on the host's own
 
   it("reports a command failure without its diagnostics and retries on the next read", async () => {
     const m = modelPage();
-    m.codex("printf '%s' made-up-stdout-key; printf '%s' made-up-stderr-key >&2; exit 7");
+    m.codex('console.log("made-up-stdout-key"); console.error("made-up-stderr-key"); process.exit(7);');
     expect(await (await m.get("codex")).json()).toEqual({
       ok: false,
       asked: "codex debug models",
@@ -420,12 +445,12 @@ describe.skipIf(process.platform === "win32")("model discovery on the host's own
   });
 
   it("ends a model command that hangs past the limit", async () => {
-    const m = modelPage(250);
-    m.codex("exec /bin/sleep 30");
+    const m = modelPage(1_500);
+    m.codex("setTimeout(() => {}, 30_000);");
     expect(await (await m.get("codex")).json()).toEqual({
       ok: false,
       asked: "codex debug models",
-      message: "The model list command did not answer within 0.25 seconds.",
+      message: "The model list command did not answer within 1.5 seconds.",
     });
     expect(m.starts()).toEqual(["codex"]);
   });
@@ -454,6 +479,7 @@ describe.skipIf(process.platform === "win32")("model discovery on the host's own
     expect(m.starts()).toEqual([]);
     await m.get("codex");
     expect(await (await m.save({ codex: "example" })).json()).toEqual({ ok: true });
+    expect(JSON.parse(m.disk()).models).toEqual({ codex: "example" });
     const kept = m.disk();
     const refused = await m.save({ claude: "otherwise-valid", codex: "unlisted" });
     expect(refused.status).toBe(400);
@@ -462,11 +488,40 @@ describe.skipIf(process.platform === "win32")("model discovery on the host's own
     expect(m.config.models).toEqual({ codex: "example" });
     expect(m.changes()).toBe(2);
     expect(await (await m.get("claude")).json()).toMatchObject({ ok: true, open: true, ids: ["sonnet"] });
-    expect(await (await m.save({ claude: "full-name", codex: "" })).json()).toEqual({ ok: true });
-    expect(JSON.parse(m.disk()).models).toEqual({ claude: "full-name", codex: "" });
+    expect(await (await m.save({ claude: "full-name" })).json()).toEqual({ ok: true });
+    expect(JSON.parse(m.disk()).models).toEqual({ claude: "full-name", codex: "example" });
     m.after(600_000);
     expect(await (await m.save({ codex: "unlisted-after-expiry" })).json()).toEqual({ ok: true });
     expect(JSON.parse(m.disk()).models).toEqual({ claude: "full-name", codex: "unlisted-after-expiry" });
     expect(m.starts()).toEqual(["codex"]);
+  });
+
+  it("trims an override before saving and removes it for an empty or whitespace-only name", async () => {
+    const m = modelPage();
+    expect(await (await m.save({ claude: "other-model" })).json()).toEqual({ ok: true });
+    await m.get("codex");
+    for (const empty of ["", " \t "]) {
+      expect(await (await m.save({ codex: " example " })).json()).toEqual({ ok: true });
+      expect(JSON.parse(m.disk()).models).toEqual({ claude: "other-model", codex: "example" });
+      expect(await (await m.save({ codex: empty })).json()).toEqual({ ok: true });
+      expect(JSON.parse(m.disk()).models).toEqual({ claude: "other-model" });
+    }
+  });
+
+  it("refuses unknown harness ids without writing any of the submitted model changes", async () => {
+    const m = modelPage();
+    expect(await (await m.save({ codex: "example" })).json()).toEqual({ ok: true });
+    const kept = m.disk();
+    for (const harness of ["unknown", "constructor"]) {
+      const refused = await m.save({ codex: "otherwise-valid", [harness]: "other" });
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toEqual({
+        ok: false,
+        message: "Choose a harness this host supports before saving its model.",
+      });
+      expect(m.disk()).toBe(kept);
+      expect(m.config.models).toEqual({ codex: "example" });
+      expect(m.changes()).toBe(1);
+    }
   });
 });

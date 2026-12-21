@@ -2,7 +2,7 @@
 // Secrets are typed here and nowhere else, and no value is ever sent back to the page.
 import { ICON } from "@hypha/protocol";
 import { underHome, type Config } from "./config";
-import type { harnessFacts } from "./drivers";
+import { driverFor, type harnessFacts } from "./drivers";
 import type { Folder } from "./git";
 import type { TaskPreview } from "./host";
 import type { models } from "./models";
@@ -173,18 +173,23 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
       if (u.pathname === "/api/config" && req.method === "POST") {
         const next = changes(d.cfg, body);
         if (body.models && typeof body.models === "object" && !Array.isArray(body.models)) {
-          const entries = Object.entries(body.models).filter(
-            (entry): entry is [string, string] => typeof entry[1] === "string",
-          );
-          for (const [harness, model] of entries) {
+          for (const [harness, value] of Object.entries(body.models)) {
+            const driver = driverFor(harness);
+            if (!driver)
+              return json({ ok: false, message: "Choose a harness this host supports before saving its model." }, 400);
+            if (typeof value !== "string") continue;
+            const model = value.trim();
+            if (!model) {
+              delete next.models[harness];
+              continue;
+            }
             const list = d.models.known(harness);
-            if (model && list && !list.open && !list.ids.includes(model)) {
-              const name = harness[0]!.toUpperCase() + harness.slice(1);
+            if (list && !list.open && !list.ids.includes(model)) {
+              const name = driver.name[0]!.toUpperCase() + driver.name.slice(1);
               return json({ ok: false, message: `${name} lists no model named ${model}.` }, 400);
             }
+            next.models[harness] = model;
           }
-          // The existing page sends no models, and a picker can save one harness at a time.
-          next.models = { ...next.models, ...Object.fromEntries(entries) };
         }
         Object.assign(d.cfg, next); // the running host reads these same settings
         d.save(d.cfg);
