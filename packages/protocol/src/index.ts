@@ -6,6 +6,20 @@ export * from "./hook";
 /** Sent on every call from a host or plugin. The hub refuses a caller older than it can serve. */
 export const PROTOCOL_VERSION = 1;
 
+export const HARNESS_PRODUCTS = {
+  claude: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+  kiro: "Kiro",
+  grok: "Grok Build",
+  pi: "Pi",
+} as const;
+
+/** A newer host may report a harness this hub does not know yet. */
+export const harnessProduct = (id: string): string =>
+  Object.hasOwn(HARNESS_PRODUCTS, id) ? HARNESS_PRODUCTS[id as keyof typeof HARNESS_PRODUCTS] : id;
+
 export const AGENT_KINDS = ["session", "host", "lead", "worker", "cloud"] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 

@@ -18,6 +18,7 @@
 // Either could be a row here: nothing below is about the four that are.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { HARNESS_PRODUCTS } from "@hypha/protocol";
 import { BUILT } from "../version";
 import { agyList, grokList, kiroList, opencodeList } from "./model-lists";
 import type { Driver, ModelList, Setup, Step, Turn, Usage } from "./index";
@@ -109,7 +110,7 @@ export const AGENTS: Agent[] = [
   {
     // Tried with 1.18.21. It works with no sign-in on its own free models, so it is not asked for one.
     name: "opencode",
-    product: "OpenCode",
+    product: HARNESS_PRODUCTS.opencode,
     bin: "opencode",
     models: { command: ["opencode", "models"], read: opencodeList, open: true },
     speak: ["acp"],
@@ -142,7 +143,7 @@ export const AGENTS: Agent[] = [
   {
     // Tried with 1.6.1.
     name: "antigravity",
-    product: "Antigravity",
+    product: HARNESS_PRODUCTS.antigravity,
     bin: "agy",
     models: { command: ["agy", "models"], read: agyList, open: false },
     speak: ["acp"],
@@ -162,7 +163,7 @@ export const AGENTS: Agent[] = [
   {
     // Tried with 3.0.0. It counts credits, not tokens or money.
     name: "kiro",
-    product: "Kiro",
+    product: HARNESS_PRODUCTS.kiro,
     bin: "kiro-cli",
     models: { command: ["kiro-cli", "chat", "--list-models", "--format", "json"], read: kiroList, open: false },
     speak: ["acp"],
@@ -185,7 +186,7 @@ export const AGENTS: Agent[] = [
   {
     // Tried with 2.0.25.
     name: "grok",
-    product: "Grok Build",
+    product: HARNESS_PRODUCTS.grok,
     bin: "grok",
     models: { command: ["grok", "models"], read: grokList, open: true },
     speak: ["agent", "stdio"],

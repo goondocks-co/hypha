@@ -8,7 +8,7 @@
 // A person sees a task when it is theirs to see: they opened it, it runs on a host of theirs or a pool they
 // run, or it was opened in a channel that Slack says they are in. A browser gets to the page by signing in
 // with Slack; what that yields reads this page and does nothing else.
-import { ICON, isTerminal, type Actor, type Task, type TerminalState } from "@hypha/protocol";
+import { harnessProduct, ICON, isTerminal, type Actor, type Task, type TerminalState } from "@hypha/protocol";
 import { esc, frame, header, menu, notice, STYLE } from "@hypha/ui";
 import * as channels from "./channels";
 import { first, rows, type Ctx } from "./db";
@@ -412,7 +412,7 @@ function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: stri
         .join("<br>");
       return `<div class="entry"><div><strong>${esc(h.name)}</strong><small>${esc(h.whose)}</small></div><div>${tag(STATES[h.state], h.state === "taking" ? "ok" : h.state === "away" ? "bad" : "warn")}</div>
 <div data-label="Release">${esc(h.release ?? "Not reported")}${note ? `<small class="warn">${note}</small>` : ""}</div>
-<div data-label="Leads with">${esc(h.harnesses.join(", ") || "—")}</div><div data-label="Working on">${work || "<small>None visible</small>"}</div></div>`;
+<div data-label="Leads with">${esc(h.harnesses.map(harnessProduct).join(", ") || "—")}</div><div data-label="Working on">${work || "<small>None visible</small>"}</div></div>`;
     });
   return (
     top +

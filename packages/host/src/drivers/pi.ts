@@ -6,6 +6,7 @@
 import { piList } from "./model-lists";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { HARNESS_PRODUCTS } from "@hypha/protocol";
 import type { Driver, Setup, Step, Turn } from "./index";
 
 const files = (s: Setup) => ({ instructions: join(s.dir, "instructions.md"), tools: join(s.dir, "hypha-tools.js") });
@@ -32,7 +33,7 @@ const PI_MODELS = ["pi", "--list-models"];
 
 export const pi: Driver = {
   name: "pi",
-  product: "Pi",
+  product: HARNESS_PRODUCTS.pi,
   bin: "pi",
   models: { command: PI_MODELS, read: piList, open: true },
   // A turn's figures are that turn's alone, one for each message of the model's. The cost is Pi's own
