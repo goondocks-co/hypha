@@ -7,6 +7,11 @@ release they lead to.
 
 ## Unreleased
 
+- A host asks each harness for its own list of models, when its page asks and not before, and keeps the
+  answer for ten minutes. A model name a harness does not list is refused when the harness takes only
+  listed names. Hypha keeps no list of models.
+- A host's page is told more of what the host already knows: where each harness's command is, how many
+  projects each folder gave, and the project and first words of each task it holds or has waiting.
 - The hub's pipeline is three pages behind a menu: Board (work in flight, three cards a column and a link to
   the rest), Finished (the last seven days, ten to a page, narrowed by result) and Hosts (each machine, its
   state, its release against the hub's, what it leads with and the work on it you may see, narrowed by
