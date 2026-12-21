@@ -61,17 +61,18 @@ function detail(release: string, p: Progress) {
 export function publicMessage(j: Journal) {
   const message = j.message ?? "No release check yet.";
   const stop = j.lastStop;
-  if (!stop?.recovered) return message;
+  if (!stop) return message;
+  const what = detail(stop.release, stop);
+  // Until an attempt succeeds, the message is usually the stop itself.
+  if (!stop.recovered && message.includes(what)) return message;
   return (
     message +
     " Previous stop at " +
     new Date(stop.at).toISOString() +
     " for " +
-    detail(stop.release, stop) +
-    "A later attempt installed Hypha " +
-    stop.recovered +
-    "."
-  );
+    what +
+    (stop.recovered ? "A later attempt installed Hypha " + stop.recovered + "." : "")
+  ).trimEnd();
 }
 
 function status(release: string, p: Progress, retry = false) {

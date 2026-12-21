@@ -205,15 +205,18 @@ export async function deployDirect(
   form.set("index.js", new File([bytes], "index.js", { type: "application/javascript+module" }));
   // Inheritance uses the latest upload, which may differ from the serving Worker after a rollback.
   begin("check latest version");
-  const source = await newest();
-  if (source !== before.version) {
+  // While the version it was made from still serves, the upload of an earlier attempt must be the newest. A list
+  // that does not show it yet would let another inherit from it unchecked.
+  const leftover = prior?.serving === before.version ? prior : undefined;
+  const source = leftover?.id ?? before.version;
+  await latest(source, leftover && before.version);
+  if (leftover) {
     // A later upload can inherit both stamps and change a secret. Only the upload response proves identity.
-    requireState(prior?.id === source && prior.serving === before.version);
-    const leftover = await bindings(source);
+    const kept = await bindings(source);
     requireState(
-      variable(leftover, "HYPHA_BUILD") === prior.build &&
-        variable(leftover, "HYPHA_RELEASE") === prior.release &&
-        unchanged(leftover) === unchanged(rows),
+      variable(kept, "HYPHA_BUILD") === leftover.build &&
+        variable(kept, "HYPHA_RELEASE") === leftover.release &&
+        unchanged(kept) === unchanged(rows),
     );
     await latest(source);
   }

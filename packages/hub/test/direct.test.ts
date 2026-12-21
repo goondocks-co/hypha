@@ -36,7 +36,14 @@ async function fixture(fault = "") {
   const changes: string[] = [];
   const readsAfterUpload: string[] = [];
   const api = "https://api.cloudflare.com/client/v4/accounts/" + target.account + "/workers/scripts/" + target.name;
-  const transport = async (input: RequestInfo | URL, init?: RequestInit) => {
+  // The updater turns whatever its requests throw into a stop. An assertion that failed in here must still fail the test.
+  const failed: unknown[] = [];
+  const transport = (input: RequestInfo | URL, init?: RequestInit) =>
+    answer(input, init).catch((error) => {
+      if (error instanceof Error && error.name === "AssertionError") failed.push(error);
+      throw error;
+    });
+  const answer = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const headers = new Headers(init?.headers);
     if (url.startsWith("https://github.com/")) {
@@ -169,6 +176,7 @@ async function fixture(fault = "") {
         },
         true,
       );
+      if (failed.length) throw failed[0];
       if (state === "failed replacement" || state === "lost upload") expect(JSON.stringify(j)).not.toContain(attempt);
       expect(JSON.stringify(j)).not.toContain(target.token);
       expect(JSON.stringify(j)).not.toContain(target.account);
@@ -240,6 +248,15 @@ it.each(["stop", "failed replacement"])("recovers after %s on the next daily che
   expect((await f.update("ready")).progress?.step).toBe("health");
   expect((await f.update("serving")).serving).toBe(release.release);
   expect(f.notices).toEqual(["Hypha updated the hub to 0.17.1."]);
+  expect(f.changes).toEqual([upload, upload, "/deployments"]);
+});
+it("waits for its own earlier upload to be listed before making another", async () => {
+  const f = await fixture("stop");
+  await f.update();
+  const second = await f.update("stale");
+  expect(second.progress).toMatchObject({ step: "check latest version", code: "mismatch" });
+  expect(f.changes).toEqual([upload]);
+  expect((await f.update("ready")).progress?.step).toBe("health");
   expect(f.changes).toEqual([upload, upload, "/deployments"]);
 });
 it.each(["other upload", "changed serving", "drift", "wrong stamp"])("refuses to inherit after %s", async (fault) => {

@@ -1,6 +1,6 @@
 import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { expect, it, vi } from "vitest";
-import { approved, check, type Installation, type Journal, type Store } from "../src/updates/manager";
+import { approved, check, publicMessage, type Installation, type Journal, type Store } from "../src/updates/manager";
 import { installation, trigger, updater } from "../src/updates/cloudflare";
 import { RELEASE } from "../src/release";
 import type { Release } from "../../../deploy/hub/release";
@@ -511,6 +511,13 @@ it("keeps the last stop on /updates after a successful retry without repeating i
     code: "unknown",
   });
   expect(f.io.notify.mock.calls).toEqual([["Hypha updated the hub to 0.16.1."]]);
+  // The page keeps the reason when a later check cannot even read the release.
+  const shown = () => publicMessage(f.store.read());
+  expect(shown().match(/Stopped at download \(unknown\)/g)).toHaveLength(1);
+  f.io.discover.mockRejectedValueOnce(new Error("offline"));
+  await f.run();
+  expect(shown()).toMatch(/could not verify[\s\S]+Previous stop at \S+ for Hypha 0\.16\.2[\s\S]+download \(unknown\)/);
+  expect(shown()).not.toContain("later attempt");
 });
 
 it("ignores a late switch error once the running stamp has advanced to health", async () => {
