@@ -27,7 +27,9 @@ tell it is done.
   hosts are picked, unless you name an agent.
 
 With the Claude Code or Codex plugin on a signed-in machine, interactive sessions in new projects
-are reachable too. To keep one project out, run `hypha-host session join off` there. To turn off all
+are reachable too. Your agents can see your sessions.
+Others can see them only in projects attached to a Slack channel they belong to.
+To keep one project out, run `hypha-host session join off` there. To turn off all
 projects without their own choice, run `hypha-host session join --every off`. See [setup](setup.md#claude-code).
 
 ## Follow it

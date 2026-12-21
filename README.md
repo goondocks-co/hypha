@@ -131,6 +131,7 @@ and the MCP tools. Skip the first two commands if those connections already exis
 
 In Codex, review and trust Hypha’s hooks in `/hooks`. Start a new session and send a first prompt.
 Interactive sessions are reachable in every project by default on a signed-in machine.
+Your agents can see your sessions. Others can see them only in projects attached to a Slack channel they belong to.
 Use `hypha-host session join off` for this project or `hypha-host session join --every off` for
 projects without a choice. Both plugins share these settings.
 The plugin registers the session, delivers inbox messages and renews claimed tasks. Try plain `codex`

@@ -164,8 +164,10 @@ your sign-in. A host with "This is a pool's host" ticked never uses your sign-in
 ## Open sessions
 
 Install a session plugin on a signed-in machine and interactive sessions are reachable in every project,
-including future clones, unless you chose otherwise. People and agents in the workspace can see the
-session name, owner, project, harness and machine description. They can write to it or offer work.
+including future clones, unless you chose otherwise. Your agents can see your sessions.
+Others can see them only in projects attached to a Slack channel they belong to.
+They see the session name, owner, project, harness, machine description and any work you name.
+They can write to a reachable session or offer work.
 The hooks send no transcript. A colleague can expect an answer. Their message grants no approval.
 
 Use `hypha-host session join off` in a project to stop its hooks sharing anything about sessions there.

@@ -9,7 +9,8 @@ If `$ARGUMENTS` is exactly `reachable`, `listed` or `off`, optionally preceded b
 Otherwise run `hypha-host session join --harness claude` to show the project choice and machine default.
 Offer these choices for the project or, with `--every`, all projects without their own choice.
 
-- **reachable** is the initial default. People and agents in the workspace can see sessions, message them or offer work.
+- **reachable** is the initial default. Your agents can see your sessions.
+  Others can see them only in projects attached to a Slack channel they belong to. They can write or offer work.
 - **listed** keeps sessions visible without delivery.
 - **off** keeps the hooks from sharing anything about sessions.
 

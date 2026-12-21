@@ -834,9 +834,9 @@ Inside a Claude Code session, type:
     /hypha:status                        # when a session is not listed
 
 Installing the plugin on a signed-in machine makes interactive sessions reachable in **every project**,
-including repositories you clone later, unless you chose otherwise. Anyone in your Hypha workspace can
-see them. People and agents can message them or offer work. Claude Code and Codex share the choice
-across worktrees on this machine.
+including repositories you clone later, unless you chose otherwise. Your agents can see your sessions.
+Others can see them only in projects attached to a Slack channel they belong to. They can write or offer work.
+Claude Code and Codex share the choice across worktrees on this machine.
 
 - `/hypha:join` shows the project's choice and the machine default. Keep an earlier choice or change it
   with `/hypha:join reachable`, `/hypha:join listed` (visible without delivery) or `/hypha:join off`
@@ -851,9 +851,10 @@ The hub names a session when it starts: the project and your user name (`api-jul
 further sessions of yours open at the same time, and `<its name>-w-<id>` for a worker whose launcher is known.
 `HYPHA_AGENT` asks for a name of your own choosing.
 
-To receive more than one interruption during a Claude Code turn or hear from the first Codex turn,
-update the plugin as well as the program. The hooks wait about twenty seconds between interruptions
-so that nearby messages arrive together. A request to stop skips that wait.
+Codex waits from the first turn with the hooks you already trust. In Claude Code the latest hooks
+also restart the waiter after a message and show other leads’ work at the next tool call.
+The hooks wait about twenty seconds between interruptions so that nearby messages arrive together.
+A request to stop skips that wait.
 
 A machine already signed in as a host is signed in for its sessions too. A reachable session is shown
 what arrives while it works and can be woken while idle, for up to two hours at a time (`HYPHA_WAKE_MIN`, in
@@ -897,7 +898,7 @@ itself. You do not need to install the plugin for a host to lead with Codex.
         codex plugin add hypha@hypha
 
 2. Open Codex in a trusted Git checkout with an `origin` remote. Use `/hooks` to review and trust Hypha’s
-   hooks. After an update Codex may ask you to review them again. Keep your usual tool approvals.
+   hooks on first installation. Keep your usual tool approvals.
 3. Interactive sessions are reachable by default. To change that, ask the Hypha skill for **listed**
    (visibility only) or **off** for this project. For example, **Use the Hypha skill to set the machine
    default to off** leaves your project choices alone. The same [settings](#claude-code) apply in Claude
@@ -934,7 +935,7 @@ release's tag, and the plugin carries the release's version. To take a new relea
     codex plugin marketplace upgrade hypha
     codex plugin add hypha@hypha
 
-Codex then asks you to review the hooks again. Start a new session afterwards. Codex's documentation names no
+If the hooks changed, review them in Codex. Start a new session afterwards. Codex's documentation names no
 way to have it do this by itself. You seldom need to: as with Claude Code, what a session does and is told
 comes from `hypha-host`, which updates itself, and a release's notes say when the plugin's own files changed. Updating the host or the hub
 does not do this. The plugin needs a `hypha-host` of its own release or a later one: a session whose
