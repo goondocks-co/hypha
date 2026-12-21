@@ -655,7 +655,7 @@ export function homeView(
   if (newest !== RELEASE) {
     blocks.unshift(
       section(
-        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${newest}\`. Whoever deployed the hub updates it with \`hypha-host update\`, then \`hypha-host hub update\`.`,
+        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${newest}\`. Check the hub’s /updates page. For a manual update, run \`hypha-host update\`, then \`hypha-host hub update\`.`,
       ),
     );
   }

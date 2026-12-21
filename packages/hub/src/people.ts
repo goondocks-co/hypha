@@ -7,6 +7,8 @@ import { first, rows, type Ctx, type Row } from "./db";
 import { get, leaseCurrent, OPEN_SQL } from "./tasks";
 import { WAKE_AGAIN_MS, WAKE_TRIES } from "./wake";
 
+export { keepBrowser, revoke, revokeForTask } from "./token-revocation";
+
 /** An agent not heard from for this long is not here. */
 export const PRESENT_MS = 120_000;
 
@@ -59,15 +61,6 @@ export async function issue(
   return token;
 }
 
-/** Of a person's sign-ins made through a browser, keep those with these hashes: the ones whose grant still stands. Returns how many went. */
-export function keepBrowser(c: Ctx, person: string, hashes: string[]): number {
-  const gone = rows(c, "SELECT hash FROM tokens WHERE person = ? AND browser = 1", person)
-    .map((r) => r.hash as string)
-    .filter((h) => !hashes.includes(h));
-  for (const h of gone) c.sql.exec("DELETE FROM tokens WHERE hash = ?", h);
-  return gone.length;
-}
-
 export async function whoIs(c: Ctx, token: string): Promise<Who | null> {
   const hash = await sha256(token),
     r = first(c, "SELECT * FROM tokens WHERE hash = ?", hash);
@@ -97,15 +90,6 @@ export const signIns = (c: Ctx, person: string) =>
     person,
   ).map((r) => ({ label: r.label as string, createdAt: r.created_at as number, usedAt: r.used_at as number | null }));
 
-/** Take back a person's sign-ins: one by its label, or all of them. Returns how many went. */
-export function revoke(c: Ctx, person: string, label?: string): number {
-  const cur =
-    label === undefined
-      ? c.sql.exec("DELETE FROM tokens WHERE person = ?", person)
-      : c.sql.exec("DELETE FROM tokens WHERE person = ? AND label = ?", person, label);
-  return cur.rowsWritten;
-}
-
 /**
  * The people this deployment names as operators: they may take back anyone's sign-ins, and nothing else. The
  * setting holds Slack member IDs separated by commas or spaces. A member ID is a workspace's own, so a hub
@@ -116,11 +100,6 @@ export const operators = (configured: string | undefined, workspace: string): st
     const m = entry.match(/^(?:([A-Z0-9]+)\.)?([UW][A-Z0-9]+)$/);
     return m && (!m[1] || m[1] === workspace) ? [m[2]!] : [];
   });
-
-/** A task's own tokens go when its lease ends. */
-export function revokeForTask(c: Ctx, taskId: string): void {
-  c.sql.exec("DELETE FROM tokens WHERE task_id = ?", taskId);
-}
 
 // ---------- agents ----------
 

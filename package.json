@@ -9,12 +9,14 @@
     "packages/*"
   ],
   "scripts": {
-    "check": "bun run --filter '*' check",
+    "check": "bun run --filter '*' check && tsc -p scripts && bun scripts/check-cycles.ts",
     "test": "bun run --filter '*' test",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
   "devDependencies": {
-    "prettier": "3.10.2"
+    "@types/bun": "^1.4.0",
+    "prettier": "3.10.2",
+    "typescript": "^7.0.2"
   }
 }

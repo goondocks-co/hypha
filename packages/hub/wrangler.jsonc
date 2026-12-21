@@ -6,6 +6,7 @@
   // global_fetch_strictly_public: an OAuth client's metadata document is fetched from an address the client
   // gives, so fetch must not be able to reach anything but the public internet.
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "triggers": { "crons": ["17 4 * * *"] },
   "observability": { "enabled": true },
   // A task nobody has taken, answered or approved is closed after this many hours.
   // A finished task stays in the hub for this many days. Usage stays at least 30 days.

@@ -2,7 +2,10 @@
   "name": "@hypha/protocol",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./slack-manifest": "./src/slack-manifest.ts"
+  },
   "scripts": {
     "check": "tsc --noEmit -p ."
   },

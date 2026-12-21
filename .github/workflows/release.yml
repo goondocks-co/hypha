@@ -60,15 +60,79 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Refuse an existing release or draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -e --arg tag "$GITHUB_REF_NAME" 'all(.[][]; .tag_name != $tag)'
+
+  hub:
+    needs: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+      manifest: ${{ steps.digest.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version-file: package.json }
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/build-hub.ts "${{ needs.tag.outputs.version }}"
+      - id: digest
+        working-directory: packages/hub/dist
+        run: |
+          echo "sha256=$(sha256sum hub.bundle | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "manifest=$(sha256sum hub.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hub
+          path: |
+            packages/hub/dist/hub.bundle
+            packages/hub/dist/hub.json
+          if-no-files-found: error
+
   # The same checks a pull request passes, on the commit the tag names.
   checks:
-    needs: tag
+    needs: [tag, hub]
     uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ needs.tag.outputs.version }}
+      sha256: ${{ needs.hub.outputs.sha256 }}
+
+  sign-hub:
+    needs: [hub, checks]
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v8
+        with: { name: hub, path: release-files }
+      - working-directory: release-files
+        env:
+          BUNDLE_SHA: ${{ needs.hub.outputs.sha256 }}
+          MANIFEST_SHA: ${{ needs.hub.outputs.manifest }}
+        run: |
+          echo "$BUNDLE_SHA  hub.bundle" | sha256sum -c -
+          echo "$MANIFEST_SHA  hub.json" | sha256sum -c -
+      - name: Sign the exact manifest bytes
+        env:
+          HYPHA_HUB_SIGNING_KEY: ${{ secrets.HYPHA_HUB_SIGNING_KEY }}
+        run: node scripts/sign-hub.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hub-signature
+          path: release-files/hub.sig
+          if-no-files-found: error
 
   # Each Linux file is built and tried on a runner with that processor.
   build-linux:
     name: build ${{ matrix.target }}
-    needs: [tag, checks]
+    needs: [tag, hub, checks]
     strategy:
       matrix:
         include:
@@ -84,7 +148,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version-file: package.json }
       - run: bun install --frozen-lockfile
-      - run: scripts/build-host.sh "$VERSION" "$BIN" "${{ matrix.target }}"
+      - uses: actions/download-artifact@v8
+        with: { name: hub, path: packages/hub/dist }
+      - env:
+          HYPHA_HUB_SHA256: ${{ needs.hub.outputs.sha256 }}
+        run: scripts/build-host.sh "$VERSION" "$BIN" "${{ matrix.target }}"
       - name: The file runs, and says the version it was built as
         run: |
           set -euo pipefail
@@ -102,7 +170,7 @@ jobs:
   # nothing of a program a script downloaded, which is how install.ps1 and `hypha-host update` fetch them.
   build-windows:
     name: build ${{ matrix.target }}
-    needs: [tag, checks]
+    needs: [tag, hub, checks]
     strategy:
       matrix:
         include:
@@ -120,7 +188,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version-file: package.json }
       - run: bun install --frozen-lockfile
-      - run: scripts/build-host.sh "$VERSION" "$BIN" "${{ matrix.target }}"
+      - uses: actions/download-artifact@v8
+        with: { name: hub, path: packages/hub/dist }
+      - env:
+          HYPHA_HUB_SHA256: ${{ needs.hub.outputs.sha256 }}
+        run: scripts/build-host.sh "$VERSION" "$BIN" "${{ matrix.target }}"
       - name: The file runs, and says the version it was built as
         run: |
           set -euo pipefail
@@ -139,7 +211,7 @@ jobs:
   # unsigned macOS file: without the secrets this job fails.
   build-macos:
     name: build ${{ matrix.target }} (signed, notarized)
-    needs: [tag, checks]
+    needs: [tag, hub, checks]
     environment: release
     strategy:
       matrix:
@@ -155,7 +227,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version-file: package.json }
       - run: bun install --frozen-lockfile
-      - run: scripts/build-host.sh "$VERSION" "$BIN" "${{ matrix.target }}"
+      - uses: actions/download-artifact@v8
+        with: { name: hub, path: packages/hub/dist }
+      - env:
+          HYPHA_HUB_SHA256: ${{ needs.hub.outputs.sha256 }}
+        run: scripts/build-host.sh "$VERSION" "$BIN" "${{ matrix.target }}"
       - name: Sign with Developer ID (hardened runtime)
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
@@ -257,7 +333,7 @@ jobs:
 
   publish:
     name: GitHub release
-    needs: [tag, build-linux, build-macos, build-windows]
+    needs: [tag, hub, sign-hub, build-linux, build-macos, build-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -271,8 +347,24 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v8
         with:
+          pattern: hypha-host-*
           path: release-files
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with: { name: hub, path: release-files }
+      - uses: actions/download-artifact@v8
+        with: { name: hub-signature, path: release-files }
+      - working-directory: release-files
+        env:
+          BUNDLE_SHA: ${{ needs.hub.outputs.sha256 }}
+          MANIFEST_SHA: ${{ needs.hub.outputs.manifest }}
+        run: |
+          echo "$BUNDLE_SHA  hub.bundle" | sha256sum -c -
+          echo "$MANIFEST_SHA  hub.json" | sha256sum -c -
+          test -s hub.sig
+          for file in hypha-host-{linux,darwin}-{x64,arm64} hypha-host-windows-{x64,arm64}.exe; do
+            test -s "$file"
+          done
       - name: Checksums
         run: cd release-files && sha256sum hypha-host-* > SHA256SUMS && cat SHA256SUMS
       - name: Write the release's page
@@ -329,20 +421,22 @@ jobs:
             echo "$COMMITS"
           } > release-notes.md
           cat release-notes.md
-      - name: Create or update the release
+      - name: Stage all assets before publishing
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          flags=(--title "Hypha $VERSION")
+          latest=true
           if [ "$PRERELEASE" = true ]; then
-            flags=(--title "Hypha $VERSION · Pre-release" --notes-file release-notes.md --prerelease)
-          else
-            flags=(--title "Hypha $VERSION" --notes-file release-notes.md --latest)
+            flags=(--title "Hypha $VERSION · Pre-release" --prerelease)
+            latest=false
           fi
-          # Running this again for the same tag brings the release up to date instead of failing.
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" "${flags[@]}"
-            gh release upload "$TAG" release-files/* --clobber
-          else
-            gh release create "$TAG" release-files/* "${flags[@]}"
-          fi
+          # Rerunning just this job skips the earlier tag check.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -e --arg tag "$TAG" 'all(.[][]; .tag_name != $tag)'
+          gh release create "$TAG" --verify-tag --draft --notes-file release-notes.md "${flags[@]}" release-files/*
+          expected=$(cd release-files && printf '%s\n' * | jq -R -s 'split("\n")[:-1] | sort')
+          gh release view "$TAG" --json isDraft,assets |
+            jq -e --argjson expected "$expected" '.isDraft and ([.assets[].name] | sort == $expected) and all(.assets[]; .size > 0)'
+          gh release edit "$TAG" --draft=false --latest="$latest"

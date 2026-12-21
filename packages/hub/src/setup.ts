@@ -1,0 +1,117 @@
+import { slackManifest } from "@hypha/protocol/slack-manifest";
+import { installation } from "./updates/cloudflare";
+import { esc, frame, header, menu, STYLE } from "@hypha/ui";
+
+const secrets = [
+  ["SLACK_SIGNING_SECRET", "Basic Information → App Credentials → Signing Secret"],
+  ["SLACK_CLIENT_ID", "Basic Information → App Credentials → Client ID"],
+  ["SLACK_CLIENT_SECRET", "Basic Information → App Credentials → Client Secret"],
+  ["SLACK_BOT_TOKEN", "Install App → Bot User OAuth Token"],
+] as const;
+
+/** A signing secret is enough for a command-only hub. The client pair can serve browser sign-in on its own. */
+export const hasSlack = (env: Env): boolean =>
+  Boolean(env.SLACK_SIGNING_SECRET || (env.SLACK_CLIENT_ID && env.SLACK_CLIENT_SECRET));
+
+// Keep the receipt against the address Slack checked. One Worker can serve both its own and a custom domain.
+const verificationKey = (url: URL): string => `setup:slack-events:${url.host}`;
+
+/** Called only after checking the signature and challenge. Nothing from the request body needs to be kept. */
+export async function recordSlackVerification(env: Env, url: URL): Promise<void> {
+  await env.OAUTH_KV.put(verificationKey(url), new Date().toISOString()).catch(() => {
+    // A KV error must not interrupt Slack's address check or log anything from the request.
+    console.warn("Could not save the Slack Events verification receipt.");
+  });
+}
+
+const SETUP_STYLE = `
+.setup{max-width:50rem}
+.setup>p,.setup section>*+*{margin-top:.75rem}
+.setup section{margin-top:1rem;padding:clamp(1rem,3vw,1.5rem)}
+.setup ul{padding-left:1.25rem}
+.setup li+li{margin-top:.35rem}
+.setup .button{display:inline-block}
+.setup textarea{display:block;width:100%;padding:.75rem;border:1px solid var(--edge);border-radius:6px;background:var(--well);color:inherit;resize:vertical;font:13px/1.55 ui-monospace,monospace}
+`;
+
+export async function setup(env: Env, url: URL): Promise<Response> {
+  const first = slackManifest(url.href, true);
+  const create = new URL("https://api.slack.com/apps");
+  create.searchParams.set("new_app", "1");
+  create.searchParams.set("manifest_json", first);
+  const complete = secrets.every(([name]) => Boolean(env[name]));
+  const verification = await env.OAUTH_KV.get(verificationKey(url)).then(
+    (at) =>
+      at
+        ? `Last signed Slack Events challenge received for this address at <time>${esc(at)}</time>.`
+        : "No signed Slack Events challenge has been recorded for this address yet.",
+    () => "The Slack Events verification status is temporarily unavailable.",
+  );
+  const content = `<div class="setup">
+<h1>Set up Slack</h1>
+<p class="dim">Set up the Slack app for <strong>${esc(url.host)}</strong>.</p>
+<section class="card">
+  <h2>1. Create and install the Slack app</h2>
+  <p>The first manifest leaves out Events while you get the app’s signing secret.</p>
+  <p><a class="button go" href="${esc(create.href)}" target="_blank" rel="noreferrer">Create app in Slack</a></p>
+  <p>Choose your workspace in Slack, select <strong>Next</strong>, then <strong>Create and Install</strong>. If you already installed the app for this hub, continue with that app.</p>
+  <details>
+    <summary>Copy the first manifest manually</summary>
+    <p>In <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">Slack’s app settings</a>, select <strong>Create New App → From a manifest</strong> and paste this JSON.</p>
+    <textarea aria-label="First Slack manifest" readonly rows="6" spellcheck="false">${esc(first)}</textarea>
+  </details>
+</section>
+<section class="card">
+  <h2>2. Add the Slack secrets in Cloudflare</h2>
+  <p>In <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noreferrer">Workers &amp; Pages</a>, select the Worker serving this hub. Open <strong>Settings</strong>, then <strong>Variables and Secrets</strong>, and select <strong>Add</strong>.</p>
+  <p>Select <strong>Secret</strong> as the type. Enter each name below and paste its value from the Slack app’s settings into Cloudflare.</p>
+  <ul>${secrets.map(([name, where]) => `<li><code>${name}</code> · ${where}</li>`).join("")}</ul>
+  <p>If the bot token is missing in Slack, select <strong>Install to Workspace</strong> in <strong>Install App</strong> first.</p>
+  <p>Select <strong>Deploy</strong> in Cloudflare, then <a href="/setup">refresh setup</a>.</p>
+  <p>${complete ? "All four Slack values are present on the Worker. Their validity still needs to be checked." : "The Worker is still missing one or more Slack values."}</p>
+</section>
+<section class="card">
+  <h2>3. Enable and verify Slack Events</h2>
+  <p>After deploying the secrets, open <strong>Features → App Manifest</strong> in the Slack app settings. Switch to JSON, replace the existing manifest with the one below, and select <strong>Save Changes</strong>.</p>
+  <p>If this app uses a custom slash command, keep that name in the manifest.</p>
+  <label class="label" for="slack-manifest">Full Slack manifest</label>
+  <p class="hint" id="copy-manifest">Select all the JSON in the box and copy it.</p>
+  <textarea id="slack-manifest" aria-describedby="copy-manifest" readonly rows="9" spellcheck="false">${esc(slackManifest(url.href))}</textarea>
+  <p>Slack sends a signed challenge to <code>/slack/events</code> when it checks the Events URL. If Slack reports a verification error, check the signing secret and save again.</p>
+  <p>${verification} <a href="/setup">Refresh status</a></p>
+</section>
+<section class="card">
+  <h2>4. Try it in Slack</h2>
+  <p>In a channel, run <code>/invite @Hypha</code>, then send <code>/hypha</code> by itself or use your custom command. You should get a private reply showing who is connected, or “Nobody is connected right now.”</p>
+  <p>Mention <code>@Hypha</code> with a task and look for a task card in Slack to check Events and bot posting. <a href="/pipeline">Open the pipeline</a> and sign in with Slack to check browser sign-in.</p>
+</section>
+<section class="card">
+  <h2>5. Keep the hub up to date</h2>
+  <p>${installation(env).automatic ? "Automatic updates are enabled." : "Automatic updates are off or waiting for configuration."} <a href="/updates">Check the latest status</a>.</p>
+  <p>For a hub installed with Workers Builds, keep the installation repository connected. In the Worker’s Settings → Builds, create a Deploy Hook for the production branch.</p>
+  <p>In Variables and Secrets, add <code>HYPHA_ORIGIN</code> as text with the value <code>${esc(url.origin)}</code>. Store the hook URL as the secret <code>DEPLOY_HOOK</code>. Deploy the settings together. Set <code>AUTO_UPDATE</code> to <code>off</code> to receive notices only.</p>
+  <p>Slack notices go to members named in <code>OPERATORS</code>. Naming someone also lets them revoke other members’ sign-ins. Leave this empty if nobody should have that permission.</p>
+</section>
+</div>`;
+  const page = frame(
+    header("Hub", "Setup"),
+    menu([
+      { label: "Setup", href: "/setup", current: true },
+      { label: "Pipeline", href: "/pipeline" },
+    ]),
+    content,
+  );
+  return new Response(
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Set up Slack · Hypha</title><style>${STYLE}${SETUP_STYLE}</style>${page}`,
+    {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+        "content-security-policy":
+          "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      },
+    },
+  );
+}

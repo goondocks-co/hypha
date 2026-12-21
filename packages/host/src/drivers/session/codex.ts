@@ -6,7 +6,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { VERSION } from "../../version";
 import main from "./guide/codex.md" with { type: "text" };
-import { powershell, sh, type Input, type SessionDriver } from "./index";
+import { powershell, sh } from "./hook-command";
+import type { Input, SessionDriver } from "./index";
 
 /** Codex's local server, where there is one (not on Windows, and not in every way of running Codex). */
 export const socket = (env: NodeJS.ProcessEnv) =>

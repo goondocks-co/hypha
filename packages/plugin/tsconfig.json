@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "types": ["bun"] },
-  "include": ["test", "../host/src/text.d.ts"]
+  "include": ["test", "../../types/markdown.d.ts"]
 }

@@ -82,11 +82,23 @@ The workflow refuses a release tag when any of the three is missing, and a test 
 headings, the three versions and the two refs to that shape. A pull request with a change a user would notice adds one line
 for it under Unreleased, written for that user.
 
+Enable **Immutable releases** in the GitHub repository settings before tagging. Protect the `release`
+environment with reviewer approval and restrict it to reviewed version tags. Keep `HYPHA_HUB_SIGNING_KEY`
+there as an Ed25519 PKCS8 PEM. The matching public key in `deploy/hub/public-key.json` is a JSON string
+containing base64 SPKI DER.
+The signing job refuses a missing or mismatched key. Each release includes the same `hub.bundle` carried
+by every host, its `hub.json` manifest and `hub.sig`, the signature over the manifest including its final newline.
+In `scripts/hub-manifest.ts`, map each target version in `rollbackReviewed` to the list of source versions
+tested for that upgrade. Use versions without the leading v. Include a source only after proving its Worker
+can still read and write data left by the target. An empty list allows fresh installs and manual review only.
+
+The workflow stages all files in a draft. If publication stops, inspect and remove only the unpublished draft
+before retrying. A published release cannot be replaced.
+
 A tag is never moved or reused. If a release is wrong, the next version fixes it.
 
-**A release reaches machines before its hub and its plugins do.** The program updates itself; a hub is
-updated by whoever deployed it and a plugin by its harness, each later or never. So a release's `hypha-host`
-must work with the hub and the plugins of the release before it: a change that needs a newer hub ships in
+**Hosts, hubs and plugins can update in any order.** A new hub still has to serve older hosts. A release's
+`hypha-host` must work with the hub and plugins of the release before it. A change that needs a newer hub ships in
 the hub first, and the program uses it only where the hub has it. The hooks files of earlier releases are
 held by a test for the same reason.
 

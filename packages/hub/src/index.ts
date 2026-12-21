@@ -3,19 +3,29 @@ import { identity, route } from "./oauth";
 import { sha256 } from "./people";
 import { web } from "./pipeline";
 import { RELEASE } from "./release";
+import { hasSlack, recordSlackVerification, setup } from "./setup";
 import { fromSlack, renamed } from "./slack";
 
 export { Hub } from "./hub";
 export { Links } from "./links";
 
 export default {
+  async scheduled(_event: ScheduledController, env: Env) {
+    await env.LINKS.getByName("updates").checkUpdates();
+  },
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
+    if (req.method === "GET" && url.pathname === "/updates") {
+      const status = await env.LINKS.getByName("updates").updateStatus(req.headers.get("Hypha-Build") ?? "");
+      return Response.json(status, { status: status ? 200 : 409, headers: { "cache-control": "no-store" } });
+    }
     // Its release too: what `hypha-host hub status` and `hub update` read to know what is deployed.
     if (url.pathname === "/health") return Response.json({ ok: true, release: RELEASE });
-    // The hub's address alone, opened in a browser: the one page it has for people.
-    if (url.pathname === "/" && req.method === "GET")
+    if (req.method === "GET" && url.pathname === "/setup") return setup(env, url);
+    if (req.method === "GET" && url.pathname === "/") {
+      if (!hasSlack(env)) return setup(env, url);
       return new Response(null, { status: 302, headers: { location: "/pipeline", "cache-control": "no-store" } });
+    }
 
     const links = env.LINKS.getByName("links");
     if (url.pathname.startsWith("/slack/") && req.method === "POST") {
@@ -26,7 +36,11 @@ export default {
       // Slack wants an answer within three seconds. Events and presses only wait for storage.
       if (url.pathname === "/slack/events") {
         const e = JSON.parse(body);
-        if (e.type === "url_verification") return new Response(String(e.challenge));
+        if (e.type === "url_verification") {
+          if (typeof e.challenge !== "string" || !e.challenge) return new Response("", { status: 400 });
+          ctx.waitUntil(recordSlackVerification(env, url));
+          return new Response(e.challenge);
+        }
         if (e.type === "event_callback" && e.team_id) {
           const { event_id, event, api_app_id, team_id } = e;
           if (typeof event_id !== "string" || !event_id) return new Response("", { status: 400 });

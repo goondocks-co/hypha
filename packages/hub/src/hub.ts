@@ -4,6 +4,7 @@ import { IDLE_CLOSE_MS, MAX_WAIT_MS, type Result } from "@hypha/protocol";
 import * as api from "./api";
 import * as channels from "./channels";
 import type { Read } from "./channels";
+import { RELEASE } from "./release";
 import { first, migrate, type Ctx } from "./db";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
@@ -67,6 +68,12 @@ export class Hub extends DurableObject<Env> {
       ctx.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_migrations'").toArray()
         .length > 0;
     if (this.setUp) ctx.blockConcurrencyWhile(() => this.lay());
+  }
+
+  /** A dedicated object exercises the workspace migrations without creating a real workspace or scheduling retention. */
+  checkRelease(): string {
+    migrate(this.ctx.storage);
+    return RELEASE;
   }
 
   /** The tables as this release has them, and the alarm for what time will next do. */

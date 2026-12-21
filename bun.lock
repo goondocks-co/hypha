@@ -5,7 +5,9 @@
     "": {
       "name": "hypha",
       "devDependencies": {
+        "@types/bun": "^1.4.0",
         "prettier": "3.10.2",
+        "typescript": "^7.0.2",
       },
     },
     "packages/codex": {
@@ -19,6 +21,7 @@
       "name": "@hypha/host",
       "dependencies": {
         "@agentclientprotocol/sdk": "2.15.0",
+        "@hypha/hub": "workspace:*",
         "@hypha/protocol": "workspace:*",
         "@hypha/ui": "workspace:*",
         "@modelcontextprotocol/client": "2.5.0",
@@ -43,6 +46,7 @@
       "devDependencies": {
         "@cloudflare/vitest-plugin": "^1.10.4",
         "@cloudflare/workers-types": "^5.20261207.1",
+        "@types/bun": "^1.4.0",
         "typescript": "^7.0.2",
         "vitest": "^5.1.2",
         "wrangler": "^4.171.1",

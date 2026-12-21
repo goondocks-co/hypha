@@ -6,7 +6,9 @@
 // Writes packages/hub/dist/hub.bundle: the Worker as Wrangler builds it for a deploy, under one first line, a
 // comment that names its release, the Wrangler that built it and the Node that Wrangler needs. The host deploys the file
 // as it is, with that same Wrangler. Run `bun install --frozen-lockfile` first.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// The adjacent hub.json describes those exact bytes for the release signer.
+import { manifest, releasePattern, requireSingleModule } from "./hub-manifest";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -19,7 +21,7 @@ const { version, engines } = JSON.parse(readFileSync(join(wrangler, "package.jso
 const release =
   process.argv[2] ??
   (JSON.parse(readFileSync(join(hub, "..", "..", "package.json"), "utf8")) as { version: string }).version;
-if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.]{1,20})?$/.test(release)) {
+if (!releasePattern.test(release)) {
   console.error(`"${release}" is not a release.`);
   process.exit(2);
 }
@@ -37,12 +39,16 @@ try {
     console.error("The hub could not be built.");
     process.exit(1);
   }
+  requireSingleModule(readdirSync(out));
   mkdirSync(join(hub, "dist"), { recursive: true });
-  writeFileSync(
-    join(hub, "dist", "hub.bundle"),
+  const bundle = Buffer.from(
     `// hypha-hub ${JSON.stringify({ release, wrangler: version, node: engines?.node ?? "" })}\n` +
       readFileSync(join(out, "index.js"), "utf8"),
   );
+  const config = Bun.JSONC.parse(readFileSync(join(hub, "wrangler.jsonc"), "utf8"));
+  const metadata = manifest(config, release, bundle);
+  writeFileSync(join(hub, "dist", "hub.bundle"), bundle);
+  writeFileSync(join(hub, "dist", "hub.json"), JSON.stringify(metadata) + "\n");
 } finally {
   rmSync(out, { recursive: true, force: true });
 }
