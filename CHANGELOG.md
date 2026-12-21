@@ -24,6 +24,8 @@ release they lead to.
   harness or a guide heading that the program and the docs no longer have. It found one: the home page
   named two of the seven harnesses.
 - The setup guide says that a Windows host runs only while its owner is signed in to Windows.
+- The host starts `git` fewer times for each task: 23 times where it was 30 for a short one, and two fewer
+  each time it looks at a branch that has not moved. Starting a program is slow on Windows.
 
 ## v0.13.9 — 2026-12-20
 
