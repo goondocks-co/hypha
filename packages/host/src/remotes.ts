@@ -255,7 +255,7 @@ export function remotes(w: Want): Remotes {
       say(
         before?.why,
         gh!.why,
-        (why) => `pull requests: a task of the owner's that runs unconfined opens none from here: ${why}`,
+        (why) => `pull requests: a task of the owner's that runs outside the sandbox opens none from here: ${why}`,
         "pull requests: `gh` is signed in again",
       );
     } else gh = undefined;

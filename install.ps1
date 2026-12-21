@@ -103,7 +103,7 @@ Open the settings page it prints, turn on Take work, add your project folders an
 the earlier one until ``$cmd install`` restarts it; that interrupts a task running at that moment. Later
 releases: $cmd update, then $cmd install. To opt into betas, use $cmd update --channel beta.
 
-Windows has no sandbox Hypha can use, so a host here does not confine tasks: a lead runs as you, with what you
+Windows has no sandbox Hypha can use. A lead runs as you, with access to what you
 can reach, and the host takes only your own work.
 "@
 }

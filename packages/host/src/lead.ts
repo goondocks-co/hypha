@@ -1,11 +1,11 @@
 // A task's lead: a harness driven one turn at a time. This starts each turn's command through whatever the
-// runner gives it (the task's sandbox, or the machine itself for the owner's own unconfined work), reads the
+// runner gives it (the task's sandbox, or the machine itself for the owner's work outside the sandbox), reads the
 // harness's output as it comes, and keeps the session to continue in.
 import type { Subprocess } from "bun";
 import type { Driver, Setup, Step, Turn } from "./drivers";
 import { endTree } from "./tree";
 
-/** Starts a command with its output piped. The sandbox's `start` in a confined task. */
+/** Starts a command with its output piped. The sandbox's `start` in a sandboxed task. */
 export type Start = (
   command: string[],
 ) => Promise<Subprocess<"ignore" | "pipe", "pipe", "pipe">> | Subprocess<"ignore" | "pipe", "pipe", "pipe">;

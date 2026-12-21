@@ -1,5 +1,5 @@
 // One task on this host, from claim to result. The runner holds the lease, makes the task's copy of the
-// project, starts the lead and everything that confines it, relays questions, answers and stops, shares the
+// project, starts the lead and its sandbox, relays questions, answers and stops, shares the
 // branch as it grows, and reports the result with what the host itself could check.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -70,7 +70,7 @@ export interface Settings {
   lead: string;
   driver: Driver;
   model?: string;
-  /** Null: the lead runs unconfined. Only for work the host's owner opened themselves. */
+  /** Null: the lead runs outside the sandbox. Only for work the host's owner opened themselves. */
   sandbox: Sandbox | null;
   /** Opened by someone other than this host's owner: it runs on a key lent for its harness, never on the owner's sign-in. */
   guest: boolean;
@@ -82,12 +82,12 @@ export interface Settings {
   secretsDir: string;
   /** Hosts a task may reach, beside those its secrets are for. */
   reach: string[];
-  /** More a confined task may read and write, beside its copy and the harness's own folders. */
+  /** More a sandboxed task may read and write, beside its copy and the harness's own folders. */
   read: string[];
   write: string[];
   sockets: string[];
   /**
-   * May a confined task on the owner's sign-in be held to its own part of the harness's folders (see Narrow in
+   * May a sandboxed task on the owner's sign-in be held to its own part of the harness's folders (see Narrow in
    * drivers/index.ts)? Left out: no. `widen` is told when a task held so found its session not kept.
    */
   narrow?: (dir?: string | null) => boolean;
@@ -1085,10 +1085,10 @@ async function setUpLead(
   // GitHub takes ssh on port 443 under a second name.
   const apiHost = `api.${remoteHost === "ssh.github.com" ? "github.com" : remoteHost}`;
   // A secret for the project's own API reaches a task only for pull requests, whatever else it was kept for:
-  // keeping one here for the project is what lets a confined lead open one. A key for GitHub's API is held
+  // keeping one here for the project is what lets a sandboxed lead open one. A key for GitHub's API is held
   // to that whatever the remote looks like: a remote may name GitHub by an ssh alias of the owner's, which
   // says nothing of where the project is, and a limit must not hang on recognising it.
-  // An unconfined lead is the owner's own work with the owner's own environment: nothing is lent, nothing
+  // A lead outside the sandbox is the owner's own work with the owner's own environment: nothing is lent, nothing
   // swapped, and it opens a pull request with whatever sign-in the owner has for the project's forge.
   const lent = s.sandbox
     ? lend(mine.map((x) => (x.host === apiHost || forgeApi(x.host) ? { ...x, only: x.only ?? PRESETS.pr! } : x)))
@@ -1174,7 +1174,7 @@ async function setUpLead(
           if (e.type === "usage") count(e);
         },
       });
-      // The owner's own settings folders are closed to a confined task, and tools stop on a file they may not
+      // The owner's own settings folders are closed to a sandboxed task, and tools stop on a file they may not
       // read. So git and the like are pointed at settings of the task's own, which start empty.
       writeFileSync(join(leadDir, "gitconfig"), "");
       Object.assign(env, { GIT_CONFIG_GLOBAL: join(leadDir, "gitconfig"), XDG_CONFIG_HOME: join(leadDir, "config") });

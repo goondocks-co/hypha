@@ -111,11 +111,11 @@ export interface Driver {
   ready?(printed: string): boolean;
   /**
    * True for a harness Hypha does not start inside the sandbox: it leads its owner's own work where that is
-   * not confined, and nothing else.
+   * outside the sandbox, and nothing else.
    */
   open?: boolean;
   /**
-   * The harness's own folders under a home folder: its sign-in, settings and sessions. A confined lead needs
+   * The harness's own folders under a home folder: its sign-in, settings and sessions. A sandboxed lead needs
    * them. `dir`: the folder of the account the task runs on, when that is not the harness's default folder.
    */
   folders(home: string, dir?: string): { read: string[]; write: string[] };

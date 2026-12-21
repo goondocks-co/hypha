@@ -46,7 +46,7 @@ else
 fi
 have git || need "git, which every task works in" "Install git, then run this again."
 [ "$missing" = 0 ] || exit 1
-# Your own tasks run as you do. A task is confined only when it is someone else's, when this is a pool's host,
+# Your own tasks run as you do. A task runs in the sandbox when it is someone else's, when this is a pool's host,
 # or when you choose it, and only then is the system's sandbox needed: on macOS one small helper is built on
 # this machine the first time, with Apple's developer tools; on Linux it is bubblewrap. A machine without it
 # takes the rest of its work all the same, so this is said and stops nothing.
@@ -94,11 +94,11 @@ chmod 755 "$tmp/$asset"
 version=$("$tmp/$asset" --version) || { echo "The downloaded host does not run on this machine. Nothing was installed." >&2; exit 1; }
 mv -f "$tmp/$asset" "$bin/hypha-host" || { echo "Could not install $bin/hypha-host. Any earlier one is unchanged." >&2; exit 1; }
 
-[ -z "$confines" ] || echo "Note: this machine cannot confine a task yet, so it runs your own tasks and no one else's. Confining needs $confines."
+[ -z "$confines" ] || echo "Note: this machine cannot sandbox a task yet, so it runs your own tasks and no one else's. To enable the sandbox, install $confines."
 # bubblewrap can be installed and still not allowed to make a sandbox: the host then takes no task that needs
 # one. The same check the host makes when it starts; it is said here, and stops nothing.
 if [ "$os" = linux ] && have bwrap && ! bwrap --unshare-pid --unshare-net --ro-bind / / /bin/true >/dev/null 2>&1; then
-  echo "Note: bubblewrap is installed but could not make a sandbox on this machine, so the host cannot confine a task yet."
+  echo "Note: bubblewrap is installed but could not make a sandbox on this machine, so the host cannot sandbox a task yet."
   if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || true)" = 1 ]; then
     cat <<'NOTE'
     This system (Ubuntu 24.04 or later, or one set up like it) lets only programs AppArmor has a profile for

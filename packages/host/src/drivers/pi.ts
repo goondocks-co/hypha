@@ -46,8 +46,8 @@ export const pi: Driver = {
   // It says in a line of its own when there are none, and lists them otherwise.
   ready: (printed) => printed.trim() !== "" && !/^\s*No models available/m.test(printed),
 
-  // Not started inside the sandbox yet, nor on a lent key: it leads its owner's own work where that is not
-  // confined, on the sign-ins Pi already has.
+  // Not started inside the sandbox yet, nor on a lent key: it leads only the owner's work outside the sandbox,
+  // using the sign-ins Pi already has.
   open: true,
   folders: () => ({ read: [], write: [] }),
   reach: [],

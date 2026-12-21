@@ -296,7 +296,7 @@ WantedBy=default.target
         { run: ["schtasks", "/End", "/TN", LABEL], absent },
         { run: ["schtasks", "/Delete", "/TN", LABEL, "/F"], absent },
       ],
-      note: "It runs while you are signed in to Windows.\nWindows has no sandbox Hypha can use, so tasks here are not confined: a lead runs as you, with what you can reach. This host takes only your own work.",
+      note: "It runs while you are signed in to Windows.\nWindows has no sandbox Hypha can use. Tasks run as you, with access to what you can reach. This host takes only your own work.",
     };
   }
   return null;

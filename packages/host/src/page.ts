@@ -52,7 +52,7 @@ export interface PageDeps {
     unreached: { project: string; why: string }[];
     /** Projects whose remote would not take a push when tried, or refused the last one a task made, and what git said. */
     unpushed: { project: string; why: string }[];
-    /** Why a task of the owner's that runs unconfined opens no pull request on GitHub from here. Null when it can. */
+    /** Why a task of the owner's that runs outside the sandbox opens no pull request on GitHub from here. Null when it can. */
     noPullRequest: string | null;
     cannotConfine: string | null;
     unlisted: string | null;

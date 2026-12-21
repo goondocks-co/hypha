@@ -33,12 +33,12 @@ yet. "Not run" means checked against the code and the platform's documentation o
 - **Slack**: a workspace where you may add an app. Slack's free plan allows 10 apps; the hub has not been
   run on a free workspace here.
 - **A machine for each host**: macOS, Linux or Windows, on an Intel or Arm processor. A Windows host does
-  not confine tasks, so it takes only its owner's own work: see "On Windows" in part 2.
+  not sandbox tasks, so it takes only its owner's own work: see "On Windows" in part 2.
 - **Claude Code or Codex**, installed on each host and signed in for the host's owner's own work.
 - **A model API key** from the provider, required for work that is not the owner's own: other people's tasks
-  and pools run on a key the host lends, never on the owner's sign-in. The owner's own confined tasks use a
-  key lent for that harness too. The provider bills the key's owner. The owner's own tasks are not confined
-  unless the owner chooses that. One that is confined and runs on the owner's sign-in reads all of the
+  and pools run on a key the host lends, never on the owner's sign-in. The owner's own sandboxed tasks use a
+  key lent for that harness too. The provider bills the key's owner. The owner can turn on **Sandbox my own tasks too**. A sandboxed
+  task that uses the owner's sign-in reads all of the
   harness's own folders, and writes all of `~/.codex` with Codex; with Claude Code on macOS only its own
   sessions and the sign-in file in `~/.claude`, and all of `~/.claude` on Linux ([safety.md](safety.md) says
   more).
@@ -196,12 +196,12 @@ It needs:
 
 - git, and `curl` to install it.
 - Claude Code or Codex, installed and signed in as you. The host runs your own work on your own sign-in,
-  unless the task is confined and you lend a key for that harness to the project. With more than one
+  unless the task runs in the sandbox and you lend a key for that harness to the project. With more than one
   subscription to a harness, see "Accounts" below. For your own work a host also leads with OpenCode,
   Antigravity, Kiro, Grok Build or Pi: see "Other harnesses" below.
-- To confine a task (someone else's, a pool's, or your own when you choose it), the system's sandbox. A
-  machine without it runs your own tasks, not confined, and takes no task that has to be: the install script
-  says in one line what is missing and goes on, and the host's page says it too.
+- A system sandbox for other people's tasks, pool tasks, and your own tasks if you opt in. A
+  machine without a sandbox runs only your own tasks, with your usual access. The install script continues
+  and reports what is missing. The host's settings page shows the same reason.
   - macOS: Apple's command line tools (`xcode-select --install`), for one small helper built on first use.
     The install script checks that they are installed, not only that a compiler's name answers. They also
     bring the git that macOS has: without them the script asks for a git that runs.
@@ -216,7 +216,7 @@ It needs:
   bubblewrap, `bwrap-userns-restrict`).
 - `openssl`, to lend any secret to a task (a model key, a pull-request key). macOS has it. A small Linux image
   may not: install the `openssl` package. The install script only notes when it is missing (as for Claude Code
-  and Codex). Without it a confined task that needs a lent secret fails with "This host needs the openssl command".
+  and Codex). Without it a sandboxed task that needs a lent secret fails with "This host needs the openssl command".
 - Read and write access to each project's remote from this machine without anyone at the keyboard (see "A
   first task" below).
 - For pull requests, the GitHub CLI, `gh`, signed in (see "Pull requests").
@@ -300,7 +300,7 @@ Hypha has been tested on Windows 11 x64 (Intel or AMD) and Arm64. Windows 10 is 
 **Tasks run without a sandbox.** The agent can access your files, sign-ins and network.
 A Windows host takes only your own work: a task you
 opened, or one an agent of yours opened. It refuses other people's work and cannot serve a pool, and says why
-when it is offered either. The keys the page can keep are lent only to confined tasks, so on Windows none
+when it is offered either. The keys the page can keep are lent only to sandboxed tasks, so on Windows none
 is used. Read [safety.md](safety.md) before you run one on a machine that holds things an agent should not reach.
 
 The host runs only while you are signed in to Windows. Its task in Task Scheduler is your own and runs in your
@@ -348,7 +348,7 @@ What differs from the rest of this guide:
 - **The page** says the machine cannot sandbox tasks. **Sandbox my own tasks too** is unticked, as on every
   new host; ticking it here would leave the host taking nothing.
 - **A version by name**, a beta included: `$env:HYPHA_VERSION = "0.2.0-beta.1"` on a line before the install line.
-- **Lent keys are not used**: a key the page keeps goes only to a confined task. Your own work runs on your
+- **Lent keys are not used**: a key the page keeps goes only to a sandboxed task. Your own work runs on your
   own sign-ins, the one to GitHub included.
 
 Updating and removing are as below. An update moves the old file aside as `hypha-host.exe.old`
@@ -378,9 +378,8 @@ service, so it is asked which models it could use now: it is offered while it li
 
 What these five do not do yet:
 
-- **They lead only your own work, and only where it is not confined.** They are not started inside the
-  sandbox and run on no lent key. A host with **Sandbox my own tasks too** ticked, a pool's host, and
-  anyone else's work use Claude Code or Codex.
+- **They lead only your own work, and only outside the sandbox.** They run on your own sign-in. Sandboxed tasks use Claude Code
+  or Codex.
 - **A task's session is yours to keep or delete.** As with any harness, the sessions a task leaves are in
   the harness's own history on your machine. The host deletes none, and writes nothing into a harness's
   folders itself. Each harness keeps a little more than the session, which its own delete command leaves:
@@ -630,11 +629,11 @@ picks only among your own hosts.
 ### Pull requests
 
 The host pushes a task's branch, and the lead opens a pull request for it when it judges the work ready for a
-person and it can. There is no setting for it. A task of your own that is not confined opens one with your
+person and it can. There is no setting for it. A task of your own that is outside the sandbox opens one with your
 own `gh` and your own sign-in: nothing more is needed, and on a machine where you are not signed in it opens
-none and says so. A confined task cannot reach the project's remote (unless the host's reach list names it)
+none and says so. A sandboxed task cannot reach the project's remote (unless the host's reach list names it)
 and holds no sign-in of yours: keeping a key for the project's API on the host is what lets it, and is the
-permission. For a confined task to open a pull request, on GitHub:
+permission. For a sandboxed task to open a pull request, on GitHub:
 
 1. Install the GitHub CLI, `gh`, on the host, where the host's `PATH` finds it. The lead runs `gh api`.
 2. Create a fine-grained token for that repository with Pull requests read and write.
@@ -646,7 +645,7 @@ permission. For a confined task to open a pull request, on GitHub:
 The task never holds the key. The host puts it on the few calls that limit allows, and on one accepted pull
 request call per run. Pull requests work for GitHub only: the host looks for the API at `api.` followed by
 the remote's host name (`ssh.github.com` is read as `github.com`). A remote that names GitHub by an ssh
-alias of your own does not say where the project is: its confined tasks are told to open no pull request, and
+alias of your own does not say where the project is: its sandboxed tasks are told to open no pull request, and
 a key for GitHub's API is held to the pull-request limit all the same. The host checks that GitHub's
 pull-request reference for the branch points at the
 branch's tip; if it cannot, the result says it could not confirm one. Not run: these steps as a whole, though one
@@ -655,7 +654,7 @@ pull request has been opened this way on a limited key.
 ### Other people
 
 A person's host is theirs. To let the people in a channel ask it: `/hypha offer <host>` there. Each
-request then waits for your yes, and runs confined, on a key you have lent the project for the model
+request then waits for your yes, and runs in the sandbox, on a key you have lent the project for the model
 provider, never on your own sign-in. `/hypha withdraw <host>` takes it back.
 
 Lend the key in **Sandbox** under **Secrets**, for each project people may ask
@@ -677,7 +676,7 @@ A pool is shared hosts on shared keys, with a budget over 30 days and a list of 
 checked against the code.
 
 1. In **General** on each host, turn on **This is a pool's host**, click **Save changes**, and lend the model key as above. A
-   pool's host runs every task, its owner's too, confined and only on a lent key. The hub checks the box
+   pool's host runs every task, including its owner's, in the sandbox and only on a lent key. The hub checks the box
    only when you add the host: keep it ticked for as long as the host is in the pool.
 2. In Slack, as the person who runs the pool (whoever makes it does):
 
@@ -937,8 +936,8 @@ for as long as the task waits for a person's answer; a run that died is found ha
 at the latest, and the task is offered again. (A hub of 0.8.0 or before closes a question nobody answered after
 `CLOSE_AFTER_HOURS`.)
 
-What a Bot spends is its vendor's to count; Hypha's host meter does not see it. Its work is not confined
-by Hypha: it runs on its own machines, with what its person has connected there.
+A Bot runs outside the host sandbox, on its vendor's machines, with the connections its owner set up there.
+The vendor counts what the Bot spends.
 
 ## Removing Hypha from a machine
 
@@ -1002,7 +1001,7 @@ workspace's and the project's, and stay.
 | Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: **Overview** lists them under "Waiting", and the log says "T-n waits". A task begun here that waits for a person's answer, or for tasks its lead opened, is parked and does not count: **Overview** lists it under "Parked" |
 | This is a pool's host | off | See "Pools" |
 | Keep hypha-host current by itself | on | See "Updating a host". Unticked, the program changes only when you run `hypha-host update`. It is `autoUpdate` in `host.json`, which sessions on a machine with no host read too; `hypha-host update --auto on\|off` sets it there |
-| Sandbox my own tasks too | off | Off, a task of your own runs as you do, with your whole set-up. On, it runs in the sandbox ([safety.md](safety.md)). Other people's tasks and a pool's are confined either way. Turning this on in Windows leaves the host unable to run tasks |
+| Sandbox my own tasks too | off | Off, a task of your own runs as you do, with your whole set-up. On, it runs in the sandbox ([safety.md](safety.md)). Other people's tasks and a pool's run in the sandbox either way. Turning this on in Windows leaves the host unable to run tasks |
 | Network access | none | Add one at a time: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages (what it fetches is kept in the task's own folder until the task ends, not in your `~/.npm` or `~/.cache`) |
 | Filesystem access | none added | Add folders under **Read only** or **Read and write** |
 | Secrets | none | Under **Sandbox**, open **Add a secret**. Name, Domain it is sent to, Value, Projects, Scope. Values are never shown again |
@@ -1032,7 +1031,7 @@ minutes: after that the task is offered again and begins from its branch.)
 
 **A host that cannot reach the hub** keeps its tasks working, for as long as that lasts: no setting ends
 them. Once the two minutes it was last given for a task have run out it pushes nothing and hands nothing
-back, and a confined lead reaches only its harness's provider and the hub; an unconfined lead can still
+back, and a sandboxed lead reaches only its harness's provider and the hub; a lead outside the sandbox can still
 write outside the machine with your own sign-ins. When the hub answers again, a task that is still this
 host's goes on as if nothing had happened and what was held back is sent; so does one whose two minutes ran
 out, while nobody else was given it meanwhile (the thread says the host went away, and then that it is back).
@@ -1117,7 +1116,7 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   entries.
 - The page says the machine cannot sandbox tasks. Install what is missing (bubblewrap, Apple's command line
   tools); it can fail with them installed (Linux may refuse the namespaces bubblewrap needs: see "Linux"
-  under what a host needs, above; or the macOS helper may not build). Until then it takes only your own work, unconfined,
+  under what a host needs, above; or the macOS helper may not build). Until then it takes only your own work, outside the sandbox,
   and a pool's host takes none. On Windows that is how a host always is.
 - The page did not open: the log says "no settings page: port 7878 could not be used", most often because
   another program has the port. Set `port` in `host.json`.
@@ -1165,13 +1164,13 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   not installed there, or `gh auth status --hostname github.com` does not end well. Install it, run
   `gh auth login`, and click **Look again** on **Overview**. The task's branch is on the remote either way.
 - "runs other people's work only on a key": no key for that harness is lent to the project. See "Other people".
-- "needs the openssl command" or "cannot confine": install what is named (`openssl`, bubblewrap, Apple's command line tools).
+- "needs the openssl command" or "cannot sandbox": install what is named (`openssl`, bubblewrap, Apple's command line tools).
 - "cannot start claude inside its sandbox" in the thread, or "Harnesses cannot start in the sandbox"
   on the page: when it starts, and whenever a harness's program or what a task may read changes, the host
   starts each harness once inside the sandbox and asks its version. It does this only where some task would
-  be confined: you ticked **Sandbox my own tasks too**, the host is a pool's, or it keeps a key for a
-  harness that other people's work could run on. One that cannot answer leads no confined task, and is not
-  said to lead at all while your own tasks are confined; the line after the colon is the harness's or the
+  run in the sandbox: you ticked **Sandbox my own tasks too**, the host is a pool's, or it keeps a key for a
+  harness that other people's work could run on. One that cannot answer leads no sandboxed task, and is not
+  said to lead at all while your own tasks run in the sandbox; the line after the colon is the harness's or the
   sandbox's own.
   Most often the harness, or the `node` its name starts, is kept in a folder under your home that is not on
   `PATH` (a version manager's shims do this): name that folder under **Sandbox**, **Filesystem access**, **Read only**, or

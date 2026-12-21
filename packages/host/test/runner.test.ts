@@ -2333,7 +2333,7 @@ describe("what a lead is told", () => {
     const own = instructions({ ...brief, from: [], confined: false, pullRequests: true });
     expect(own).toContain("You work as the person whose machine this is");
     expect(own).toContain("Do not push: the host puts the branch on the remote for you.");
-    expect(own).not.toContain("You are confined");
+    expect(own).not.toContain("The sandbox gives you access");
     expect(own).not.toContain("You can reach only the places this host allows");
     expect(own).toContain("open one pull request from hypha/t-12 into main");
     expect(own).toContain("gh pr create --head hypha/t-12 --base main");
@@ -2343,7 +2343,7 @@ describe("what a lead is told", () => {
     expect(own).not.toContain("are refused");
     // A confined lead is told what it always was: of its limits, and of the calls its lent key allows.
     const held = instructions({ ...brief, from: [], confined: true, pullRequests: true });
-    expect(held).toContain("You are confined to this folder and what the host gives you.");
+    expect(held).toContain("The sandbox gives you access to this folder and whatever else the host allows.");
     // On Linux a write outside the folder is not refused: it lands in the sandbox's own root, and a lead once reported that as a leak.
     expect(held).toContain("in a place of this task's own, not on the machine");
     expect(held).toContain("the key lent for this is good for these calls only");

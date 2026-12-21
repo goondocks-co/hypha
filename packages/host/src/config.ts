@@ -44,7 +44,7 @@ export interface Config {
   };
   /**
    * This machine is a pool's host: it runs on keys kept here for the pool, never on its owner's sign-in.
-   * Every task, the owner's own included, then runs confined and only on a key lent to its project.
+   * Every task, the owner's own included, then runs in the sandbox and only on a key lent to its project.
    */
   pool: boolean;
   /** The port, on this machine only, of the host's own page. */
@@ -104,7 +104,7 @@ export const defaults = (): Config => ({
   accounts: {},
   limits: { tasks: 2, keepDays: 7 },
   // The owner's own work runs as the owner does, with the owner's whole set-up: it is their machine. Running
-  // it in the sandbox is theirs to choose. Other people's work is confined whatever this says.
+  // it in the sandbox is theirs to choose. Other people's work always runs in the sandbox.
   confine: { on: false, reach: [], read: [], write: [], sockets: [] },
   pool: false,
   port: 7878,

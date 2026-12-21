@@ -488,12 +488,12 @@ await check(
 
 if (flags.includes("--no-run") || !harnesses.length)
   skip(
-    "A lent key: the task runs confined on that key and the provider refuses it",
+    "A lent key: the task runs in the sandbox on that key and the provider refuses it",
     harnesses.length ? "left out with --no-run" : "no harness is installed here",
   );
 else
   await check(
-    "The owner approves with a made-up key lent to the project: the host takes it, runs it confined on that key, and the provider refuses the key",
+    "The owner approves with a made-up key lent to the project: the host takes it, runs it in the sandbox using that key, and the provider refuses the key",
     async () => {
       const lead = harnesses.includes("claude")
         ? { secret: "ANTHROPIC_API_KEY", host: "api.anthropic.com" }
