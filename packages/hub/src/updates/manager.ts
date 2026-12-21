@@ -1,4 +1,4 @@
-import { DeploymentError, type Step, type Checkpoint, type Uploads } from "./direct";
+import { DeploymentError, type Step, type Checkpoint, type Upload } from "./direct";
 import { compatible, isStable, newer, type Release, type Target } from "../../../../deploy/hub/release";
 
 const MINUTE = 60000;
@@ -14,7 +14,9 @@ type Progress = {
 };
 export type Journal = {
   progress?: Progress;
-  uploads?: Uploads;
+  lastStop?: Progress & { release: string; at: number; recovered?: string };
+  dailyCheck?: number;
+  upload?: Upload;
   tries?: { release: string; count: number };
   serving?: string;
   newest?: string;
@@ -33,7 +35,7 @@ export type Services = {
   now(): number;
   discover(): Promise<Release>;
   trigger(): Promise<string>;
-  deploy?(release: Release, id: string, active: () => boolean, progress: Checkpoint, prior?: Uploads): Promise<void>;
+  deploy?(release: Release, id: string, active: () => boolean, progress: Checkpoint, prior?: Upload): Promise<void>;
   healthy(): Promise<boolean>;
   notify(message: string): Promise<boolean>;
 };
@@ -41,35 +43,56 @@ export type Services = {
 function refused(code: Progress["code"]) {
   return code === "refused" || (typeof code === "number" && code >= 400 && code < 500 && code !== 408);
 }
-function status(release: string, p: Progress, retry = false) {
-  const stopped = p.code !== undefined;
-  const detail =
+function detail(release: string, p: Progress) {
+  return (
     "Hypha " +
     release +
     ". Last completed step: " +
     (p.last ?? "none") +
     ". " +
-    (stopped ? "Stopped at " : "Current step: ") +
+    (p.code !== undefined ? "Stopped at " : "Current step: ") +
     p.step +
-    (stopped ? " (" + p.code + ")" : "") +
-    ". ";
-  if (p.step === "health") return detail + "Check the serving release and hub health.";
+    (p.code !== undefined ? " (" + p.code + ")" : "") +
+    ". "
+  );
+}
+
+// History belongs on the public page. Slack receives only the current outcome.
+export function publicMessage(j: Journal) {
+  const message = j.message ?? "No release check yet.";
+  const stop = j.lastStop;
+  if (!stop?.recovered) return message;
+  return (
+    message +
+    " Previous stop at " +
+    new Date(stop.at).toISOString() +
+    " for " +
+    detail(stop.release, stop) +
+    "A later attempt installed Hypha " +
+    stop.recovered +
+    "."
+  );
+}
+
+function status(release: string, p: Progress, retry = false) {
+  const description = detail(release, p);
+  if (p.step === "health") return description + "Check the serving release and hub health.";
   if (p.step === "switch") {
     return (
-      detail +
+      description +
       (refused(p.code)
         ? "Cloudflare refused the switch. Check Worker permissions and deployment history."
         : "The switch is unconfirmed. Check the serving release and Cloudflare deployments before retrying.")
     );
   }
-  if (retry) return detail + "No switch requested. Hypha will retry at the next daily check.";
-  if (!stopped) return detail + "No switch requested.";
+  if (retry) return description + "No switch requested. Hypha will retry at the next daily check.";
+  if (p.code === undefined) return description + "No switch requested.";
   if (p.step === "check latest version" && p.code === "mismatch")
     return (
-      detail +
+      description +
       "No switch requested. The newest upload is not the serving version. Review Cloudflare deployments and redeploy a known good release with the intended settings and secrets."
     );
-  return detail + "No switch requested. Check Worker permissions, bindings and deployment history.";
+  return description + "No switch requested. Check Worker permissions, bindings and deployment history.";
 }
 
 function hold(j: Journal, release: string) {
@@ -99,11 +122,13 @@ export async function check(store: Store, live: Installation, io: Services, dail
     store.save(j);
     if (j.notified === message || !(await io.notify(message))) return;
     const current = store.read();
-    if (current.message === message) store.save({ ...current, notified: message });
+    if (current.dailyCheck === j.dailyCheck && current.message === message)
+      store.save({ ...current, notified: message });
   };
   const report = (j: Journal, message: string) => finish({ ...j, outcome: message }, message);
   const stop = (j: Journal, a: Attempt, p: Progress) => {
     delete j.attempt;
+    j.lastStop = { ...p, release: a.release, at: io.now() };
     if (p.step !== "switch" && p.step !== "health" && live.release === a.from && (j.tries?.count ?? 1) < 3) {
       store.save({ ...j, message: status(a.release, p, true) });
       return;
@@ -127,8 +152,9 @@ export async function check(store: Store, live: Installation, io: Services, dail
       if (healthy) {
         delete j.attempt;
         delete j.progress;
-        delete j.uploads;
+        delete j.upload;
         delete j.tries;
+        if (j.lastStop) j.lastStop.recovered ??= live.release;
         j.serving = live.release;
         return report(j, updated(live.release));
       }
@@ -158,22 +184,26 @@ export async function check(store: Store, live: Installation, io: Services, dail
   }
   if (j.serving !== live.release) delete j.outcome;
   j.serving = live.release;
+  // Only the latest daily check may act on a notification or manifest result.
+  // Another check can start and finish a whole attempt during either wait.
+  if (daily) j.dailyCheck = (j.dailyCheck ?? 0) + 1;
+  const generation = j.dailyCheck;
+  const currentCheck = (value: Journal) =>
+    value.dailyCheck === generation && !value.attempt && value.serving === live.release;
   store.save(j);
   if (!daily) return;
   // A Slack outage must never cause a second deployment or silence the only failure report.
   if (j.outcome && j.notified !== j.outcome) {
     await finish(j, j.outcome);
     j = store.read();
-    if (j.attempt || j.serving !== live.release) return;
+    if (!currentCheck(j)) return;
   }
-  // An overlapping check may finish a failed attempt while we are still reading the manifest.
-  const tries = j.tries;
   let m: Release;
   try {
     m = await io.discover();
   } catch {
     const current = store.read();
-    if (!current.attempt && current.serving === live.release) {
+    if (currentCheck(current)) {
       if (current.outcome && current.notified !== current.outcome) return;
       delete current.outcome;
       await finish(current, verificationFailure);
@@ -181,8 +211,7 @@ export async function check(store: Store, live: Installation, io: Services, dail
     return;
   }
   j = store.read();
-  if (j.tries?.count !== tries?.count || j.tries?.release !== tries?.release) return;
-  if (j.attempt || j.serving !== live.release || (j.newest && newer(j.newest, m.release))) return;
+  if (!currentCheck(j) || (j.newest && newer(j.newest, m.release))) return;
   j.newest = m.release;
   if (!newer(m.release, live.release)) {
     if (!j.outcome) {
@@ -219,29 +248,29 @@ export async function check(store: Store, live: Installation, io: Services, dail
     message: j.progress ? status(a.release, j.progress) : "Waiting for Hypha " + a.release + ".",
   });
   await store.wake(a.started + 2 * MINUTE);
+  const active = () => store.read().attempt?.id === a.id && io.now() < a.started + WINDOW;
+  if (!active()) return;
   if (live.direct) {
-    const active = () => store.read().attempt?.id === a.id && io.now() < a.started + WINDOW;
     const progress: Checkpoint = (step, upload) => {
       const current = store.read();
       if (current.attempt?.id !== a.id || !current.progress) throw new DeploymentError("expired");
       const last = current.progress.step;
-      if (upload) {
-        if (upload.id) current.uploads = { confirmed: upload };
-        else current.uploads = { ...current.uploads, pending: upload };
-      }
+      if (upload) current.upload = upload;
       if (last !== step) current.progress = { last, step };
       store.save({ ...current, message: status(a.release, current.progress) });
     };
     try {
-      await io.deploy!(m, a.id, active, progress, j.uploads);
+      await io.deploy!(m, a.id, active, progress, j.upload);
     } catch (error) {
       const current = store.read();
       if (current.attempt?.id !== a.id || !current.progress) return;
       const p = current.progress;
+      // A running build may have already settled the switch while its response was in flight.
+      if (p.step === "health") return;
       const code = error instanceof DeploymentError ? error.code : "unknown";
       p.code = typeof code === "number" && (!Number.isInteger(code) || code < 100 || code > 599) ? "unknown" : code;
       const message = status(a.release, p);
-      if (p.step === "health" || (p.step === "switch" && !refused(p.code))) {
+      if (p.step === "switch" && !refused(p.code)) {
         // Only the serving build stamp and health check can settle an ambiguous POST.
         store.save({ ...current, message });
         return;

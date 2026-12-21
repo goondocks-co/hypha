@@ -3,7 +3,7 @@ import { discover } from "../../../../deploy/hub/release";
 import { operators } from "../people";
 import { RELEASE } from "../release";
 import { destination, deployDirect } from "./direct";
-import { approved, check, type Journal, type Store } from "./manager";
+import { approved, check, publicMessage, type Journal, type Store } from "./manager";
 
 function validOrigin(origin?: string) {
   return !!origin && URL.canParse(origin) && origin.startsWith("https://") && new URL(origin).origin === origin;
@@ -73,9 +73,7 @@ export function updater(env: Env, storage: DurableObjectStorage) {
   return {
     inspect(build: string) {
       const j = store.read();
-      return build
-        ? approved(j, live, build, Date.now())
-        : { release: RELEASE, message: j.message ?? "No release check yet." };
+      return build ? approved(j, live, build, Date.now()) : { release: RELEASE, message: publicMessage(j) };
     },
     check(daily: boolean) {
       return check(

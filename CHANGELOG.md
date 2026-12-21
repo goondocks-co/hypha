@@ -7,9 +7,9 @@ release they lead to.
 
 ## Unreleased
 
-- A hub whose signed update stops before traffic moves now recovers by itself: it tries again at the next daily
-  check, up to three times, and its own leftover upload no longer blocks later releases.
-- `/updates` says which step an update reached and which one stopped it.
+- A hub retries a signed update that stops before requesting a traffic switch, up to three attempts in all.
+  If Cloudflare received the upload but its reply was lost, the hub stops for operator review.
+- `/updates` says which step an update reached and which one stopped it, even after a later attempt succeeds.
 
 ## v0.17.1 — 2026-12-21
 

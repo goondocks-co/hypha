@@ -229,15 +229,18 @@ a Durable Object after the switch. Check **Deployments** if the hub cannot confi
 
 If the hub stops before requesting the switch, it tries again at the next daily check, up to three
 attempts per release. See `/updates` for the last completed step and where the attempt stopped.
-Slack reports the outcome once. A refused or unconfirmed switch, a failed health check or a
-rollback pauses that release without another deployment attempt. A newer release gets its own
-three attempts.
+After a later attempt succeeds, the page keeps the time and details of the last stop until another
+stop replaces it. Slack reports the outcome without repeating that history. A refused or unconfirmed
+switch, a failed health check or a rollback pauses that release without another deployment attempt.
+A newer release gets its own three attempts.
 
 Cloudflare inherits settings and secrets from the newest upload. The hub can continue past its
 own inactive upload only while the same version still serves traffic. It checks the upload against
-its private record and reads the bindings again. If the upload response was lost, the hub also
-checks the release and unique build stamp to recover the version ID. It verifies a fresh signed
-bundle before each new upload.
+the version ID Cloudflare returned and reads the bindings again. If the response was lost and
+the upload arrived, the hub cannot confirm its identity. Another upload can copy the same release
+and build stamps while changing a secret. The hub stops before uploading again in that case.
+If nothing arrived, the next check can proceed from the serving version or the last confirmed
+upload. The hub verifies a fresh signed bundle before each new upload.
 
 If updates pause at **check latest version** because the newest upload differs from the serving
 version, review **Deployments** and redeploy a known good release with the intended settings and

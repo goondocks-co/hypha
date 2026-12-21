@@ -135,6 +135,8 @@ async function fixture(fault = "") {
       fault = state;
       if (state === "changed serving") initial = crypto.randomUUID();
       if (state === "other upload") latest = crypto.randomUUID();
+      // A different upload can copy both stamps and change a secret whose value is never returned.
+      if (state === "copied stamps") latest = uploaded = crypto.randomUUID();
       if (state === "wrong stamp") storedBuild = crypto.randomUUID();
       const store = {
         read: () => structuredClone(j),
@@ -167,6 +169,7 @@ async function fixture(fault = "") {
         },
         true,
       );
+      if (state === "failed replacement" || state === "lost upload") expect(JSON.stringify(j)).not.toContain(attempt);
       expect(JSON.stringify(j)).not.toContain(target.token);
       expect(JSON.stringify(j)).not.toContain(target.account);
       for (const value of [initial, uploaded, storedBuild].filter(Boolean)) {
@@ -226,9 +229,10 @@ it.each([
 });
 
 const upload = "/versions?bindings_inherit=strict";
-it.each(["stop", "lost upload"])("recovers after %s on the next daily check", async (fault) => {
+it.each(["stop", "failed replacement"])("recovers after %s on the next daily check", async (fault) => {
   const f = await fixture(fault);
   const first = await f.update();
+  if (fault === "failed replacement") expect(first.upload).toBeUndefined();
   expect(first.message).toContain("next daily check");
   expect(first.message).not.toContain("Check Worker");
   expect(f.notices).toEqual([]);
@@ -272,4 +276,15 @@ it("keeps the previous verified upload when the replacement request never arrive
   await f.update("failed replacement");
   expect((await f.update("ready")).progress?.step).toBe("health");
   expect(f.changes).toEqual([upload, upload, upload, "/deployments"]);
+});
+
+it.each(["ready", "copied stamps"])("does not trust stamps after losing the upload response (%s)", async (state) => {
+  const f = await fixture("lost upload");
+  const first = await f.update();
+  const second = await f.update(state);
+  expect(f.changes).toEqual([upload]);
+  expect(first.upload).toBeUndefined();
+  expect(second.progress?.step).toBe("check latest version");
+  expect((await f.update("ready")).message).toContain("redeploy");
+  expect(f.changes).toEqual([upload]);
 });

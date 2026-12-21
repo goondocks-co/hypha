@@ -40,9 +40,7 @@ export type Step =
   | "switch"
   | "health";
 
-type Upload = { serving: string; build: string; release: string; id?: string };
-// Keep the last confirmed upload until we know whether its replacement was created.
-export type Uploads = { confirmed?: Upload; pending?: Upload };
+export type Upload = { serving: string; build: string; release: string; id: string };
 export type Checkpoint = (step: Step, upload?: Upload) => void;
 
 export class DeploymentError extends Error {
@@ -53,6 +51,10 @@ export class DeploymentError extends Error {
 
 function requireState(value: unknown): asserts value {
   if (!value) throw new DeploymentError("mismatch");
+}
+
+function versionId(id: unknown): id is string {
+  return typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
 }
 
 function variable(rows: Binding[], name: string) {
@@ -86,7 +88,7 @@ export async function deployDirect(
   active: () => boolean,
   get = fetch,
   progress: Checkpoint = () => {},
-  prior: Uploads = {},
+  prior?: Upload,
 ) {
   const { account, name, token } = target;
   const root = "https://api.cloudflare.com/client/v4/accounts/" + account + "/workers/scripts/" + name;
@@ -131,7 +133,7 @@ export async function deployDirect(
     return { id: d.id, version: v.version_id };
   }
   async function bindings(id: string, retries = 0) {
-    requireState(/^[a-f0-9-]{36}$/i.test(id));
+    requireState(versionId(id));
     const version = await api<Version>("/versions/" + id, undefined, retries);
     requireState(version.id === id);
     return version.resources.bindings;
@@ -205,25 +207,22 @@ export async function deployDirect(
   begin("check latest version");
   const source = await newest();
   if (source !== before.version) {
-    // A lost upload response leaves only the private build stamp to identify the new version.
-    const receipt = prior.confirmed?.id === source ? prior.confirmed : prior.pending;
-    requireState(receipt && receipt.serving === before.version && (!receipt.id || receipt.id === source));
+    // A later upload can inherit both stamps and change a secret. Only the upload response proves identity.
+    requireState(prior?.id === source && prior.serving === before.version);
     const leftover = await bindings(source);
     requireState(
-      variable(leftover, "HYPHA_BUILD") === receipt.build &&
-        variable(leftover, "HYPHA_RELEASE") === receipt.release &&
+      variable(leftover, "HYPHA_BUILD") === prior.build &&
+        variable(leftover, "HYPHA_RELEASE") === prior.release &&
         unchanged(leftover) === unchanged(rows),
     );
-    if (!receipt.id) progress("check latest version", { ...receipt, id: source });
     await latest(source);
   }
   begin("recheck deployment");
   await recheck();
-  const receipt = { serving: before.version, build: attempt, release: release.release };
-  begin("upload", receipt);
+  begin("upload");
   const uploaded = await api<{ id: string }>("/versions?bindings_inherit=strict", form);
-  requireState(uploaded.id && uploaded.id !== before.version);
-  begin("read upload", { ...receipt, id: uploaded.id });
+  requireState(versionId(uploaded.id) && uploaded.id !== before.version && uploaded.id !== source);
+  begin("read upload", { serving: before.version, build: attempt, release: release.release, id: uploaded.id });
   const staged = await bindings(uploaded.id, 2);
   begin("check bindings");
   requireState(

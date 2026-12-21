@@ -338,3 +338,208 @@ it("a slow overlapping daily check cannot consume tomorrow's attempt", async () 
   expect(deploy).toHaveBeenCalledTimes(1);
   expect(f.store.read().message).toContain("next daily check");
 });
+
+function pause<T>() {
+  let resume!: (result: T) => void;
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const pending = new Promise<T>((resolve) => {
+    resume = resolve;
+  });
+  return {
+    started,
+    resume,
+    wait: () => {
+      entered();
+      return pending;
+    },
+  };
+}
+
+it.each(["notice", "failed discovery"])("keeps a newer stop while another check awaits %s", async (wait) => {
+  const f = fixture();
+  f.live.direct = true;
+  const gate = pause<boolean>();
+  if (wait === "notice") {
+    f.store.save({ serving: f.live.release, outcome: "Previous outcome." });
+    f.io.notify.mockImplementationOnce(gate.wait);
+  } else
+    f.io.discover.mockImplementationOnce(async () => {
+      await gate.wait();
+      throw new Error("private");
+    });
+  const deploy = vi.fn(async () => {
+    throw new Error("private");
+  });
+  const daily = () => check(f.store, f.live, { ...f.io, deploy }, true);
+  const slow = daily();
+  await gate.started;
+  await daily();
+  const stopped = f.store.read();
+  gate.resume(false);
+  await slow;
+  expect(deploy).toHaveBeenCalledTimes(1);
+  expect(f.store.read()).toEqual(stopped);
+  expect(f.io.notify.mock.calls.every(([message]) => message === "Previous outcome.")).toBe(true);
+});
+
+it.each([true, false])("does not start an expired attempt after scheduling its alarm (direct %s)", async (direct) => {
+  const f = fixture();
+  f.live.direct = direct;
+  const gate = pause<void>();
+  const deploy = vi.fn(async () => {});
+  const slow = check({ ...f.store, wake: gate.wait }, f.live, { ...f.io, deploy }, true);
+  await gate.started;
+  f.advance();
+  await f.run(false);
+  gate.resume();
+  await slow;
+  expect(deploy).not.toHaveBeenCalled();
+  expect(f.io.trigger).not.toHaveBeenCalled();
+});
+
+it.each(["health", "hook", "deploy", "alarm"])(
+  "discards late results from %s after another check settles the attempt",
+  async (wait) => {
+    const f = fixture();
+    const gate = pause<void>();
+    let slow: Promise<void>;
+    if (wait === "health" || wait === "alarm") {
+      await f.run();
+      if (wait === "health") {
+        f.live.build = build;
+        f.live.release = release.release;
+        f.io.healthy.mockImplementationOnce(async () => {
+          await gate.wait();
+          return true;
+        });
+      }
+      slow = check({ ...f.store, wake: gate.wait }, f.live, f.io, false);
+    } else {
+      f.live.direct = wait === "deploy";
+      slow = check(
+        f.store,
+        f.live,
+        {
+          ...f.io,
+          trigger: async () => {
+            await gate.wait();
+            return build;
+          },
+          deploy: async () => {
+            await gate.wait();
+            throw new Error("private");
+          },
+        },
+        true,
+      );
+    }
+    await gate.started;
+    f.advance();
+    if (wait === "health") f.io.healthy.mockResolvedValue(false);
+    await f.run(false);
+    const settled = f.store.read();
+    gate.resume();
+    await slow;
+    expect(f.store.read()).toEqual(settled);
+    expect(settled.attempt).toBeUndefined();
+  },
+);
+
+it("keeps the last stop on /updates after a successful retry without repeating it in Slack", async () => {
+  const f = fixture();
+  f.live.direct = true;
+  await check(
+    f.store,
+    f.live,
+    {
+      ...f.io,
+      deploy: async (_m, _id, _active, progress) => {
+        progress("upload");
+        progress("read upload");
+        throw new Error("private");
+      },
+    },
+    true,
+  );
+  f.advance();
+  await check(
+    f.store,
+    f.live,
+    {
+      ...f.io,
+      deploy: async (_m, id, _active, progress) => {
+        progress("switch");
+        progress("health");
+        f.live.release = release.release;
+        f.live.build = id;
+      },
+    },
+    true,
+  );
+  await f.run(false);
+  await runInDurableObject(env.LINKS.getByName("updates"), (_obj, state) => {
+    state.storage.kv.put("updates", f.store.read());
+  });
+  const page = await (await SELF.fetch("https://hub.test/updates")).json<{ message: string }>();
+  expect(page.message).toContain("0.16.1");
+  expect(page.message).toContain("Last completed step: upload");
+  expect(page.message).toContain("read upload (unknown)");
+  expect(page.message).toContain(new Date(100).toISOString());
+  expect(page.message).toContain("later attempt");
+  expect(page.message).not.toContain("private");
+  f.io.discover.mockResolvedValue({ ...release, release: "0.16.2", rollbackFrom: [release.release] });
+  await check(
+    f.store,
+    f.live,
+    {
+      ...f.io,
+      deploy: async (_m, _id, _active, progress) => {
+        progress("download");
+        throw new Error("private");
+      },
+    },
+    true,
+  );
+  expect(f.store.read().lastStop).toEqual({
+    release: "0.16.2",
+    at: f.io.now(),
+    last: "preflight",
+    step: "download",
+    code: "unknown",
+  });
+  expect(f.io.notify.mock.calls).toEqual([["Hypha updated the hub to 0.16.1."]]);
+});
+
+it("ignores a late switch error once the running stamp has advanced to health", async () => {
+  const f = fixture();
+  f.live.direct = true;
+  const gate = pause<void>();
+  const slow = check(
+    f.store,
+    f.live,
+    {
+      ...f.io,
+      deploy: async (_m, id, _active, progress) => {
+        progress("switch");
+        f.live.release = release.release;
+        f.live.build = id;
+        await gate.wait();
+        throw new Error("private");
+      },
+    },
+    true,
+  );
+  await gate.started;
+  f.io.healthy.mockResolvedValueOnce(false);
+  await f.run(false);
+  const checking = f.store.read();
+  expect(checking.progress?.step).toBe("health");
+  gate.resume();
+  await slow;
+  expect(f.store.read()).toEqual(checking);
+  await f.run(false);
+  expect(f.store.read().serving).toBe(release.release);
+});
