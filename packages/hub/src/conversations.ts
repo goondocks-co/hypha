@@ -26,6 +26,7 @@ function participants(c: Ctx, id: string) {
         owner: String(r.owner),
         working_on: a?.working_on ?? null,
         here: a?.here ?? false,
+        ...(!a?.here && a && { away_since: a.seenAt }),
         ended: !a || (!a.available && a.card.ended === true),
         available: a?.available ?? false,
       },
@@ -38,7 +39,11 @@ const missing = (id: string) => ({
   message: `There is no conversation ${id}.`,
 });
 
-export function mine(c: Ctx, address: string) {
+function described(c: Ctx, viewer: string, p: ReturnType<typeof participants>[number]) {
+  return { ...p.info, owner: people.whose(c, viewer, p.info.owner) };
+}
+
+export function mine(c: Ctx, address: string, viewer: string) {
   return rows(
     c,
     `SELECT c.id, c.last_at FROM conversations c JOIN participants p ON p.conversation=c.id
@@ -47,7 +52,7 @@ export function mine(c: Ctx, address: string) {
   ).map((r) => ({
     conversation: String(r.id),
     last_at: r.last_at,
-    participants: participants(c, String(r.id)).map((p) => p.info),
+    participants: participants(c, String(r.id)).map((p) => described(c, viewer, p)),
   }));
 }
 
@@ -64,7 +69,7 @@ export async function read(
   if (!id)
     return d.before
       ? { ok: false, error: "invalid", message: "Give the conversation to read before that message." }
-      : { ok: true, conversations: mine(c, address) };
+      : { ok: true, conversations: mine(c, address, person) };
   const channel = first(c, "SELECT channel FROM slack_threads WHERE context_id=?", id)?.channel as string | undefined;
   if (slack && channels.isChannel(channel) && !participants(c, id).some((p) => p.info.owner === person))
     await channels.learnMembers(c, slack, channel);
@@ -96,12 +101,18 @@ export async function read(
     .map((r) => {
       const data = JSON.parse(String(r.data));
       const name = (member: number) => all.find((p) => p.member === member)?.info.name;
-      return { id: r.id, at: r.at, from: name(data.sender) ?? r.actor, to: name(data.recipient), text: data.text };
+      return {
+        id: r.id,
+        at: r.at,
+        from: name(data.sender) ?? people.whose(c, person, String(r.actor).slice(7)),
+        to: name(data.recipient),
+        text: data.text,
+      };
     });
   return {
     ok: true,
     conversation: id,
-    participants: all.map((p) => p.info),
+    participants: all.map((p) => described(c, person, p)),
     messages,
     ...(page.length > 50 && { before: messages[0]!.id }),
   };
@@ -146,14 +157,16 @@ export async function send(
   const from = people.agent(c, me);
   if (!from || from.owner !== person || self !== directory.address(c, me))
     return { ok: false, error: "not_yours", message: "Your agent changed. Check whoami." };
-  if (id && !participants(c, id).some((p) => p.address === self)) return missing(id);
+  const members = id ? participants(c, id) : [];
+  if (id && !members.some((p) => p.address === self)) return missing(id);
   let target: people.Agent | undefined;
   if (to !== undefined) {
     const a = directory.visible(c, person, undefined, to)[0];
     // A name can change hands during the membership read. Never give the new holder the invitation.
     if (!a || !intended || directory.address(c, to) !== intended)
       return { ok: false, error: "not_found", message: `There is no agent named ${to}.` };
-    if (!a.available) return { ok: false, error: "invalid", message: `${to} is not reachable.` };
+    if (!a.available && !members.some((p) => p.address === intended && p.info.ended))
+      return { ok: false, error: "invalid", message: `${to} is not reachable.` };
     if (to === me) return { ok: false, error: "invalid", message: "Write to another agent." };
     target = a;
     if (!id) {
@@ -185,17 +198,26 @@ export async function send(
     id,
   );
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
-  for (const p of all)
-    if (p.address !== self && (!target || p.address === intended))
-      deliver(
-        c,
-        p.info.name,
-        "message",
-        null,
-        { from: me, text: d.text, conversation: id },
-        { address: p.address, conversation: id },
-      );
-  return { ok: true, conversation: id };
+  const sent = all.filter((p) => p.address !== self && (!target || p.address === intended));
+  for (const p of sent)
+    deliver(
+      c,
+      p.info.name,
+      "message",
+      null,
+      { from: me, whose: people.whose(c, p.info.owner, person), text: d.text, conversation: id },
+      { address: p.address, conversation: id },
+    );
+  return {
+    ok: true,
+    conversation: id,
+    recipients: sent.map(({ info: a }) => ({
+      name: a.name,
+      owner: people.whose(c, person, a.owner),
+      state: a.ended ? "ended" : a.here ? "here" : "away",
+      ...(!a.here && !a.ended && { since: new Date(a.away_since!).toISOString() }),
+    })),
+  };
 }
 
 export function introduction(c: Ctx, id: string) {
@@ -203,7 +225,7 @@ export function introduction(c: Ctx, id: string) {
     id +
     " · " +
     participants(c, id)
-      .map(({ info: a }) => `${a.name} (${a.owner})${a.working_on ? " — " + a.working_on : ""}`)
+      .map(({ info: a }) => `${a.name} (${people.nameOf(c, a.owner)})${a.working_on ? " — " + a.working_on : ""}`)
       .join("\n")
   );
 }
@@ -220,7 +242,7 @@ export function reply(c: Ctx, id: string, person: string, text: string) {
         p.info.name,
         "message",
         null,
-        { from: `person:${person}`, own: person === p.info.owner, text, conversation: id },
+        { from: people.whose(c, p.info.owner, person), own: person === p.info.owner, text, conversation: id },
         { address: p.address, conversation: id },
       );
 }

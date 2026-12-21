@@ -6,6 +6,7 @@ import * as channels from "./channels";
 import type { Read } from "./channels";
 import { RELEASE } from "./release";
 import { first, migrate, type Ctx } from "./db";
+import * as directory from "./directory";
 import { peers } from "./peers";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
@@ -312,10 +313,10 @@ export class Hub extends DurableObject<Env> {
     return this.finish(r);
   }
 
-  async peers(token: string, agent: string, session: string, seen: string | undefined, version: number) {
+  async peers(token: string, agent: string, session: string, seen: string | undefined, version: number, turn: boolean) {
     const who = this.setUp ? await people.whoIs(this.c, token) : null;
     if (!who) return Hub.SIGNED_OUT;
-    return peers(this.c, who, agent, session, seen, version, this.read);
+    return peers(this.c, who, agent, session, seen, version, this.read, turn);
   }
 
   /** A session's hook says the session is here, or has ended, and is told its name (api.enter). */
@@ -404,6 +405,7 @@ export class Hub extends DurableObject<Env> {
     // Who is in the channels this work was opened in, as Slack says now. Kept briefly; not learned counts as not in.
     for (const ch of pipeline.channelsInView(this.c).slice(0, 20))
       await channels.learn(this.c, this.read, workspace, ch, person).catch(() => {});
+    await directory.learn(this.c, this.read);
     return pipeline.render(pipeline.board(this.c, person, workspace), new URLSearchParams(search));
   }
   /** No route of the Worker calls this: a task is opened by a tool call or from Slack. */

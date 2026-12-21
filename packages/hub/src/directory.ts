@@ -2,7 +2,7 @@
 // attachments again, so a new listing cannot slip through a check on yesterday's.
 import * as channels from "./channels";
 import { first, rows, type Ctx } from "./db";
-import { type Agent, agent, agents } from "./people";
+import { type Agent, agent, agents, QUIET_MS } from "./people";
 
 export const address = (c: Ctx, name: string) =>
   first(c, "SELECT address FROM directory WHERE name = ?", name)?.address as string | undefined;
@@ -51,7 +51,7 @@ export function visible(c: Ctx, person: string, project?: string, name?: string)
       let description = card.description;
       for (const p of hidden.sort((a, b) => b.length - a.length))
         description = description.replace(new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[private]");
-      card.description = description.replace(/[\w.-]+\/[\w.-]*[\w-]/g, (p) => (known(p) ? p : "[private]"));
+      card.description = description;
     }
     return [{ ...a, card }];
   }
@@ -60,3 +60,11 @@ export function visible(c: Ctx, person: string, project?: string, name?: string)
     .flatMap(show)
     .filter((a) => !project || matches(a, project));
 }
+/** The page and the hooks agree on who is leading, and who to show first. */
+export function leads(list: Agent[]) {
+  return list
+    .filter((a) => a.kind === "session" && !(a.card.ended === true && !a.available))
+    .sort((a, b) => Number(b.here) - Number(a.here) || b.seenAt - a.seenAt || a.name.localeCompare(b.name));
+}
+
+export const state = (a: Agent, at: number) => (a.here ? "here" : at - a.seenAt >= QUIET_MS ? "quiet" : "away");

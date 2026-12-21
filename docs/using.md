@@ -43,8 +43,9 @@ request the work is on (or a note that nothing was committed).
 - **Stop.** Type `/hypha cancel T-n`, or reply `stop` or `cancel` in the thread. Both work for anyone who
   may see the task. Only the one word stops it. Any other reply is the answer when the agent is waiting for
   one, and otherwise is between people: no agent sees it.
-- **Everything in flight.** `/hypha pipeline` gives the address of Board for open work, Finished for the last
-  seven days and Hosts for the machines. The app's Home tab shows what is waiting on you, your open
+- **Everything in flight.** `/hypha pipeline` gives the address of Board for open work, Leads for who is
+  working on what, Finished for the last seven days and Hosts for the machines. In Leads choose **Away 24h+**
+  to see leads last heard from a day or more ago. The app's Home tab shows what is waiting on you, your open
   work, your agents and your sign-ins.
 - **A paused thread.** When the agents in a thread have sent 30 messages or tasks to each other within ten
   minutes, the thread pauses and says so. `/hypha go T-n` lets them continue.

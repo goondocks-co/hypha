@@ -8,7 +8,8 @@ import * as people from "./people";
 import * as pipeline from "./pipeline";
 import * as tasks from "./tasks";
 
-type Lead = { name: string; owner: string; address: string; work?: string };
+type Lead = { name: string; owner: string; address: string; work?: string; returned: number };
+type Mark = { leads: Lead[]; initial: boolean };
 const LIMIT = 12;
 
 function working(c: Ctx, project: string) {
@@ -27,6 +28,7 @@ export async function peers(
   seen: string | undefined,
   version: number,
   read: Read,
+  turn = false,
 ): Promise<Result<{ body: string; mark: string }>> {
   if (version < PROTOCOL_VERSION)
     return {
@@ -50,10 +52,12 @@ export async function peers(
   const project = directory.projectOf(people.agent(c, me)!);
   const reader = JSON.stringify([address, project.toLowerCase()]);
   const prior = seen && first(c, "SELECT roster FROM peer_marks WHERE reader=? AND id=?", reader, seen);
-  const previous: Lead[] | undefined = prior ? JSON.parse(String(prior.roster)) : undefined;
+  const saved: Mark | Lead[] | undefined = prior ? JSON.parse(String(prior.roster)) : undefined;
+  const previous = Array.isArray(saved) ? saved : saved?.leads;
+  const initial = !previous || (!Array.isArray(saved) && !!saved?.initial);
   if (project) {
     await directory.learn(c, read, project);
-    if (!previous)
+    if (initial && !turn)
       for (const task of working(c, project))
         await pipeline.learnVisibility(c, read, who.person, tasks.get(c, task.contextId) ?? task);
   }
@@ -61,72 +65,78 @@ export async function peers(
     return { ok: false, error: "renamed", message: "Declare this session again before asking for its peers." };
   const leads = project
     ? directory
-        .visible(c, who.person, project)
-        .filter(
-          (a) =>
-            a.name !== me &&
-            a.kind === "session" &&
-            directory.projectOf(a).toLowerCase() === project.toLowerCase() &&
-            !(a.card.ended === true && !a.available),
-        )
+        .leads(directory.visible(c, who.person, project))
+        .filter((a) => a.name !== me && directory.projectOf(a).toLowerCase() === project.toLowerCase())
     : [];
-  // Keep exactly what mattered at the mark, including leads beyond the twelve we named. Two polls can
-  // cross, and the caller can ask again with the same mark if the first answer never reached it.
-  const addresses = new Map(
-    rows(c, "SELECT name,address FROM directory").map((r) => [String(r.name), String(r.address)]),
-  );
-  const roster: Lead[] = leads.map((a) => ({
-    name: a.name,
-    owner: a.owner,
-    address: addresses.get(a.name)!,
-    ...(a.working_on && { work: a.working_on }),
-  }));
+  const addresses = new Map(rows(c, "SELECT name,address,returned_at FROM directory").map((r) => [String(r.name), r]));
+  const next = new Map(previous?.map((a) => [a.address, a]));
+  const absent = new Map(next);
   const news: string[] = [];
-  const before = new Map(previous?.map((p) => [p.address, p]));
-  for (const [i, a] of leads.entries()) {
-    const old = before.get(roster[i]!.address);
-    before.delete(roster[i]!.address);
-    if (old && old.name === a.name && old.work === a.working_on) continue;
-    const label = previous ? (old ? "Changed: " : "Joined: ") : "";
+  for (const a of leads) {
+    const row = addresses.get(a.name)!;
+    const lead: Lead = {
+      name: a.name,
+      owner: a.owner,
+      address: String(row.address),
+      returned: Number(row.returned_at),
+      ...(a.working_on && { work: a.working_on }),
+    };
+    absent.delete(lead.address);
+    if (directory.state(a, c.now()) === "quiet") continue;
+    const old = next.get(lead.address);
+    // In a turn only the lines we actually show advance the mark. A silent arrival, an ending or
+    // a line that did not fit must still be there when the caller next has room for it.
+    if (turn && (!lead.work || old?.work === lead.work || news.length === LIMIT)) continue;
+    const joined = !old || (old.returned ?? 0) !== lead.returned;
+    if (!joined && old.name === lead.name && old.work === lead.work) continue;
+    next.set(lead.address, lead);
+    const label = previous ? (joined ? "Joined: " : "Changed: ") : "";
     news.push(
-      `${label}${a.name} (${a.owner}, ${a.here ? "here" : "away"}, ${a.available ? "reachable" : "not reachable"})` +
-        (a.working_on ? ` is working on:\n> ${a.working_on}` : " has not said what it is working on."),
+      `${label}${a.name} (${people.whose(c, who.person, a.owner)}, ${a.here ? "here" : "away"}, ${a.available ? "reachable" : "not reachable"})` +
+        (lead.work ? ` is working on:\n> ${lead.work}` : " has not said what it is working on."),
     );
   }
-  const shared = before.size && directory.shared(c, project, [who.person]);
-  for (const old of before.values()) {
-    // An outage or a change of membership must not report anything about someone we can no longer see.
-    if (old.owner !== who.person && !shared) {
-      roster.push(old);
-      continue;
+  const lines: string[] = [];
+  if (!turn) {
+    const shared = absent.size && directory.shared(c, project, [who.person]);
+    for (const old of absent.values()) {
+      if (old.owner !== who.person && !shared) continue;
+      next.delete(old.address);
+      news.push(`Ended: ${old.name} (${people.whose(c, who.person, old.owner)}).`);
     }
-    news.push(`Ended: ${old.name} (${old.owner}).`);
+    const self = people.agent(c, me)!;
+    const age = c.now() - (self.said_at ?? c.now());
+    if (!self.working_on) lines.push("You have not said what you are working on. Use declare with working_on.");
+    else if (age > 4 * 3600000)
+      lines.push(
+        `You said what you were working on ${Math.floor(age / 3600000)} hours ago. If it has changed, use declare with working_on.\n> ${self.working_on}`,
+      );
+    else if (initial) lines.push(`You said you are working on:\n> ${self.working_on}`);
   }
-  if (previous && !news.length) return { ok: true, body: "", mark: seen! };
-  const lines = news.slice(0, LIMIT);
+  lines.push(...news.slice(0, LIMIT));
   if (news.length > LIMIT)
     lines.push(`${news.length - LIMIT} more. Call agents with project ${JSON.stringify(project)}.`);
-  if (!previous) {
-    const work = people.agent(c, me)!.working_on;
-    lines.unshift(
-      work
-        ? `You said you are working on:\n> ${work}`
-        : "You have not said what you are working on. Use declare with working_on.",
-    );
-    if (!news.length) lines.push("Other leads: none.");
-    const held = working(c, project)
-      .filter((t) => pipeline.sees(c, who.person, t))
-      .map((t) => `${t.id} (${t.lease!.holder})`);
-    const open = mine(c, String(address)).map(
+  if (initial && !turn) {
+    if (!news.length && !previous) lines.push("Other leads: none.");
+    const held = working(c, project).filter((t) => pipeline.sees(c, who.person, t));
+    lines.push(held.length ? "Tasks at work:" : "Tasks at work: none.");
+    for (const t of held.slice(0, LIMIT)) {
+      const ask = t.ask.split(/[\r\n\u2028\u2029]/, 1)[0]!;
+      lines.push(`${t.id} (${t.lease!.holder})\n> ${ask.length > 80 ? ask.slice(0, 79) + "…" : ask}`);
+    }
+    const more = held.length - LIMIT;
+    if (more > 0) lines.push(`${more} more task${more === 1 ? "" : "s"}.`);
+    const open = mine(c, String(address), who.person).map(
       (t) =>
         `${t.conversation} with ${t.participants
           .filter((a) => a.name !== me)
-          .map((a) => a.name)
+          .map((a) => `${a.name} (${a.owner})`)
           .join(", ")}`,
     );
-    lines.push(`Tasks at work: ${held.join(", ") || "none"}.`, `Open conversations: ${open.join(", ") || "none"}.`);
+    lines.push(`Open conversations: ${open.join(", ") || "none"}.`);
   }
-  const snapshot = JSON.stringify(roster);
+  if (!lines.length) return { ok: true, body: "", mark: seen ?? "" };
+  const snapshot = JSON.stringify({ leads: [...next.values()], initial: turn && initial });
   const latest = first(c, "SELECT id,roster FROM peer_marks WHERE reader=? ORDER BY id DESC LIMIT 1", reader);
   const mark =
     latest?.roster === snapshot

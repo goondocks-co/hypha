@@ -244,6 +244,9 @@ describe("the recorded exchanges", () => {
       case "an older Codex plugin":
         return;
       case "peers at the start":
+      case "work in a turn":
+      case "a silent arrival in a turn":
+      case "a reminder alone":
       case "peers unchanged":
       case "a lead came":
       case "a lead ended":
@@ -252,9 +255,13 @@ describe("the recorded exchanges", () => {
         const peers = `/hook/peers?agent=app-ann&session=${SESSION_ONE}`;
         if (given === "peers at the start") return;
         await ann.get(peers);
-        if (given === "peers unchanged") return;
+        if (given === "a reminder alone") return;
+        if (given === "peers unchanged")
+          return void (await ann.call("declare", { agent: "app-ann", working_on: "The tests" }));
         const other = { ...listed, session: SESSION_TWO };
         await ann.post("/hook/declare", other);
+        if (given === "work in a turn")
+          await ann.call("declare", { agent: "app-ann-2", working_on: "Fixing the build" });
         if (given === "a lead ended") {
           await ann.get(peers + "&seen=1");
           await ann.post("/hook/declare", { ...other, available: "0", ended: "1" });

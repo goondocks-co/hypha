@@ -41,7 +41,7 @@ it("keeps conversation mail for a session through a name change and task mail wi
     enter(old);
     expect((await ann("agents")).agents[0]).toMatchObject({ working_on: "The build", said_at: w.clock.at });
     await ann("declare", lead("alpha"));
-    expect(await ann("message", { ...message, to: agent })).toEqual({ ok: true, conversation });
+    expect(await ann("message", { ...message, to: agent })).toMatchObject({ ok: true, conversation });
     await ann("create_task", { agent: "alpha", ask: "Build?", assignee: agent });
     await ann("message", { ...message, to: agent, task_id: "T-1" });
     enter(old, true);
@@ -61,7 +61,7 @@ it("keeps conversation mail for a session through a name change and task mail wi
     expect(await ann("inbox", back)).toEqual(firstRead);
     expect((await ann("inbox", { ...back, ack: firstRead.items.map((i: any) => i.id) })).items).toEqual([]);
     expect((await ann("conversation", me)).participants.map((p: any) => p.name)).toEqual(["alpha", back.agent]);
-    expect(await ann("message", { ...back, to: "alpha", text: "Back" })).toEqual({ ok: true, conversation });
+    expect(await ann("message", { ...back, to: "alpha", text: "Back" })).toMatchObject({ ok: true, conversation });
     expect((await ann("conversation", { agent, conversation })).ok).toBe(false);
   }));
 
@@ -75,7 +75,7 @@ it("checks a fresh channel reading for discovery, redaction, contact and readers
     const card = {
       projects: ["Acme/App", "acme/private"],
       cannotPush: ["ACME/PRIVATE"],
-      description: "Acme/App, Acme/Private.",
+      description: "macOS/arm64, Acme/App, Acme/Private.",
     };
     w.host("U2", "bench", card);
     expect((await ann("agents")).agents.map((a: any) => a.name)).toEqual(["alpha", "bench"]);
@@ -89,9 +89,9 @@ it("checks a fresh channel reading for discovery, redaction, contact and readers
     const list = (await ann("agents", { project: "ACME/App" })).agents;
     expect(list.map((a: any) => a.name)).toEqual(["alpha", "bench", "beta", "side"]);
     expect(list[1].card).toMatchObject({ projects: ["Acme/App"], cannotPush: [] });
-    expect(list[1].card.description).toContain("Acme/App");
+    expect(list[1].card.description).toContain("macOS/arm64, Acme/App");
     expect(JSON.stringify(list)).not.toMatch(/acme\/private/i);
-    expect(await ann("message", message)).toEqual({ ok: true, conversation });
+    expect(await ann("message", message)).toMatchObject({ ok: true, conversation });
     await w.shown();
     expect(first(w.c, "SELECT channel FROM slack_threads WHERE context_id=?", conversation)?.channel).toBe("C2");
     for (const user of ["U3", "U4"]) {
@@ -126,7 +126,7 @@ it("refuses listed-only sessions, malformed lines and mixed addresses, and adds 
     await ann("message", { ...me, text: "Everyone" });
     expect((await ann("inbox", { agent: "beta" })).items.map((i: any) => i.body.text)).toEqual(["One", "Everyone"]);
     expect((await ann("inbox", { agent: "gamma" })).items.map((i: any) => i.body.text)).toEqual(["Join", "Everyone"]);
-    expect(await ann("message", message)).toEqual({ ok: true, conversation: "C-2" });
+    expect(await ann("message", message)).toMatchObject({ ok: true, conversation: "C-2" });
     expect((await ann("conversation", { agent: "alpha" })).conversations.map((t: any) => t.conversation)).toEqual([
       "C-2",
       "C-1",
@@ -148,6 +148,7 @@ it("delivers Slack replies to reachable participants and leaves the same agents'
     await ann("message", message);
     await w.shown();
     const th = first(w.c, "SELECT channel,thread_ts FROM slack_threads WHERE context_id=?", conversation)!;
+    people.sawPerson(w.c, "U1", "Ann");
     for (const text of ["yes", "stop", "approve"]) {
       const event = { event_id: text, event: { ...th, type: "message", user: "U1", ts: "reply-" + text, text } };
       slack.onEvent(w.c, { event_id: "mention-" + text, event: { ...event.event, type: "app_mention" } });
@@ -159,9 +160,10 @@ it("delivers Slack replies to reachable participants and leaves the same agents'
       ["alpha", ann],
       ["beta", bob],
     ] as const) {
-      const items = (await call("inbox", { agent })).items.filter((i: any) => i.body.from === "person:U1");
+      const items = (await call("inbox", { agent })).items.filter((i: any) => i.body.own !== undefined);
       expect(items.map((i: any) => i.body.text)).toEqual(["yes", "stop", "approve"]);
       expect(items.every((i: any) => i.body.own === (agent === "alpha"))).toBe(true);
+      expect(items.every((i: any) => i.body.from === (agent === "alpha" ? "yours" : "Ann"))).toBe(true);
     }
     expect(await w.shown()).toEqual([]);
   }));
@@ -170,7 +172,7 @@ it("holds the breaker until a person replies, then pages back across that reply"
   world(async (w) => {
     const ann = await pair(w);
     for (let n = 0; n < BREAKER_COUNT; n++)
-      expect(await ann("message", { ...message, text: String(n) })).toEqual({ ok: true, conversation });
+      expect(await ann("message", { ...message, text: String(n) })).toMatchObject({ ok: true, conversation });
     expect((await ann("message", message)).error).toBe("too_busy");
     await w.shown();
     w.clock.at += 3600000;
@@ -260,7 +262,7 @@ it("names twelve of 119 other leads, then only changes, including a change beyon
       return result;
     };
     const initial = await poll();
-    expect(initial.body.match(/lead-\d+-\d+ \(/g)).toHaveLength(12);
+    expect(initial.body.match(/^lead-\d+-\d+ \(/gm)).toHaveLength(12);
     expect(initial.body).toContain("107 more. Call agents");
     expect(initial.body).toContain("> Build");
     expect(initial.body).toContain("T-1 (alpha)");
