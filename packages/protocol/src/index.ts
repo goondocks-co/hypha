@@ -282,6 +282,10 @@ const agent = z
     "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use.",
   );
 const task_id = z.string().describe("A task id such as T-12");
+const conversation = z
+  .string()
+  .regex(/^C-[1-9][0-9]*$/)
+  .describe("A conversation id such as C-12");
 const epoch = z.number().int().describe("The epoch returned by claim");
 const wait_s = z
   .number()
@@ -315,6 +319,15 @@ export const TOOLS = {
         .record(z.string(), z.unknown())
         .optional()
         .describe("What you are: description, project (owner/name), and for a host its projects, harnesses and limits"),
+      working_on: z
+        .string()
+        .trim()
+        .max(200)
+        .regex(/^[^\r\n\u2028\u2029]*$/)
+        .optional()
+        .describe(
+          "One line about your work, up to 200 characters. Other leads of the project and people who may see you can read it. Put nothing private here. Send an empty line to clear it.",
+        ),
       available: z
         .boolean()
         .optional()
@@ -326,7 +339,9 @@ export const TOOLS = {
     annotations: { readOnlyHint: true },
     description:
       "Who is connected, whose they are, what they are, and whether they are here now. Call before create_task or message.",
-    input: z.strictObject({}),
+    input: z.strictObject({
+      project: z.string().trim().min(1).optional().describe("List only agents of this project."),
+    }),
   },
   inbox: {
     title: "Read and Acknowledge Inbox",
@@ -440,8 +455,15 @@ export const TOOLS = {
   },
   message: {
     title: "Message Agent",
-    description: "Talk to another agent in a task's thread without handing over work. People can see it.",
-    input: z.strictObject({ agent, to: z.string(), text: z.string().min(1), task_id }),
+    description:
+      "Write to an agent in a task's thread with task_id and to. Without a task, use to to start or continue a conversation, or conversation to reply to everyone in it. With conversation and to, write just to that agent, adding it if needed. People can see it.",
+    input: z.strictObject({
+      agent,
+      to: z.string().optional(),
+      text: z.string().min(1),
+      task_id: task_id.optional(),
+      conversation: conversation.optional(),
+    }),
   },
   task_token: {
     title: "Issue Task Token",
@@ -454,5 +476,21 @@ export const TOOLS = {
   { title: string; description: string; input: z.ZodObject; annotations?: { readOnlyHint: boolean } }
 >;
 
-export type ToolName = keyof typeof TOOLS;
-export type ToolArgs<T extends ToolName> = z.infer<(typeof TOOLS)[T]["input"]>;
+// The 0.17.1 host checks its bundled guide against TOOLS. The hub also offers tools that guide predates.
+export const HUB_TOOLS = {
+  ...TOOLS,
+  conversation: {
+    title: "Read Conversation",
+    annotations: { readOnlyHint: true },
+    description:
+      "List your conversations newest first, or give a conversation id to read its participants and latest 50 messages in order.",
+    input: z.strictObject({
+      agent,
+      conversation: conversation.optional(),
+      before: z.number().int().positive().optional().describe("Pass the returned before to read earlier messages."),
+    }),
+  },
+} as const;
+
+export type ToolName = keyof typeof HUB_TOOLS;
+export type ToolArgs<T extends ToolName> = z.infer<(typeof HUB_TOOLS)[T]["input"]>;
