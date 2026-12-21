@@ -2,19 +2,30 @@
 // What the other page test holds about the script it holds by reading its text; this one presses the keys.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { Window, type HTMLInputElement as Field } from "happy-dom";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ticked } from "../src/accounts";
+import { driverFor } from "../src/drivers";
 import { defaults } from "../src/config";
 import { models } from "../src/models";
 import { serve } from "../src/page";
 
 const cfg = { ...defaults(), name: "mac", hub: "https://hub.example.test" };
+const savedFile = join(mkdtempSync(join(tmpdir(), "host-settings-")), "host.json");
+const write = () => writeFileSync(savedFile, JSON.stringify(cfg, null, 2));
+const read = () => readFileSync(savedFile, "utf8");
+let sent: unknown;
 const facts = {
-  signedInAs: "U1",
+  displayName: null as string | null,
   projects: ["acme/app", "acme/site"],
   folders: [],
-  harnessDetails: {},
+  harnessDetails: Object.fromEntries(
+    ["claude", "codex", "opencode", "antigravity", "kiro", "grok", "pi"].map((id) => [
+      id,
+      { product: driverFor(id)!.product, path: "/example/" + id, canConfine: true, reportsCost: true },
+    ]),
+  ),
   harnessVersions: {},
   waitingTasks: [],
   unread: [],
@@ -43,10 +54,17 @@ const server = serve(
   {
     cfg,
     models: models({}),
-    save: () => {},
+    save: write,
     secretsDir: join(mkdtempSync(join(tmpdir(), "hypha-page-script-")), "secrets"),
     changed: () => {},
-    facts: async () => facts,
+    facts: async () => ({
+      ...facts,
+      accounts: [
+        ...facts.accounts,
+        { harness: "claude", name: "work", key: "/work", folder: "/work", signedIn: true },
+        { harness: "codex", name: "default", key: "default", folder: null, signedIn: true },
+      ].map((a) => ({ ...a, ticked: ticked(cfg, { harness: a.harness, dir: a.folder }) })),
+    }),
   },
   0,
 );
@@ -60,8 +78,16 @@ const window = browser();
 // A browser names the page's own origin on what the page sends that is not a GET, and the host takes nothing
 // without it (held by the other page test). This stand-in for a browser leaves it out, so it is put on here.
 // A test can hold one answer back on its way to the page: it is read from the host at once, and handed over later.
+let reply: object = {};
+const asked: string[] = [];
+const first = (selector: string) => window.document.querySelector(selector) as unknown as Field;
 let stall: Promise<void> | null = null;
 const reach = async (to: unknown, o?: RequestInit) => {
+  if (String(to).startsWith("/api/models?")) {
+    asked.push(String(to));
+    return Response.json(reply);
+  }
+  if (String(to) === "/api/config") sent = JSON.parse(String(o?.body));
   const held = stall;
   const r = await fetch(new URL(String(to), at), {
     ...o,
@@ -91,7 +117,7 @@ let looks = 0;
 const look = async () => {
   facts.running = [`T-${++looks}`];
   window.dispatchEvent(new window.Event("focus"));
-  await until(() => !!$("status").textContent?.includes(`Running: T-${looks}.`), "the page's look at the host");
+  await until(() => !!$("begun").textContent?.includes(`T-${looks}`), "the page's look at the host");
 };
 /** What a person does to a field: its value changes and the page is told. */
 const type = (id: string, value: string) => {
@@ -194,13 +220,13 @@ describe("the host's own page, as a browser runs it", () => {
   });
 
   it("leaves a field or a box alone while a person is in it, and the limit chosen for a secret being typed", async () => {
-    $("folders").focus();
+    $("folder").focus();
     cfg.folders = ["/somewhere/else"];
     await look();
-    expect($("folders").value).not.toContain("/somewhere/else");
-    $("folders").blur();
+    expect($("folder-rows").textContent).not.toContain("/somewhere/else");
+    $("folder").blur();
     await look();
-    expect($("folders").value).toBe("/somewhere/else");
+    expect($("folder-rows").textContent).toContain("/somewhere/else");
 
     $("sonly").value = "pr";
     await look();
@@ -221,5 +247,303 @@ describe("the host's own page, as a browser runs it", () => {
     const row = $("secrets").firstChild;
     await look();
     expect($("secrets").firstChild).toBe(row);
+  });
+  it("follows the hash through all five pages", async () => {
+    for (const id of ["general", "projects", "sandbox", "harnesses", "overview"]) {
+      window.location.hash = "#" + id;
+      await until(() => !$(id).hidden, "opened " + id);
+      expect(window.document.querySelectorAll("section:not([hidden])")).toHaveLength(1);
+      expect(first("nav [aria-current]").getAttribute("href")).toBe("#" + id);
+    }
+  });
+  const save = async () => {
+    $("save").click();
+    await until(() => $("said").textContent === "Saved.", "save answered");
+    await look();
+  };
+  it("finds among 1,240 projects in eight rows and saves either selection mode", async () => {
+    facts.projects = Array.from({ length: 1240 }, (_, i) => "org/project-" + i);
+    await look();
+    $("only").click();
+    type("find", "ORG/");
+    expect($("matches").children.length).toBe(8);
+    expect($("more").textContent).toContain("1,232 more match");
+    type("find", "1239");
+    first("#matches button").click();
+    expect($("picked").textContent).toContain("org/project-1239");
+    await save();
+    expect(cfg.projects).toEqual(["org/project-1239"]);
+    first("#picked button").click();
+    await save();
+    expect(cfg.projects).toEqual([]);
+    $("every").click();
+    await save();
+    expect(cfg.projects).toBeNull();
+    cfg.projects = facts.projects.slice(0, 12);
+    $("find").blur();
+    await look();
+    expect($("picked").children.length).toBe(10);
+    $("expand").click();
+    expect($("picked").children.length).toBe(12);
+    cfg.projects = null;
+    await look();
+  });
+  async function open(id: string, answer: object) {
+    reply = answer;
+    const change = $("mchange-" + id);
+    if (change.getAttribute("aria-expanded") === "true") change.click();
+    change.click();
+    await until(
+      () => !!$("mfind-" + id) || !!first("#panel-" + id + " .models").textContent?.includes("try again."),
+      "model answer",
+    );
+    expect(asked.at(-1)).toBe("/api/models?harness=" + id);
+  }
+  it("asks for models on opening and narrows a closed list without accepting unknown names", async () => {
+    const n = asked.length;
+    await look();
+    expect(asked.length).toBe(n);
+    await open("codex", {
+      ok: true,
+      ids: Array.from({ length: 48 }, (_, i) => "choice-" + i),
+      open: false,
+      asked: "example",
+    });
+    const children = Array.from(first("#panel-codex .models").children);
+    expect(children.map((x) => x.tagName)).toEqual(["INPUT", "DIV", "SMALL"]);
+    expect(children[1]?.textContent).toStartWith("Its own default");
+    expect(children[1]?.children[1]?.textContent).toContain("choice-0");
+    expect(children[2]?.textContent).toContain("Read with example");
+    expect(first("#panel-codex .models .rows").textContent).toContain("40 more");
+    type("mfind-codex", "absent");
+    expect(window.document.querySelectorAll("#panel-codex .models .rows button")).toHaveLength(0);
+    type("mfind-codex", "choice-47");
+    first("#panel-codex .models .rows button").click();
+    await save();
+    expect(cfg.models.codex).toBe("choice-47");
+  });
+  it("takes a typed name on an open list and shows failures and sign-in advice", async () => {
+    await open("claude", { ok: true, ids: ["example"], open: true, asked: "example" });
+    expect(first("#panel-claude .models").textContent).toContain("example");
+    type("mfind-claude", '<name "typed">');
+    first("#panel-claude .models .rows button").click();
+    await save();
+    expect(cfg.models.claude).toBe('<name "typed">');
+    for (const message of [
+      "The command failed. Please try again.",
+      "Sign in to Codex's default account and try again.",
+    ]) {
+      await open("codex", { ok: false, message });
+      expect(first("#panel-codex .models").textContent).toContain(message);
+      expect($("mfind-codex")).toBeNull();
+    }
+    $("mchange-codex").click();
+  });
+  it("turns off a harness and keeps it available to turn back on", async () => {
+    $("on-codex").click();
+    await save();
+    expect(cfg.harnesses).toEqual(Object.keys(facts.harnessDetails).filter((h) => h !== "codex"));
+    expect($("on-codex").checked).toBe(false);
+    $("on-codex").click();
+    await save();
+    expect(cfg.harnesses).toBeNull();
+  });
+  it("adds and removes a folder as text", async () => {
+    const path = '/code/<b>"';
+    type("folder", path);
+    $("folder-add").click();
+    await save();
+    expect(cfg.folders).toContain(path);
+    expect(first("#folder-rows b")).toBeNull();
+    while ($("folder-rows").children.length) first("#folder-rows button").click();
+    await save();
+    expect(cfg.folders).toEqual([]);
+  });
+  it("saves the sandbox switch and each filesystem and network list", async () => {
+    $("confine").click();
+    for (const id of ["read", "write", "reach"]) {
+      type(id, id);
+      $(id + "-add").click();
+    }
+    await save();
+    expect(cfg.confine).toMatchObject({ on: true, read: ["read"], write: ["write"], reach: ["reach"] });
+  });
+  it("counts settings once and discards edits on every page after a late answer", async () => {
+    $("folder").blur();
+    await look();
+    let resume = () => {};
+    stall = new Promise<void>((r) => (resume = r));
+    const pending = look();
+    await Bun.sleep(40);
+    stall = null;
+    const old = $("tasks").value,
+      on = $("confine").checked;
+    type("tasks", "9");
+    type("tasks", "10");
+    $("confine").click();
+    $("on-codex").click();
+    type("folder", "/other");
+    $("folder-add").click();
+    resume();
+    await pending;
+    expect($("changed").textContent).toBe("4 settings");
+    expect($("tasks").value).toBe("10");
+    expect($("confine").checked).toBe(!on);
+    expect($("on-codex").checked).toBe(false);
+    expect($("folder-rows").textContent).toContain("/other");
+    $("discard").click();
+    expect($("tasks").value).toBe(old);
+    expect($("confine").checked).toBe(on);
+    expect($("on-codex").checked).toBe(true);
+    expect($("folder-rows").textContent).not.toContain("/other");
+    expect($("savebar").hidden).toBe(true);
+  });
+  it("keeps channel and retention choices and leaves an unrelated change on disk alone", async () => {
+    type("channel", "beta");
+    type("days", "0");
+    await save();
+    expect([cfg.channel, cfg.limits.keepDays]).toEqual(["beta", 0]);
+    type("days", "7");
+    cfg.channel = "stable";
+    await save();
+    expect([cfg.channel, cfg.limits.keepDays]).toEqual(["stable", 7]);
+  });
+  it("adds a scoped secret without displaying its value and asks before removal", async () => {
+    type("sname", "EXAMPLE_KEY");
+    type("svalue", "fake-example-value");
+    type("shost", "api.example.test");
+    type("sprojects", "org/app");
+    type("sonly", "pr");
+    $("add").click();
+    await until(() => !!first("#secrets button"), "secret listed");
+    expect($("svalue").value).toBe("");
+    expect($("secrets").textContent).not.toContain("fake-example-value");
+    expect($("secrets").textContent).toContain("org/app");
+    first("#secrets button").click();
+    first("#secrets button:last-child").click();
+    expect($("secrets").textContent).toContain("EXAMPLE_KEY");
+    first("#secrets button").click();
+    first("#secrets button").click();
+    await until(() => $("secrets").textContent === "None yet.", "secret removed");
+  });
+
+  it("uses product names and plain menu counts while keeping ids as values", async () => {
+    await look();
+    expect(first('nav a[href="#harnesses"] b').outerHTML).toBe("<b>7</b>");
+    expect(window.document.querySelectorAll("nav svg")).toHaveLength(5);
+    expect($("lead").value).toBe("claude");
+    for (const product of ["Claude Code", "Codex", "OpenCode", "Antigravity", "Kiro", "Grok Build", "Pi"]) {
+      expect($("lead").textContent).toContain(product);
+      expect($("panels").textContent).toContain("Lead tasks with " + product);
+    }
+  });
+  it("shows a display name when supplied and otherwise only the hub address", async () => {
+    facts.displayName = "Pat Example";
+    await look();
+    expect($("facts").textContent).toContain("Signed in asPat Example");
+    facts.displayName = null;
+    await look();
+    expect($("facts").textContent).toContain("Signed in to the hub" + cfg.hub);
+    expect($("facts").textContent).not.toContain("Signed in as");
+  });
+
+  it("writes only each edited key and restores the original bytes from every page", async () => {
+    Object.assign(cfg, defaults(), { name: "mac", hub: "https://hub.example.test" });
+    write();
+    const original = read();
+    const roundTrip = async (
+      page: string,
+      change: () => void | Promise<void>,
+      undo: () => void | Promise<void>,
+      patch: object,
+      back: object,
+      expected: object = patch,
+    ) => {
+      window.location.hash = "#" + page;
+      await until(() => !$(page).hidden, "open " + page);
+      window.document.activeElement?.blur();
+      await look();
+      await change();
+      expect($("changed").textContent).toBe("1 setting");
+      await save();
+      expect(sent).toEqual(patch);
+      expect(read()).toBe(JSON.stringify({ ...JSON.parse(original), ...expected }, null, 2));
+      await undo();
+      await save();
+      expect(sent).toEqual(back);
+      expect(read()).toBe(original);
+    };
+    const click = (id: string) => () => $(id).click();
+    await roundTrip(
+      "general",
+      () => type("days", "8"),
+      () => type("days", "7"),
+      { limits: { keepDays: 8 } },
+      { limits: { keepDays: 7 } },
+      { limits: { tasks: 2, keepDays: 8 } },
+    );
+    await roundTrip(
+      "overview",
+      click("overviewWork"),
+      click("overviewWork"),
+      { available: true },
+      { available: false },
+    );
+    const model = async (selector: string) => {
+      await open("claude", { ok: true, open: true, asked: "example", ids: ["example"] });
+      first("#panel-claude .models " + selector).click();
+    };
+    await roundTrip(
+      "harnesses",
+      () => model(".rows button"),
+      () => model(".row button"),
+      { models: { claude: "example" } },
+      { models: { claude: "" } },
+    );
+    const work = () => first('#panel-claude input[data-harness][value="/work"]').click();
+    await roundTrip(
+      "harnesses",
+      work,
+      work,
+      { accounts: { claude: ["default", "/work"] } },
+      { accounts: { claude: null } },
+    );
+    await roundTrip(
+      "harnesses",
+      click("on-codex"),
+      click("on-codex"),
+      { harnesses: Object.keys(facts.harnessDetails).filter((h) => h !== "codex") },
+      { harnesses: null },
+    );
+    await roundTrip("projects", click("only"), click("every"), { projects: [] }, { projects: null });
+    await roundTrip(
+      "projects",
+      () => {
+        type("folder", "/code");
+        $("folder-add").click();
+      },
+      () => first("#folder-rows button").click(),
+      { folders: ["/code"] },
+      { folders: [] },
+    );
+    await roundTrip(
+      "sandbox",
+      () => {
+        type("reach", "example.test");
+        $("reach-add").click();
+      },
+      () => first("#reach-rows button").click(),
+      { confine: { reach: ["example.test"] } },
+      { confine: { reach: [] } },
+      { confine: { ...cfg.confine, reach: ["example.test"] } },
+    );
+    await roundTrip(
+      "sandbox",
+      click("confine"),
+      click("confine"),
+      { confine: { on: true } },
+      { confine: { on: false } },
+      { confine: { ...cfg.confine, on: true } },
+    );
   });
 });

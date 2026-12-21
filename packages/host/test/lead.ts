@@ -23,6 +23,7 @@ export function harness(
     sessions: (string | undefined)[] = [];
   return {
     name: "stand-in",
+    product: "Stand-in",
     bin: "sh",
     reports: { cost: false, running: false },
     prompts,

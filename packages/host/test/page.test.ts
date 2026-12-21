@@ -1,3 +1,4 @@
+import { header, menu, frame } from "@hypha/ui";
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -33,13 +34,13 @@ const server = serve(
   0,
 );
 const facts = {
-  signedInAs: "U1",
+  displayName: null,
   projects: ["acme/app", "acme/site"],
   folders: [
     { folder: "/code", projects: 2 },
     { folder: "/code/notes.txt", why: "it is a file, not a folder" },
   ],
-  harnessDetails: { claude: { path: "/bin/claude", canConfine: true, reportsCost: true } },
+  harnessDetails: { claude: { product: "Claude Code", path: "/bin/claude", canConfine: true, reportsCost: true } },
   harnessVersions: { claude: "2.1.339" },
   waitingTasks: [{ task: "T-2", project: "acme/site", ask: "Update the site." }],
   unread: [{ folder: "/code/notes.txt", why: "it is a file, not a folder" }],
@@ -108,7 +109,7 @@ describe("the host's own page", () => {
       state = await (await fetch(at + "/api/state")).text();
     expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(JSON.parse(state)).toMatchObject({
-      signedInAs: "U1",
+      displayName: null,
       running: ["T-1"],
       projects: ["acme/app", "acme/site"],
       unread: [{ folder: "/code/notes.txt", why: "it is a file, not a folder" }],
@@ -117,6 +118,19 @@ describe("the host's own page", () => {
     expect(state).not.toContain("made-up-value");
     const shown = await page.text();
     expect(shown).not.toContain("made-up-value");
+    const navigation = menu(
+      [
+        { label: "Overview", href: "#overview", path: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z", count: 0 },
+        { label: "Harnesses", href: "#harnesses", path: "M3 4h18v16H3zM6 8l4 4-4 4M12 16h6", count: 0 },
+        { label: "Projects", href: "#projects", path: "M2 5h8l2 3h10v12H2z", count: 0 },
+        { label: "Sandbox", href: "#sandbox", path: "M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 5-6" },
+        { label: "General", href: "#general", path: "M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z" },
+      ],
+      "Settings",
+    );
+    const shell = frame(header("This host", "", '<span class="end" id="pill"></span>'), navigation, "");
+    expect(shown).toContain(shell.split("</main>")[0]!);
+    expect(shown).not.toContain("max-width:1180px");
     // Tasks that wait for an answer or for other tasks are listed apart from those running, and the setting says why.
     expect(JSON.parse(state)).toMatchObject({
       waiting: ["T-2"],
@@ -126,13 +140,14 @@ describe("the host's own page", () => {
       harnessDetails: facts.harnessDetails,
       harnessVersions: facts.harnessVersions,
     });
-    expect(shown).toContain('". Parked, waiting for an answer or for other tasks: " + state.parked.join(", ")');
-    expect(shown).toContain("waits for the answer as long as it takes");
+    for (const label of ["Overview", "Harnesses", "Projects", "Sandbox", "General", "Parked", "Waiting", "Working"])
+      expect(shown).toContain(label);
+    expect(shown).toContain("A task waiting for an answer gives up its place");
     expect(shown).not.toContain("Minutes a question waits");
     // And each task says what leads it, on which account, in which session and where: enough to take it up by hand.
-    expect(shown).toContain('(t.account ? " on its " + t.account + " account" : "")');
+    expect(shown).toContain("t.account");
     expect(JSON.parse(state).tasks).toEqual(facts.tasks);
-    expect(shown).toContain('". To take it up by hand: " + t.byHand + " in that folder."');
+    expect(shown).toContain("t.byHand");
     // The script finds each element by its id, the first of that name: no two may share one.
     const ids = [...shown.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
     expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
@@ -181,7 +196,7 @@ describe("the host's own page", () => {
     expect(cfg).toMatchObject({
       available: true,
       autoUpdate: false, // on until its box is unticked
-      channel: "stable", // the update command's to set, not the page's
+      channel: "beta",
       folders: ["/code"],
       projects: ["acme/app"],
       lead: "codex",
@@ -204,23 +219,16 @@ describe("the host's own page", () => {
     expect(cfg.confine.on).toBe(true);
     await post("/api/config", { confine: { on: false } });
     const page = await (await fetch(at + "/")).text();
-    expect(page).toContain(
-      '<input type="checkbox" id="confine"> Confine my own tasks too. Unticked, a task of mine runs as I do',
-    );
+    expect(page).toContain("Sandbox my own tasks too");
     expect(page).not.toContain('id="share"');
-    expect(page).toContain('<div class="warn" id="unpushed"></div>');
-    // And what else the machine cannot do now: run git at all, and open a pull request as its owner.
-    expect(page).toContain('<div class="warn" id="nopr"></div>');
-    expect(page).toContain("state.noGit ?");
-    expect(page).toContain("state.noPullRequest ?");
-    expect(page).toContain('<input type="checkbox" id="auto"> <span>Keep hypha-host current by itself.');
-    expect(page).toContain('autoUpdate: $("auto").checked');
-    // A warning's red has a lighter one for a dark window: the one colour was 2.9 to 1 there.
-    expect(page).toContain("@media (prefers-color-scheme:dark){:root{--warn:#f08a80}}");
-    expect(page).toContain(".warn{color:var(--warn)}");
-    // The hub's release beside its address, and what an older hub means in the line for what needs a person.
-    expect(page).toContain('(state.hub ? " (Hypha " + state.hub + ")" : "")');
-    expect(page).toContain(", state.unlisted, state.hubOld, ");
+    for (const key of ["unpushed", "noGit", "noPullRequest", "hub", "unlisted", "hubOld", "autoUpdate"])
+      expect(page).toContain(key);
+    expect(page).toContain("Keep hypha-host current by itself");
+    expect(page).toContain("prefers-color-scheme:light");
+    expect(page).toContain(".warn{color:var(--amber)}");
+    await post("/api/config", { limits: { keepDays: 0 }, channel: "stable" });
+    await post("/api/config", { limits: { keepDays: -1 }, channel: "nightly" });
+    expect(cfg).toMatchObject({ channel: "stable", limits: { keepDays: 0, tasks: 16 } });
   });
 
   it("lists each harness's accounts and keeps which of them the owner ticked, a harness at a time", async () => {
@@ -239,8 +247,8 @@ describe("the host's own page", () => {
     await post("/api/config", { available: true });
     expect(cfg.accounts.claude).toHaveLength(2);
     const page = await (await fetch(at + "/")).text();
-    expect(page).toContain('<label>Accounts my own tasks run on</label><div id="accounts"></div>');
-    expect(page).toContain('for (const b of $("accounts").querySelectorAll("input"))');
+    expect(page).toContain("Accounts");
+    expect(page).toContain("input[data-harness]");
     cfg.accounts = {};
   });
 
@@ -261,7 +269,7 @@ describe("the host's own page", () => {
     expect(await r.json()).toEqual({ ok: false, message: "made-up failure" });
     // A form that was never filled from the host's settings must not be saved over them.
     const html = await (await fetch(at + "/")).text();
-    expect(html).toContain('<button class="main" id="save" disabled>');
+    expect(html).toContain('<button class="go" id="save" disabled>');
     const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
     expect(script).toContain('$("save").disabled = false');
     expect(() => new Function(script)).not.toThrow(); // it is written inside a string here: this reads it as a browser would
@@ -397,8 +405,8 @@ describe("model discovery on the host's own page", () => {
     const state = await m.state();
     expect(state).toMatchObject({
       harnessDetails: {
-        claude: { canConfine: true, reportsCost: true },
-        codex: { canConfine: true, reportsCost: false },
+        claude: { product: "Claude Code", canConfine: true, reportsCost: true },
+        codex: { product: "Codex", canConfine: true, reportsCost: false },
       },
       harnessVersions: { codex: "1.2.3" },
     });
@@ -505,6 +513,32 @@ describe("model discovery on the host's own page", () => {
       expect(JSON.parse(m.disk()).models).toEqual({ claude: "other-model", codex: "example" });
       expect(await (await m.save({ codex: empty })).json()).toEqual({ ok: true });
       expect(JSON.parse(m.disk()).models).toEqual({ claude: "other-model" });
+    }
+  });
+
+  it("uses the product name when a closed list refuses a model", async () => {
+    const d = serve(
+      {
+        cfg: defaults(),
+        facts: async () => facts,
+        save() {},
+        changed() {},
+        secretsDir,
+        models: { ...models({}), known: () => ({ ok: true, asked: "example", open: false, ids: ["one"] }) },
+      },
+      0,
+    );
+    try {
+      const origin = "http://127.0.0.1:" + d.port;
+      const r = await fetch(origin + "/api/config", {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ models: { opencode: "two" } }),
+      });
+      expect(r.status).toBe(400);
+      expect(await r.json()).toEqual({ ok: false, message: "OpenCode lists no model named two." });
+    } finally {
+      d.stop(true);
     }
   });
 

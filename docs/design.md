@@ -420,9 +420,9 @@ lets read its conversation. Anyone who can see a task can stop it; only a host's
 
 ## A host
 
-A host is configured on a page it serves on the machine itself (`http://127.0.0.1:7878`): whether it takes
-work, the folders its checkouts are in, the harness it leads with, how many tasks at once, and what a task
-may touch. Until the person ticks **Take work** the host is given nothing: the hub does not choose it, and refuses work
+A host serves its settings on the machine itself (`http://127.0.0.1:7878`). **Overview** shows tasks and problems.
+**Harnesses** and **Projects** say what can lead and where. **Sandbox** sets filesystem access, network access and secrets.
+**General** sets how much work to take and which releases to follow. Until the person turns on **Take work** in **General** the host is given nothing: the hub does not choose it, and refuses work
 that names it. It is listed either way. The settings and the sign-in stay on the machine.
 
 Every minute, and whenever how much it is running changes, the host declares itself to the hub: its projects
@@ -675,7 +675,7 @@ pools, and uses the owner’s sign-ins. It cannot lend keys to tasks.
 **Whose work is confined.** The owner's own work is not, by default. A host is its owner's machine and
 set-up doing the work: what is installed there, signed in there and learned there is what the owner offers a
 task, and a sandbox between the two takes that away to guard the owner from their own work. So confining
-one's own tasks is a choice ("Confine my own tasks too"), made for code the owner does not trust or a machine
+one's own tasks is a choice ("Sandbox my own tasks too"), made for code the owner does not trust or a machine
 that holds more than a task should see. Other people's work, and every task on a pool's host, is always
 confined: there the owner's machine is doing someone else's asking.
 

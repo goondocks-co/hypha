@@ -80,6 +80,19 @@ button.go,.button.go{background:var(--go);border-color:var(--go);color:var(--pri
 .notice button,.notice .button{display:flex;align-items:center;font-size:1rem;min-height:44px}
 .notice .alert{border-left:3px solid var(--amber);padding-left:1rem}
 button.danger{color:var(--red);border-color:var(--red)}
+.switch{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.1rem .9rem;align-items:start;cursor:pointer}
+.switch input{appearance:none;width:2.6rem;height:1.5rem;margin:.1rem 0 0;border-radius:99px;background:var(--well);border:1px solid var(--edge);position:relative;cursor:pointer;transition:background .15s}
+.switch input::after{content:"";position:absolute;top:2px;left:2px;width:1.1rem;height:1.1rem;border-radius:50%;background:var(--muted);transition:transform .15s,background .15s}
+.switch input:checked{background:#4d6b58;border-color:var(--mint)}
+.switch input:checked::after{transform:translateX(1.1rem);background:#d4ebdc}
+.switch input:disabled{opacity:.6;cursor:default}
+.switch b{grid-column:2}.switch .hint{grid-column:2}
+@media (prefers-reduced-motion:reduce){.switch input,.switch input::after{transition:none}}
+ .rows{border:1px solid var(--edge);border-radius:8px;background:var(--well)}
+.rows:empty{display:none}
+.rows>.row{padding:.4rem .8rem;min-height:2.6rem}
+.rows>.row+.row{border-top:1px solid var(--line)}
+.grow{flex:1 1 auto}
 [hidden]{display:none!important}
 `;
 

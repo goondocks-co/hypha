@@ -8,6 +8,7 @@ const toml = (v: string) => JSON.stringify(v);
 
 export const codex: Driver = {
   name: "codex",
+  product: "Codex",
   bin: "codex",
   models: { command: ["codex", "debug", "models"], read: codexList, open: false },
   reports: { cost: false, running: false },
