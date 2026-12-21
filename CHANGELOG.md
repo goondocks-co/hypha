@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+- A hub whose signed update stops before traffic moves now recovers by itself: it tries again at the next daily
+  check, up to three times, and its own leftover upload no longer blocks later releases.
+- `/updates` says which step an update reached and which one stopped it.
+
 ## v0.17.1 — 2026-12-21
 
 [Full notes](docs/releases/v0.17.1.md)
