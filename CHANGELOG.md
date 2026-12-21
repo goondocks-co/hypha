@@ -9,6 +9,8 @@ release they lead to.
 
 - A host's page keeps what you changed and have not saved: its look at the host every 15 seconds no longer
   puts the saved settings back over it. It says "Changes not saved yet." and has a Discard changes button.
+- A host's page: a change made while a save is on its way stays and is said to be unsaved, and a box or a
+  Remove button that has the keyboard's place keeps it when the page looks at the host.
 - A host's page: warnings can be read in a dark window, and the line about updates no longer breaks apart.
 - The hub's address alone opens the pipeline page; it answered "Not found".
 - The hub's pages say they are in English, the pages that say a sign-in failed cannot be framed, and the

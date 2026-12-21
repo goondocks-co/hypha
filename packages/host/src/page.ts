@@ -245,21 +245,23 @@ const send = async (method, path, body) => (await fetch(path, { method, headers:
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); if (text != null) e.textContent = text; for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 // Save sends the whole form. Until the form has been filled from the host's settings it holds nothing of them,
 // and saving it would replace them with blanks, so Save stays shut until a load has worked.
-let state, loaded = false, dirty = false;
+let state, loaded = false, dirty = false, rev = 0, listed = "";
 // The form is the person's from their first change until they save or discard it: the look every 15 seconds
 // brings what the host knows up to date around it and leaves what they ticked and typed alone.
-const edited = (yes) => { dirty = yes; $("discard").hidden = !yes; if (yes) $("said").textContent = "Changes not saved yet."; };
+// Each change is counted, so that an answer from the host is known to be older than the form it comes back to.
+const edited = (yes) => { dirty = yes; if (yes) rev++; $("discard").hidden = !yes; if (yes) $("said").textContent = "Changes not saved yet."; };
 $("settings").addEventListener("input", () => edited(true));
-const typing = () => { const a = document.activeElement; return !!a && a.matches("#settings textarea, #settings select, #settings input:not([type=checkbox])"); };
+// A box that has the keyboard's place counts too: refilling the lists would take that place away.
+const typing = () => { const a = document.activeElement; return !!a && a.matches("#settings textarea, #settings select, #settings input"); };
 async function load(all) {
   try { await fill(all); loaded = true; $("save").disabled = false; }
   catch (e) { if (!loaded) $("warn").textContent = "This page could not read the host's settings, so nothing can be saved from it yet: " + (e && e.message || e) + ". It is tried again every 15 seconds; the host's log may say more."; }
 }
 async function fill(all) {
-  const r = await fetch("/api/state"), got = await r.json().catch(() => null);
+  const at = rev, r = await fetch("/api/state"), got = await r.json().catch(() => null);
   if (!r.ok || !got || !got.config) throw new Error(got && got.message ? got.message : "the host answered " + r.status + ".");
   state = got;
-  show(all);
+  show(all && at === rev); // a change made while the host was answering stays
 }
 /** What the host last said, on the page. */
 function show(all) {
@@ -279,13 +281,16 @@ function show(all) {
   $("nopr").replaceChildren(...(state.noPullRequest ? [el("div", "Pull requests: " + state.noPullRequest + ". A task of yours that runs unconfined opens none on GitHub from here; its branch still goes to the remote. Install gh and run gh auth login, then Save to look again.")] : []));
   $("unfit").replaceChildren(...state.unfit.map((x) => el("div", x.harness + " could not start inside this machine's sandbox, so it leads no confined task: " + x.why)));
   $("wide").replaceChildren(...state.wide.map((x) => el("div", "A task with " + x.harness + " can read and write all of " + x.harness + "'s own folders on this machine, as before: " + x.why)));
-  $("secrets").replaceChildren(...(state.secrets.length ? state.secrets.map((s) => {
+  // Drawn again only when the list changed: a Remove button with the keyboard's place keeps it.
+  const now = JSON.stringify(state.secrets);
+  if (now !== listed) $("secrets").replaceChildren(...(state.secrets.length ? state.secrets.map((s) => {
     const tr = el("tr"), b = el("button", "Remove");
     b.onclick = async () => { await send("DELETE", "/api/secrets", { name: s.name, projects: s.projects || [] }); load(); };
     const last = el("td"); last.append(b);
     tr.append(el("td", s.name), el("td", s.host), el("td", s.projects ? s.projects.join(", ") : "all"), el("td", s.only ? s.only.join("\\n") : "any request"), last);
     return tr;
   }) : [(() => { const tr = el("tr"); tr.append(el("td", "None yet.", { colspan: "5" })); return tr; })()]));
+  listed = now;
   // From here on, the form. Once it has been filled it is refilled only when asked for whole (after a save or a discard),
   // or when nothing in it has been changed and no field of it is being typed in.
   if (loaded && !all && (dirty || typing())) return;
@@ -302,15 +307,17 @@ $("save").onclick = async () => {
   const boxes = [...$("projects").querySelectorAll("input")], ticked = boxes.filter((b) => b.checked).map((b) => b.value);
   const accounts = {};
   for (const b of $("accounts").querySelectorAll("input")) { const h = b.getAttribute("data-harness"); accounts[h] = accounts[h] || []; if (b.checked) accounts[h].push(b.value); }
-  const r = await send("POST", "/api/config", {
+  const at = rev, r = await send("POST", "/api/config", {
     accounts,
     available: $("available").checked, folders: lines("folders"), projects: boxes.length && ticked.length < boxes.length ? ticked : null, lead: $("lead").value,
     pool: $("pool").checked, autoUpdate: $("auto").checked,
     limits: { tasks: +$("tasks").value },
     confine: { on: $("confine").checked, reach: lines("reach"), read: lines("read"), write: lines("write") },
   });
-  if (r.ok) edited(false);
-  $("said").textContent = r.ok ? "Saved." : r.message; load(r.ok);
+  // What was sent is saved. A change made while it was being sent is not, and stays in the form saying so.
+  const whole = r.ok && at === rev;
+  if (whole) edited(false);
+  $("said").textContent = !r.ok ? r.message : whole ? "Saved." : "Saved. What you changed since is not saved yet."; load(whole);
 };
 // At once, from what the host last said: a discard does not wait for the host's next answer.
 $("discard").onclick = () => { edited(false); $("said").textContent = ""; show(true); };

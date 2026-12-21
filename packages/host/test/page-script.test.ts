@@ -117,7 +117,20 @@ describe("the host's own page, as a browser runs it", () => {
     expect($("tasks").value).toBe("6");
   });
 
-  it("leaves a field alone while a person is in it, and the limit chosen for a secret being typed", async () => {
+  it("keeps a change made while a save is on its way, and says that it is not saved", async () => {
+    type("tasks", "4");
+    $("save").click(); // sent with 4
+    type("tasks", "5"); // before the host has answered
+    await until(() => !!$("said").textContent?.startsWith("Saved."), "the save answered");
+    expect($("said").textContent).toBe("Saved. What you changed since is not saved yet.");
+    expect([cfg.limits.tasks, $("tasks").value, $("discard").hidden]).toEqual([4, "5", false]);
+    await look();
+    expect($("tasks").value).toBe("5");
+    $("discard").click();
+    expect([$("tasks").value, $("discard").hidden]).toEqual(["4", true]);
+  });
+
+  it("leaves a field or a box alone while a person is in it, and the limit chosen for a secret being typed", async () => {
     $("folders").focus();
     cfg.folders = ["/somewhere/else"];
     await look();
@@ -129,5 +142,21 @@ describe("the host's own page, as a browser runs it", () => {
     $("sonly").value = "pr";
     await look();
     expect($("sonly").value).toBe("pr");
+
+    // A box with the keyboard's place keeps it: the lists are not built again under it.
+    const box = window.document.querySelector("#projects input") as unknown as Field;
+    box.focus();
+    cfg.limits.tasks = 7;
+    await look();
+    expect(window.document.activeElement as unknown).toBe(box);
+    expect($("tasks").value).not.toBe("7");
+    box.blur();
+    await look();
+    expect($("tasks").value).toBe("7");
+
+    // The list of secrets is drawn again only when it changed, so a Remove button in it keeps the keyboard's place.
+    const row = $("secrets").firstChild;
+    await look();
+    expect($("secrets").firstChild).toBe(row);
   });
 });
