@@ -1,6 +1,7 @@
 // Codex as a lead: `codex exec --json`, continued with `codex exec resume`.
-import { codexList } from "./model-lists";
+import { codexEfforts, codexList } from "./model-lists";
 import { join } from "node:path";
+import { HARNESS_PRODUCTS } from "@hypha/protocol";
 import type { Driver, Setup, Turn, Step } from "./index";
 
 /** A value for `-c key=value`, which Codex reads as TOML. A JSON string is a TOML string. */
@@ -8,9 +9,14 @@ const toml = (v: string) => JSON.stringify(v);
 
 export const codex: Driver = {
   name: "codex",
-  product: "Codex",
+  product: HARNESS_PRODUCTS.codex,
   bin: "codex",
-  models: { command: ["codex", "debug", "models"], read: codexList, open: false },
+  models: {
+    command: ["codex", "debug", "models"],
+    read: codexList,
+    effort: { perModel: true, read: codexEfforts },
+    open: false,
+  },
   reports: { cost: false, running: false },
 
   // Its docs: it keeps its state under `CODEX_HOME`, `~/.codex` when that is unset. `codex login status` ends
@@ -38,6 +44,7 @@ export const codex: Driver = {
       `mcp_servers.hypha.url=${toml(s.hub.url)}`,
       "-c",
       `mcp_servers.hypha.bearer_token_env_var=${toml(s.hub.tokenEnv)}`,
+      ...(s.effort ? ["-c", `model_reasoning_effort=${s.effort}`] : []),
       ...(s.model ? ["-m", s.model] : []),
     ];
     // Codex's own sandbox is turned off: it is already inside the task's, and would otherwise try to make a second.

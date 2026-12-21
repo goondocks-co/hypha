@@ -17,6 +17,7 @@ export interface Setup {
   instructions: string;
   /** Left out: the harness's own default. */
   model?: string;
+  effort?: string;
   /** Hypha's tools: the hub's MCP address, and the environment variable that holds the task's own token. */
   hub: { url: string; tokenEnv: string };
 }
@@ -76,6 +77,14 @@ export type Step = { kind: "tools"; missing: string[] } | { kind: "said"; text: 
 
 export interface ModelList {
   command: string[];
+  /** With no separate command the levels come from the model list itself. */
+  effort?: {
+    command?: string[];
+    read?(printed: string): string[] | Record<string, string[]> | null;
+    note?: string;
+    perModel?: boolean;
+    inId?: RegExp;
+  };
   /** Null when the harness did not print a readable list. */
   read(printed: string): string[] | null;
   /** A name the list did not mention may still be used. */

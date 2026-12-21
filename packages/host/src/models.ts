@@ -3,7 +3,7 @@ import { accountCommand, asks, statusCommand } from "./accounts";
 import { driverFor, type Driver } from "./drivers";
 import { program } from "./tree";
 
-type List = { ok: true; asked: string; open: boolean; ids: string[] };
+type List = { ok: true; asked: string; open: boolean; ids: string[]; efforts?: string[] | Record<string, string[]> };
 type Answer = List | { ok: false; asked: string; message: string };
 
 const TEN_MINUTES = 600_000;
@@ -41,7 +41,10 @@ export function models(env: Record<string, string>, ms = 15_000, now = Date.now)
     if (same && d.ready && !d.ready(r.printed)) return fail(`Sign in to ${name}'s default account and try again.`);
     const ids = list.read(r.printed);
     if (ids === null) return fail("The harness did not print a readable model list.");
-    return { ok: true, asked, open: list.open, ids: [...new Set(ids)] };
+    const effort = list.effort;
+    const help = effort?.command ? await accountCommand(d, effort.command, null, env, true, ms) : r;
+    const efforts = typeof help === "object" && help.code === 0 ? effort?.read?.(help.printed) : null;
+    return { ok: true, asked, open: list.open, ids: [...new Set(ids)], ...(efforts && { efforts }) };
   }
 
   return {

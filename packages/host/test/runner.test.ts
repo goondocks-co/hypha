@@ -583,6 +583,19 @@ describe("a task on a host", () => {
     expect(w.logs.join("\n")).toContain("temporary refusal");
   });
 
+  it("ignores an unsupported effort once when the task starts", async () => {
+    const { h } = hub({});
+    const driver = harness(["printf '%s\\n' 'SAY VERDICT: done'"]);
+    const prepare = driver.prepare;
+    driver.prepare = (setup) => {
+      expect(setup.effort).toBeUndefined();
+      return prepare(setup);
+    };
+    const w = world(driver, h);
+    expect((await run({ ...w.settings, effort: "high" }, "T-1").done).ended).toBe("completed");
+    expect(w.logs.filter((line) => line.includes("takes no separate effort"))).toHaveLength(1);
+  });
+
   it("leaves the final usage file on disk when the hub still refuses it", async () => {
     const { h, of } = hub({ post: () => ({ ok: false, error: "invalid", message: "refused" }) });
     const w = world(harness(["printf '%s\\n' 'SAY VERDICT: done'"]), h);

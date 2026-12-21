@@ -176,6 +176,14 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
           return json({
             config: d.cfg,
             ...facts,
+            effortOptions: Object.fromEntries(
+              [...Object.keys(facts.harnessDetails), ...other].flatMap((id) => {
+                const effort = driverFor(id)?.models?.effort;
+                if (!effort) return [];
+                const { perModel, inId, read, note } = effort;
+                return [[id, { perModel, inId: inId?.source, typed: !read, note }]];
+              }),
+            ),
             otherProducts: Object.fromEntries(
               other.filter((id) => !facts.harnessDetails[id]).map((id) => [id, driverFor(id)?.product ?? id]),
             ),
@@ -195,12 +203,14 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
       if (u.pathname === "/api/config" && req.method === "POST") {
         d.follow?.();
         const next = changes(d.cfg, body);
+        const touched = new Set<string>();
         if (body.models && typeof body.models === "object" && !Array.isArray(body.models)) {
           for (const [harness, value] of Object.entries(body.models)) {
             const driver = driverFor(harness);
             if (!driver)
               return json({ ok: false, message: "Choose a harness this host supports before saving its model." }, 400);
             if (typeof value !== "string") continue;
+            touched.add(harness);
             const model = value.trim();
             if (!model) {
               delete next.models[harness];
@@ -212,6 +222,38 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
               return json({ ok: false, message: `${name} lists no model named ${model}.` }, 400);
             }
             next.models[harness] = model;
+          }
+        }
+        if (body.efforts && typeof body.efforts === "object" && !Array.isArray(body.efforts)) {
+          for (const [id, value] of Object.entries(body.efforts)) {
+            if (!driverFor(id))
+              return json({ ok: false, message: "Choose a harness this host supports before saving its effort." }, 400);
+            if (typeof value !== "string") return json({ ok: false, message: "Choose an effort from the list." }, 400);
+            const level = value.trim();
+            if (level) next.efforts[id] = level;
+            else delete next.efforts[id];
+            touched.add(id);
+          }
+        }
+        // A model change alone can leave a saved level that the new model cannot use.
+        for (const id of touched) {
+          const level = next.efforts[id];
+          if (!level) continue;
+          const model = next.models[id],
+            driver = driverFor(id)!;
+          const answer = d.models.known(id)?.efforts;
+          let levels;
+          if (Array.isArray(answer)) levels = answer;
+          else if (answer && !model) levels = Object.values(answer).flat();
+          else if (answer && model && Object.hasOwn(answer, model)) levels = answer[model];
+          if ((model && driver.models?.effort?.inId?.test(model)) || (levels && !levels.includes(level))) {
+            return json(
+              {
+                ok: false,
+                message: `${model || driver.product} does not take ${level}. Choose another effort or use its own default.`,
+              },
+              400,
+            );
           }
         }
         Object.assign(d.cfg, next); // the running host reads these same settings
@@ -349,7 +391,7 @@ input::placeholder{color:var(--muted);opacity:1}
 .reasons{white-space:pre-wrap;max-height:18rem;overflow:auto}
 #savebar:has(#discard[hidden]) button{display:none}
 #pill{font-weight:600;border:1px solid currentColor;border-radius:2rem;padding:.3rem .8rem}
-section,.box,#panels,#issues{display:grid;gap:1.1rem;grid-template-columns:minmax(0,1fr)}
+section,.box,#panels,#issues,.picks{display:grid;gap:1.1rem;grid-template-columns:minmax(0,1fr)}
 .box,summary{padding:1.15rem 1.25rem}
 .lift{box-shadow:6px 7px var(--shadow)}
 .facts,.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:1rem}
@@ -425,6 +467,7 @@ let folders,
   installed,
   enabled,
   models,
+  efforts,
   baseline,
   timer;
 const access = {};
@@ -448,6 +491,7 @@ function values() {
     lead: $("lead").value,
     enabled,
     models,
+    efforts,
     accounts,
   };
 }
@@ -459,7 +503,7 @@ function patch(now) {
     if (key === "enabled") {
       const absent = (state.config.harnesses || []).filter((h) => !installed.includes(h));
       body.harnesses = installed.every((h) => value[h]) ? null : [...absent, ...installed.filter((h) => value[h])];
-    } else if (["limits", "confine", "accounts", "models"].includes(key)) {
+    } else if (["limits", "confine", "accounts", "models", "efforts"].includes(key)) {
       const changed = {};
       for (const [field, v] of Object.entries(value)) {
         if (same(v, baseline[key][field])) continue;
@@ -483,7 +527,7 @@ function edited() {
 }
 const typing = () =>
   document.activeElement?.matches("#settings :is(input,select,button,summary)") ||
-  !!document.querySelector(".models:not([hidden])");
+  !!document.querySelector(".models:not([hidden]), .efforts:not([hidden])");
 async function load(all = false) {
   // A later request wins even if this answer gets here first.
   const at = rev,
@@ -805,74 +849,132 @@ $("expand").onclick = () => {
   projects();
 };
 function picker(id, describe) {
-  const now = el("span", "grow", models[id] || "Its own default");
-  const panel = el("div", "field models");
-  panel.hidden = true;
-  let request = 0;
-  const change = button(
-    "Change",
-    async () => {
-      const mine = ++request;
-      panel.hidden = !panel.hidden;
-      change.textContent = panel.hidden ? "Change" : "Close";
-      change.setAttribute("aria-expanded", String(!panel.hidden));
-      if (panel.hidden) return;
-      const use = (m) => {
-        models[id] = m;
-        now.textContent = m || "Its own default";
-        describe();
-        change.click();
-        change.focus();
-        edited();
-      };
-      const row = (label, m) =>
-        el(
-          "div",
-          "row",
-          el("span", "grow", label),
-          models[id] === m ? "In use" : button("Use", () => use(m), "Use " + label),
-        );
-      const hint = el("small", "", "Asking " + product(id) + "…");
-      hint.setAttribute("role", "status");
-      const own = row("Its own default", "");
-      panel.replaceChildren(own, hint);
-      try {
-        const reply = await (await fetch("/api/models?harness=" + encodeURIComponent(id))).json();
-        if (mine !== request) return;
-        if (!reply.ok) {
-          hint.textContent = reply.message;
-          return;
-        }
-        hint.textContent = "Read with " + reply.asked + (reply.open ? ". You can also use a full model name." : ".");
-        const find = el("input"),
-          results = el("div", "rows");
-        find.type = "search";
-        find.placeholder = "Find a model";
-        find.id = "mfind-" + id;
-        find.setAttribute("aria-label", "Find a model for " + product(id));
-        results.setAttribute("aria-live", "polite");
-        find.oninput = () => {
-          const q = find.value.trim();
-          const hits = reply.ids.filter((m) => m.toLowerCase().includes(q.toLowerCase()));
-          // A short id may also be the prefix of many longer ones.
-          if (hits.indexOf(q) >= 8) hits.unshift(...hits.splice(hits.indexOf(q), 1));
-          results.replaceChildren(own, ...hits.slice(0, 8).map((m) => row(m, m)));
-          if (hits.length > 8) results.append(el("div", "row dim", hits.length - 8 + " more match. Keep typing."));
-          if (q && reply.open && !hits.includes(q)) results.append(button("Use as typed", () => use(q)));
-          else if (!hits.length) results.append(el("div", "row dim", "No model by that name."));
+  const option = state.effortOptions[id];
+  const reason = el("small", "");
+  reason.setAttribute("role", "status");
+  const note = () =>
+    option?.perModel && !models[id]
+      ? product(id) + " picks the model, so this list includes levels from every model it lists."
+      : option?.note || "";
+  reason.textContent = note();
+  function levels(reply) {
+    if (option?.inId && new RegExp(option.inId).test(models[id])) return [];
+    const all = reply?.efforts;
+    if (!all || Array.isArray(all)) return all;
+    if (!models[id]) return [...new Set(Object.values(all).flat())];
+    return Object.hasOwn(all, models[id]) ? all[models[id]] : null;
+  }
+  const effort = option && field("Effort", efforts, "e");
+  const model = field("Model", models, "m");
+  if (!effort) return model.box;
+  effort.box.append(reason);
+  return el("div", "picks", model.box, effort.box);
+
+  function field(label, values, prefix) {
+    const isEffort = values === efforts;
+    const now = el("span", "grow", values[id] || "Its own default");
+    const panel = el("div", isEffort ? "field efforts" : "field models");
+    panel.hidden = true;
+    let request = 0;
+    const change = button(
+      "Change",
+      async () => {
+        const mine = ++request;
+        panel.hidden = !panel.hidden;
+        change.textContent = panel.hidden ? "Change" : "Close";
+        change.setAttribute("aria-expanded", String(!panel.hidden));
+        if (panel.hidden) return;
+        let reply;
+        const use = (m) => {
+          values[id] = m;
+          reason.textContent = note();
+          if (!isEffort && effort) {
+            const choices = levels(reply);
+            if (efforts[id] && choices && !choices.includes(efforts[id])) {
+              reason.textContent = (m || product(id)) + " does not take " + efforts[id] + ". " + note();
+              efforts[id] = "";
+              effort.now.textContent = "Its own default";
+            }
+            if (!effort.panel.hidden) effort.change.click();
+          }
+          now.textContent = m || "Its own default";
+          describe();
+          change.click();
+          change.focus();
+          edited();
         };
-        panel.replaceChildren(find, results, hint);
-        find.oninput();
-        if (document.activeElement === change) find.focus();
-      } catch {
-        hint.textContent = "Could not read the model list. Close and try again.";
-      }
-    },
-    "Change model for " + product(id),
-  );
-  change.id = "mchange-" + id;
-  change.setAttribute("aria-expanded", "false");
-  return el("div", "field", el("b", "", "Model"), el("div", "row", now, change), panel);
+        const row = (label, m) =>
+          el(
+            "div",
+            "row",
+            el("span", "grow", label),
+            values[id] === m ? "In use" : button("Use", () => use(m), "Use " + label),
+          );
+        const hint = el("small", "", "Asking " + product(id) + "…");
+        hint.setAttribute("role", "status");
+        const own = row("Its own default", "");
+        panel.replaceChildren(own, hint);
+        try {
+          reply = await (await fetch("/api/models?harness=" + encodeURIComponent(id))).json();
+          if (mine !== request) return;
+          if (!reply.ok) {
+            hint.textContent = reply.message;
+            return;
+          }
+          if (isEffort) {
+            const choices = levels(reply);
+            if (option.typed && !choices) {
+              const input = el("input");
+              input.type = "text";
+              input.id = "etype-" + id;
+              input.value = values[id];
+              input.placeholder = "Enter a level";
+              input.setAttribute("aria-label", "Effort for " + product(id));
+              const apply = button("Use", () => use(input.value.trim()), "Use typed effort for " + product(id));
+              input.oninput = () => {
+                apply.disabled = !input.value.trim();
+              };
+              input.oninput();
+              panel.replaceChildren(own, el("div", "row", input, apply));
+              if (document.activeElement === change) input.focus();
+            } else if (!choices) hint.textContent = "Could not read the effort levels from " + product(id) + ".";
+            else if (!choices.length) hint.textContent = "This model takes no separate effort.";
+            else panel.replaceChildren(own, ...choices.map((level) => row(level, level)));
+            return;
+          }
+          hint.textContent = "Read with " + reply.asked + (reply.open ? ". You can also use a full model name." : ".");
+          const find = el("input"),
+            results = el("div", "rows");
+          find.type = "search";
+          find.placeholder = "Find a model";
+          find.id = "mfind-" + id;
+          find.setAttribute("aria-label", "Find a model for " + product(id));
+          results.setAttribute("aria-live", "polite");
+          find.oninput = () => {
+            const q = find.value.trim();
+            const hits = reply.ids.filter((m) => m.toLowerCase().includes(q.toLowerCase()));
+            // A short id may also be the prefix of many longer ones.
+            if (hits.indexOf(q) >= 8) hits.unshift(...hits.splice(hits.indexOf(q), 1));
+            results.replaceChildren(own, ...hits.slice(0, 8).map((m) => row(m, m)));
+            if (hits.length > 8) results.append(el("div", "row dim", hits.length - 8 + " more match. Keep typing."));
+            if (q && reply.open && !hits.includes(q)) results.append(button("Use as typed", () => use(q)));
+            else if (!hits.length) results.append(el("div", "row dim", "No model by that name."));
+          };
+          panel.replaceChildren(find, results, hint);
+          find.oninput();
+          if (document.activeElement === change) find.focus();
+        } catch {
+          hint.textContent = isEffort
+            ? "Could not read the effort levels. Close and try again."
+            : "Could not read the model list. Close and try again.";
+        }
+      },
+      "Change " + label.toLowerCase() + " for " + product(id),
+    );
+    change.id = prefix + "change-" + id;
+    change.setAttribute("aria-expanded", "false");
+    return { now, change, panel, box: el("div", "field", el("b", "", label), el("div", "row", now, change), panel) };
+  }
 }
 function harnesses(c) {
   // The host offers only eligible leads. Installed programs include ones the owner has turned off.
@@ -881,6 +983,7 @@ function harnesses(c) {
   ];
   enabled = Object.fromEntries(installed.map((h) => [h, !c.harnesses || c.harnesses.includes(h)]));
   models = Object.fromEntries(installed.map((h) => [h, c.models[h] || ""]));
+  efforts = Object.fromEntries(installed.map((h) => [h, c.efforts[h] || ""]));
   badge("harnesses", installed.length);
   const lead = $("lead");
   const describe = [];
@@ -927,6 +1030,7 @@ function harnesses(c) {
             version ? "Version " + version : "",
             accounts.length + " account" + (accounts.length === 1 ? "" : "s"),
             models[id] || "Its own default model",
+            efforts[id],
           ]
             .filter(Boolean)
             .join(" · "),

@@ -519,6 +519,7 @@ export function host(d: Deps): Host {
       place: place(taskId),
       env: d.env,
       log: d.log,
+      ...(cfg.efforts[driver.name] && { effort: cfg.efforts[driver.name]! }),
       ...(cfg.models[driver.name] && { model: cfg.models[driver.name]! }),
     };
     return settings;

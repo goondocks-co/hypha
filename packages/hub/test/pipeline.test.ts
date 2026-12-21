@@ -149,6 +149,27 @@ describe("the pipeline", () => {
       expect(page).not.toContain("older than the hub");
     }));
 
+  it("shows harness product names and escapes unrecognized harness IDs on Hosts", () =>
+    world(async ({ c, host }) => {
+      const harnesses = [
+        "claude",
+        "codex",
+        "opencode",
+        "antigravity",
+        "kiro",
+        "grok",
+        "pi",
+        "Future<&>",
+        "constructor",
+      ];
+      host("U1", "first", { harnesses });
+      const b = pipeline.board(c, "U1", "T0");
+      expect(b.hosts[0]?.harnesses).toEqual(harnesses);
+      expect(pipeline.render(b, new URLSearchParams("view=hosts"))).toContain(
+        '<div data-label="Leads with">Claude Code, Codex, OpenCode, Antigravity, Kiro, Grok Build, Pi, Future&#60;&#38;&#62;, constructor</div>',
+      );
+    }));
+
   it("counts hosts by state and offers even a project with only a host", () =>
     world(async ({ c, host, clock }) => {
       const page = (rest = "") =>

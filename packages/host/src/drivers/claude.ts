@@ -1,7 +1,8 @@
 // Claude Code as a lead: `claude -p` with streamed JSON, continued with --resume.
-import { claudeList } from "./model-lists";
+import { effortsInHelp, claudeList } from "./model-lists";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { HARNESS_PRODUCTS } from "@hypha/protocol";
 import { real } from "../sandbox/shared";
 import type { Driver, Setup, Turn, Step } from "./index";
 
@@ -9,9 +10,9 @@ const files = (s: Setup) => ({ instructions: join(s.dir, "instructions.md"), mcp
 
 export const claude: Driver = {
   name: "claude",
-  product: "Claude Code",
+  product: HARNESS_PRODUCTS.claude,
   bin: "claude",
-  models: { command: ["claude", "--help"], read: claudeList, open: true },
+  models: { command: ["claude", "--help"], read: claudeList, effort: { read: effortsInHelp }, open: true },
   reports: { cost: true, running: true },
 
   // Its docs: with `CLAUDE_CONFIG_DIR` set, every `~/.claude` path lives under that folder instead. The default
@@ -106,6 +107,7 @@ export const claude: Driver = {
       "--mcp-config",
       f.mcp,
       "--strict-mcp-config",
+      ...(s.effort ? ["--effort", s.effort] : []),
       ...(s.model ? ["--model", s.model] : []),
       ...(session ? ["--resume", session] : []),
     ];

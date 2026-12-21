@@ -7,6 +7,17 @@ release they lead to.
 
 ## Unreleased
 
+## v0.15.1 — 2026-12-21
+
+[Full notes](docs/releases/v0.15.1.md)
+
+- A host's page has an Effort row beside each harness's model, for a harness that can be told one. The
+  levels are the chosen model's, read from the harness; picking a model that does not take the level puts
+  it back to the default and says why. Grok Build lists no levels, so its level is typed. It is `efforts`
+  in `host.json`.
+- The hub's Hosts page names what a machine leads with by product name, as the host's own page does, from
+  one list both read. A harness the hub does not know is shown as given.
+
 ## v0.15.0 — 2026-12-20
 
 [Full notes](docs/releases/v0.15.0.md)

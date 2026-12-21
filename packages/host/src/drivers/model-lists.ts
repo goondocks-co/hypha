@@ -24,16 +24,31 @@ export function claudeList(text: string): string[] | null {
   return aliases?.length ? aliases : null;
 }
 
-export function codexList(text: string): string[] | null {
+export function effortsInHelp(text: string) {
+  return text.match(/--effort\b[^(]*\((?:e\.g\.\s*)?([a-z]+(?:,\s*[a-z]+)+)\)/i)?.[1]?.split(/,\s*/) ?? null;
+}
+
+function codexRows(text: string) {
   const reply = modelJson(text),
     rows = fields(reply).models ?? reply;
-  return Array.isArray(rows)
-    ? rows
-        .map(fields)
-        .filter((m) => m.visibility !== "hide")
-        .map((m) => m.slug ?? m.id)
-        .filter(nonempty)
-    : null;
+  return Array.isArray(rows) ? rows.map(fields).filter((m) => m.visibility !== "hide") : null;
+}
+export function codexList(text: string) {
+  return (
+    codexRows(text)
+      ?.map((m) => m.slug ?? m.id)
+      .filter(nonempty) ?? null
+  );
+}
+export function codexEfforts(text: string) {
+  const levels = Object.fromEntries(
+    (codexRows(text) ?? []).flatMap((m) => {
+      const id = m.slug ?? m.id,
+        list = m.supported_reasoning_levels;
+      return nonempty(id) && Array.isArray(list) ? [[id, list.map((e) => fields(e).effort ?? e).filter(nonempty)]] : [];
+    }),
+  );
+  return Object.keys(levels).length ? levels : null;
 }
 
 export function kiroList(text: string): string[] | null {

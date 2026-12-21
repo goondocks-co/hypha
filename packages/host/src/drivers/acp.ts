@@ -18,8 +18,9 @@
 // Either could be a row here: nothing below is about the four that are.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { HARNESS_PRODUCTS } from "@hypha/protocol";
 import { BUILT } from "../version";
-import { agyList, grokList, kiroList, opencodeList } from "./model-lists";
+import { effortsInHelp, agyList, grokList, kiroList, opencodeList } from "./model-lists";
 import type { Driver, ModelList, Setup, Step, Turn, Usage } from "./index";
 
 /** What a turn's client is told, in a file in the task's own folder (never in the harness's). */
@@ -35,6 +36,7 @@ export interface Conf {
    */
   inPrompt: boolean;
   model?: string;
+  effort?: string;
   hub: { url: string; tokenEnv: string };
 }
 
@@ -60,6 +62,7 @@ export interface Agent {
   /** Its program, and the words after it that make it speak the protocol on its own input and output. */
   bin: string;
   speak: string[];
+  effortArgs?(level: string): string[];
   /** Asks it whether it is signed in: ends with 0 only when it is. Left out: it works with no sign-in, and is not asked. */
   signedIn?: string[];
   models?: ModelList;
@@ -109,7 +112,7 @@ export const AGENTS: Agent[] = [
   {
     // Tried with 1.18.21. It works with no sign-in on its own free models, so it is not asked for one.
     name: "opencode",
-    product: "OpenCode",
+    product: HARNESS_PRODUCTS.opencode,
     bin: "opencode",
     models: { command: ["opencode", "models"], read: opencodeList, open: true },
     speak: ["acp"],
@@ -142,7 +145,7 @@ export const AGENTS: Agent[] = [
   {
     // Tried with 1.6.1.
     name: "antigravity",
-    product: "Antigravity",
+    product: HARNESS_PRODUCTS.antigravity,
     bin: "agy",
     models: { command: ["agy", "models"], read: agyList, open: false },
     speak: ["acp"],
@@ -162,10 +165,20 @@ export const AGENTS: Agent[] = [
   {
     // Tried with 3.0.0. It counts credits, not tokens or money.
     name: "kiro",
-    product: "Kiro",
+    product: HARNESS_PRODUCTS.kiro,
     bin: "kiro-cli",
-    models: { command: ["kiro-cli", "chat", "--list-models", "--format", "json"], read: kiroList, open: false },
+    models: {
+      command: ["kiro-cli", "chat", "--list-models", "--format", "json"],
+      read: kiroList,
+      effort: {
+        command: ["kiro-cli", "chat", "--help"],
+        read: effortsInHelp,
+        note: "Kiro also uses the level you pick here as its default for this model outside Hypha.",
+      },
+      open: false,
+    },
     speak: ["acp"],
+    effortArgs: (level) => ["--effort", level],
     signedIn: ["kiro-cli", "whoami"],
     instructions: "file",
     // The preset is a list: a single name is taken and ignored.
@@ -185,10 +198,22 @@ export const AGENTS: Agent[] = [
   {
     // Tried with 2.0.25.
     name: "grok",
-    product: "Grok Build",
+    product: HARNESS_PRODUCTS.grok,
     bin: "grok",
-    models: { command: ["grok", "models"], read: grokList, open: true },
+    models: {
+      command: ["grok", "models"],
+      read: grokList,
+      effort: {
+        note: "Grok Build lists no effort levels. If the model does not take the level you enter, it uses its own default.",
+        inId: /-(minimal|low|medium|high|xhigh|max)(?:-[a-z0-9]+)?$/,
+      },
+      open: true,
+    },
     speak: ["agent", "stdio"],
+    // The flag can change the owner's defaults. The overlay lasts only for this process.
+    env(c) {
+      return c.effort ? { GROK_CONFIG: JSON.stringify({ models: { default_reasoning_effort: c.effort } }) } : {};
+    },
     // Asked as JSON, which ends with 1 when nobody is signed in; as text it ends with 0 either way. Not
     // `grok agent status`: that is a prompt to the agent, and begins a session each time it is asked.
     signedIn: ["grok", "whoami", "--format", "json"],
@@ -272,6 +297,7 @@ export function acp(a: Agent, client: string[] = CLIENT): Driver {
         cwd: s.cwd,
         instructions: f.instructions,
         inPrompt: a.instructions === "file" && !inFolder(s.cwd, s.instructions),
+        ...(s.effort && a.models?.effort && { effort: s.effort }),
         ...(s.model && { model: s.model }),
         hub: s.hub,
       };
