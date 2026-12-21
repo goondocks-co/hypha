@@ -162,10 +162,11 @@ it("retries a missed success notice without repeating the deployment", async () 
 it("keeps direct deployments private and reconciles a lost response after the Worker switches", async () => {
   const f = fixture();
   f.live.direct = true;
-  const deploy = vi.fn(async (_m: Release, id: string, active: () => boolean) => {
+  const deploy = vi.fn(async (_m: Release, id: string, active: () => boolean, progress: (step: "switch") => void) => {
     expect(active()).toBe(true);
     expect(f.store.read().attempt?.build).toBe(id);
     expect(approved(f.store.read(), f.live, id, f.io.now())).toBeNull();
+    progress("switch");
     f.live.release = release.release;
     f.live.build = id;
     throw new Error("lost response with sensitive details");
@@ -244,3 +245,57 @@ it.each(["success", "auth.test", "chat.postMessage"])(
     }
   },
 );
+
+it.each(["read upload", "switch"] as const)("keeps the last checkpoint after interruption at %s", async (step) => {
+  const f = fixture();
+  f.live.direct = true;
+  let snapshot: Journal = {};
+  const deploy = vi.fn(
+    async (
+      _m: Release,
+      _id: string,
+      _active: () => boolean,
+      progress: (step: "upload" | "read upload" | "check deployment" | "switch") => void,
+    ) => {
+      progress(step === "switch" ? "check deployment" : "upload");
+      progress(step);
+      snapshot = f.store.read();
+    },
+  );
+  await check(f.store, f.live, { ...f.io, deploy }, true);
+  const restarted = fixture();
+  restarted.live.direct = true;
+  restarted.store.save(snapshot);
+  restarted.advance();
+  await check(restarted.store, restarted.live, { ...restarted.io, deploy }, false);
+  await check(restarted.store, restarted.live, { ...restarted.io, deploy }, true);
+  const j = restarted.store.read();
+  expect(j.progress).toEqual({ ...snapshot.progress, code: "interrupted" });
+  expect(j.message).toContain(step === "switch" ? "unconfirmed" : "No switch requested");
+  expect(j.held).toBe(release.release);
+  expect(deploy).toHaveBeenCalledTimes(1);
+});
+
+it("reports health after the running stamp settles a lost response", async () => {
+  const f = fixture();
+  f.live.direct = true;
+  await check(
+    f.store,
+    f.live,
+    {
+      ...f.io,
+      deploy: async (_m, id, _active, progress) => {
+        progress("switch");
+        f.live.release = release.release;
+        f.live.build = id;
+        throw new Error("private");
+      },
+    },
+    true,
+  );
+  f.io.healthy.mockResolvedValue(false);
+  f.advance();
+  await f.run(false);
+  expect(f.store.read().progress).toEqual({ last: "switch", step: "health", code: "expired" });
+  expect(f.store.read().message).toContain("Stopped at health");
+});

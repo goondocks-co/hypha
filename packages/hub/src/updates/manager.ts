@@ -1,3 +1,4 @@
+import { DeploymentError, type Step } from "./direct";
 import { compatible, isStable, newer, type Release, type Target } from "../../../../deploy/hub/release";
 
 const MINUTE = 60000;
@@ -6,7 +7,13 @@ const verificationFailure = "Hypha could not verify the latest hub release. Chec
 const updated = (release: string) => "Hypha updated the hub to " + release + ".";
 type Attempt = Target & { from: string; started: number; id: string; build?: string };
 export type Installation = { direct?: boolean; release: string; build?: string | undefined; automatic: boolean };
+type Progress = {
+  last?: Step;
+  step: Step;
+  code?: number | "expired" | "mismatch" | "unknown" | "refused" | "interrupted";
+};
 export type Journal = {
+  progress?: Progress;
   serving?: string;
   newest?: string;
   attempt?: Attempt;
@@ -24,10 +31,37 @@ export type Services = {
   now(): number;
   discover(): Promise<Release>;
   trigger(): Promise<string>;
-  deploy?(release: Release, id: string, active: () => boolean): Promise<void>;
+  deploy?(release: Release, id: string, active: () => boolean, progress: (step: Step) => void): Promise<void>;
   healthy(): Promise<boolean>;
   notify(message: string): Promise<boolean>;
 };
+
+function refused(code: Progress["code"]) {
+  return code === "refused" || (typeof code === "number" && code >= 400 && code < 500 && code !== 408);
+}
+function status(release: string, p: Progress) {
+  const stopped = p.code !== undefined;
+  const detail =
+    "Hypha " +
+    release +
+    ". Last completed step: " +
+    (p.last ?? "none") +
+    ". " +
+    (stopped ? "Stopped at " : "Current step: ") +
+    p.step +
+    (stopped ? " (" + p.code + ")" : "") +
+    ". ";
+  if (p.step === "health") return detail + "Check the serving release and hub health.";
+  if (p.step === "switch") {
+    return (
+      detail +
+      (refused(p.code)
+        ? "Cloudflare refused the switch. Check Worker permissions and deployment history."
+        : "The switch is unconfirmed. Check the serving release and Cloudflare deployments before retrying.")
+    );
+  }
+  return detail + "No switch requested. Check Worker permissions, bindings and deployment history.";
+}
 
 function hold(j: Journal, release: string) {
   if (!j.held || newer(release, j.held)) j.held = release;
@@ -64,11 +98,17 @@ export async function check(store: Store, live: Installation, io: Services, dail
   const pending = j.attempt;
   if (pending) {
     if (live.release === pending.release && pending.build && live.build === pending.build) {
+      // A matching running stamp settles a lost switch response before the health check starts.
+      if (j.progress?.step === "switch") {
+        j.progress = { last: "switch", step: "health" };
+        store.save({ ...j, message: status(pending.release, j.progress) });
+      }
       const healthy = await io.healthy();
       j = store.read();
       if (j.attempt?.id !== pending.id) return;
       if (healthy) {
         delete j.attempt;
+        delete j.progress;
         j.serving = live.release;
         return report(j, updated(live.release));
       }
@@ -80,6 +120,10 @@ export async function check(store: Store, live: Installation, io: Services, dail
     delete j.attempt;
     hold(j, pending.release);
     j.serving = live.release;
+    if (j.progress) {
+      j.progress.code ??= j.progress.step === "health" ? "expired" : "interrupted";
+      return report(j, status(pending.release, j.progress) + " Automatic retries for this release are paused.");
+    }
     return report(
       j,
       "Hypha could not confirm the update to " +
@@ -140,23 +184,44 @@ export async function check(store: Store, live: Installation, io: Services, dail
   };
   // A self-deploy can interrupt this invocation before the API responds. Persist the expected
   // stamp first. The alarm, even after an ambiguous response, decides what actually took traffic.
-  if (live.direct) a.build = a.id;
-  store.save({ ...j, attempt: a, message: "Waiting for Hypha " + a.release + "." });
+  delete j.progress;
+  if (live.direct) {
+    a.build = a.id;
+    j.progress = { step: "preflight" };
+  }
+  store.save({
+    ...j,
+    attempt: a,
+    message: j.progress ? status(a.release, j.progress) : "Waiting for Hypha " + a.release + ".",
+  });
   await store.wake(a.started + 2 * MINUTE);
   if (live.direct) {
     const active = () => store.read().attempt?.id === a.id && io.now() < a.started + WINDOW;
-    try {
-      await io.deploy!(m, a.id, active);
-    } catch {
+    const progress = (step: Step) => {
       const current = store.read();
-      if (current.attempt?.id === a.id)
-        store.save({
-          ...current,
-          message:
-            "Checking whether Cloudflare applied Hypha " +
-            a.release +
-            ". If unchanged, check the Worker token and deployment history.",
-        });
+      if (current.attempt?.id !== a.id) throw new DeploymentError("expired");
+      const last = current.progress?.step;
+      if (!last || last === step) return;
+      current.progress = { last, step };
+      store.save({ ...current, message: status(a.release, current.progress) });
+    };
+    try {
+      await io.deploy!(m, a.id, active, progress);
+    } catch (error) {
+      const current = store.read();
+      if (current.attempt?.id !== a.id || !current.progress) return;
+      const p = current.progress;
+      const code = error instanceof DeploymentError ? error.code : "unknown";
+      p.code = typeof code === "number" && (!Number.isInteger(code) || code < 100 || code > 599) ? "unknown" : code;
+      const message = status(a.release, p);
+      if (p.step === "health" || (p.step === "switch" && !refused(p.code))) {
+        // Only the serving build stamp and health check can settle an ambiguous POST.
+        store.save({ ...current, message });
+        return;
+      }
+      delete current.attempt;
+      hold(current, a.release);
+      await report(current, message + " Automatic retries for this release are paused.");
     }
     return;
   }
