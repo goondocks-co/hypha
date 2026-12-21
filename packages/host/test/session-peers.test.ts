@@ -135,6 +135,37 @@ it("keeps the earlier mark when the prompt could not write the words", async () 
   expect(requests().map((r) => r.seen)).toEqual([undefined, "1", "1"]);
 });
 
+it("returns the Claude tool result promptly when acknowledgement stalls and never replays it", async () => {
+  const env = { CLAUDE_CODE_SESSION_ID: session };
+  const news = claude.hooks.PostToolUse.at(-1)!.hooks[0]!;
+  await m.run(sh, declare, {}, env);
+  await m.run(sh, prompt, {}, env);
+  const waiter = m.start(sh, claude.hooks.SessionStart[0]!.hooks[1]!.command, {}, env);
+  try {
+    await m.until(() => existsSync(join(m.top, "state", "sessions", "news-" + session)), 8000);
+    await m.run(sh, claude.hooks.SessionStart[0]!.hooks[1]!.command, {}, { ...env, HYPHA_WAKE_MIN: "0" });
+    m.hub.given = ["an offer waiting", "work in a turn", "a session listed"];
+    const slow = Promise.withResolvers<void>();
+    m.hub.on.ack = () => Promise.race([slow.promise, Bun.sleep(3500)]);
+    const start = performance.now();
+    const result = await m.run(sh, news.command, { hook_event_name: "PostToolUse" }, env);
+    expect(performance.now() - start).toBeLessThan(2500);
+    expect(result.out).toContain("Is the build green?");
+    expect(result.out).toContain("Fixing the build");
+    slow.resolve();
+    m.hub.given = ["an offer waiting", "a lead ended", "a session listed"];
+    const replay = await m.run(sh, prompt, {}, env);
+    expect(replay.out).not.toContain("Is the build green?");
+    expect(replay.out).toContain("Ended: app-ann-2");
+    expect(m.hub.routes().filter((r) => r === "ack")).toHaveLength(2);
+    expect("timeout" in news && news.timeout).toBeGreaterThan(5);
+  } finally {
+    m.hub.given = ["a session listed"];
+    await m.run(sh, claude.hooks.SessionEnd[0]!.hooks[0]!.command, {}, env);
+    await waiter.done;
+  }
+}, 20000);
+
 for (const shell of SHELLS)
   it(
     "shows changed work only at a live Claude tool result in " + shell.name,

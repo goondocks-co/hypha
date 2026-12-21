@@ -49,6 +49,8 @@ export interface Io {
   stdin: () => Promise<string>;
   out: (text: string) => void;
   cwd: string;
+  /** All requests of one synchronous hook share the same deadline, including retries. */
+  until?: number;
 }
 
 interface Answer {
@@ -58,7 +60,14 @@ interface Answer {
   given: string;
 }
 
-type At = { hub: string; token: string };
+type At = { hub: string; token: string; until?: number };
+
+/** Leave time for the harness to take the output even when a hub is slow.
+ * A prompt may list the session again and read the inbox twice. */
+function connection(io: Io): At | null {
+  const at = place.signIn();
+  return at && io.until !== undefined ? { ...at, until: io.until } : at;
+}
 
 /** One call of a hook route. Null: the hub could not be reached, or did not answer in time. */
 async function ask<R extends HookRoute>(
@@ -69,6 +78,8 @@ async function ask<R extends HookRoute>(
   ms: number,
   stop?: AbortSignal,
 ): Promise<Answer | null> {
+  if (at.until !== undefined) ms = Math.min(ms, Math.floor(at.until - performance.now()));
+  if (ms <= 0) return null;
   const call = hookCall(route, fields);
   try {
     const r = await fetch(at.hub + call.path, {
@@ -124,17 +135,43 @@ interface Standing {
   mode: place.Mode;
   source: string;
   fromDefault?: boolean;
+  provisional?: true;
   lead: string | null;
 }
 
-function standing(project: string, input: Pick<Input, "session" | "headless">, env: NodeJS.ProcessEnv): Standing {
+function standing(
+  project: string,
+  input: Pick<Input, "session" | "headless">,
+  env: NodeJS.ProcessEnv,
+  before: place.Entry | null,
+): Standing {
   const choice = place.chosen(project),
-    lead = place.launcher(env, input.session, Object.keys(SESSION_DRIVERS)),
+    // A record from before we kept the name still tells us this was a worker.
+    lead =
+      before?.lead ??
+      (before && !before.off && before.kind === "worker"
+        ? ""
+        : place.launcher(env, input.session, Object.keys(SESSION_DRIVERS))),
     mode = choice ?? place.defaultMode();
   if (env.HYPHA_MODE)
     return { project, lead, mode: place.isMode(env.HYPHA_MODE) ? env.HYPHA_MODE : "off", source: "HYPHA_MODE" };
-  if (!choice && input.headless)
-    return { project, lead, mode: "off", source: "unattended run without a project choice" };
+  if (!choice && mode !== "off") {
+    if (input.headless === true || before?.headless)
+      return { project, lead, mode: "off", source: "unattended run without a project choice" };
+    // A detached waiter has no rollout. Only a positive identification in a
+    // previous hook can stand in for it. An explicit opt-in proves nothing.
+    if (
+      (input.headless === "unknown" && before?.headless !== false) ||
+      (before?.off && before.provisional && input.headless !== false)
+    )
+      return {
+        project,
+        lead,
+        mode: "off",
+        source: "Codex has not identified an interactive or unattended run yet",
+        provisional: true,
+      };
+  }
   if (mode !== "off" && lead !== null)
     return { project, lead, mode: "listed", source: lead ? `launched by ${lead}` : "worker whose launcher is unknown" };
   return { project, lead, mode, source: choice ? "project choice" : "machine default", fromDefault: !choice };
@@ -190,7 +227,10 @@ async function enter(
     hub: at.hub,
     as,
     harness: d.name,
-    ...(input.headless && { headless: true as const }),
+    ...(s.lead !== null && { lead: s.lead }),
+    ...(typeof input.headless === "boolean"
+      ? { headless: input.headless }
+      : before?.headless !== undefined && { headless: before.headless }),
     ...pidOf(fresh ? null : before),
     ...(!fresh &&
       before &&
@@ -245,7 +285,7 @@ async function bury(at: At, io: Io, but: string): Promise<void> {
         ? { status: 200 }
         : await ask(at, harness, "declare", ended(k, entry, harness, io.env), 2300);
       // Not reached: left for the next session's first hook to say.
-      if (a && a.status < 500) place.forget(k);
+      if (a && a.status < 500) place.finish(k, entry);
     }),
   );
 }
@@ -288,7 +328,7 @@ function listed(
 ): { k: string; entry: place.Entry | null; at: At | null; mine: boolean; holds: boolean } {
   const k = place.key(d.name, input.session),
     entry = place.entry(k),
-    at = place.signIn();
+    at = connection(io);
   const mine =
     !!entry &&
     !entry.off &&
@@ -301,7 +341,7 @@ function listed(
     !!entry &&
     !entry.off &&
     // The choice itself may have changed since: a session listed under one is not kept in it under another.
-    standing(entry.project, input, io.env).mode === entry.mode;
+    standing(entry.project, input, io.env, entry).mode === entry.mode;
   return { k, entry, at, mine, holds };
 }
 
@@ -355,7 +395,7 @@ async function peers(k: string, e: Listed, at: At, turn = false, stop?: AbortSig
     e.harness ?? "",
     "peers",
     { agent: e.agent, session: k, ...(e.seen && { seen: e.seen }), ...(turn && { turn: "1" }) },
-    1500,
+    turn ? 1000 : 1500,
     stop,
   );
   if (stop?.aborted) return;
@@ -383,7 +423,8 @@ async function peers(k: string, e: Listed, at: At, turn = false, stop?: AbortSig
 
 async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[]): Promise<place.Entry | null> {
   const k = place.key(d.name, input.session),
-    s = standing(place.project(input.cwd).name, input, io.env),
+    before = place.entry(k),
+    s = standing(place.project(input.cwd).name, input, io.env, before),
     quiet = !!pending,
     say = (text: string) => (pending ? pending.push(text) : io.out(d.say("declare", text)));
   if (!quiet) {
@@ -398,11 +439,17 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
   if (s.mode !== "reachable" && s.mode !== "listed") {
     // It may have been listed until now (the person chose off in this very session): then it leaves.
     await gone(d, input, io);
-    const off = { off: true as const, project: s.project, ...(input.headless && { headless: true as const }) };
+    const off = {
+      off: true as const,
+      project: s.project,
+      ...(s.lead !== null && { lead: s.lead }),
+      ...(s.provisional && { provisional: true as const }),
+      ...((input.headless === true || before?.headless) && { headless: true as const }),
+    };
     place.record(k, off);
     return off;
   }
-  const at = place.signIn();
+  const at = connection(io);
   if (!at) {
     // No record: the hook of the next prompt looks again, and lists the session once the machine is signed in.
     if (!quiet)
@@ -485,11 +532,13 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
   // Twice at most, in case a name went to another session while this one was quiet.
   for (let turn = 0; turn < 2; turn++) {
     let { entry, at, holds } = listed(d, input, io);
-    if (entry?.off) break;
+    // A real opt-out lasts for this session. Only an unreadable rollout
+    // can be reconsidered when a prompt finally brings readable metadata.
+    if (entry?.off && (!entry.provisional || typeof input.headless !== "boolean")) break;
     if (!holds) {
       if (during) break;
       entry = await declare(d, input, io, pending);
-      at = place.signIn();
+      at = connection(io);
     }
     if (!entry || entry.off || !at || entry.mode !== "reachable") break;
     if (tool && !due(entry)) return;
@@ -499,7 +548,7 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
     // whatever news is ready in the same round of I/O. Leave the rest for later.
     const stop = new AbortController();
     const reading = peers(k, entry, at, during, stop.signal);
-    const a = await ask(at, d.name, "inbox", { ...me, wait: "0" }, tool ? 1500 : holds ? 6000 : 4000);
+    const a = await ask(at, d.name, "inbox", { ...me, wait: "0" }, tool ? 1000 : holds ? 6000 : 4000);
     if (during && batch(a)) setTimeout(() => stop.abort(), 1).unref();
     const news = await reading;
     if (isRenamed(a)) {
@@ -532,7 +581,7 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
       pending.length = 0;
     };
     if (a && isRefusal(a)) pending.push(refused(a, "give this session what arrives for it", d));
-    if (batch(a)) await deliver(d, input, io, k, at, me.agent, a, current, show);
+    if (batch(a)) await deliver(d, input, io, k, at, me.agent, a, current, show, tool ? 250 : 1000);
     if (!shown && current()) show();
     if (!tool && !during && entry.kind === "session" && current())
       place.active(k, "show" in d.wake ? crypto.randomUUID() : (input.turn ?? ""));
@@ -560,6 +609,7 @@ async function deliver(
   a: Answer,
   current: () => boolean,
   show?: (text: string) => void,
+  ackMs = 4000,
 ): Promise<boolean> {
   const log = place.delivery(k, at.hub, agent);
   // A Codex nudge can itself run the prompt hook before the server answers. Do not hold
@@ -604,7 +654,7 @@ async function deliver(
   } finally {
     lock.release();
   }
-  if (isRenamed(await ask(at, d.name, "ack", { agent, session: k, ids: a.given }, 4000))) lose(k);
+  if (isRenamed(await ask(at, d.name, "ack", { agent, session: k, ids: a.given }, ackMs))) lose(k);
   return woke;
 }
 
@@ -737,9 +787,9 @@ async function end(d: SessionDriver, input: Input, io: Io): Promise<void> {
     place.flag("rearm", input.session, false);
     place.flag("news", input.session, false);
   }
-  place.forget(k); // the waiter and the keepers see this and end
+  place.finish(k, entry); // the waiter and the keepers see this and end
   // Whatever the project chose since it was listed: the usual way to choose is in a session, which then closes.
-  if (mine && entry && !entry.off && at) await ask(at, d.name, "declare", ended(k, entry, d.name, io.env), 2300);
+  if (mine && entry && !entry.off && at) await ask(at, d.name, "declare", ended(k, entry, d.name, io.env), 1500);
 }
 
 /**
@@ -856,8 +906,7 @@ async function status(d: SessionDriver, args: string[], io: Io): Promise<number>
   );
   const entry = session ? place.entry(place.key(d.name, session)) : null;
   const input = { ...d.current(io.env), session };
-  if (entry?.headless) input.headless = true;
-  const s = standing(p.name, input, io.env);
+  const s = standing(p.name, input, io.env, entry);
   say(`Mode: ${s.mode} (from ${s.source})`);
   if (entry && !entry.off && entry.lost)
     say(
@@ -888,7 +937,8 @@ function headers(d: SessionDriver, args: string[], io: Io): number {
   if (d.signIn !== "machine") return none();
   const at = place.signIn(),
     p = place.project(args[0] || io.cwd),
-    mode = standing(p.name, d.current(io.env), io.env).mode,
+    input = d.current(io.env),
+    mode = standing(p.name, input, io.env, input.session ? place.entry(place.key(d.name, input.session)) : null).mode,
     to = d.connectsTo?.(io.env);
   if (!at || (mode !== "reachable" && mode !== "listed")) return none();
   if (to && !(to === at.hub || to.startsWith(at.hub + "/"))) return none();
@@ -1006,6 +1056,11 @@ export async function session(argv: string[], io: Io): Promise<number> {
   if (!EVENTS.includes(what as Event) || args.length) return 0;
   try {
     if (io.env.HYPHA_TASK_ID) return 0;
+    // Count the work before the first request too. Old Claude hooks allow
+    // five seconds for news. Neither harness allows more than fifteen for a prompt.
+    const budget =
+      what === "news" ? 1250 : what === "end" ? 1500 : what === "declare" || what === "context" ? 12000 : 0;
+    if (budget) io = { ...io, until: performance.now() + budget };
     const data = what === "wake" && io.env.HYPHA_SESSION_WAITER ? io.env.HYPHA_SESSION_INPUT : undefined;
     const input = d.read(what as Event, data ?? (await io.stdin()), io.env);
     if (what === "skill") return (skill(d, input, io), 0);
