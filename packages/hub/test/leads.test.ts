@@ -113,7 +113,10 @@ it("orders 120 leads by presence and last heard, lets them lapse silently and re
     const refreshed = await poll();
     expect(refreshed.body).toContain("lead-0 (yours, here");
     expect(refreshed.body.indexOf("lead-0 ")).toBeLessThan(refreshed.body.indexOf("lead-118 "));
-    expect(page(w, "U1", "&state=here")).toContain("1–1 of 1");
+    const alone = page(w, "U1", "&state=here");
+    expect(alone.match(/<div class="entry"><div><strong>/g)).toHaveLength(1);
+    expect(alone).toContain("<strong>lead-0</strong>");
+    expect(alone).not.toContain('class="row pages"');
     w.clock.at += people.QUIET_MS;
     await ann("declare", { agent, working_on: "Testing" });
     expect((await poll(refreshed.mark)).body).toBe("");
