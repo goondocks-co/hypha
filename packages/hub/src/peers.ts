@@ -106,6 +106,7 @@ export async function peers(
     [...addresses.values()].map((a) => [String(a.address), String(a.project ?? "").toLowerCase()]),
   );
   const next = new Map(previous?.map((a) => [a.address, a]));
+  const ended = new Set(Array.isArray(saved) ? [] : saved?.ended);
   const absent = new Map(next);
   const news: string[] = [];
   for (const a of leads) {
@@ -126,6 +127,9 @@ export async function peers(
     const joined = !old || (old.returned ?? 0) !== lead.returned;
     if (!joined && old.name === lead.name && old.work === lead.work) continue;
     if (initial || news.length < LIMIT) next.set(lead.address, lead);
+    // A turn can already tell the reader that a party returned. Clear its ending
+    // in that same mark, even if no ordinary poll comes before it ends again.
+    if (news.length < LIMIT) ended.delete(lead.address);
     const label = previous ? (joined ? "Joined: " : "Changed: ") : "";
     news.push(
       `${label}${a.name} (${people.whose(c, who.person, a.owner)}, ${a.here ? "here" : "away"}, ${a.available ? "reachable" : "not reachable"})` +
@@ -165,7 +169,6 @@ export async function peers(
     }
   let asked = Array.isArray(saved) ? undefined : saved?.asked;
   const involved = turn ? [] : [...agreements.entries(c, who.person, String(address))];
-  const ended = new Set(Array.isArray(saved) ? [] : saved?.ended);
   if (!turn) {
     // A party may be outside this project's directory. Its presence in the agreement
     // lets us report its ending and return, without showing its other work.
@@ -185,9 +188,9 @@ export async function peers(
       const visible = described(c, who.person, p);
       const name = `${visible.name} (${visible.owner})`;
       if (!p.info.ended) {
-        if (!("here" in visible) || (!next.has(key) && news.length >= LIMIT)) continue;
+        if (!p.listed || !("here" in visible) || news.length >= LIMIT) continue;
         ended.delete(key);
-        if (!next.has(key)) news.push(`Joined: ${name}.`);
+        news.push(`Joined: ${name}.`);
         continue;
       }
       const touched = involved.filter((e) => e.parties.some((p) => p.address === key));
@@ -202,7 +205,7 @@ export async function peers(
       const waits = touched.slice(0, LIMIT).map(({ agreement: a }) => {
         const terms = a.terms;
         const first = firstLine(terms).slice(0, 120);
-        return `${a.id} v${a.version} in ${a.conversation} remains open. ${a.waiting} ${JSON.stringify(first + (first.length < terms.length ? "…" : ""))}`;
+        return `${a.id} v${a.version} in ${a.conversation} remains open. ${a.waiting}\n${quote(first + (first.length < terms.length ? "…" : ""))}`;
       });
       if (touched.length > LIMIT)
         waits.push(`${touched.length - LIMIT} more. Call agreement with agent "${me}" alone.`);

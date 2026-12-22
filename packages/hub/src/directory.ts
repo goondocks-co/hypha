@@ -33,10 +33,16 @@ export async function learn(c: Ctx, read?: channels.Read, project?: string, ms =
   await learnChannels(c, read, [...new Set(needed.map((a) => a.channel))], ms);
 }
 
-export async function learnChannels(c: Ctx, read: channels.Read, wanted: string[], ms = LEARN_MS) {
+export async function learnChannels(
+  c: Ctx,
+  read: channels.Read,
+  wanted: string[],
+  ms = LEARN_MS,
+  limit = wanted.length,
+) {
   const turns = tried.get(c) ?? new Map<string, number>();
   tried.set(c, turns);
-  const waiting = wanted.sort((a, b) => (turns.get(a) ?? 0) - (turns.get(b) ?? 0));
+  const waiting = wanted.sort((a, b) => (turns.get(a) ?? 0) - (turns.get(b) ?? 0)).slice(0, limit);
   let turn = Math.max(0, ...turns.values());
   let late = false,
     timer: ReturnType<typeof setTimeout> | undefined;

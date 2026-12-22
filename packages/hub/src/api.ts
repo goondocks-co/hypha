@@ -117,6 +117,7 @@ export function enter(
   if (was && was.owner === who.person && was.kind !== "session" && was.kind !== "worker")
     return no("not_yours", `The name ${name} is your ${was.kind}'s. Ask for another for this session.`);
   if (was?.card.ended) handoffs.expire(c, who.person);
+  if (was && was.owner === who.person) people.remember(c, name, s.session);
   const r = people.declare(c, who.person, {
     name,
     ...(s.kind && { kind: s.kind }),
@@ -160,8 +161,8 @@ export async function call(
     return no("invalid", parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "));
   const a = parsed.data;
 
-  const reading = tool === "conversation" || tool === "agreement";
-  const talking = reading || (tool === "message" && !("task_id" in a && a.task_id !== undefined));
+  const exchange = tool === "conversation" || tool === "agreement";
+  const talking = exchange || (tool === "message" && !("task_id" in a && a.task_id !== undefined));
   if (
     who.taskId &&
     (tool === "handoff" || (talking && !first(c, "SELECT 1 FROM participants WHERE address=?", who.taskId)))
@@ -169,9 +170,10 @@ export async function call(
     return no("not_yours", "A task's own token may only talk in its task thread.");
   let me = "";
   if ("agent" in a && typeof a.agent === "string") {
-    if (reading && !people.mayActAs(c, who, a.agent.toLowerCase()))
+    if (exchange && !people.mayActAs(c, who, a.agent.toLowerCase()))
       return no("not_yours", "Use one of your own agents.");
-    const as = actAs(c, who, a.agent, heard && !reading);
+    const writing = tool === "agreement" && ("say" in a || "terms" in a);
+    const as = actAs(c, who, a.agent, heard && (!exchange || writing));
     if (!as.ok) return as;
     me = as.agent;
   }

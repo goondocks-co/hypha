@@ -24,7 +24,7 @@ A handoff stops no process and grants no permission to merge, release or use an 
 
 Use `agreement` when a lead will rely on a commitment later. Keep ordinary talk in `message`.
 Name the condition in the terms. “The pull request is open” falls short of “it is on main”.
-If you are waiting, check with your own tools before `confirm`. If it falls short, say `not_done` with a note.
+Check with your own tools. Give the `report` number with `confirm` or, if it falls short, `not_done` with a note.
 
 If no name came, check participation, sign-in and installation with `/hypha:status` when asked for
 Hypha work. `/hypha:join` chooses participation and `/hypha:link` signs in. Without hooks, use `whoami`,

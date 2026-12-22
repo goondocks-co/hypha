@@ -2,9 +2,9 @@
 // has its own votes. It cannot disturb the last agreement until the final vote comes in.
 import { quote } from "./quote";
 import type { Result, ToolArgs } from "@hypha/protocol";
-import type { Read } from "./channels";
+import { isChannel, MEMBERS_FRESH_MS, type Read } from "./channels";
 import * as conversations from "./conversations";
-import { first, rows, type Ctx } from "./db";
+import { first, rows, type Ctx, type Row } from "./db";
 import * as directory from "./directory";
 import { tripped } from "./messages";
 import { whose } from "./people";
@@ -21,6 +21,9 @@ type Statement = {
   task?: string;
   say: NonNullable<Input["say"]> | "propose";
   version: number;
+  // A change can take v1 straight to v3 if v2 was declined.
+  fromVersion?: number;
+  report?: number;
   at: number;
   terms?: string;
   note?: string;
@@ -57,7 +60,8 @@ function state(log: Statement[], count: number) {
     confirmed: number[] = [],
     withdrawing: number[] = [];
   let ended: "settled" | "ended" | undefined;
-  let latest = 0;
+  let latest = 0,
+    reports = 0;
   for (const s of log) {
     switch (s.say) {
       case "propose":
@@ -89,6 +93,7 @@ function state(log: Statement[], count: number) {
         break;
       case "done":
         done = s;
+        reports++;
         break;
       case "not_done":
         done = undefined;
@@ -102,7 +107,7 @@ function state(log: Statement[], count: number) {
     }
   }
   const current = (pending ?? agreed)!;
-  return { pending, agreed, done, confirmed, withdrawing, ended, current, latest };
+  return { pending, agreed, done, confirmed, withdrawing, ended, current, latest, reports };
 }
 
 function describe(c: Ctx, viewer: string, id: string, conversation: string, parties: Party[], log: Statement[]) {
@@ -133,7 +138,7 @@ function describe(c: Ctx, viewer: string, id: string, conversation: string, part
         agreed &&
           !pending &&
           (done
-            ? `${speaker(done)} reported v${agreed.version} done. Waiting for confirmation from ${others([done.party, ...confirmed])}.`
+            ? `${speaker(done)} reported v${agreed.version} done (report ${done.report}). Waiting for confirmation from ${others([done.party, ...confirmed])}.`
             : "Nobody has reported it done yet."),
       ]
         .filter(Boolean)
@@ -145,6 +150,7 @@ function describe(c: Ctx, viewer: string, id: string, conversation: string, part
     version: current.version,
     terms: current.terms,
     by: author(current),
+    ...(done && { report: done.report }),
     status: ended ?? (pending ? "waiting" : done ? "reported" : "agreed"),
     ...(standing && !ended && { agreed: standing }),
     waiting: wait,
@@ -158,7 +164,13 @@ function describe(c: Ctx, viewer: string, id: string, conversation: string, part
       accepted: current.accepted.includes(party),
       said: log
         .filter((s) => s.party === party)
-        .map(({ say, version, at, note }) => ({ say, version, at, ...(note && { note }) })),
+        .map(({ say, version, report, at, note }) => ({
+          say,
+          version,
+          at,
+          ...(report && { report }),
+          ...(note && { note }),
+        })),
     })),
     history: log,
   };
@@ -170,17 +182,103 @@ function seated(all: Party[], value: unknown) {
   return members.map((member) => all.find((p) => p.member === member)!);
 }
 
+const source = `FROM agreements a JOIN conversations c ON c.id=a.conversation AND c.closing=0
+    LEFT JOIN slack_threads t ON t.context_id=c.id`;
+const fields = "a.*, c.project, t.channel, t.thread_ts";
+
 export function* entries(c: Ctx, viewer: string, address?: string) {
-  const cache = new Map<string, Party[]>();
-  for (const row of rows(
+  yield* records(
     c,
-    `SELECT a.*, c.project, t.channel, t.thread_ts FROM agreements a
-    JOIN conversations c ON c.id=a.conversation AND c.closing=0
-    LEFT JOIN slack_threads t ON t.context_id=c.id
+    viewer,
+    rows(
+      c,
+      `SELECT ${fields} ${source}
     ${address ? "WHERE a.closed=0 AND a.conversation IN (SELECT conversation FROM participants WHERE address=?)" : ""}
     ORDER BY a.number DESC`,
-    ...(address ? [address] : []),
-  )) {
+      ...(address ? [address] : []),
+    ),
+    address,
+  );
+}
+
+// Counts and page boundaries must use the same audience as the records. Only the
+// selected page needs the parties' cards and the words of each statement.
+export function catalog(c: Ctx, viewer: string, leads: string[]) {
+  const shared = rows(
+    c,
+    `SELECT channel FROM slack_members JOIN slack_channels USING(channel)
+    WHERE person=? AND read_at>=?`,
+    viewer,
+    c.now() - MEMBERS_FRESH_MS,
+  )
+    .map((r) => String(r.channel))
+    .filter(isChannel);
+  const visible = `(EXISTS (SELECT 1 FROM participants WHERE conversation=c.id AND owner=?)
+    OR t.channel IN (SELECT value FROM json_each(?)))`;
+  const audience = [viewer, JSON.stringify(shared)];
+  // A lead link belongs to today's holder of an address, never to the next holder of a name.
+  const seats = `JOIN json_each(a.members) m JOIN participants p ON p.member=m.value
+    JOIN directory d ON d.address=p.address AND d.name IN (SELECT value FROM json_each(?))`;
+  return {
+    projects(includeClosed: boolean) {
+      return rows(
+        c,
+        `SELECT c.project, sum(1-a.closed) AS n ${source}
+        WHERE ${includeClosed ? "" : "a.closed=0 AND "}${visible} GROUP BY c.project`,
+        ...audience,
+      ).map((r) => ({ project: String(r.project ?? ""), open: Number(r.n) }));
+    },
+    byLead() {
+      return new Map(
+        rows(
+          c,
+          `SELECT d.name,count(*) AS n ${source} ${seats}
+        WHERE a.closed=0 AND ${visible} GROUP BY d.name`,
+          JSON.stringify(leads),
+          ...audience,
+        ).map((r) => [String(r.name), Number(r.n)]),
+      );
+    },
+    list(project: string, lead: string) {
+      const where = `${source} ${lead ? seats : ""} WHERE ${visible}
+        ${project ? "AND lower(c.project)=lower(?)" : ""} ${lead ? "AND a.closed=0 AND d.name=?" : ""}`;
+      const args = [
+        ...(lead ? [JSON.stringify(leads)] : []),
+        ...audience,
+        ...(project ? [project] : []),
+        ...(lead ? [lead] : []),
+      ];
+      const counts = new Map(
+        rows(c, `SELECT a.status,count(*) AS n ${where} GROUP BY a.status`, ...args).map((r) => [
+          String(r.status),
+          Number(r.n),
+        ]),
+      );
+      return {
+        counts,
+        page(filter: string, start: number, size: number) {
+          return records(
+            c,
+            viewer,
+            rows(
+              c,
+              `SELECT ${fields} ${where} ${filter ? "AND a.status=?" : ""}
+          ORDER BY a.closed, CASE WHEN a.closed THEN -a.since ELSE a.since END, a.number DESC LIMIT ? OFFSET ?`,
+              ...args,
+              ...(filter ? [filter] : []),
+              size,
+              start,
+            ),
+          );
+        },
+      };
+    },
+  };
+}
+
+function* records(c: Ctx, viewer: string, selected: Row[], address?: string) {
+  const cache = new Map<string, Party[]>();
+  for (const row of selected) {
     const conversation = String(row.conversation);
     const all = cache.get(conversation) ?? conversations.participants(c, conversation);
     cache.set(conversation, all);
@@ -253,11 +351,12 @@ function propose(
     c,
     `SELECT a.number FROM agreements a JOIN events e
       ON e.type='agreement' AND json_extract(e.data,'$.agreement')='A-'||a.number
-      WHERE a.conversation=? AND a.members=? AND a.closed=0
+      WHERE a.conversation=? AND a.members=? AND (a.closed=0 OR e.at>=?)
       AND json_extract(e.data,'$.statement.say')='propose'
       AND json_extract(e.data,'$.statement.member')=? AND json_extract(e.data,'$.statement.terms')=? LIMIT 1`,
     conversation,
     members,
+    c.now() - 10 * 60_000,
     self.member,
     terms,
   );
@@ -285,6 +384,32 @@ function propose(
   });
 }
 
+// Compare the request with what this member said, even if the agreement has since moved on.
+// Once a report is disputed the same words can report completion again. Likewise a rejected
+// change can be proposed anew when the version it answered is back on the table.
+function retry(
+  log: Statement[],
+  member: number,
+  task: string | undefined,
+  d: Input,
+  current: ReturnType<typeof state>,
+) {
+  const prior = log.findLast(
+    (s) =>
+      s.member === member &&
+      s.task === task &&
+      s.say === d.say &&
+      (s.fromVersion ?? s.version) === d.version &&
+      s.terms === d.terms &&
+      s.note === d.note &&
+      (s.say === "done" || s.report === d.report),
+  );
+  if (!prior) return false;
+  if (prior.say === "done" && current.agreed?.version === d.version) return current.done === prior;
+  if (prior.say === "change" && current.current.version === d.version) return false;
+  return true;
+}
+
 // Refresh shared channels before looking up names. After that a party's check, answer,
 // event and deliveries run together without yielding to another answer.
 export async function call(
@@ -300,7 +425,9 @@ export async function call(
   const moved = conversations.moved(c, address);
   if (moved && (d.say || d.terms)) return invalid(moved);
   if (conversations.identity(c, me) !== address) return missing;
-  const { id, say, version, terms, note } = d;
+  const { id, say, version, terms, note, report } = d;
+  if ((say === "confirm" || say === "not_done") !== !!report)
+    return invalid("Give the report number with confirm or not_done only. Read the agreement with id alone first.");
   if (!id) {
     if (say || version || note) return invalid("Give id, version and say to answer an agreement.");
     if (!d.conversation && !terms && !d.with)
@@ -340,23 +467,18 @@ export async function call(
   const member = self.member,
     task = me.startsWith("T-") ? me : undefined;
   const s = state(log, parties.length);
-  const last = log.at(-1)!;
-  if (version !== s.current.version) {
-    if (
-      say === "change" &&
-      last.say === "change" &&
-      last.member === member &&
-      last.task === task &&
-      last.terms === terms &&
-      last.version === version + 1
-    )
-      return result();
+  if (retry(log, member, task, d, s)) return result();
+  if (report && s.done && report !== s.done.report)
+    return invalid(
+      `Read ${id} again. Check report ${s.done.report} for v${s.agreed!.version}:\n${quote(s.agreed!.terms)}`,
+    );
+  if (version !== s.current.version)
     return invalid(`Read ${id} again. The current version is ${s.current.version}:\n${quote(s.current.terms)}`);
-  }
-  if (last.say === say && last.member === member && last.task === task && say !== "change") return result();
-  if (say === "accept" && s.current.accepted.includes(party)) return result();
   if (s.ended) return invalid(`${id} is ${s.ended}. Give id alone to read its history.`);
   switch (say) {
+    case "accept":
+      if (s.current.accepted.includes(party)) return invalid("You already accepted this version.");
+      break;
     case "decline":
       if (!s.pending || s.pending.accepted.includes(party))
         return invalid("You already accepted. Use withdraw to ask to end it.");
@@ -364,7 +486,7 @@ export async function call(
     case "withdraw":
       if (s.pending && (s.pending.accepted.length !== 1 || s.pending.accepted[0] !== party))
         return invalid("Only the proposer can withdraw before anyone else accepts. Resolve the proposal first.");
-      if (!s.pending && s.withdrawing.includes(party)) return result();
+      if (!s.pending && s.withdrawing.includes(party)) return invalid("You already asked to end this version.");
       break;
     case "change":
       if (terms === s.current.terms) return invalid("Give different terms for a change.");
@@ -374,12 +496,16 @@ export async function call(
     case "not_done":
       if (s.pending) return invalid("Resolve the proposed terms with accept or decline first.");
       if (say === "done") {
-        if (s.done?.party === party) return result();
-        if (s.done) return invalid("Already reported done. Check the terms and say confirm or not_done with a note.");
+        if (s.done)
+          return invalid(
+            s.done.party === party
+              ? `Already reported done (report ${s.done.report}). Only another party can check it.`
+              : `Already reported done. Check the terms and give report ${s.done.report} with confirm or not_done with a note.`,
+          );
       } else {
         if (!s.done || s.done.party === party)
           return invalid("Only another party can check a done report. Read the agreement again.");
-        if (say === "confirm" && s.confirmed.includes(party)) return result();
+        if (say === "confirm" && s.confirmed.includes(party)) return invalid("You already confirmed this report.");
       }
   }
   const why = tripped(c, conversation);
@@ -391,6 +517,8 @@ export async function call(
     speaker: conversations.speaker(c, conversation, self),
     say,
     version: say === "change" ? s.latest + 1 : version,
+    ...(say === "change" && { fromVersion: version }),
+    ...(say === "done" ? { report: s.reports + 1 } : report && { report }),
     at: c.now(),
     ...(terms && { terms }),
     ...(note && { note }),
@@ -416,17 +544,22 @@ function write(
     (s.terms ? "\n" + quote(s.terms) : "") +
     (s.note ? "\n" + quote(s.note) : "") +
     (closed ? " " + agreement.waiting : "");
+  // A private name stays out of the thread. If even the old name belongs to
+  // someone else now, identify the speaker by their place in the conversation.
   const sender = parties[s.party]!;
-  record(
-    c,
-    null,
-    "agreement",
-    `agent:${sender.address.startsWith("T-") ? sender.address : sender.original}`,
-    { agreement: id, statement: s, text },
-    conversation,
-  );
+  const reused =
+    s.speaker !== sender.info.name &&
+    first(c, "SELECT 1 FROM agents WHERE name=? AND (session IS NOT NULL OR kind!='session')", s.speaker);
+  const actor = reused ? `member ${s.member} of ${conversation}` : s.speaker;
+  record(c, null, "agreement", `agent:${actor}`, { agreement: id, statement: s, text }, conversation);
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", s.at, conversation);
-  if (closed) c.sql.exec("UPDATE agreements SET closed=1 WHERE number=?", id.slice(2));
+  c.sql.exec(
+    "UPDATE agreements SET closed=?,status=?,since=? WHERE number=?",
+    closed ? 1 : 0,
+    closed ? "closed" : status,
+    agreement.since,
+    id.slice(2),
+  );
   if (closed || s.say === "propose") {
     for (const r of rows(
       c,
@@ -473,7 +606,7 @@ function write(
 function nextStep(a: Agreement, s: Statement) {
   if (a.agreed && a.version !== s.version) return `Agreed v${a.version} still stands. ${a.waiting}\n${quote(a.terms)}`;
   if (s.say === "done")
-    return `Check the terms yourself. Use agreement with id ${a.id}, version ${s.version} and say "confirm" or "not_done" with a note.`;
+    return `Check the terms yourself. Use agreement with id ${a.id}, version ${s.version}, report ${s.report} and say "confirm" or "not_done" with a note.`;
   if (a.status === "agreed" && s.say !== "withdraw") return "Agreed.";
   return a.waiting;
 }
@@ -488,7 +621,11 @@ export function introduction(a: Agreement) {
       quote(a.terms),
     );
     if (a.agreed)
-      lines.push(`Agreed v${a.agreed.version} still stands, in the words of ${a.agreed.by}.`, quote(a.agreed.terms));
+      lines.push(
+        `Agreed v${a.agreed.version} still stands, in the words of ${a.agreed.by}.` +
+          (a.report ? ` Report ${a.report} awaits a check.` : ""),
+        quote(a.agreed.terms),
+      );
   } else lines.push(`Agreed v${a.version}, in the words of ${a.by}. ${a.waiting}`, quote(a.terms));
   return lines.join("\n");
 }

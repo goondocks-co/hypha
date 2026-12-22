@@ -20,6 +20,11 @@ const ready = {
 };
 const offer = { agent: "desk", task_id: "T-1" };
 const answer = { agent: "alpha", id: "A-1", say: "done", version: 1 };
+async function taskLead(w: World, call: Awaited<ReturnType<World["as"]>>) {
+  const token = await call("task_token", { ...offer, epoch: 1, lead: "desk-lead" });
+  const who = (await people.whoIs(w.c, token.token))!;
+  return (tool: string, args: object) => api.call(w.c, who, tool, { ...args, agent: "desk-lead" });
+}
 async function setup(w: World) {
   const { c } = w;
   const who = (await people.whoIs(c, await people.issue(c, "U1", "owner")))!;
@@ -112,9 +117,7 @@ it("records one card from the first question through an explicit return, with th
     expect(page()).toContain("H-1 from alpha");
     expect((await inbox("beta")).filter((s: string) => s === others)).toHaveLength(1);
     expect(await call("agreement", answer)).toMatchObject({ ok: false, message: expect.stringContaining("T-1") });
-    const token = await call("task_token", { ...offer, epoch: 1, lead: "desk-lead" });
-    const who = (await people.whoIs(w.c, token.token))!;
-    const lead = (tool: string, args: object) => api.call(w.c, who, tool, { ...args, agent: "desk-lead" });
+    const lead = await taskLead(w, call);
     expect(await lead("agreement", { id: "A-1" })).toMatchObject({ agreement: { status: "agreed", by: "alpha" } });
     expect(await lead("conversation", { conversation: "C-1" })).toMatchObject({ messages: [{ from: "alpha" }] });
     expect(await lead("message", { conversation: "C-1", text: "I have it." })).toMatchObject({ ok: true });
@@ -146,6 +149,110 @@ it("records one card from the first question through an explicit return, with th
     expect(messages[2].to).toBe("T-1");
     expect((await call("agreement", { agent: "alpha", id: "A-1" })).agreement.history.at(-1).speaker).toBe("T-1");
   }));
+it("lets both original parties answer between Move and claim and gives each holder the latest report", () =>
+  world(async (w) => {
+    const { call, host, press, take, end, inbox, news, card } = await setup(w);
+    host();
+    await call("handoff", ready);
+    const done = () => call("agreement", { ...answer, agent: "beta" });
+    const dispute = { ...answer, say: "not_done", note: "Missing the index." };
+    expect((await done()).agreement.report).toBe(1);
+    press();
+    expect(w.get("T-1").ask).toContain("A-1 v1 report 1");
+    expect((await call("task_token", { ...offer, epoch: 1, lead: "desk-lead" })).ok).toBe(false);
+    expect((await call("agreement", { ...dispute, report: 1 })).ok).toBe(true);
+    expect((await done()).agreement.report).toBe(2);
+    w.clock.at += people.PRESENT_MS;
+    const claimed = await take();
+    expect(claimed.task.ask).toContain("beta reported v1 done (report 2)");
+    expect(claimed.task.ask).toContain("A-1 v1 report 2");
+    expect(claimed.task.ask).not.toContain("report 1");
+    const lead = await taskLead(w, call);
+    const parked = people.agent(w.c, "alpha")!;
+    expect(parked.here).toBe(false);
+    expect(await lead("agreement", dispute)).toMatchObject({ ok: false });
+    expect(await lead("agreement", { ...dispute, report: 1 })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("report 2"),
+    });
+    await card();
+    expect(await lead("agreement", { ...dispute, report: 2 })).toMatchObject({ ok: true });
+    expect(people.agent(w.c, "alpha")).toEqual(parked);
+    expect(await w.shown()).toContainEqual(expect.stringContaining("`T-1` disputed completion of A-1 v1"));
+    expect((await call("agreement", { ...dispute, report: 1 })).message).toContain("T-1");
+    expect((await done()).agreement.report).toBe(3);
+    expect((await inbox("desk")).at(-1)).toContain('report 3 and say "confirm" or "not_done"');
+    await end();
+    press("back", "H-1");
+    expect((await inbox("alpha")).at(-1)).toContain("A-1 v1 report 3");
+    expect((await news()).body).toContain("beta reported v1 done (report 3)");
+    expect((await call("agreement", { ...answer, say: "confirm", report: 3 })).agreement.status).toBe("settled");
+  }));
+
+it("keeps the first lead's report until disputed, then lets its task report the same words", () =>
+  world(async (w) => {
+    const { call, host, press, take, end, news } = await setup(w);
+    host();
+    await call("handoff", ready);
+    expect((await call("agreement", answer)).agreement.report).toBe(1);
+    press();
+    await take();
+    const lead = await taskLead(w, call);
+    expect(await lead("agreement", answer)).toMatchObject({ ok: false, message: expect.stringContaining("report 1") });
+    await call("agreement", { ...answer, agent: "beta", say: "not_done", note: "Still waiting.", report: 1 });
+    const second = await lead("agreement", answer);
+    expect(second).toMatchObject({ agreement: { report: 2, waiting: expect.stringContaining("T-1 reported") } });
+    expect(await lead("agreement", answer)).toEqual(second);
+    await end();
+    press("back", "H-1");
+    expect((await news()).body).toContain("T-1 reported v1 done (report 2)");
+    expect((await call("agreement", answer)).ok).toBe(false);
+  }));
+
+it("uses the task's own presence and mail until the original session takes its place back", () =>
+  world(async (w) => {
+    const { call, enter, host, press, take, end, inbox } = await setup(w);
+    host();
+    await call("handoff", ready);
+    enter("alpha", true);
+    enter("alpha", false, "new-session");
+    const roster = async () => (await call("conversation", { agent: "beta", conversation: "C-1" })).participants[0];
+    const reply = (text: string) => call("message", { agent: "beta", conversation: "C-1", text });
+    expect(await roster()).toMatchObject({ name: "alpha", ended: true, away_since: w.clock.at });
+    press();
+    await take();
+    const working = await roster();
+    expect(working).toMatchObject({ name: "T-1", here: true, available: true, ended: false });
+    expect(working).not.toHaveProperty("away_since");
+    expect((await reply("For the task.")).recipients).toMatchObject([{ name: "T-1", state: "here" }]);
+    expect((await inbox("desk")).at(-1)).toContain("For the task.");
+    await end();
+    expect(await roster()).toMatchObject({ name: "T-1", here: false, available: false, ended: true });
+    expect(await reply("Too late.")).toMatchObject({ recipients: [], skipped: [{ name: "T-1" }] });
+    expect((await inbox("desk")).join(" ")).not.toContain("Too late.");
+    enter("returned", false, "alpha-session");
+    press("back", "H-1");
+    expect(await roster()).toMatchObject({ name: "returned", here: true, ended: false });
+    expect((await reply("For the lead.")).recipients).toMatchObject([{ name: "returned", state: "here" }]);
+    expect(await inbox("returned")).toContain("For the lead.");
+    expect(await inbox("alpha")).not.toContain("For the lead.");
+  }));
+
+it("refreshes the card when another lead proposes an agreement and the task closes it", () =>
+  world(async (w) => {
+    const { call, host, press, take, card } = await setup(w);
+    host();
+    await call("handoff", ready);
+    press();
+    await take();
+    const lead = await taskLead(w, call);
+    expect(await card()).toEqual(cards.moved);
+    await call("agreement", { agent: "beta", conversation: "C-1", with: ["T-1"], terms: "Wait for the next release." });
+    expect(JSON.stringify(await card())).toContain("A-2 with beta");
+    expect(await lead("agreement", { id: "A-2", version: 1, say: "decline" })).toMatchObject({ ok: true });
+    expect(await card()).toEqual(cards.moved);
+  }));
+
 it("lets only the owner choose a present capable host and try again after a decline or silence", () =>
   world(async (w) => {
     const { call, press, count, card, host, news, page } = await setup(w);
@@ -282,9 +389,7 @@ it("keeps the brief private, gives other leads news once, and confines a task to
     const seen = await news("gamma", mark);
     expect(seen.body).toContain("T-1 now holds alpha's work.");
     expect((await news("gamma", seen.mark)).body).not.toContain("T-1 now holds");
-    const token = await call("task_token", { ...offer, epoch: 1, lead: "desk-lead" });
-    const who = (await people.whoIs(w.c, token.token))!;
-    const asLead = (tool: string, args: object) => api.call(w.c, who, tool, { ...args, agent: "desk-lead" });
+    const asLead = await taskLead(w, call);
     expect((await asLead("conversation", { conversation: "C-2" })).ok).toBe(false);
     expect((await asLead("agreement", { id: "A-2" })).ok).toBe(false);
     expect((await asLead("message", { conversation: "C-2", text: "Wrong thread." })).ok).toBe(false);

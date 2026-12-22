@@ -71,20 +71,25 @@ const inView = (c: Ctx): Task[] =>
     c.now() - FINISHED_MS,
   ).map((r) => tasks.get(c, r.id as string)!);
 
-/** A conversation may still have its thread in a channel the project has since left. */
-export const channelsInView = (c: Ctx): string[] => [
-  ...new Set([
-    ...inView(c)
-      .map((t) => t.channel)
-      .filter((ch): ch is string => !!ch),
-    ...rows(
-      c,
-      "SELECT DISTINCT channel FROM slack_threads WHERE context_id IN (SELECT id FROM conversations WHERE closing=0)",
-    )
-      .map((r) => String(r.channel))
-      .filter((ch) => channels.isChannel(ch)),
-  ]),
-];
+/** Kept agreements are still readable in their original channel after a project moves.
+ * Among channels waiting equally long for a reading, ask about open agreements first. */
+export function channelsInView(c: Ctx): string[] {
+  const threads = rows(
+    c,
+    `SELECT t.channel, min(a.closed) AS closed FROM agreements a JOIN conversations c ON c.id=a.conversation
+      JOIN slack_threads t ON t.context_id=c.id WHERE c.closing=0 GROUP BY t.channel`,
+  );
+  const wanted = new Set<string>();
+  const history: string[] = [];
+  for (const { channel, closed } of threads) {
+    if (typeof channel !== "string" || !channels.isChannel(channel)) continue;
+    if (closed) history.push(channel);
+    else wanted.add(channel);
+  }
+  for (const task of inView(c)) if (task.channel) wanted.add(task.channel);
+  for (const channel of history) wanted.add(channel);
+  return [...wanted];
+}
 
 const ownerOf = (c: Ctx, agent: string | null | undefined): string | null =>
   agent ? (people.agent(c, agent)?.owner ?? null) : null;
@@ -148,7 +153,14 @@ export interface Board {
   viewer: string;
   cards: Card[];
   leads: leads.Lead[];
-  agreements: AgreementRow[];
+  agreements: {
+    projects(includeClosed: boolean): { project: string; open: number }[];
+    byLead(): Map<string, number>;
+    list(
+      project: string,
+      lead: string,
+    ): { counts: Map<string, number>; page(filter: string, start: number, size: number): AgreementRow[] };
+  };
   hosts: {
     name: string;
     whose: string;
@@ -235,26 +247,42 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
       parts: all.filter((x) => x.parentId === t.id).map(card),
     };
   };
+  const roster = leads.roster(c, viewer, agents, thread);
+  const catalog = agreements.catalog(
+    c,
+    viewer,
+    roster.map((a) => a.name),
+  );
   const roots = all.filter((t) => !t.parentId || !byId.has(t.parentId));
   return {
     at: c.now(),
     viewer: people.nameOf(c, viewer),
     cards: roots.filter((r) => sees(c, viewer, r)).map(card),
-    agreements: Array.from(agreements.entries(c, viewer), ({ agreement: a, thread: t, project }) => ({
-      id: a.id,
-      conversation: a.conversation,
-      project,
-      terms: a.terms,
-      by: a.by,
-      version: a.version,
-      standing: a.status === "waiting" ? a.agreed : undefined,
-      status: a.status,
-      waiting: a.waiting,
-      since: a.since,
-      parties: a.parties.map(({ name, state, owner }) => ({ name, ...(state && { state }), owner })),
-      thread: t ? thread(t.channel, t.ts) : null,
-    })),
-    leads: leads.roster(c, viewer, agents, thread),
+    agreements: {
+      ...catalog,
+      list(project, lead) {
+        const { counts, page } = catalog.list(project, lead);
+        return {
+          counts,
+          page: (filter, start, size) =>
+            Array.from(page(filter, start, size), ({ agreement: a, thread: t, project }) => ({
+              id: a.id,
+              conversation: a.conversation,
+              project,
+              terms: a.terms,
+              by: a.by,
+              version: a.version,
+              standing: a.status === "waiting" ? a.agreed : undefined,
+              status: a.status,
+              waiting: a.waiting,
+              since: a.since,
+              parties: a.parties.map(({ name, state, owner }) => ({ name, ...(state && { state }), owner })),
+              thread: t ? thread(t.channel, t.ts) : null,
+            })),
+        };
+      },
+    },
+    leads: roster,
     hosts: agents
       .filter((a) => a.kind === "host")
       .map((h) => ({
@@ -395,23 +423,23 @@ function card(t: Card, at: number): string {
 const current = (active: boolean) => (active ? ' aria-current="page"' : "");
 function filters(
   labels: Record<string, string>,
-  values: string[],
+  values: string[] | Map<string, number>,
   selected: string,
   link: (value: string) => string,
   all = "All",
-  count = values.length,
+  count = Array.isArray(values) ? values.length : [...values.values()].reduce((a, b) => a + b, 0),
 ) {
   return `<div class="filters">${Object.entries({ "": all, ...labels })
     .map(
       ([value, label]) =>
-        `<a href="${link(value)}"${current(value === selected)}>${label} <b>${value ? values.filter((v) => v === value).length : count}</b></a>`,
+        `<a href="${link(value)}"${current(value === selected)}>${label} <b>${value ? (Array.isArray(values) ? values.filter((v) => v === value).length : (values.get(value) ?? 0)) : count}</b></a>`,
     )
     .join("")}</div>`;
 }
 
 const pageSize = 10;
 function paginate<T>(
-  matches: T[],
+  matches: { length: number; slice(start: number, end: number): T[] },
   filter: string,
   page: string,
   link: (state: string, page: number) => string,
@@ -427,7 +455,7 @@ function paginate<T>(
   return { pages, items: matches.slice(start, end) };
 }
 
-type AgreementRow = Pick<
+export type AgreementRow = Pick<
   agreements.Agreement,
   "id" | "conversation" | "version" | "terms" | "by" | "since" | "waiting" | "status"
 > & {
@@ -443,9 +471,6 @@ const agreementStates = {
   closed: "Settled or ended",
 };
 const closed = (a: AgreementRow) => a.status === "settled" || a.status === "ended";
-const includesLead = (a: AgreementRow, name: string) =>
-  a.parties.some((p) => p.name === name && (p.state === "here" || p.state === "away"));
-
 function agreementTable(items: AgreementRow[], at: number) {
   const entries = items.map((a) => {
     const link = a.thread ? `<a href="${esc(a.thread)}" rel="noreferrer">${a.conversation} ↗</a>` : a.conversation;
@@ -538,11 +563,12 @@ export function render(b: Board, q = new URLSearchParams()): string {
     t.parts.forEach(visit);
   }
   b.cards.forEach(visit);
+  const projectsWithAgreements = b.agreements.projects(view === "agreements");
   const names = [
     ...visible.map((t) => t.project),
     ...b.hosts.flatMap((h) => h.projects),
     ...b.leads.map((a) => a.project),
-    ...b.agreements.map((a) => a.project),
+    ...projectsWithAgreements.map((a) => a.project),
   ];
   const projects = [...new Map(names.filter((p): p is string => !!p).map((p) => [p.toLowerCase(), p])).values()].sort();
   const project = projects.find((p) => p.toLowerCase() === q.get("project")?.toLowerCase()) ?? "";
@@ -593,7 +619,7 @@ export function render(b: Board, q = new URLSearchParams()): string {
     }
   }
   const hosts = b.hosts.filter((h) => !project || h.projects.some(picked) || held.has(h.name));
-  const records = b.agreements.filter((a) => picked(a.project));
+  const openCount = projectsWithAgreements.reduce((n, a) => n + (picked(a.project) ? a.open : 0), 0);
   const roster = b.leads.filter((a) => picked(a.project));
   const recent = roster.filter((a) => a.state !== "quiet");
   const top = header(
@@ -616,7 +642,7 @@ export function render(b: Board, q = new URLSearchParams()): string {
         recent.length,
         "M16 21v-2a6 6 0 0 0-12 0v2 M14 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 4a4 4 0 0 1 0 7 M18 14q4 1 4 7",
       ),
-      item("agreements", records.filter((a) => !closed(a)).length, "M5 3h14v18H5z M8 8h8 M8 12h8 M8 16l2 2 5-4"),
+      item("agreements", openCount, "M5 3h14v18H5z M8 8h8 M8 12h8 M8 16l2 2 5-4"),
       item("finished", finished.length, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12l3 3 5-6"),
       item("hosts", hosts.length, "M3 4h18v6H3zM3 14h18v6H3zM6 7h3M6 17h3"),
     ],
@@ -628,25 +654,19 @@ export function render(b: Board, q = new URLSearchParams()): string {
     : "";
   const page = (body: string) => frame(top, nav, `<div class="top"><h1>${VIEWS[view]}</h1>${picker}</div>${body}`);
   if (view === "agreements") {
-    const list = records.filter((a) => !lead || (includesLead(a, lead) && !closed(a)));
+    const list = b.agreements.list(project, lead);
     const heading = lead
       ? `<p>Open for <strong>${esc(lead)}</strong> · <a href="/pipeline?view=agreements">Show all</a></p>`
       : "";
-    if (!list.length)
+    if (!list.counts.size)
       return page(
         heading + blank("No agreements yet", "When leads make a commitment in a conversation, it appears here."),
       );
-    const top =
-      heading +
-      filters(
-        agreementStates,
-        list.map((a) => (closed(a) ? "closed" : a.status)),
-        filter,
-        link,
-      );
-    const matches = list
-      .filter((a) => !filter || (filter === "closed" ? closed(a) : a.status === filter))
-      .sort((a, b) => Number(closed(a)) - Number(closed(b)) || (closed(a) ? b.since - a.since : a.since - b.since));
+    const top = heading + filters(agreementStates, list.counts, filter, link);
+    const matches = {
+      length: filter ? (list.counts.get(filter) ?? 0) : [...list.counts.values()].reduce((a, b) => a + b, 0),
+      slice: (start: number, end: number) => list.page(filter, start, end - start),
+    };
     if (!matches.length) return page(top + blank("No agreements in this state"));
     const { pages, items } = paginate(matches, filter, q.get("page") ?? "", link, ["Previous", "Next"]);
     return page(top + pages + agreementTable(items, b.at) + pages);
@@ -665,11 +685,12 @@ export function render(b: Board, q = new URLSearchParams()): string {
     const matches = filter ? roster.filter((a) => a.state === filter) : recent;
     if (!matches.length) return page(top + blank(filter ? "No leads in this state" : "No leads in the last day"));
     const { pages, items } = paginate(matches, filter, q.get("page") ?? "", link, ["Previous", "Next"]);
+    const counts = b.agreements.byLead();
     const table = leads.table(
       items,
       (at) => ago(b.at, at),
       (name) => held.get(name)?.map(taskNumber).join("<br>") ?? "",
-      (name) => b.agreements.filter((a) => !closed(a) && includesLead(a, name)).length,
+      (name) => counts.get(name) ?? 0,
       tag,
     );
     return page(top + pages + table + pages);

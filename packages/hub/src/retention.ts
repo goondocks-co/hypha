@@ -123,8 +123,12 @@ function dropConversations(c: Ctx, cutoff: number, projectingThread: string | nu
     `SELECT id FROM conversations WHERE last_at < ? AND NOT EXISTS
     (SELECT 1 FROM participants p JOIN handoffs h ON h.task=p.address WHERE p.conversation=conversations.id AND h.closed IS NULL) AND (closing=1 OR NOT EXISTS (
     SELECT 1 FROM agreements a JOIN json_each(a.members) m JOIN participants p ON p.member=m.value
-    JOIN directory d ON d.address=p.address WHERE a.conversation=conversations.id AND a.closed=0
-    AND (d.available OR json_type(d.card,'$.ended') IS NOT 'true'))) ORDER BY last_at LIMIT ${BATCH}`,
+    LEFT JOIN directory d ON d.address=p.address WHERE a.conversation=conversations.id AND a.closed=0
+    AND coalesce(d.seen_at,p.last_seen) >= ?
+    AND CASE WHEN d.name IS NULL THEN NOT p.ended
+      ELSE d.kind!='session' OR d.available OR json_type(d.card,'$.ended') IS NOT 'true' END))
+    ORDER BY last_at LIMIT ${BATCH}`,
+    cutoff,
     cutoff,
   );
   let more = old.length === BATCH;

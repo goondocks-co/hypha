@@ -1,12 +1,12 @@
 // Who is talking belongs to the conversation. A thread in Slack, when there is somewhere to show it,
 // is another way to read it and write in it. Neither gives anyone a part in a task.
-import type { Result, ToolArgs } from "@hypha/protocol";
+import { isTerminal, type Result, type ToolArgs } from "@hypha/protocol";
 import * as channels from "./channels";
 import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import { tripped } from "./messages";
 import * as people from "./people";
-import { deliver, get, record } from "./tasks";
+import { deliver, get, leaseCurrent, record } from "./tasks";
 
 // Agent names are lower case. Only the hub can supply an upper-case task id here.
 export const identity = (c: Ctx, me: string) => (me.startsWith("T-") ? me : directory.address(c, me));
@@ -24,27 +24,38 @@ export const useTask = "Write to a session or use create_task to send work to a 
 export function participants(c: Ctx, id: string) {
   return rows(
     c,
-    `SELECT p.member, p.address, p.name, p.owner, a.name AS current
+    `SELECT p.member, p.address, p.name, p.owner, p.last_project, p.last_seen, p.ended, a.name AS current
     FROM participants p LEFT JOIN directory a ON a.address = p.address
     JOIN conversations c ON c.id=p.conversation AND c.closing=0 WHERE p.conversation = ? ORDER BY p.member`,
     id,
   ).map((r) => {
     const a = (r.current && people.agent(c, String(r.current))) || undefined;
-    const task = String(r.address).startsWith("T-") ? get(c, String(r.address)) : undefined;
+    const address = String(r.address);
+    // Tasks never have a directory entry. Even after the result ages out, the
+    // place belongs to an ended task until the person gives it back.
+    const isTask = address.startsWith("T-");
+    const task = isTask ? get(c, address) : undefined;
     const tasksOnly = !!a && takesTasksOnly(a);
+    const seen = a?.seenAt ?? r.last_seen;
     return {
       member: Number(r.member),
-      address: String(r.address),
+      address,
       original: String(r.name),
       tasksOnly,
+      listed: !!a,
+      ...(!a && !isTask && { lastProject: String(r.last_project ?? "") }),
       info: {
-        name: String(r.address).startsWith("T-") ? String(r.address) : (a?.name ?? String(r.name)),
+        name: isTask ? address : (a?.name ?? String(r.name)),
         owner: String(r.owner),
         working_on: a?.working_on ?? null,
-        here: task ? !!task.lease : (a?.here ?? false),
-        ...(!a?.here && a && { away_since: a.seenAt }),
-        ended: task ? task.result !== null : !a || (a.kind === "session" && !a.available && a.card.ended === true),
-        available: task ? !!task.lease : !!a?.available && !tasksOnly,
+        here: task ? leaseCurrent(c, task) : (a?.here ?? false),
+        ...(!isTask && !a?.here && typeof seen === "number" && { away_since: seen }),
+        ended: isTask
+          ? !task || isTerminal(task.state)
+          : a
+            ? a.kind === "session" && !a.available && a.card.ended === true
+            : !!r.ended,
+        available: task ? !isTerminal(task.state) : !!a?.available && !tasksOnly,
       },
     };
   });
@@ -59,8 +70,12 @@ export function described(c: Ctx, viewer: string, p: ReturnType<typeof participa
   const owner = people.whose(c, viewer, p.info.owner);
   // A participant keeps the name used in the exchange. Its later name and presence belong to the
   // live directory, just like its work. Never look up a replacement by the old name.
-  if (p.address.startsWith("T-")) return { name: p.info.name, owner };
-  if (p.info.owner === viewer) return { ...p.info, owner };
+  if (
+    p.address.startsWith("T-") ||
+    p.info.owner === viewer ||
+    (p.lastProject && directory.knows(c, viewer, p.info.owner, p.lastProject))
+  )
+    return { ...p.info, owner };
   const a = directory.visible(c, viewer, undefined, p.info.name)[0];
   if (!a || directory.address(c, a.name) !== p.address) return { name: p.original, owner };
   return { ...p.info, working_on: a.working_on ?? null, owner };
@@ -193,6 +208,13 @@ function open(c: Ctx, from: people.Agent, to: people.Agent, project: string) {
   return id;
 }
 
+// Losing a listing does not pause delivery. Replies wait at the participant's
+// address, even if the name belongs to someone else by the time they return.
+function keepsMail(p: ReturnType<typeof participants>[number]) {
+  if (p.address.startsWith("T-")) return p.info.available;
+  return !p.listed || p.info.available || p.info.ended;
+}
+
 export async function send(
   c: Ctx,
   person: string,
@@ -253,7 +275,7 @@ export async function send(
     if (members.some((p) => p.original === to && p.address.startsWith("T-"))) return missing(id!);
     if (takesTasksOnly(a)) return { ok: false, error: "invalid", message: useTask };
     const previous = members.find((p) => p.address === intended);
-    if (!a.available && !previous?.info.ended)
+    if (previous ? !keepsMail(previous) : !a.available)
       return { ok: false, error: "invalid", message: `${to} is not reachable.` };
     if (to === me) return { ok: false, error: "invalid", message: "Write to another agent." };
     // Slack changes a DM's destination from a user id to a channel id after posting.
@@ -314,9 +336,9 @@ export async function send(
   );
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
   const recipients = all.filter((p) => p.address !== self && (!intended || p.address === intended));
-  const sent = recipients.filter((p) => p.info.available || p.info.ended);
+  const sent = recipients.filter(keepsMail);
   const skipped = recipients
-    .filter((p) => !p.info.available && !p.info.ended)
+    .filter((p) => !keepsMail(p))
     .map((p) => ({ name: described(c, person, p).name, reason: p.tasksOnly ? useTask : "not reachable" }));
   for (const p of sent)
     deliver(
@@ -343,7 +365,7 @@ export async function send(
         name: a.name,
         owner: a.owner,
         state: a.ended ? "ended" : a.here ? "here" : "away",
-        ...(!a.here && !a.ended && { since: new Date(a.away_since!).toISOString() }),
+        ...(!a.ended && a.away_since !== undefined && { since: new Date(a.away_since).toISOString() }),
       };
     }),
   };
@@ -371,7 +393,7 @@ export function reply(c: Ctx, id: string, person: string, text: string) {
   record(c, null, "message", `person:${person}`, { text }, id);
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
   for (const p of participants(c, id))
-    if (p.info.available)
+    if (!p.info.ended && keepsMail(p))
       deliver(
         c,
         p.info.name,

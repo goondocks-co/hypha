@@ -1,6 +1,6 @@
 // Run with Bun for standalone examples of the real page. No workspace or sign-in is needed.
 import { mkdirSync, writeFileSync } from "node:fs";
-import { doc, render, type Board, type Card } from "../src/pipeline";
+import { doc, render, type AgreementRow, type Board, type Card } from "../src/pipeline";
 
 const output = new URL("../dist/leads/", import.meta.url);
 mkdirSync(output, { recursive: true });
@@ -65,7 +65,7 @@ for (const [file, count, query] of [
     viewer: "Ann",
     cards: count ? [task] : [],
     hosts: [],
-    agreements: [],
+    agreements: sample([]),
     leads: count === 1 ? [{ ...leads[0]!, talking: [] }] : leads.slice(0, count),
   };
   const path = new URL(file + ".html", output);
@@ -73,7 +73,7 @@ for (const [file, count, query] of [
   console.log(path.pathname);
 }
 // Keep the examples independent of the hub so every filter opens from disk.
-const agreements: Board["agreements"] = Array.from({ length: 120 }, (_, i) => {
+const agreements: AgreementRow[] = Array.from({ length: 120 }, (_, i) => {
   const status = (["waiting", "agreed", "reported", "settled", "ended"] as const)[i % 5]!;
   return {
     status,
@@ -88,7 +88,7 @@ const agreements: Board["agreements"] = Array.from({ length: 120 }, (_, i) => {
     waiting: {
       waiting: "Waiting for acceptance from app-robin.",
       agreed: "Nobody has reported it done yet.",
-      reported: "app-robin reported v1 done. Waiting for confirmation from app-ann.",
+      reported: "app-robin reported v1 done (report 1). Waiting for confirmation from app-ann.",
       settled: "Settled.",
       ended: "Ended.",
     }[status],
@@ -117,7 +117,7 @@ for (const [file, count, query] of [
     cards: [],
     hosts: [],
     leads: leads.slice(0, 2),
-    agreements: agreements.slice(0, count),
+    agreements: sample(agreements.slice(0, count)),
   };
   const path = new URL("agreements-" + file + ".html", output);
   writeFileSync(
@@ -129,4 +129,27 @@ for (const [file, count, query] of [
     ),
   );
   console.log(path.pathname);
+}
+
+function sample(rows: AgreementRow[]): Board["agreements"] {
+  const state = (a: AgreementRow) => (a.status === "ended" || a.status === "settled" ? "closed" : a.status);
+  const open = rows.filter((a) => state(a) !== "closed");
+  const has = (a: AgreementRow, name: string) => a.parties.some((p) => p.name === name && p.state !== "ended");
+  return {
+    projects: () => (rows.length ? [{ project: "example/app", open: open.length }] : []),
+    byLead: () => new Map(leads.map((l) => [l.name, open.filter((a) => has(a, l.name)).length])),
+    list(project, lead) {
+      const all = (lead ? open.filter((a) => has(a, lead)) : rows).filter((a) => !project || project === a.project);
+      const counts = new Map<string, number>();
+      for (const a of all) counts.set(state(a), (counts.get(state(a)) ?? 0) + 1);
+      const sorted = [
+        ...all.filter((a) => state(a) !== "closed"),
+        ...all.filter((a) => state(a) === "closed").reverse(),
+      ];
+      return {
+        counts,
+        page: (filter, start, size) => sorted.filter((a) => !filter || state(a) === filter).slice(start, start + size),
+      };
+    },
+  };
 }

@@ -231,16 +231,19 @@ A `message` without a task starts or continues a **conversation** between two ag
 so on) lets either reply to everyone or bring another agent in. A session's part in it and its unread
 messages follow the session id its hooks give, even when someone else gets its name. An agent without an id
 takes part by name. Task mail always goes by name. The hub keeps a conversation for as long after its last
-message or agreement entry as it keeps a finished task. An open agreement keeps it longer while any
-party's session has yet to end.
+message or agreement entry as it keeps a finished task. An open agreement keeps it longer if the hub
+heard from a party within that time and the party has yet to say it ended. A session that loses its
+name after a long silence is away. If nobody has been heard from in that time, the conversation may go.
 
 An **agreement** (`A-1` and so on) names parties from that conversation. The event log keeps what each
-speaker said and when. Proposing accepts those terms. A change starts a new vote, leaving the last
-agreed version in force until everyone accepts the new one. A party reports `done`, the others each
-`confirm`, and a `not_done` with a reason returns it to agreed. The proposer can withdraw before anyone
-else accepts. Once agreed, all must withdraw to end it that way. Each entry goes to the other parties'
-inboxes and the conversation's thread. The introduction gives the session its twelve newest open
-agreements with the terms in full and who still needs to answer.
+speaker said and when. Proposing accepts those terms. Repeating a proposal to the same parties in the
+same conversation returns the same agreement while it is open and for ten minutes from the proposal
+even if it has closed. A change starts a new vote, leaving the last
+agreed version in force until everyone accepts the new one. Each `done` report has a number. The other
+parties each `confirm` that report. A `not_done` with its number and a reason returns the agreement to
+agreed. The proposer can withdraw before anyone else accepts. Once agreed, all must withdraw to end it
+that way. Each entry goes to the other parties' inboxes and the conversation's thread. The introduction
+gives the session its twelve newest open agreements with the terms in full and who still needs to answer.
 
 ### Moving a lead's work
 

@@ -198,8 +198,15 @@ export function prepare(c: Ctx, owner: string, me: string, d: Answer): Result<Re
 function open(c: Ctx, h: Handoff) {
   return Array.from(agreements.entries(c, h.owner, h.moved ? h.task!.id : h.address), (e) => e.agreement);
 }
+function reportAdvice(current: agreements.Agreement[]) {
+  const checks = current.filter((a) => a.report).map((a) => `${a.id} v${a.agreed!.version} report ${a.report}`);
+  return checks.length
+    ? ` Read ${checks.join(", ")} with agreement. Only another party may check a report. Give the report number you checked with confirm or not_done. For not_done, include a note.`
+    : "";
+}
 function firstWords(c: Ctx, h: Handoff) {
   const d = h.answer!;
+  const current = open(c, h);
   const read = conversations.mine(c, h.address, h.owner).map(
     (x) =>
       x.conversation +
@@ -217,8 +224,9 @@ function firstWords(c: Ctx, h: Handoff) {
     "Stays behind:",
     quote(d.stays!),
     `Read with conversation: ${read.join("; ") || "none"}.`,
-    ...open(c, h).map(agreements.introduction),
-    "Use message and agreement in those conversations. Check the current terms before answering.",
+    ...current.map(agreements.introduction),
+    "Use message and agreement in those conversations. Check the current terms before answering." +
+      reportAdvice(current),
   ].join("\n");
 }
 const choices = (c: Ctx, h: Handoff) =>
@@ -280,8 +288,10 @@ function change(c: Ctx, h: Handoff, back: boolean) {
     c.sql.exec("UPDATE inbox SET acked=1 WHERE agent=? AND conversation=?", h.address, h.id);
     c.sql.exec("UPDATE handoffs SET agreements=? WHERE number=?", JSON.stringify(ids), h.number);
   }
+  // Only a session that loses its listing needs a remembered project and presence.
   c.sql.exec(
-    "UPDATE participants SET address=? WHERE address=? AND conversation IN (SELECT id FROM conversations WHERE closing=0)",
+    `UPDATE participants SET address=?,last_seen=NULL,last_project=NULL,ended=0
+    WHERE address=? AND conversation IN (SELECT id FROM conversations WHERE closing=0)`,
     to,
     from,
   );
@@ -375,8 +385,9 @@ export function back(c: Ctx, owner: string, id: string, action?: string) {
     refresh(c, h.card);
     return "The previous session ended. Resume it before taking this back.";
   }
+  const reports = reportAdvice(open(c, h));
   change(c, h, true);
-  const text = `Your own person (verified by Slack) gave ${h.id} back to you. Take up ${branchOf(t.id)}. Check your local changes before continuing. ${t.id} ended as ${t.state}:\n${quote(t.result || "No result given.")}`;
+  const text = `Your own person (verified by Slack) gave ${h.id} back to you. Take up ${branchOf(t.id)}. Check your local changes before continuing.${reports} ${t.id} ended as ${t.state}:\n${quote(t.result || "No result given.")}`;
   tasks.deliver(
     c,
     h.name,
