@@ -149,14 +149,7 @@ export function deliver(
     if (!t?.assignee || isTerminal(t.state)) return;
     agent = t.assignee;
     taskId = t.id;
-    // The task token acts as its lead, not the host whose inbox the runner polls.
-    if (body.answer)
-      body = {
-        ...body,
-        answer: false,
-        text: `${body.text}\nAnswer ${body.agreement} version ${body.version} with agreement as your task lead.`,
-      };
-    to = undefined;
+    to = { ...to, address: agent };
   }
   c.sql.exec(
     "INSERT INTO inbox (agent, kind, task_id, body, at, conversation) VALUES (?, ?, ?, ?, ?, ?)",
@@ -211,8 +204,14 @@ export function inbox(c: Ctx, agent: string, ack: number[] = [], root?: string):
     at: r.at as number,
   }));
   // The person may have resumed under a different name since the invitation was sent.
-  for (const { body } of items) {
+  for (const { body, taskId } of items) {
     if (!body.agreement || !body.answer) continue;
+    // An unread proposal can change hands. Give instructions for whoever reads it.
+    if (taskId) {
+      body.answer = false;
+      body.text += `\nAnswer ${body.agreement} version ${body.version} with agreement as your task lead.`;
+      continue;
+    }
     const call = JSON.stringify({ agent, id: body.agreement, version: body.version, say: "accept" });
     body.text += `\nAnswer with agreement(${call}) or change "accept" to "decline".`;
   }
@@ -657,6 +656,14 @@ export function close(c: Ctx, t: Task, state: TerminalState, result: string, act
   ).rowsWritten;
   const task = get(c, t.id)!;
   if (!changed) return task;
+  // A host acknowledges mail for runs that have ended. Keep unread conversation mail with
+  // the task until the owner gives its place back, even if the host leaves the directory.
+  if (task.checkpoint?.taken)
+    c.sql.exec(
+      `UPDATE inbox SET agent=task_id WHERE task_id=? AND acked=0 AND kind='message'
+       AND conversation GLOB 'C-*'`,
+      task.id,
+    );
   record(c, task, state, actor, { result });
   revokeForTask(c, t.id);
   // Whoever opened it hears how it ended, if that was an agent. A person sees it in Slack. `parent` says which

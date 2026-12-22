@@ -227,6 +227,9 @@ function keepsMail(p: ReturnType<typeof participants>[number]) {
   return !p.listed || p.info.available || p.info.ended;
 }
 
+// Task ids are exact. An agent named t-1 can sit beside T-1 in the same conversation.
+export const recipient = (name: string) => (/^T-[1-9]\d*$/.test(name) ? name : name.toLowerCase());
+
 export async function send(
   c: Ctx,
   person: string,
@@ -234,7 +237,7 @@ export async function send(
   d: ToolArgs<"message">,
   slack?: channels.Read,
 ): Promise<Result<Record<string, unknown>>> {
-  let to = d.to?.toLowerCase();
+  let to = d.to && recipient(d.to);
   const self = identity(c, me);
   let id = d.conversation;
 
@@ -263,12 +266,9 @@ export async function send(
   if (left) return { ok: false, error: "wrong_state", message: left };
   if (!from && !id) return { ok: false, error: "not_yours", message: "Reply in a conversation this task holds." };
   if (id && !members.some((p) => p.address === self)) return missing(id);
-  // A session called t-1 and the task T-1 can both be in the same conversation.
-  const direct =
-    to &&
-    (members.find((p) => p.address === d.to && p.address.startsWith("T-")) ??
-      members.find((p) => described(c, person, p).name === to));
-  if (!from && to && !direct) return missing(id!);
+  const direct = to && members.find((p) => described(c, person, p).name === to);
+  if (to && !direct && (!from || to.startsWith("T-")))
+    return id ? missing(id) : { ok: false, error: "not_found", message: "Address a task in a conversation it holds." };
   if (direct && direct.address === self) return { ok: false, error: "invalid", message: "Write to another agent." };
   if (direct && (!from || direct.address.startsWith("T-"))) {
     intended = direct.address;

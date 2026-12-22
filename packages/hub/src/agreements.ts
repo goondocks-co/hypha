@@ -324,10 +324,9 @@ function propose(
   const self = all.find((p) => p.address === address);
   if (!self || self.info.ended)
     return invalid("Propose in a conversation you take part in. Call conversation to list yours.");
-  const nameOf = (name: string) => (/^T-[1-9]\d*$/.test(name) ? name : name.toLowerCase());
-  const wanted = others?.map(nameOf);
+  const wanted = others?.map(conversations.recipient);
   // A name in this conversation still belongs to its participant even if a host has since taken it.
-  const names = wanted ? all.map((p) => nameOf(conversations.described(c, viewer, p).name)) : [];
+  const names = wanted ? all.map((p) => conversations.recipient(conversations.described(c, viewer, p).name)) : [];
   const parties = all.filter((p, i) => !wanted || p === self || wanted.includes(names[i]!));
   if (
     parties.some((p) => p.tasksOnly) ||

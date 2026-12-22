@@ -86,7 +86,9 @@ discuss a change.
 Before your train, type `/hypha away`. This asks for a commit on a separate branch and a push, even
 if you said earlier to leave work uncommitted. A project rule against pushing still holds. Storage
 pushes a checkpoint. Search is waiting for storage.
-The device test needs your laptop. In your direct message, choose your desktop for storage and press
+The device test needs your laptop. Before deciding, read **Next** in your direct message. The lead
+puts the steps it proposes in `next` (up to 600 characters). **Move** approves those steps alone.
+The longer brief gives the desktop background. Choose your desktop for storage and press
 **Move**. You can also choose hosts for several leads and press **Move all with a chosen host**.
 Your press tells the desktop to get started. Wait for the card to say it took the work. Search hears
 who has it. The agreement stays open. If the desktop needs an answer, follow the question on the

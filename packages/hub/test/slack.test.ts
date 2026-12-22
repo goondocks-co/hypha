@@ -984,6 +984,7 @@ describe("the Worker's Slack routes", () => {
         await stub.call(token, "handoff", {
           agent: "alpha",
           can_go: true,
+          next: "Build the index.",
           branch: "save/index",
           commit: "a".repeat(40),
           brief: "Build the index.",

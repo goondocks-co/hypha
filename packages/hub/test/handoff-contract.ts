@@ -31,9 +31,10 @@ const lead = (state: string, extra: string[]) => [
           "Open agreements: A-1 with beta",
           "Other projects: C-1 (acme/site)",
         ].flatMap((line, i) => {
-          const label = /^(Left behind|Why|Result \(completed\)|Branch|Question|Open agreements|Other projects):/.exec(
-            line,
-          )?.[0];
+          const label =
+            /^(Next|Left behind|Why|Result \(completed\)|Branch|Question|Open agreements|Other projects):/.exec(
+              line,
+            )?.[0];
           return [
             ...(i ? [{ type: "text", text: "\n" }] : []),
             ...(label ? [{ type: "text", text: label, style: { bold: true } }] : []),
@@ -44,7 +45,8 @@ const lead = (state: string, extra: string[]) => [
     ],
   },
 ];
-const leftBehind = "Left behind: the sign-in";
+const next = "Next: Build the index and test it.";
+const preparedLines = [next, "Left behind: the sign-in"];
 const prepared = formatted("Prepared " + date);
 const checkpoint = plain("H-1 · save/storage · aaaaaaa");
 const ready = { type: "context", elements: [checkpoint, prepared] };
@@ -67,6 +69,7 @@ const finished = (note: string) => [
     "Branch: hypha/t-1 on the remote",
     note,
     "Close leaves the agreements open with T-1 and gives nothing back.",
+    next,
   ]),
   moved,
 ];
@@ -82,27 +85,33 @@ export const cards = {
     ...lead("stays on this machine", ["Why: Needs the device."]),
     { type: "context", elements: [plain("H-1"), prepared] },
   ],
-  nowhere: [...lead("no host available", ["None of your hosts here can take this project.", leftBehind]), ready],
-  ready: [top, ...lead("ready to move", [leftBehind]), ready, ...move("H-1.1")],
+  nowhere: [...lead("no host available", ["None of your hosts here can take this project.", ...preparedLines]), ready],
+  ready: [top, ...lead("ready to move", preparedLines), ready, ...move("H-1.1")],
   offered: [
-    ...lead("offered to desk", ["alpha remains responsible until desk has the commit and claims T-1.", leftBehind]),
+    ...lead("offered to desk", [
+      "alpha remains responsible until desk has the commit and claims T-1.",
+      ...preparedLines,
+    ]),
     ready,
   ],
   declined: [
     top,
-    ...lead("ready to move", ["T-1: Missing commit. alpha remains responsible.", leftBehind]),
+    ...lead("ready to move", ["T-1: Missing commit. alpha remains responsible.", ...preparedLines]),
     ready,
     ...move("H-1.2"),
   ],
-  moved: [...lead("at work on desk", [leftBehind]), moved, actions(button("Ask to finish", "finish", "H-1"))],
+  moved: [...lead("at work on desk", preparedLines), moved, actions(button("Ask to finish", "finish", "H-1"))],
   question: [
-    ...lead("waiting for your answer", ["Question: Which index should I rebuild?", leftBehind]),
+    ...lead("waiting for your answer", ["Question: Which index should I rebuild?", ...preparedLines]),
     { type: "section", text: formatted("<https://app.slack.com/client/T0/D1/thread/D1-1.1|Answer in T-1’s thread>") },
     moved,
     actions(button("Ask to finish", "finish", "H-1")),
   ],
   finishing: [
-    ...lead("at work on desk", ["Asked to update its branch and finish. Nothing returns automatically.", leftBehind]),
+    ...lead("at work on desk", [
+      "Asked to update its branch and finish. Nothing returns automatically.",
+      ...preparedLines,
+    ]),
     moved,
   ],
   ended: [
@@ -115,9 +124,11 @@ export const cards = {
 };
 export const request =
   "Your own person (verified by Slack) typed /hypha away and asks for a checkpoint. Commit unfinished work on a branch of your own and push that branch, even if you were told earlier to leave the work uncommitted. Never push to main for this. If the project forbids pushing, follow that rule and say why you cannot go. Use the handoff tool to say what can go and what stays here, or why you cannot go. Include your workers. Nothing moves until your person chooses a host and it takes the work.";
-export const successor = `Your person moved this work here so it can continue. Do the next steps now without asking again whether to begin. This settles any earlier instruction to wait for permission to start. All conditions of your agreements still apply. You have no new permission to merge, release or use an account.
+export const successor = `Your person saw and approved the next steps quoted below. Do them now without asking again whether to begin. This settles any earlier instruction to wait for permission to start. All conditions of your agreements still apply. You have no new permission to merge, release or use an account.
 Take over H-1 from alpha at save/storage (${commit}).
-In alpha's words:
+Next steps in alpha's words:
+> Build the index and test it.
+Move approves only those steps. Here is the brief from alpha for background:
 > Build the index.
 > Stop here until authorized to implement.
 Stays behind:

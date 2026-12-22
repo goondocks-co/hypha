@@ -212,8 +212,8 @@ export function prepare(c: Ctx, owner: string, me: string, d: Answer): Result<Re
   if (h.moved) return invalid(`${h.task!.id} holds this work now.`);
   if (h.ended || directory.projectOf(h.lead).toLowerCase() !== h.project.toLowerCase())
     return invalid("Answer from the session and project your person asked.");
-  if (d.can_go && (!d.brief || !d.branch || !d.commit || !d.stays || !PROJECT.test(h.project)))
-    return invalid("To go, name a project in your card and give brief, branch, full commit and stays.");
+  if (d.can_go && (!d.next || !d.brief || !d.branch || !d.commit || !d.stays || !PROJECT.test(h.project)))
+    return invalid("To go, name a project in your card and give next, brief, branch, full commit and stays.");
   if (!d.can_go && !d.why) return invalid("Say why this work cannot go.");
   if (d.commit) d.commit = d.commit.toLowerCase();
   const answer = JSON.stringify(d);
@@ -260,9 +260,11 @@ function firstWords(c: Ctx, h: Handoff) {
     return `${elsewhere(h, r) ?? r.id} with ${others.join(", ")}`;
   });
   return [
-    "Your person moved this work here so it can continue. Do the next steps now without asking again whether to begin. This settles any earlier instruction to wait for permission to start. All conditions of your agreements still apply. You have no new permission to merge, release or use an account.",
+    "Your person saw and approved the next steps quoted below. Do them now without asking again whether to begin. This settles any earlier instruction to wait for permission to start. All conditions of your agreements still apply. You have no new permission to merge, release or use an account.",
     `Take over ${h.id} from ${h.name} at ${identifier(d.branch!)} (${d.commit}).`,
-    `In ${h.name}'s words:`,
+    `Next steps in ${h.name}'s words:`,
+    quote(d.next!),
+    `Move approves only those steps. Here is the brief from ${h.name} for background:`,
     quote(d.brief!),
     "Stays behind:",
     quote(d.stays!),
@@ -286,7 +288,7 @@ function changedProject(c: Ctx, h: Handoff) {
 }
 function move(c: Ctx, h: Handoff, revision: number, host?: string) {
   const d = h.answer;
-  if (!d?.can_go || changedProject(c, h)) return;
+  if (!d?.can_go || !d.next || changedProject(c, h)) return;
   const tell = (message: string) => {
     c.sql.exec("UPDATE handoffs SET notice=? WHERE number=?", message, h.number);
     tasks.refreshHandoff(c, h.card);
@@ -339,6 +341,19 @@ function change(c: Ctx, h: Handoff, back: boolean) {
     notify(c, h, h.name, h.address, warning(h.id, t.id, t.assignee!, at), true);
     c.sql.exec("UPDATE handoffs SET agreements=? WHERE number=?", JSON.stringify(ids), h.number);
   }
+  // Move the original rows so their order, sender labels and acknowledgement ids stay intact.
+  // The host holds the mail until the run ends. Handoff notices stay where they were sent.
+  c.sql.exec(
+    `UPDATE inbox SET agent=?, task_id=?
+     WHERE agent=? AND acked=0 AND kind='message' AND conversation IN
+       (SELECT p.conversation FROM participants p JOIN conversations c ON c.id=p.conversation
+        WHERE p.address=? AND c.closing=0)`,
+    back ? h.address : t.assignee!,
+    back ? null : t.id,
+    from,
+    from,
+  );
+  if (!back) c.notify?.(`agent:${t.assignee}`);
   // Only a session that loses its listing needs a remembered project and presence.
   c.sql.exec(
     `UPDATE participants SET address=?,last_seen=NULL,last_project=NULL,ended=0
@@ -394,6 +409,8 @@ export function claim(c: Ctx, owner: string, me: string, d: ToolArgs<"claim">) {
       message: `Check the remote commit before claiming ${t.id}. Run hypha-host update on ${me} if needed.`,
     };
   const lead = details(c, h);
+  if (!t.checkpoint.taken && !lead.answer?.next)
+    return { ok: false as const, error: "wrong_state" as const, message: "The lead must give the next steps first." };
   if (changedProject(c, lead))
     return {
       ok: false as const,
@@ -510,6 +527,8 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
     if (!d.can_go) {
       state = "stays on this machine";
       lines.push(["Why:", d.why!]);
+    } else if (!d.next && !h.moved) {
+      lines.push("Ask the lead to prepare again with the next steps.");
     } else if (t && h.moved) {
       times.push(`Moved to ${t.id} on ${t.assignee} ${when(h.moved)}`);
       if (isTerminal(t.state)) {
@@ -564,6 +583,7 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
         );
       }
     }
+    if (d.can_go && d.next) lines.push(["Next:", d.next]);
     if (d.stays && !(h.moved && t && isTerminal(t.state))) lines.push(["Left behind:", d.stays]);
   }
   const agreements = open(c, h).map((a) => {

@@ -251,8 +251,8 @@ gives the session its twelve newest open agreements with the terms in full and w
 after the command narrows the request. Asking again skips unread requests, answers less than ten
 minutes old and work already moved. The previous answer stays usable with its time until replaced.
 After ten minutes between requests a new card replaces the old one in the owner's direct messages.
-A button names the preparation the owner saw. Pressing it
-opens one personal task on the chosen host. A revised checkpoint needs another press.
+A button names the preparation the owner saw. Pressing it opens one personal task on the chosen
+host. A change to the checkpoint or the proposed next steps needs another press.
 If the lead switches projects before the claim, the offer expires and the owner must ask again.
 
 A host advertising `checkpoint` fetches the named branch from the project's remote. The commit must
@@ -262,7 +262,8 @@ stops during preparation, it discards the copy and leaves the offer unread for i
 
 Every open place the lead holds moves with it at claim and comes back with it on return, including
 conversations and agreements in other projects. The original lead can still start or join new conversations.
-Earlier statements keep their speakers. A decline or an untaken offer moves nothing.
+Unread conversation mail follows its place in order. Earlier statements keep their speakers.
+A decline or an untaken offer moves nothing.
 
 The original session hears at the start, after compaction, at a prompt and in news during a turn that
 the work moved. The warning stays in its inbox until acknowledged. When a hook has the same warning
@@ -677,8 +678,9 @@ task and overwrote the first machine's commit.
 A branch stays on the remote until it is not needed: a completed task's once everything on it is in the default
 branch (merged any way, a squash included), a failed or canceled task's after seven days (the host's owner can
 change this). Each host clears, every hour, only branches it put there itself, and only while the remote still
-has exactly what it put. A completed task's helpers' branches go with its own. A branch another machine moved
-on, or one of the same name from somewhere else, is never touched.
+has exactly what it put. For a completed task, the host checks each helper's branch too, even if the
+task branch is gone. Handoff branches stay until the owner takes the work back or closes the handoff.
+A branch another machine moved on, or one of the same name from somewhere else, is never touched.
 
 ### People in the loop
 

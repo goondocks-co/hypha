@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { Subprocess } from "bun";
-import { branchOf, isTerminal, type Task, type TaskState } from "@hypha/protocol";
+import { branchOf, isTerminal, type Task, type TaskEvent } from "@hypha/protocol";
 import { endTree } from "./tree";
 
 export interface Project {
@@ -923,9 +923,11 @@ export interface Swept {
   why: "merged" | "expired";
 }
 
+type SweepTask = Pick<Task, "state" | "updatedAt" | "checkpoint"> & { events?: Pick<TaskEvent, "type">[] };
+
 /**
  * Take off the remotes what this host put there and nobody needs any more:
- * a completed task's branches once everything on its branch is in the project's default branch (merged any way,
+ * a completed task's branches once everything on every branch is in the project's default branch (merged any way,
  * a squash included: merging it again would change nothing), and a failed or cancelled task's after `keepMs`.
  * A host clears only what it put there itself, and only while the remote still has exactly that: a branch
  * another machine moved on, or one of the same name from somewhere else, is never touched.
@@ -933,7 +935,7 @@ export interface Swept {
 export async function sweep(
   ledger: string,
   o: {
-    stateOf(task: string): Promise<{ state: TaskState; updatedAt: number } | null>;
+    stateOf(task: string): Promise<SweepTask | null>;
     running(task: string): boolean;
     keepMs: number;
     scratch: string;
@@ -951,6 +953,9 @@ export async function sweep(
       if (o.running(rec.task)) continue;
       const t = await o.stateOf(rec.task);
       if (!t || !isTerminal(t.state)) continue;
+      // The handback card still points to these branches even after a run ends or fails.
+      if (t.checkpoint?.taken && !t.events?.some((e) => e.type === "handed_back" || e.type === "handoff_closed"))
+        continue;
       const there = new Map(
         (await git(null, ["ls-remote", "--heads", rec.remote, ...Object.keys(rec.branches)], 60_000))
           .split("\n")
@@ -973,9 +978,8 @@ export async function sweep(
           go = still;
           why = "expired";
         }
-      } else if (!there.has(main))
-        go = still; // its workers' branches: the lead took from them what it wanted
-      else if (rec.branches[main] === there.get(main) && (await merged(o.scratch, rec, main))) go = still;
+      } else if ((!there.has(main) || rec.branches[main] === there.get(main)) && (await merged(o.scratch, rec, still)))
+        go = still;
       if (!go.length) continue;
 
       // From a repository of the host's own: git pushes only from inside one, wherever the host was started.
@@ -1013,17 +1017,28 @@ async function scratchFor(scratch: string, rec: Shared): Promise<string> {
   return repo;
 }
 
-/** Would merging the branch into the project's default branch change nothing? */
-async function merged(scratch: string, rec: Shared, branch: string): Promise<boolean> {
+/** A helper may have the only copy of work the lead never merged, even if the lead's branch is gone. */
+async function merged(scratch: string, rec: Shared, branches: [string, string][]): Promise<boolean> {
   const repo = await scratchFor(scratch, rec);
+  const tips = [...new Map(branches.map(([branch, sha]) => [sha, branch]))];
   await git(
     repo,
-    ["fetch", "--quiet", "--no-tags", rec.remote, "+HEAD:refs/sweep/base", `+refs/heads/${branch}:refs/sweep/it`],
+    [
+      "fetch",
+      "--quiet",
+      "--no-tags",
+      rec.remote,
+      "+HEAD:refs/sweep/base",
+      ...tips.map(([, branch], i) => `+refs/heads/${branch}:refs/sweep/it-${i}`),
+    ],
     600_000,
   );
-  if ((await git(repo, ["rev-parse", "refs/sweep/it"])) !== rec.branches[branch]) return false;
-  const result = (await tryGit(repo, ["merge-tree", "--write-tree", "refs/sweep/base", "refs/sweep/it"])).split(
-    "\n",
-  )[0];
-  return !!result && result === (await git(repo, ["rev-parse", "refs/sweep/base^{tree}"]));
+  const base = await git(repo, ["rev-parse", "refs/sweep/base^{tree}"]);
+  for (const [i, [sha]] of tips.entries()) {
+    const ref = `refs/sweep/it-${i}`;
+    if ((await git(repo, ["rev-parse", ref])) !== sha) return false;
+    const result = await tryGit(repo, ["merge-tree", "--write-tree", "refs/sweep/base", ref]);
+    if (result.split("\n")[0] !== base) return false;
+  }
+  return true;
 }

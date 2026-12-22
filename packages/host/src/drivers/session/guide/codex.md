@@ -49,8 +49,10 @@ an exchange again, including after compaction.
 
 When your person asks for a handoff, include your workers. Use `handoff` with `can_go` false and
 `why` if you cannot go. Otherwise commit unfinished work to your own branch and push it, never to
-main. Give `can_go` true, `branch`, full `commit`, `brief` and what `stays` on this machine. Hypha adds
-agreements and conversations. Only your person can move the work. If it moved, do not continue.
+main. Give `can_go` true, `branch`, full `commit`, `next`, `brief` and what `stays` here.
+In `next`, give the steps your person reads before deciding (600 characters at most). Move approves
+only those steps. Give background in `brief`. Hypha adds agreements and conversations.
+Only your person can move the work. If it moved, do not continue.
 Send anything since the checkpoint to the task with `message`. Wait for an explicit handback.
 No process stops automatically. No permission to merge, release or use an account comes with a handoff.
 

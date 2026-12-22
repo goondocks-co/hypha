@@ -495,11 +495,18 @@ export const TOOLS = {
   handoff: {
     title: "Prepare a Handoff",
     description:
-      "When your person asks, say whether your work can continue on another machine. Commit unfinished work on a branch of your own and push that branch to the project's remote. Never push to the main branch for this. If the project forbids pushing, say why you cannot go. Give branch, full commit, brief and stays with can_go true, or can_go false and why. In brief, say what remains for the successor to do at once. Include your workers. Hypha adds your agreements and conversations. You can revise this until the work moves. Only your person can move it. Nothing here stops a process or grants permission to merge, release or use an account.",
+      "When your person asks, say whether your work can continue on another machine. Commit unfinished work on a branch of your own and push that branch to the project's remote. Never push to the main branch for this. If the project forbids pushing, say why you cannot go. Give branch, full commit, next, brief and stays with can_go true, or can_go false and why. In next, give the steps your person reads before deciding whether to move the work (600 characters at most). Move approves only those steps. Include your workers. Hypha adds your agreements and conversations. You can revise this until the work moves. Only your person can move it. Nothing here stops a process or grants permission to merge, release or use an account.",
     input: z.strictObject({
       agent,
       can_go: z.boolean(),
       why: z.string().trim().min(1).max(500).optional(),
+      next: z
+        .string()
+        .trim()
+        .min(1)
+        .max(600)
+        .optional()
+        .describe("Required when can_go is true. What the successor should do now, for your person to approve."),
       brief: z
         .string()
         .trim()
@@ -507,7 +514,7 @@ export const TOOLS = {
         .max(6000)
         .optional()
         .describe(
-          "What the work is, decisions and why, what you tried and dropped, and what you verified and how. End with what remains, starting with the next step. The successor will do this work at once.",
+          "What the work is, decisions and why, what you tried and dropped, and what you verified and how. Include what remains. This is background for the successor.",
         ),
       branch: z
         .string()

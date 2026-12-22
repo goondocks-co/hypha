@@ -373,7 +373,8 @@ export async function call(
       if (d.task_id === undefined) return conversations.send(c, who.person, me, d, read);
       if (d.conversation !== undefined) return no("invalid", "Give task_id or conversation, never both.");
       if (d.to === undefined) return no("invalid", "Give to with task_id.");
-      const to = d.to.toLowerCase();
+      const to = conversations.recipient(d.to);
+      if (to.startsWith("T-")) return no("invalid", "In a task thread, give the agent name in to.");
       await directory.learnFor(c, read, who.person, to);
       // A thread is written in by those with a part in it: who may see the task, and an agent already written to there.
       const t = tasks.get(c, d.task_id);

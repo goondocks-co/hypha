@@ -256,6 +256,7 @@ export function run(s: Settings, taskId: string, waited?: Waiting): Run {
   const deliver = (item: InboxItem) => {
     if (had.has(item.id)) return;
     hooks.arrived?.(item);
+    had.add(item.id);
     inbox.push(item);
     hooks.wake?.();
   };

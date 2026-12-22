@@ -14,6 +14,7 @@ import { cards, commit, left, others, request, successor } from "./handoff-contr
 const ready = {
   agent: "alpha",
   can_go: true,
+  next: "Build the index and test it.",
   brief: "Build the index.\nStop here until authorized to implement.",
   branch: "save/storage",
   commit,
@@ -1052,13 +1053,15 @@ it("keeps the verified sender and the original words in forwarded mail", () =>
     });
   }));
 
-it("distinguishes T-1 from a session named t-1 when proposing to either alone", () =>
+it("distinguishes T-1 from a session named t-1 when writing or proposing to either alone", () =>
   world(async (w) => {
     const { call, enter, move } = await setup(w);
     enter("t-1");
     expect((await call("message", { agent: "beta", conversation: "C-1", to: "t-1", text: "Here." })).ok).toBe(true);
     await move();
     for (const name of ["T-1", "t-1"]) {
+      const sent = await call("message", { agent: "beta", conversation: "C-1", to: name, text: "For " + name });
+      expect(sent.recipients).toMatchObject([{ name }]);
       const proposal = await call("agreement", {
         agent: "beta",
         conversation: "C-1",
@@ -1287,3 +1290,115 @@ it.each(["expiry", "project"])("keeps acknowledged news after mark expiry or a p
     expect(later.body).toContain("alpha holds the work again after T-1.");
   }),
 );
+
+it("requires the next steps for a move and shows exactly what needs a fresh press", () =>
+  world(async (w) => {
+    const { call, host, press, card, take, count } = await setup(w);
+    host();
+    const next = unsafe.padEnd(600, "x");
+    for (const invalid of [undefined, "  ", next + "!"])
+      expect((await call("handoff", { ...ready, next: invalid })).ok).toBe(false);
+    expect((await call("handoff", { ...ready, next })).ok).toBe(true);
+    const blocks = (await card()) as any[];
+    expect(readRich(blocks)).toContain("Next: " + next + "\nLeft behind:");
+    expect(readRich(blocks)).not.toContain(ready.brief);
+    expect(richWords(blocks)).toContainEqual({ type: "text", text: " " + next });
+    press();
+    const revised = "Review first.\nWrite a test.";
+    expect((await call("handoff", { ...ready, next: revised })).ok).toBe(true);
+    expect((await take()).ok).toBe(false);
+    press();
+    expect(count()).toBe(1);
+    press("move", "H-1.3");
+    const claimed = await call("claim", { ...offer, task_id: "T-2", checkpoint: commit });
+    expect(claimed.task.ask).toContain("> Review first.\n> Write a test.\n");
+    expect(claimed.task.ask).not.toContain(next);
+  }));
+
+it("never sends to the session t-1 in place of the absent participant T-1", () =>
+  world(async (w) => {
+    const { call, enter, inbox } = await setup(w);
+    enter("t-1");
+    const message = { agent: "beta", conversation: "C-1", to: "t-1", text: "Here." };
+    expect((await call("message", message)).ok).toBe(true);
+    expect((await call("message", { ...message, to: "T-1", text: "For the task." })).ok).toBe(false);
+    expect((await call("message", { ...message, conversation: undefined, to: "T-1" })).ok).toBe(false);
+    expect(await inbox("t-1")).toEqual(["Here."]);
+  }));
+
+it("never addresses the session t-1 by a task id in a task thread", () =>
+  world(async (w) => {
+    const { call, enter, inbox } = await moved(w);
+    enter("t-1");
+    const message = { agent: "alpha", task_id: "T-1", to: "T-1", text: "For the task." };
+    expect((await call("message", message)).ok).toBe(false);
+    expect(await inbox("t-1")).toEqual([]);
+    expect((await call("message", { ...message, to: "t-1" })).ok).toBe(true);
+  }));
+
+it("takes unread conversation mail both ways once, in order and with the original sender labels", () =>
+  world(async (w) => {
+    const { call, host, press, take, end, inbox } = await setup(w);
+    const mail = async (agent: string, ack: number[] = []) =>
+      (await call("inbox", { agent, ack })).items.filter((i: any) => i.body.conversation === "C-1");
+    const send = (text: string) => call("message", { agent: "beta", conversation: "C-1", text });
+    await send("Already read.");
+    await mail(
+      "alpha",
+      (await mail("alpha")).map((i: any) => i.id),
+    );
+    host();
+    await call("handoff", ready);
+    press();
+    await send("First.");
+    people.sawPerson(w.c, "U2", "Sam");
+    conversations.reply(w.c, "C-1", "U2", "Second.");
+    people.sawPerson(w.c, "U2", "New name");
+    const [first, second] = await mail("alpha");
+    expect(second.body).toMatchObject({ from: "Sam", own: false, text: "Second." });
+    expect((await take()).ok).toBe(true);
+    expect(await mail("alpha", [second.id])).toEqual([]);
+    expect(await inbox("alpha")).toContain(left);
+    expect(await inbox("desk")).not.toContain(left);
+    const onHost = (item: any) => ({ ...item, agent: "desk", taskId: "T-1" });
+    expect(await mail("desk")).toEqual([onHost(first), onHost(second)]);
+    await mail("desk", [first.id]);
+    await send("Third.");
+    await call("message", { agent: "alpha", to: "desk", task_id: "T-1", text: "Task only." });
+    const [, third] = await mail("desk");
+    expect(third.body).toMatchObject({ from: "beta", text: "Third." });
+    await end();
+    expect(await mail("desk")).toEqual([]);
+    press("back", "H-1");
+    press("back", "H-1");
+    expect(await mail("desk", [second.id])).toEqual([]);
+    expect(await mail("alpha")).toEqual([second, { ...third, agent: "alpha", taskId: null }]);
+    expect(await inbox("alpha")).not.toContain("Task only.");
+  }));
+
+it("keeps Hypha's other notices at the old address and gives proposal instructions to the current reader", () =>
+  world(async (w) => {
+    const { call, move, press, inbox } = await setup(w);
+    await call("agreement", { agent: "alpha", conversation: "C-1", terms: "Index before release." });
+    await move();
+    const notice = (await inbox("beta")).find((text: string) => text.startsWith("T-1 now holds"));
+    expect(notice).toBeDefined();
+    w.cmd("U1", "C1", "away acme/site");
+    w.host("U1", "studio", { checkpoint: true, projects: ["acme/site"] });
+    expect(await call("handoff", { ...ready, agent: "beta" })).toMatchObject({ ok: true });
+    press("move", "H-2.1", "studio");
+    const task = { task_id: "T-2", agent: "studio" };
+    expect(await call("claim", { ...task, checkpoint: commit })).toMatchObject({ ok: true });
+    expect(await inbox("beta")).toContain(notice);
+    expect(await inbox("studio")).not.toContain(notice);
+    const proposal = async (agent: string) =>
+      (await call("inbox", { agent })).items.find((i: any) => i.body.agreement === "A-2");
+    const held = await proposal("studio");
+    expect(held.body.text).toContain("with agreement as your task lead.");
+    await call("complete", { ...task, epoch: 1, result: "Done." });
+    press("back", "H-2");
+    const returned = await proposal("beta");
+    expect(returned.id).toBe(held.id);
+    expect(returned.body.text).toContain('Answer with agreement({"agent":"beta"');
+    expect(returned.body.text).not.toContain("as your task lead");
+  }));

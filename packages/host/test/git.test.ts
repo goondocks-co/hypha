@@ -800,20 +800,31 @@ describe("a task's copy", () => {
 describe("clearing up", () => {
   const heads = (remote: string) =>
     sh(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads").split("\n").filter(Boolean).sort();
-  // A task with one commit on its branch and one on a worker's, both on the remote, and noted.
-  async function done(task: string) {
-    const w = world(),
-      work = await prepare(w.project, task, join(w.top, "tasks", task)),
+  // Both branches are on the remote. The lead may have left the only new commit on its helper's branch.
+  async function done(task: string, helperOnly?: "ordinary" | "handoff") {
+    const w = world();
+    const checkpoint =
+      helperOnly === "handoff"
+        ? { branch: "save/storage", commit: sh(w.checkout, "rev-parse", "HEAD"), taken: false }
+        : undefined;
+    if (checkpoint) sh(w.checkout, "push", "-q", "origin", "HEAD:refs/heads/save/storage");
+    const work = await prepare(w.project, task, join(w.top, "tasks", task), [], undefined, undefined, checkpoint),
       ledger = join(w.top, "tasks", "shared");
+    if (helperOnly) sh(work.dir, "switch", "-qc", `${work.branch}.helper`);
     commit(work.dir, "feature.txt", "x\n");
-    sh(work.dir, "branch", `${work.branch}.helper`);
+    if (!helperOnly) sh(work.dir, "branch", `${work.branch}.helper`);
     await share(work);
     remember(ledger, w.project, work);
     const problems: string[] = [];
-    const run = (state: TaskState, o: { age?: number; running?: boolean } = {}) =>
+    const run = (state: TaskState, o: { age?: number; running?: boolean; event?: string } = {}) =>
       sweep(ledger, {
         log: (p) => problems.push(p),
-        stateOf: async () => ({ state, updatedAt: Date.now() - (o.age ?? 0) }),
+        stateOf: async () => ({
+          state,
+          updatedAt: Date.now() - (o.age ?? 0),
+          ...(checkpoint && { checkpoint: { ...checkpoint, taken: true } }),
+          events: o.event ? [{ type: o.event }] : [],
+        }),
         running: () => !!o.running,
         keepMs: 7 * 86_400_000,
         scratch: join(w.top, "sweep"),
@@ -839,6 +850,31 @@ describe("clearing up", () => {
     expect(existsSync(join(t.checkout, ".git", "refs", "sweep"))).toBe(false); // the owner's checkout was only read
   });
 
+  for (const kind of ["ordinary", "handoff"] as const)
+    it(`keeps the only copy of a helper's work when the ${kind} task branch never advanced`, async () => {
+      const t = await done("T-35", kind);
+      const helper = t.work.branch + ".helper";
+      const returned = kind === "handoff" ? { event: "handed_back" } : {};
+      expect(heads(t.remote)).toContain(t.work.branch);
+      expect(sh(t.remote, "show", helper + ":feature.txt")).toBe("x");
+      expect(await t.run("completed", returned)).toEqual([]);
+      expect(heads(t.remote)).toContain(helper);
+      expect(existsSync(join(t.ledger, "T-35.json"))).toBe(true);
+      commit(t.checkout, "feature.txt", "x\n");
+      sh(t.checkout, "push", "-q", "origin", "main");
+      expect((await t.run("completed", returned))[0]?.branches).toEqual([t.work.branch, helper]);
+      expect(t.problems).toEqual([]);
+    });
+
+  it("keeps the branches listed for handback until the owner takes back or closes the handoff", async () => {
+    const t = await done("T-36", "handoff");
+    commit(t.checkout, "feature.txt", "x\n");
+    sh(t.checkout, "push", "-q", "origin", "main");
+    expect(await t.run("completed")).toEqual([]);
+    expect(await t.run("failed", { age: 8 * 86_400_000 })).toEqual([]);
+    expect((await t.run("completed", { event: "handoff_closed" }))[0]?.branches).toContain(t.work.branch + ".helper");
+  });
+
   it("clears the ledger when the task branches are gone", async () => {
     const t = await done("T-33");
     sh(t.checkout, "push", "-q", "origin", "--delete", t.work.branch, `${t.work.branch}.helper`);
@@ -849,6 +885,9 @@ describe("clearing up", () => {
   it("sweeps remaining worker branches after the completed task branch is gone", async () => {
     const t = await done("T-34");
     sh(t.checkout, "push", "-q", "origin", "--delete", t.work.branch);
+    expect(await t.run("completed")).toEqual([]);
+    commit(t.checkout, "feature.txt", "x\n");
+    sh(t.checkout, "push", "-q", "origin", "main");
     expect(await t.run("completed")).toEqual([
       { task: "T-34", project: "acme/app", branches: [`${t.work.branch}.helper`], why: "merged" },
     ]);
