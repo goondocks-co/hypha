@@ -6,6 +6,7 @@ import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
+import { firstLine, quote } from "./quote";
 import * as tasks from "./tasks";
 
 type Lead = { name: string; owner: string; address: string; work?: string; returned: number };
@@ -127,7 +128,7 @@ export async function peers(
     const label = previous ? (joined ? "Joined: " : "Changed: ") : "";
     news.push(
       `${label}${a.name} (${people.whose(c, who.person, a.owner)}, ${a.here ? "here" : "away"}, ${a.available ? "reachable" : "not reachable"})` +
-        (lead.work ? ` is working on:\n> ${lead.work}` : " has not said what it is working on."),
+        (lead.work ? ` is working on:\n${quote(lead.work)}` : " has not said what it is working on."),
     );
   }
   const lines: string[] = [];
@@ -150,9 +151,9 @@ export async function peers(
     if (ask && !self.working_on) lines.push("You have not said what you are working on. Use declare with working_on.");
     else if (ask)
       lines.push(
-        `You said what you were working on ${Math.floor(age / HOUR)} hours ago. If it has changed, use declare with working_on.\n> ${self.working_on}`,
+        `You said what you were working on ${Math.floor(age / HOUR)} hours ago. If it has changed, use declare with working_on.\n${quote(self.working_on!)}`,
       );
-    else if (initial) lines.push(`You said you are working on:\n> ${self.working_on}`);
+    else if (initial) lines.push(`You said you are working on:\n${quote(self.working_on!)}`);
   }
   lines.push(...news.slice(0, LIMIT));
   if (news.length > LIMIT)
@@ -166,8 +167,8 @@ export async function peers(
     const held = working(c, project).filter((t) => pipeline.sees(c, who.person, t));
     lines.push(held.length ? "Tasks at work:" : "Tasks at work: none.");
     for (const t of held.slice(0, LIMIT)) {
-      const ask = t.ask.split(/[\r\n\u2028\u2029]/, 1)[0]!;
-      lines.push(`${t.id} (${t.lease!.holder})\n> ${ask.length > 80 ? ask.slice(0, 79) + "…" : ask}`);
+      const ask = firstLine(t.ask);
+      lines.push(`${t.id} (${t.lease!.holder})\n${quote(ask.length > 80 ? ask.slice(0, 79) + "…" : ask)}`);
     }
     const more = held.length - LIMIT;
     if (more > 0) lines.push(`${more} more task${more === 1 ? "" : "s"}.`);
