@@ -34,11 +34,20 @@ async function pair(w: World, shared = true) {
       });
     enter();
     const call = await w.as(person);
-    const poll = async (seen?: string, name = agent) => {
-      const r = await peers(w.c, who, name, session, seen, PROTOCOL_VERSION, async () => ({
-        ok: true,
-        members: w.slackSays.members.C1 ?? [],
-      }));
+    const poll = async (seen?: string, name = agent, turn = false) => {
+      const r = await peers(
+        w.c,
+        who,
+        name,
+        session,
+        seen,
+        PROTOCOL_VERSION,
+        async () => ({
+          ok: true,
+          members: w.slackSays.members.C1 ?? [],
+        }),
+        turn,
+      );
       if (!r.ok) throw Error(r.message);
       return r;
     };
@@ -516,6 +525,90 @@ it("does not let a lost confirmation of the first report settle the second", () 
     expect((await b.answer("confirm", 1, { report: 2 })).agreement.status).toBe("settled");
   }));
 
+it("keeps a listed pause distinct from an ending for both direct and shared replies", () =>
+  world(async (w) => {
+    const { a, b } = await pair(w);
+    const reply = { agent: "alpha", conversation, text: "Later" };
+    await b.call("declare", { agent: "beta", available: false });
+    expect((await a.call("message", { ...reply, to: "beta" })).message).toContain("not reachable");
+    expect((await a.call("message", reply)).skipped).toEqual([{ name: "beta", reason: "not reachable" }]);
+    b.enter(true);
+    expect((await a.call("message", { ...reply, to: "beta" })).recipients).toEqual([
+      { name: "beta", owner: "U2", state: "ended" },
+    ]);
+    b.enter();
+    expect((await b.call("inbox", { agent: "beta" })).items.slice(1).map((i: any) => i.body.text)).toEqual(["Later"]);
+  }));
+
+it("queues replies for a silent session after its name changes hands", () =>
+  world(async (w) => {
+    const { a, b } = await pair(w);
+    const since = new Date(w.clock.at).toISOString();
+    await w.shown();
+    w.clock.at += people.NAME_KEPT_MS + 1;
+    b.enter(false, "beta", "next-session");
+    const reply = await a.call("message", { agent: "alpha", conversation, text: "Still here?" });
+    const th = first(w.c, "SELECT channel,thread_ts FROM slack_threads WHERE context_id=?", conversation)!;
+    slack.onEvent(w.c, {
+      event_id: "later",
+      event: { ...th, user: "U1", type: "message", text: "Take your time.", ts: "later" },
+    });
+    expect((await b.call("inbox", { agent: "beta" })).items).toEqual([]);
+    b.enter(false, "returned");
+    const items = (await b.call("inbox", { agent: "returned" })).items;
+    expect(items.slice(1).map((i: any) => i.body.text)).toEqual(["Still here?", "Take your time."]);
+    expect(reply.recipients).toEqual([{ name: "beta", owner: "U2", state: "away", since }]);
+    expect(reply.skipped).toBeUndefined();
+  }));
+
+it.each([true, false])(
+  "tells the next ending once after a return during a turn, with an intervening poll: %s",
+  (between) =>
+    world(async (w) => {
+      const { a, b } = await pair(w);
+      await a.call("agreement", proposal);
+      const initial = await a.poll();
+      b.enter(true);
+      const ended = await a.poll(initial.mark);
+      expect(ended.body).toContain("Ended: beta");
+      b.enter();
+      await b.call("declare", { agent: "beta", working_on: "Storage" });
+      const back = await a.poll(ended.mark, "alpha", true);
+      expect(back.body).toContain("Joined: beta");
+      expect(back.body).toContain("> Storage");
+      const seen = between ? await a.poll(back.mark) : back;
+      if (between) expect(seen.body).toBe("");
+      b.enter(true);
+      const again = await a.poll(seen.mark);
+      expect(again.body).toContain("Ended: beta");
+      expect(again.body).toContain("A-1 v1 in C-1 remains open");
+      expect((await a.poll(again.mark)).body).not.toContain("Ended: beta");
+    }),
+);
+
+it.each([false, true])("remembers the last word of a forgotten agent without a session id, ended: %s", (ended) =>
+  world(async (w) => {
+    const { a } = await pair(w);
+    const agent = "named";
+    await a.call("declare", { agent, kind: "session", available: true, card: { project: PROJECT } });
+    await a.call("message", { agent: "alpha", conversation, to: agent, text: "Join us." });
+    await a.call("agreement", { ...proposal, with: [agent] });
+    retention.nextDue(w.c);
+    w.clock.at += 2 * retention.DAY_MS;
+    await a.call("declare", { agent, available: !ended, card: { project: PROJECT, ended } });
+    expect(w.cmd("U1", "C1", "forget named")).toContain("off the list");
+    if (ended) expect((await a.read()).parties[1].state).toBe("ended");
+    retention.sweep(w.c, retention.DAY_MS, null);
+    if (ended) expect(await a.read()).toBeUndefined();
+    else {
+      expect(await a.read()).toMatchObject({ status: "waiting", terms });
+      w.clock.at += retention.DAY_MS + 1;
+      retention.sweep(w.c, retention.DAY_MS, null);
+      expect(await a.read()).toBeUndefined();
+    }
+  }),
+);
+
 it("keeps a silent session away when another takes its name", () =>
   world(async (w) => {
     const { a, b } = await pair(w);
@@ -665,7 +758,7 @@ it("quotes the first 120 characters of another lead's terms below the ending", (
     expect(news).not.toContain("hidden");
   }));
 
-it("adds conversation channels to the pipeline only while they carry open agreements", () =>
+it("keeps refreshing a detached channel for readers of a closed agreement until retention removes it", () =>
   world(async (w) => {
     const { a, b } = await pair(w);
     await w.shown();
@@ -673,6 +766,18 @@ it("adds conversation channels to the pipeline only while they carry open agreem
     await a.call("agreement", proposal);
     expect(channelsInView(w.c)).toEqual(["C1"]);
     await b.answer("decline");
+    w.cmd("U1", "C1", "project remove acme/app");
+    retention.nextDue(w.c);
+    const refresh = async () => {
+      w.clock.at += MEMBERS_FRESH_MS + 1;
+      for (const ch of channelsInView(w.c)) await w.learn(ch, "U3");
+      return page(w, "U3", "view=agreements&state=closed");
+    };
+    expect(await refresh()).toContain(terms);
+    w.slackSays.members.C1 = ["U1", "U2"];
+    expect(await refresh()).not.toContain(terms);
+    w.clock.at += 2 * retention.DAY_MS;
+    retention.sweep(w.c, retention.DAY_MS, null);
     expect(channelsInView(w.c)).toEqual([]);
   }));
 
@@ -706,7 +811,7 @@ it("keeps a hundred closed agreements off the board and reads only one page of t
     expect(closed.html).not.toContain("Offer 91");
   }));
 
-it("refreshes even the last of more than twenty detached agreement channels", async () => {
+it("refreshes open agreements first and still comes to every detached channel", async () => {
   const hub = await used(env.HUB.getByName("TPIPEAGREEMENTS"));
   await runInDurableObject(hub, async (obj, state) => {
     const browser = (await obj.webSignIn("U1"))!;
@@ -723,10 +828,16 @@ it("refreshes even the last of more than twenty detached agreement channels", as
       if (!opened.ok) throw Error(opened.message);
       const conversation = String(opened.conversation);
       c.sql.exec("INSERT OR REPLACE INTO slack_threads (context_id,channel) VALUES (?,?)", conversation, "C" + i);
-      expect((await api.call(c, who, "agreement", { agent: "one", conversation, terms })).ok).toBe(true);
+      const proposed = await api.call(c, who, "agreement", { agent: "one", conversation, terms });
+      expect(proposed.ok).toBe(true);
+      if (i <= 2)
+        expect(
+          (await api.call(c, who, "agreement", { agent: "two", id: "A-" + i, version: 1, say: "decline" })).ok,
+        ).toBe(true);
     }
     await obj.pipeline("TPIPEAGREEMENTS", browser, "");
     expect(asked.size).toBe(20);
+    expect(asked.has("C1") || asked.has("C2")).toBe(false);
     await obj.pipeline("TPIPEAGREEMENTS", browser, "");
     expect(asked.size).toBe(23);
   });

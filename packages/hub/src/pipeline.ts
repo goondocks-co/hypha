@@ -71,21 +71,25 @@ const inView = (c: Ctx): Task[] =>
     c.now() - FINISHED_MS,
   ).map((r) => tasks.get(c, r.id as string)!);
 
-/** A conversation may still have its thread in a channel the project has since left. */
-export const channelsInView = (c: Ctx): string[] => [
-  ...new Set([
-    ...inView(c)
-      .map((t) => t.channel)
-      .filter((ch): ch is string => !!ch),
-    ...rows(
-      c,
-      `SELECT DISTINCT t.channel FROM agreements a JOIN conversations c ON c.id=a.conversation
-        JOIN slack_threads t ON t.context_id=c.id WHERE a.closed=0 AND c.closing=0`,
-    )
-      .map((r) => String(r.channel))
-      .filter((ch) => channels.isChannel(ch)),
-  ]),
-];
+/** Kept agreements are still readable in their original channel after a project moves.
+ * Among channels waiting equally long for a reading, ask about open agreements first. */
+export function channelsInView(c: Ctx): string[] {
+  const threads = rows(
+    c,
+    `SELECT t.channel, min(a.closed) AS closed FROM agreements a JOIN conversations c ON c.id=a.conversation
+      JOIN slack_threads t ON t.context_id=c.id WHERE c.closing=0 GROUP BY t.channel`,
+  );
+  const wanted = new Set<string>();
+  const history: string[] = [];
+  for (const { channel, closed } of threads) {
+    if (typeof channel !== "string" || !channels.isChannel(channel)) continue;
+    if (closed) history.push(channel);
+    else wanted.add(channel);
+  }
+  for (const task of inView(c)) if (task.channel) wanted.add(task.channel);
+  for (const channel of history) wanted.add(channel);
+  return [...wanted];
+}
 
 const ownerOf = (c: Ctx, agent: string | null | undefined): string | null =>
   agent ? (people.agent(c, agent)?.owner ?? null) : null;

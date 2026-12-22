@@ -349,8 +349,9 @@ export function remember(c: Ctx, name: string, nextSession?: string) {
   c.sql.exec(
     `UPDATE participants AS p SET last_seen=d.seen_at, last_project=json_extract(d.card,'$.project'),
       ended=CASE WHEN d.kind='session' AND NOT d.available AND json_type(d.card,'$.ended')='true' THEN 1 ELSE 0 END
-      FROM directory d WHERE d.name=? AND d.session IS NOT ? AND p.address=d.address`,
+      FROM directory d WHERE d.name=? AND (? IS NULL OR d.session IS NOT ?) AND p.address=d.address`,
     name,
+    nextSession ?? null,
     nextSession ?? null,
   );
 }

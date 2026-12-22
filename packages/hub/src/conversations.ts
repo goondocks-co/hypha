@@ -17,25 +17,27 @@ export const useTask = "Write to a session or use create_task to send work to a 
 export function participants(c: Ctx, id: string) {
   return rows(
     c,
-    `SELECT p.member, p.address, p.name, p.owner, p.last_project, p.ended, a.name AS current
+    `SELECT p.member, p.address, p.name, p.owner, p.last_project, p.last_seen, p.ended, a.name AS current
     FROM participants p LEFT JOIN directory a ON a.address = p.address
     JOIN conversations c ON c.id=p.conversation AND c.closing=0 WHERE p.conversation = ? ORDER BY p.member`,
     id,
   ).map((r) => {
     const a = (r.current && people.agent(c, String(r.current))) || undefined;
     const tasksOnly = !!a && takesTasksOnly(a);
+    const seen = a?.seenAt ?? r.last_seen;
     return {
       member: Number(r.member),
       address: String(r.address),
       original: String(r.name),
       tasksOnly,
+      listed: !!a,
       ...(!a && { lastProject: String(r.last_project ?? "") }),
       info: {
         name: a?.name ?? String(r.name),
         owner: String(r.owner),
         working_on: a?.working_on ?? null,
         here: a?.here ?? false,
-        ...(!a?.here && a && { away_since: a.seenAt }),
+        ...(!a?.here && typeof seen === "number" && { away_since: seen }),
         ended: a ? a.kind === "session" && !a.available && a.card.ended === true : !!r.ended,
         available: !!a?.available && !tasksOnly,
       },
@@ -185,6 +187,12 @@ function open(c: Ctx, from: people.Agent, to: people.Agent, project: string) {
   return id;
 }
 
+// Losing a listing does not pause delivery. Replies wait at the participant's
+// address, even if the name belongs to someone else by the time they return.
+function keepsMail(p: ReturnType<typeof participants>[number]) {
+  return !p.listed || p.info.available || p.info.ended;
+}
+
 export async function send(
   c: Ctx,
   person: string,
@@ -227,7 +235,7 @@ export async function send(
       return { ok: false, error: "not_found", message: `There is no agent named ${to}.` };
     if (takesTasksOnly(a)) return { ok: false, error: "invalid", message: useTask };
     const previous = members.find((p) => p.address === intended);
-    if (!a.available && !previous?.info.ended)
+    if (previous ? !keepsMail(previous) : !a.available)
       return { ok: false, error: "invalid", message: `${to} is not reachable.` };
     if (to === me) return { ok: false, error: "invalid", message: "Write to another agent." };
     // Slack changes a DM's destination from a user id to a channel id after posting.
@@ -286,9 +294,9 @@ export async function send(
   );
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
   const recipients = all.filter((p) => p.address !== self && (!target || p.address === intended));
-  const sent = recipients.filter((p) => p.info.available || p.info.ended);
+  const sent = recipients.filter(keepsMail);
   const skipped = recipients
-    .filter((p) => !p.info.available && !p.info.ended)
+    .filter((p) => !keepsMail(p))
     .map((p) => ({ name: described(c, person, p).name, reason: p.tasksOnly ? useTask : "not reachable" }));
   for (const p of sent)
     deliver(
@@ -315,7 +323,7 @@ export async function send(
         name: a.name,
         owner: a.owner,
         state: a.ended ? "ended" : a.here ? "here" : "away",
-        ...(!a.here && !a.ended && { since: new Date(a.away_since!).toISOString() }),
+        ...(!a.ended && a.away_since !== undefined && { since: new Date(a.away_since).toISOString() }),
       };
     }),
   };
@@ -343,7 +351,7 @@ export function reply(c: Ctx, id: string, person: string, text: string) {
   record(c, null, "message", `person:${person}`, { text }, id);
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
   for (const p of participants(c, id))
-    if (p.info.available)
+    if (!p.info.ended && keepsMail(p))
       deliver(
         c,
         p.info.name,
