@@ -66,6 +66,42 @@ it("keeps conversation mail for a session through a name change and task mail wi
     expect((await ann("conversation", { agent, conversation })).ok).toBe(false);
   }));
 
+it("takes an answer from a session whose tools are from before conversations", () =>
+  world(async (w) => {
+    const ann = await pair(w);
+    await ann("message", message);
+    // Its message tool has agent, to, text and task_id alone, and needs all four.
+    const answer = { agent: "beta", to: "alpha", text: "Two", task_id: conversation };
+    expect(await ann("message", answer)).toMatchObject({ ok: true, conversation });
+    expect((await ann("inbox", { agent: "alpha" })).items.map((i: any) => i.body.text)).toEqual(["Two"]);
+    expect(await ann("message", { ...answer, task_id: "C-9" })).toMatchObject({ error: "not_found" });
+    // A task's own token stays in its thread by either field.
+    await ann("create_task", { agent: "alpha", ask: "Build?", assignee: "beta" });
+    await ann("claim", { agent: "beta", task_id: "T-1" });
+    const { token } = await ann("task_token", { agent: "beta", task_id: "T-1", epoch: 1, lead: "beta-lead" });
+    const who = (await people.whoIs(w.c, token))!;
+    expect(await api.call(w.c, who, "message", { ...answer, agent: "beta-lead" }, PROTOCOL_VERSION)).toMatchObject({
+      error: "not_yours",
+    });
+  }));
+
+it("takes the work line of a session whose tools are from before leads", () =>
+  world(async (w) => {
+    const ann = await pair(w);
+    const card = { project: "acme/app", working_on: "The build" };
+    expect(await ann("declare", { agent: "alpha", card })).toMatchObject({
+      agent: { working_on: "The build", card: { project: "acme/app" } },
+    });
+    const alpha = async () => (await ann("agents")).agents.find((a: any) => a.name === "alpha");
+    // Who may read the line is decided for the line, so it is not left in the card as well.
+    expect((await alpha()).card).not.toHaveProperty("working_on");
+    expect(await ann("declare", { agent: "alpha", card, working_on: "The tests" })).toMatchObject({ ok: true });
+    expect((await alpha()).working_on).toBe("The tests");
+    for (const working_on of ["a\nb", "x".repeat(201), 7])
+      expect(await ann("declare", { agent: "alpha", card: { working_on } })).toMatchObject({ error: "invalid" });
+    expect((await alpha()).working_on).toBe("The tests");
+  }));
+
 it("checks a fresh channel reading for discovery, redaction, contact and readers", () =>
   world(async (w) => {
     const ann = await w.as("U1"),
