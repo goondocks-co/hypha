@@ -11,6 +11,7 @@ import {
   MAX_REOFFERS,
   STOP_GRACE_MS,
   TERMINAL_STATES,
+  branchOf,
   isTerminal,
   traceparent,
   type Actor,
@@ -143,10 +144,12 @@ export function deliver(
     agent = t.assignee;
     taskId = t.id;
     // The task token acts as its lead, not the host whose inbox the runner polls.
-    const invitation = body.answer
-      ? ` Answer ${body.agreement} version ${body.version} with agreement as your task lead.`
-      : "";
-    body = { ...body, answer: false, text: `${to.conversation}: ${body.text}${invitation}` };
+    if (body.answer)
+      body = {
+        ...body,
+        answer: false,
+        text: `${body.text}\nAnswer ${body.agreement} version ${body.version} with agreement as your task lead.`,
+      };
     to = undefined;
   }
   c.sql.exec(
@@ -467,6 +470,7 @@ export function claim(
   const owner = (first(c, "SELECT owner FROM agents WHERE name = ?", agent)?.owner as string | undefined) ?? null,
     pool = (first(c, "SELECT pool FROM pool_hosts WHERE host = ?", agent)?.pool as string | undefined) ?? null;
   record(c, task, "claimed", `agent:${agent}`, { epoch, resume, ...(back && { again: true }), owner, pool, ...more });
+  if (t.checkpoint?.taken && t.state === "submitted") refreshHandoff(c, task);
   return { ok: true, epoch, expires, resume, task };
 }
 
@@ -511,6 +515,7 @@ function comeBack(c: Ctx, taskId: string, agent: string, epoch: number): void {
     taskId,
   );
   record(c, t, "returned", `agent:${agent}`, { epoch });
+  refreshHandoff(c, t);
 }
 
 /**
@@ -692,11 +697,19 @@ export function complete(
   state: "completed" | "failed" | "canceled",
   result: string,
   location?: NonNullable<Task["checkpoint"]>["location"],
+  helpers?: NonNullable<Task["checkpoint"]>["helpers"],
 ): Result<{ task: Task }> {
   const h = held(c, taskId, agent, epoch, true);
   if (!h.ok) return h;
-  if (location && h.task.checkpoint)
-    c.sql.exec("UPDATE tasks SET checkpoint=json_set(checkpoint,'$.location',?) WHERE id=?", location, taskId);
+  if ((location || helpers?.length) && h.task.checkpoint) {
+    if (helpers?.some(({ branch }) => !branch.startsWith(branchOf(taskId) + ".")))
+      return fail("invalid", "Name only helper branches of this task.");
+    c.sql.exec(
+      "UPDATE tasks SET checkpoint=? WHERE id=?",
+      JSON.stringify({ ...h.task.checkpoint, location, helpers }),
+      taskId,
+    );
+  }
   return { ok: true, task: close(c, h.task, state, result, `agent:${agent}`) };
 }
 
@@ -767,7 +780,10 @@ export function tick(
     record(c, t, "lease_expired", "hub", { holder: t.lease!.holder, epoch: t.lease!.epoch });
     const to = reoffer(c, get(c, t.id)!),
       again = get(c, t.id)!;
-    if (to && !isTerminal(again.state)) offer(c, again, to, true);
+    if (to && !isTerminal(again.state)) {
+      offer(c, again, to, true);
+      refreshHandoff(c, again);
+    }
   }
   // A task held back for other tasks is not closed for being idle: the wait is not its own. Nor is one that
   // someone holds and has asked a person about: it goes on whenever the answer comes.

@@ -10,8 +10,14 @@ import { deliver, get, leaseCurrent, record } from "./tasks";
 
 // Agent names are lower case. Only the hub can supply an upper-case task id here.
 export const identity = (c: Ctx, me: string) => (me.startsWith("T-") ? me : directory.address(c, me));
-export function moved(c: Ctx, address: string) {
-  const h = first(c, "SELECT task FROM handoffs WHERE address=? AND moved IS NOT NULL AND closed IS NULL", address);
+export function moved(c: Ctx, address: string, conversation: string) {
+  const h = first(
+    c,
+    `SELECT h.task FROM handoffs h JOIN participants p ON p.address=h.task
+    WHERE h.address=? AND h.moved IS NOT NULL AND h.closed IS NULL AND p.conversation=?`,
+    address,
+    conversation,
+  );
   return h ? `${h.task} holds this work now. Send any later changes to it with message.` : undefined;
 }
 
@@ -100,12 +106,23 @@ export function speaker(c: Ctx, id: string, p: ReturnType<typeof participants>[n
     : p.original;
 }
 
-export function mine(c: Ctx, address: string, viewer: string) {
+// Older seats have only the conversation's project. A conversation between projects
+// can move with either lead on the project that lead joined from.
+export function seats(address: string, project?: string) {
+  return {
+    sql: `SELECT p.conversation FROM participants p JOIN conversations c ON c.id=p.conversation
+      WHERE c.closing=0 AND p.address=?${project ? " AND COALESCE(p.joined_project,c.project,?) = ? COLLATE NOCASE" : ""}`,
+    args: project ? [address, project, project] : [address],
+  };
+}
+
+export function mine(c: Ctx, address: string, viewer: string, project?: string) {
+  const held = seats(address, project);
   return rows(
     c,
-    `SELECT c.id, c.last_at FROM conversations c JOIN participants p ON p.conversation=c.id
-    WHERE c.closing=0 AND p.address=? ORDER BY c.last_at DESC, (SELECT max(id) FROM events WHERE conversation=c.id) DESC`,
-    address,
+    `SELECT c.id, c.last_at FROM conversations c WHERE c.id IN (${held.sql})
+    ORDER BY c.last_at DESC, (SELECT max(id) FROM events WHERE conversation=c.id) DESC`,
+    ...held.args,
   ).map((r) => ({
     conversation: String(r.id),
     last_at: r.last_at,
@@ -188,11 +205,12 @@ export async function read(
 
 function join(c: Ctx, id: string, a: people.Agent) {
   c.sql.exec(
-    "INSERT OR IGNORE INTO participants (conversation,address,owner,name) VALUES (?,?,?,?)",
+    "INSERT OR IGNORE INTO participants (conversation,address,owner,name,joined_project) VALUES (?,?,?,?,?)",
     id,
     directory.address(c, a.name)!,
     a.owner,
     a.name,
+    directory.projectOf(a) || null,
   );
 }
 
@@ -247,7 +265,7 @@ export async function send(
   if (from && takesTasksOnly(from))
     return { ok: false, error: "invalid", message: "A host or a task's lead writes in its task. Give task_id and to." };
   const members = id ? participants(c, id) : [];
-  const left = self && moved(c, self);
+  const left = self && id && moved(c, self, id);
   if (left) return { ok: false, error: "wrong_state", message: left };
   if (!from && !id) return { ok: false, error: "not_yours", message: "Reply in a conversation this task holds." };
   if (id && !members.some((p) => p.address === self)) return missing(id);
@@ -270,7 +288,7 @@ export async function send(
     if (!a || !intended || directory.address(c, to) !== intended)
       return { ok: false, error: "not_found", message: `There is no agent named ${to}.` };
     // The old session cannot be added a second time beside the task that occupies its place.
-    const successor = moved(c, intended);
+    const successor = id && moved(c, intended, id);
     if (successor) return { ok: false, error: "wrong_state", message: successor };
     if (members.some((p) => p.original === to && p.address.startsWith("T-"))) return missing(id!);
     if (takesTasksOnly(a)) return { ok: false, error: "invalid", message: useTask };

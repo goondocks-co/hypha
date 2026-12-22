@@ -1,5 +1,5 @@
 // Peer news is asked for at a turn. Nothing here delivers an item or asks an idle session to run.
-import { PROTOCOL_VERSION, type Result } from "@hypha/protocol";
+import { firstLine, quote, PROTOCOL_VERSION, type Result } from "@hypha/protocol";
 import * as agreements from "./agreements";
 import type { Read } from "./channels";
 import { described, mine } from "./conversations";
@@ -8,7 +8,6 @@ import * as directory from "./directory";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
 import { warning } from "./handoffs";
-import { firstLine, quote } from "./quote";
 import * as tasks from "./tasks";
 
 type Lead = { name: string; owner: string; address: string; work?: string; returned: number };

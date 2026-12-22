@@ -1,7 +1,6 @@
 // A handoff records a change of responsibility. The work itself lives on an ordinary personal task.
 import { richText, escape, type Line } from "./slack-text";
-import { quote } from "./quote";
-import { branchOf, isTerminal, PROJECT, type ToolArgs, type Result } from "@hypha/protocol";
+import { branchOf, quote, isTerminal, PROJECT, type ToolArgs, type Result } from "@hypha/protocol";
 import * as agreements from "./agreements";
 import * as conversations from "./conversations";
 import { first, rows, type Ctx, type Row } from "./db";
@@ -120,10 +119,7 @@ export function ask(c: Ctx, owner: string, project: string) {
       continue;
     const address = directory.address(c, a.name)!;
     let row = first(c, "SELECT * FROM handoffs WHERE address=? AND closed IS NULL", address);
-    if (row && !row.moved && String(row.project).toLowerCase() !== directory.projectOf(a).toLowerCase()) {
-      close(c, details(c, row), null, "The lead changed projects. Choose again.");
-      row = undefined;
-    }
+    if (row && changedProject(c, details(c, row))) row = undefined;
     if (!row) {
       row = first(
         c,
@@ -226,7 +222,7 @@ export function prepare(c: Ctx, owner: string, me: string, d: Answer): Result<Re
   return { ok: true, handoff: h.id, message: "Prepared. Your person decides whether to move it." };
 }
 function open(c: Ctx, h: Handoff, address = h.moved ? h.task!.id : h.address) {
-  return Array.from(agreements.entries(c, h.owner, address), (e) => e.agreement);
+  return Array.from(agreements.entries(c, h.owner, address, h.moved ? undefined : h.project), (e) => e.agreement);
 }
 function reportAdvice(current: agreements.Agreement[]) {
   const checks = current.filter((a) => a.report).map((a) => `${a.id} v${a.agreed!.version} report ${a.report}`);
@@ -234,10 +230,14 @@ function reportAdvice(current: agreements.Agreement[]) {
     ? ` Read ${checks.join(", ")} with agreement. Only another party may check a report. Give the report number you checked with confirm or not_done. For not_done, include a note.`
     : "";
 }
+// Git forbids ASCII line endings but accepts these separators. Show their spelling
+// in an identifier so it cannot start a second line in the hub's instructions.
+const branchName = (s: string) =>
+  s.replace(/[\u0085\u2028\u2029]/g, (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
 function firstWords(c: Ctx, h: Handoff) {
   const d = h.answer!;
   const current = open(c, h);
-  const read = conversations.mine(c, h.address, h.owner).map(
+  const read = conversations.mine(c, h.address, h.owner, h.project).map(
     (x) =>
       x.conversation +
       " with " +
@@ -248,7 +248,7 @@ function firstWords(c: Ctx, h: Handoff) {
   );
   return [
     "Your person moved this work here so it can continue. Do the next steps now without asking again whether to begin. This settles any earlier instruction to wait for permission to start. All conditions of your agreements still apply. You have no new permission to merge, release or use an account.",
-    `Take over ${h.id} from ${h.name} at ${d.branch} (${d.commit}).`,
+    `Take over ${h.id} from ${h.name} at ${branchName(d.branch!)} (${d.commit}).`,
     `In ${h.name}'s words:`,
     quote(d.brief!),
     "Stays behind:",
@@ -265,9 +265,27 @@ const choices = (c: Ctx, h: Handoff) =>
     .map((x) => x.host)
     .filter((a) => a.owner === h.owner);
 const old = (host: string) => `${host} cannot start from a checkpoint. Run hypha-host update on that machine.`;
+// A session can change projects and change back before anyone presses Move.
+export function checkProject(c: Ctx, lead: people.Agent) {
+  if (lead.kind !== "session" || (!lead.available && lead.card.ended === true)) return;
+  const row = first(
+    c,
+    `SELECT * FROM handoffs WHERE address=? AND moved IS NULL AND closed IS NULL
+    AND project<>? COLLATE NOCASE`,
+    directory.address(c, lead.name) ?? "",
+    directory.projectOf(lead),
+  );
+  if (row) changedProject(c, details(c, row));
+}
+function changedProject(c: Ctx, h: Handoff) {
+  if (h.moved || h.ended || directory.projectOf(h.lead).toLowerCase() === h.project.toLowerCase()) return false;
+  const message = `${h.id} · ${h.name} now works on something else. Ask again with /hypha away.`;
+  close(c, h, message, message);
+  return true;
+}
 function move(c: Ctx, h: Handoff, revision: number, host?: string) {
   const d = h.answer;
-  if (!d?.can_go) return;
+  if (!d?.can_go || changedProject(c, h)) return;
   const tell = (message: string) => {
     c.sql.exec("UPDATE handoffs SET notice=? WHERE number=?", message, h.number);
     refresh(c, h.card);
@@ -297,8 +315,12 @@ function change(c: Ctx, h: Handoff, back: boolean) {
     from = back ? t.id : h.address,
     to = back ? h.address : t.id;
   const peers = new Map<string, { name: string; previous: string; ids: Set<string>; shared?: boolean }>();
-  for (const { conversation } of conversations.mine(c, from, h.owner)) {
-    const members = conversations.participants(c, conversation);
+  // A task can only hold the seats it received. Give all of them back, including
+  // any transferred before the hub recorded the project each party joined from.
+  const project = back ? undefined : h.project;
+  const seats = conversations.seats(from, project);
+  for (const { conversation } of rows(c, seats.sql, ...seats.args)) {
+    const members = conversations.participants(c, String(conversation));
     const self = members.find((p) => p.address === from)!;
     for (const p of members)
       if (p.address !== from)
@@ -309,7 +331,7 @@ function change(c: Ctx, h: Handoff, back: boolean) {
         });
   }
   const ids: string[] = [];
-  for (const e of agreements.entries(c, h.owner, from)) {
+  for (const e of agreements.entries(c, h.owner, from, project)) {
     const { id } = e.agreement;
     ids.push(id);
     for (const p of e.parties) peers.get(p.address)?.ids.add(id);
@@ -330,9 +352,10 @@ function change(c: Ctx, h: Handoff, back: boolean) {
   // Only a session that loses its listing needs a remembered project and presence.
   c.sql.exec(
     `UPDATE participants SET address=?,last_seen=NULL,last_project=NULL,ended=0
-    WHERE address=? AND conversation IN (SELECT id FROM conversations WHERE closing=0)`,
+    WHERE address=? AND conversation IN (${seats.sql})`,
     to,
     from,
+    ...seats.args,
   );
   c.sql.exec(
     `UPDATE handoffs SET ${back ? "closed" : "moved"}=?,notice=? WHERE number=?`,
@@ -371,6 +394,7 @@ function change(c: Ctx, h: Handoff, back: boolean) {
   }
   tasks.record(c, t, back ? "handed_back" : "took_over", `person:${h.owner}`, { handoff: h.id });
   refresh(c, h.card);
+  return new Set(ids);
 }
 
 export function claim(c: Ctx, owner: string, me: string, d: ToolArgs<"claim">) {
@@ -386,9 +410,15 @@ export function claim(c: Ctx, owner: string, me: string, d: ToolArgs<"claim">) {
       error: "invalid" as const,
       message: `Check the remote commit before claiming ${t.id}. Run hypha-host update on ${me} if needed.`,
     };
+  const lead = details(c, h);
+  if (changedProject(c, lead))
+    return {
+      ok: false as const,
+      error: "wrong_state" as const,
+      message: "The original lead changed projects. Ask again with /hypha away.",
+    };
   const result = routing.claim(c, t.id, me, d.epoch);
   if (!result.ok || t.checkpoint.taken) return result;
-  const lead = details(c, h);
   // Include anything agreed while the host was making its copy.
   c.sql.exec(
     "UPDATE tasks SET ask=?,checkpoint=? WHERE id=?",
@@ -402,17 +432,18 @@ export function claim(c: Ctx, owner: string, me: string, d: ToolArgs<"claim">) {
 function where(h: Handoff) {
   const t = h.task!,
     branch = branchOf(t.id);
-  const checkpoint = `${h.answer!.branch} at ${h.answer!.commit}`;
-  switch (t.checkpoint?.location) {
-    case "remote":
-      return `${branch} on the remote`;
-    case "host":
-      return `${branch} only on ${t.assignee}`;
-    case "checkpoint":
-      return `No new commit. Continue from ${checkpoint}`;
-    default:
-      return `${branch}, location not known. Check ${t.assignee} before continuing from ${checkpoint}`;
-  }
+  const checkpoint = `${branchName(h.answer!.branch!)} at ${h.answer!.commit}`;
+  const describe = (name: string, location: "host" | "remote") =>
+    location === "remote" ? `${name} on the remote` : `${name} only on ${t.assignee}`;
+  const helpers = t.checkpoint?.helpers?.map((h) => describe(branchName(h.branch), h.location)) ?? [];
+  const location = t.checkpoint?.location;
+  const main =
+    location === "checkpoint"
+      ? `${helpers.length ? "" : "No new commit. "}Continue from ${checkpoint}`
+      : location
+        ? describe(branch, location)
+        : `${branch}, location not known. Check ${t.assignee} before continuing from ${checkpoint}`;
+  return [main, ...helpers].join(". ");
 }
 export function back(c: Ctx, owner: string, id: string, action?: string) {
   const h = byId(c, owner, id),
@@ -439,8 +470,8 @@ export function back(c: Ctx, owner: string, id: string, action?: string) {
     refresh(c, h.card);
     return "The previous session ended. Resume it before taking this back.";
   }
-  change(c, h, true);
-  const current = open(c, h, h.address);
+  const returned = change(c, h, true);
+  const current = open(c, h, h.address).filter((a) => returned.has(a.id));
   const text = `Your own person (verified by Slack) gave ${h.id} back to you. Branch: ${where(h)}. Check your local changes before continuing.${reportAdvice(current)} ${t.id} ended as ${t.state}:\n${quote(t.result || "No result given.")}`;
   tasks.deliver(
     c,
@@ -508,7 +539,7 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
         lines.push(`Close leaves the agreements open with ${t.id} and gives nothing back.`);
         controls = actions(...buttons, button("Close", "close", h.id));
       } else {
-        state = `at work on ${t.assignee}`;
+        state = t.state === "submitted" ? `waiting for ${t.assignee} to resume` : `at work on ${t.assignee}`;
         if (t.question) {
           priority = 0;
           state = "waiting for your answer";
@@ -518,7 +549,7 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
           else lines.push(`Answer in ${t.id}’s thread.`);
         }
         if (h.finishing) lines.push("Asked to update its branch and finish. Nothing returns automatically.");
-        else if (!t.question) controls = actions(button("Ask to finish", "finish", h.id));
+        else controls = actions(button("Ask to finish", "finish", h.id));
       }
     } else if (t && !isTerminal(t.state)) {
       state = `offered to ${t.assignee}`;
@@ -563,6 +594,8 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
 }
 
 export function blocks(c: Ctx, card: string, when: When, thread: Thread) {
+  // The receipt names every branch. A long list may need more than one block.
+  const receipt = (s: string) => (escape(s).length <= 3000 ? [section(s)] : richText([s]));
   const entries = rows(
     c,
     `SELECT * FROM handoffs WHERE card=? AND (closed IS NULL OR notice IS NOT NULL) ORDER BY number`,
@@ -570,7 +603,7 @@ export function blocks(c: Ctx, card: string, when: When, thread: Thread) {
   )
     .map((r) =>
       r.closed
-        ? { priority: 4, body: [divider, section(String(r.notice))], choice: undefined }
+        ? { priority: 4, body: [divider, ...receipt(String(r.notice))], choice: undefined }
         : entry(c, details(c, r), when, thread),
     )
     .sort((a, b) => a.priority - b.priority);

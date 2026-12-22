@@ -1,6 +1,8 @@
 // What Hypha tells a lead: the standing instructions a harness is started with, the first prompt of a task,
 // and how the lead's last message is read. This is Hypha's own way of leading; it calls on no other tool.
 
+import { quote } from "@hypha/protocol";
+
 export interface Brief {
   checkpoint?: string;
   task: string;
@@ -29,7 +31,7 @@ const pullRequest = (b: Brief) => {
   const ready = `- When the work is committed and you judge it ready for a person to review, open one pull request from ${b.branch} into ${b.base}, unless one is already open.`,
     said = `Give the pull request's address (its html_url) on a line starting "PR: ".`;
   if (!b.pullRequests && b.noPullRequest)
-    return `- Do not open a pull request: ${b.noPullRequest}. When the work is ready for one, say so in your summary, and that this machine could not open it. Do not comment on issues or publish anything.`;
+    return `- Do not open a pull request. The host gave this reason:\n${quote(b.noPullRequest)}\nWhen the work is ready for one, say so in your summary, and that this machine could not open it. Do not comment on issues or publish anything.`;
   if (!b.pullRequests) return "- Do not open pull requests, comment on issues or publish anything.";
   if (b.confined === false)
     return `${ready} Wait until \`git ls-remote origin ${b.branch}\` gives your last commit: the host has then put it on the remote. Use the sign-in this machine's owner has for the project (on GitHub, \`gh pr list --head ${b.branch} --state open\` to see whether one is open, and \`gh pr create --head ${b.branch} --base ${b.base} --title ... --body ...\`). If this machine is not signed in for that, open none and say so in your summary. ${said} Do not comment on issues or publish anything else.`;
@@ -96,8 +98,8 @@ export function firstPrompt(ask: string, before?: Before): string {
   return `${ask}
 
 This task was begun before and interrupted; you are picking it up. Do not start over. What exists so far:
-${before.log.length ? `Commits on the branch (newest first):\n${before.log.map((l) => `- ${l}`).join("\n")}` : "Nothing was committed."}
-${before.decisions.length ? `Decisions recorded:\n${before.decisions.map((d) => `- ${d}`).join("\n")}` : "No decisions were recorded."}
+${before.log.length ? `Commits on the branch (newest first):\n${before.log.map(quote).join("\n")}` : "Nothing was committed."}
+${before.decisions.length ? `Decisions recorded:\n${before.decisions.map(quote).join("\n")}` : "No decisions were recorded."}
 Read the branch, then continue from there.`;
 }
 

@@ -1023,10 +1023,15 @@ describe("the Worker's Slack routes", () => {
       true,
     );
     const mail = () => stub.call(token, "inbox", { agent: "alpha" }, undefined, session);
-    expect(await mail()).toMatchObject({ items: [] });
+    const warning = await mail();
+    expect(warning).toMatchObject({ items: [{ body: { takeover: true } }] });
     expect(await stub.peers(token, "alpha", session, undefined, 1, false)).toMatchObject({
       body: expect.stringContaining("Do not go on with it."),
     });
+    // A response can be lost before the hook shows it. Only acknowledgement proves delivery.
+    expect(await mail()).toEqual(warning);
+    const { items } = warning as unknown as { items: { id: number }[] };
+    await stub.call(token, "inbox", { agent: "alpha", ack: [items[0]!.id] }, undefined, session);
     expect(await mail()).toMatchObject({ items: [] });
   });
 

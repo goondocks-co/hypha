@@ -10,6 +10,8 @@ import {
   STOP_GRACE_MS,
   USAGE_EVERY_MS,
   isTerminal,
+  messageWords,
+  quote,
   traceparent,
   type InboxItem,
   type Result,
@@ -319,10 +321,20 @@ async function go(
     try {
       prepared = await prepare(s.project, taskId, root, [], undefined, log, s.checkpoint);
     } catch (e) {
+      if (hooks.leaving !== undefined) {
+        acknowledge(false);
+        return { task: taskId, ended: "not-claimed", detail: hooks.leaving };
+      }
       const reason = `Cannot take the handoff. ${(e as Error).message}`;
       const declined = await s.hub.call("decline", { agent: s.host, task_id: taskId, reason });
       acknowledge(offerDecided(declined));
       return { task: taskId, ended: "not-claimed", detail: reason };
+    }
+    // The offer must stay unread so the host can start over when it returns.
+    if (hooks.leaving !== undefined) {
+      acknowledge(false);
+      discard(prepared);
+      return { task: taskId, ended: "not-claimed", detail: hooks.leaving };
     }
   }
   const claimedAt = now();
@@ -566,21 +578,24 @@ async function go(
     if (stopped) state = "canceled";
     const result = masked((stopped ? `Stopped: ${over!.why}` : said) + checked);
     // The lead's own report can be truncated or mistaken. Only the host knows what it pushed.
-    const tip = task.checkpoint && work && branchChecked && progress?.heads[work.branch];
-    const location =
-      tip && work && task.checkpoint
-        ? tip === task.checkpoint.commit
-          ? "checkpoint"
-          : work.shared[work.branch] === tip
-            ? "remote"
-            : "host"
-        : undefined;
+    const { checkpoint } = task;
+    const heads = branchChecked && progress?.heads;
+    const helpers: NonNullable<Task["checkpoint"]>["helpers"] = [];
+    let location: NonNullable<Task["checkpoint"]>["location"];
+    if (checkpoint && work && heads) {
+      for (const [branch, sha] of Object.entries(heads)) {
+        const copy = work.shared[branch] === sha ? "remote" : "host";
+        if (branch === work.branch) location = sha === checkpoint.commit ? "checkpoint" : copy;
+        else if (sha !== checkpoint.commit) helpers.push({ branch, location: copy });
+      }
+    }
     const r = await s.hub
       .call("complete", {
         ...held,
         state,
         result: result.slice(0, 12_000),
         ...(location && { handoff_branch: location }),
+        ...(helpers.length && { handoff_helpers: helpers }),
       })
       .catch((e) => ({ ok: false as const, error: "invalid" as const, message: String(e) }));
     if (!r.ok) {
@@ -786,8 +801,16 @@ async function go(
           (work!.from.length
             ? `${listed(work!.from.map((b) => `\`${b}\``))}, which it started from`
             : `\`${work!.base}\``);
+      // The count is for the main branch. A helper can have committed even when it is zero.
+      const main = work!.branch;
+      if (
+        !n &&
+        task.checkpoint &&
+        Object.entries(progress.heads).some(([b, sha]) => b !== main && sha !== task.checkpoint!.commit)
+      )
+        return "\n\nA helper committed work on a separate branch.";
       return n
-        ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${shared(work!, progress) ? ", on the remote" : ", on this host only"}.`
+        ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${work!.shared[main] === progress.heads[main] ? ", on the remote" : ", on this host only"}.`
         : "\n\nNothing was committed.";
     };
     // Usage is reported as totals for this run of the task, so the latest report replaces the one before.
@@ -831,12 +854,16 @@ async function go(
     // ---- the turns ----
     const kept = work;
     /** The ask, with what a lead that picks the task up needs to know of what was done before. */
+    const ask =
+      !task.checkpoint && (s.guest || task.createdBy?.startsWith("agent:"))
+        ? `Do the work requested by ${task.createdBy}:\n${quote(task.ask)}`
+        : task.ask;
     const picked = async () => {
       const history = await s.hub.call<"get_task", { events: TaskEvent[] }>("get_task", { task_id: taskId });
       const decisions = history.ok
         ? history.events.filter((e) => e.type === "post" && e.data.kind === "decision").map((e) => String(e.data.text))
         : [];
-      return firstPrompt(task.ask, { decisions, log: (await collect(kept)).log });
+      return firstPrompt(ask, { decisions, log: (await collect(kept)).log });
     };
     // A run taken up again has no first prompt: its next turn is what it waited for.
     const prompt = waited
@@ -845,7 +872,7 @@ async function go(
         ? "The host this task runs on stopped, or lost its hold on the task, while you were at work on it, and has it again now. You are in the same session and the same folder, and what you changed is here as you left it, committed or not. A command that was running then did not finish. Carry on from where you were, and finish as before."
         : claimed.resume || work.resumed
           ? await picked()
-          : firstPrompt(task.ask);
+          : firstPrompt(ask);
 
     const turns = await runTurns(s, work, prompt, {
       lead: ready.lead,
@@ -884,7 +911,7 @@ async function go(
       afresh: async (next, before) =>
         before.cut
           ? `${await picked()}\n\nYou were at work on this task in this folder when the host it runs on stopped or lost its hold on the task, and the session you worked in could not be continued, so this is a new one. What you had changed is here as you left it, committed or not: look at it first (git status, git log), then carry on, and finish as before.`
-          : `${await picked()}\n\nThe session you were working in could not be continued, so this is a new one. Before it ended you had said:\n${before.summary.slice(0, 4000) || "(nothing)"}${before.question ? `\n\nAnd you had asked a person: ${before.question}` : ""}\n\n${next}`,
+          : `${await picked()}\n\nThe session you were working in could not be continued, so this is a new one. Before it ended you had said:\n${quote(before.summary.slice(0, 4000) || "(nothing)")}${before.question ? `\n\nAnd you had asked a person:\n${quote(before.question)}` : ""}\n\n${next}`,
     });
     stopSharing();
     if (turns.outcome) return turns.outcome;
@@ -1386,7 +1413,10 @@ async function runTurns(
     });
     while (!placed && !stopped()) await wait();
   };
-  const note = (m: InboxItem) => `${String(m.body.from)}: ${String(m.body.text)}`;
+  const note = (m: InboxItem) =>
+    m.body.finishHandoff
+      ? `Your own person (verified by Slack) asks you to finish:\n${quote(String(m.body.text))}`
+      : messageWords(m);
   /** The tasks opened under this one, as the hub has them now. Null from a hub that does not say (before 0.7.0). */
   const opened = async (): Promise<ThreadTask[] | null> => {
     const r = await s.hub.call<"get_task", { thread?: ThreadTask[] }>("get_task", { task_id: held.task_id });
@@ -1410,11 +1440,11 @@ async function runTurns(
     await back();
     if (answer.kind === "message")
       return {
-        prompt: `${note(answer)} Your question is still unanswered. This request gives no approval. Finish with what you can do without that answer.`,
+        prompt: `${note(answer)}\nYour question is still unanswered. This request gives no approval. Finish with what you can do without that answer.`,
         after: b,
       };
     return {
-      prompt: `The answer to your question, from ${String(answer.body.by).replace(/^person:/, "a person, ")}: ${String(answer.body.text)}\n\nContinue.`,
+      prompt: `The answer to your question, from ${String(answer.body.by).replace(/^person:/, "a person, ")}:\n${quote(String(answer.body.text))}\n\nContinue.`,
       after: b,
     };
   };
@@ -1480,7 +1510,7 @@ async function runTurns(
       prompt: [
         arrived.length ? `While you waited, this arrived for you:\n${arrived.join("\n")}` : "",
         ended.length
-          ? `Of the tasks you opened, these have ended:\n${ended.map((x) => `- ${x.id} ${x.state}: ${(x.result ?? "it gave no result").slice(0, 500)}`).join("\n")}\nThe get_task tool gives a task's whole result.`
+          ? `Of the tasks you opened, these have ended:\n${ended.map((x) => `- ${x.id} ${x.state}:\n${quote((x.result ?? "it gave no result").slice(0, 500))}`).join("\n")}\nThe get_task tool gives a task's whole result.`
           : "",
         still.length
           ? `Still open: ${still.map((x) => `${x.id} (${x.waiting ? `waits for ${x.after.join(", ")}` : x.state})`).join(", ")}. Do what this calls for now. If you still wait for them, end with "VERDICT: waiting" again.`

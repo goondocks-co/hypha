@@ -91,6 +91,7 @@ export const cards = {
     ...lead("waiting for your answer", ["Question: Which index should I rebuild?", leftBehind]),
     { type: "section", text: formatted("<https://app.slack.com/client/T0/D1/thread/D1-1.1|Answer in T-1’s thread>") },
     moved,
+    actions(button("Ask to finish", "finish", "H-1")),
   ],
   finishing: [
     ...lead("at work on desk", ["Asked to update its branch and finish. Nothing returns automatically.", leftBehind]),

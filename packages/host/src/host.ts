@@ -139,6 +139,9 @@ export function host(d: Deps): Host {
   /** How many places are taken: the runs here that are not parked. */
   const busy = () => runs.size - parked.size;
   const offers = new Map<number, Promise<boolean>>();
+  // Only a first checkpoint claim waits for git. Keep that offer and its mail unread
+  // until a later poll, without holding up another run's answers or stops.
+  const preparing = new Set<string>();
   // Which account each of the owner's own tasks runs on, while it is here, and when each account last began one.
   const on = new Map<string, string>(),
     began = new Map<string, number>();
@@ -326,6 +329,10 @@ export function host(d: Deps): Host {
     const r = d.start(settings, taskId, waited);
     runs.set(taskId, { run: r, preview: preview(settings) });
     if (id !== null) offers.set(id, r.acknowledged);
+    if (settings.checkpoint && !settings.checkpoint.taken && !waited) {
+      preparing.add(taskId);
+      void r.acknowledged.then(() => preparing.delete(taskId));
+    }
     void r.done.then((o: Outcome) => {
       d.log(`${taskId} ${o.ended}: ${o.detail.split("\n")[0]!.slice(0, 160)}`);
       if (o.ended === "failed") askAgain();
@@ -352,6 +359,7 @@ export function host(d: Deps): Host {
   }
 
   async function consider(id: number, taskId: string): Promise<boolean> {
+    if (preparing.has(taskId)) return false;
     const pending = offers.get(id);
     if (pending) return acknowledge(id, pending);
     if (queue.some((q) => q.taskId === taskId)) return false;
@@ -389,7 +397,7 @@ export function host(d: Deps): Host {
     if (busy() < cfg.limits.tasks) {
       begin(id, taskId, settings);
       changed();
-      return acknowledge(id, offers.get(id)!);
+      return preparing.has(taskId) ? false : acknowledge(id, offers.get(id)!);
     }
     queue.push({ id, taskId, settings, again: () => choose(false) });
     d.log(`${taskId} waits: ${busy()} of ${cfg.limits.tasks} tasks are running`);
@@ -679,6 +687,7 @@ export function host(d: Deps): Host {
             else {
               const about = item.kind === "result" ? item.body.parent : item.taskId;
               if (typeof about === "string") {
+                if (preparing.has(about)) continue;
                 const r = runs.get(about)?.run;
                 // A task that waits here and has not been taken up again yet (the host has just started, or
                 // the hub could not be reached): what arrives for it stays unread at the hub until it has.

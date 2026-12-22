@@ -253,19 +253,26 @@ minutes old and work already moved. The previous answer stays usable with its ti
 After ten minutes between requests a new card replaces the old one in the owner's direct messages.
 A button names the preparation the owner saw. Pressing it
 opens one personal task on the chosen host. A revised checkpoint needs another press.
+If the lead switches projects before the claim, the offer expires and the owner must ask again.
 
 A host advertising `checkpoint` fetches the named branch from the project's remote. The commit must
 be on that branch. The task's own branch starts at that commit, even if the tip has moved on. The host
-names the commit in its claim. Only then does the task take the session's places in conversations and
-open agreements. The task id distinguishes it from other leads on the host. Earlier statements keep
-their speakers. A decline or an untaken offer leaves the places where they were.
+names the commit in its claim. Until then it can still handle other offers and answers. If the host
+stops during preparation, it discards the copy and leaves the offer unread for its next start.
+
+At claim the task takes the places the lead joined from this project, with their open agreements.
+Two leads in one conversation may work in different projects, so each place records the project its
+lead joined from. The original lead can still start other conversations and keep its places in other
+projects. Earlier statements keep their speakers. A decline or an untaken offer moves nothing.
 
 The original session hears at the start, after compaction, at a prompt and in news during a turn that
-the work moved. Without hooks it gets the warning in its inbox. Peers with an open agreement get
-inbox mail, and other peers hear of the move only through their hooks. Losing contact alone
-changes nothing. While the task runs, `/hypha back H-1` asks it to finish.
-After it ends the owner can ask again or press Take back to return the places to the
-same session. Close leaves them with the ended task. Its agreements stand. A handoff left open
+the work moved. The warning stays in its inbox until acknowledged. When a hook has the same warning
+from both reads, it shows it once. Peers with an open agreement get inbox mail. Other peers hear
+of the move only through their hooks. Losing contact alone changes nothing. While the task runs,
+`/hypha back H-1` or **Ask to finish** asks it to finish, leaving any open question unanswered.
+After the task ends, the owner can ask again or press Take back to return the places to the
+same session. The host reports where it left the task branch and any helper branches with work.
+Close leaves them with the ended task. Its agreements stand. A handoff left open
 closes when the hub forgets the finished task. If the original session ends before the move, only
 a checkpoint prepared within the last day can still go.
 

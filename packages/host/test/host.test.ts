@@ -181,6 +181,40 @@ describe("a host", () => {
     expect(s.h.unlisted()).toBeNull();
   });
 
+  it("dispatches other mail and a second offer while a checkpoint is still being prepared", async () => {
+    const gate = Promise.withResolvers<boolean>();
+    const checkpoint = { branch: "save/app", commit: "a".repeat(40), taken: false };
+    const s = setup(
+      {},
+      { limits: { ...defaults().limits, tasks: 3 } },
+      { "T-1": { checkpoint }, "T-2": { checkpoint } },
+    );
+    const start = s.d.start;
+    s.d.start = (settings, id, waited) => {
+      const r = start(settings, id, waited);
+      return id === "T-1" ? { ...r, acknowledged: gate.promise } : r;
+    };
+    await s.h.take([offer("T-3", 3)]);
+    const mail = { ...offer("T-3", 4), kind: "answer" as const };
+    const first = offer("T-1", 1);
+    const here = { ...offer("T-1", 5), kind: "message" as const };
+    try {
+      const read = s.h.take([first, offer("T-2", 2), mail, here]);
+      const ack = await Promise.race([read, Bun.sleep(500).then(() => null)]);
+      expect(ack).toContain(4);
+      expect(ack).not.toContain(1);
+      expect(ack).not.toContain(5);
+      expect(s.started.map((r) => r.taskId)).toEqual(["T-3", "T-1", "T-2"]);
+      expect(s.started[0]!.got).toEqual([mail]);
+      expect(await s.h.take([first, here])).toEqual([]);
+    } finally {
+      gate.resolve(true);
+    }
+    await Promise.resolve();
+    expect(await s.h.take([first, here])).toEqual([1, 5]);
+    expect(s.started[1]!.got).toEqual([here]);
+  });
+
   it("keeps mail that came before a reoffer until its run can read it", async () => {
     const s = setup({}, {}, { "T-1": { assignee: "mac" }, "T-2": { assignee: "mac", state: "completed" } });
     const mail: InboxItem = { ...offer("T-1", 1), kind: "message", body: { text: "During the outage." } };

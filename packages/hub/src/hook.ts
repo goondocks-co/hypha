@@ -6,6 +6,8 @@ import {
   CORE_AGENT,
   GIVEN_NAME,
   hookRoute,
+  messageWords,
+  quote,
   MAX_WAIT_MS,
   PEERS_SEEN,
   PROTOCOL_VERSION,
@@ -16,7 +18,6 @@ import {
 } from "@hypha/protocol";
 
 import { OWN } from "./people";
-import { quote } from "./quote";
 
 const text = (body: string, status = 200, headers: Record<string, string> = {}) =>
   new Response(body, {
@@ -34,17 +35,7 @@ export function words(i: InboxItem): string {
     quoted = (s: unknown) => quote(cut(s));
   switch (i.kind) {
     case "message":
-      if (b.agreement || b.handoff) return String(b.text);
-      if (b.conversation) {
-        const from =
-          b.own === undefined
-            ? `${b.from}${b.whose ? ` (${b.whose})` : ""}`
-            : b.own
-              ? "Your own person (verified by Slack)"
-              : `${b.from} (someone else, verified by Slack)`;
-        return `${from} wrote to you in ${b.conversation}. Answer with the message tool (conversation: "${b.conversation}"):\n${quoted(b.text)}`;
-      }
-      return `${b.from} wrote to you in ${i.taskId}. Answer with the message tool (to: "${b.from}", task_id: "${i.taskId}"):\n${quoted(b.text)}`;
+      return messageWords(i, cut(b.text));
     case "offer": {
       // Work that builds on other tasks' work says where to begin: a session does by hand what a host does itself.
       const from = (Array.isArray(b.from) ? b.from : []).map((id) => `\`${branchOf(String(id))}\``),

@@ -132,6 +132,7 @@ export function enter(
   });
   if (!r.ok) return r;
   people.bind(c, who.person, name, s.session);
+  if (s.card) handoffs.checkProject(c, r.agent);
   // Its line of work ends with it. One that is resumed says anew what it is doing.
   if (s.card?.ended === true) people.declare(c, who.person, { name, working_on: "" });
   // Ending or resuming the session changes whether its owner can take work back.
@@ -242,6 +243,7 @@ export async function call(
         ...(d.available !== undefined && { available: d.available }),
       });
       if (said.ok) handoffs.hostChanged(c, before, said.agent);
+      if (said.ok && !who.taskId && d.card) handoffs.checkProject(c, said.agent);
       if (said.ok && !who.taskId && d.card?.ended && !said.agent.available) handoffs.expire(c, who.person);
       if (!said.ok || who.taskId || !d.working_on) return said;
       // The line is written before anything is waited for, so of two who speak at once one reads the other's.
@@ -362,7 +364,16 @@ export async function call(
     }
     case "complete": {
       const d = a as ToolArgs<"complete">;
-      return tasks.complete(c, d.task_id, me, d.epoch, d.state ?? "completed", d.result, d.handoff_branch);
+      return tasks.complete(
+        c,
+        d.task_id,
+        me,
+        d.epoch,
+        d.state ?? "completed",
+        d.result,
+        d.handoff_branch,
+        d.handoff_helpers,
+      );
     }
     case "decline": {
       const d = a as ToolArgs<"decline">;

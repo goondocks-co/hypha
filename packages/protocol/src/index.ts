@@ -2,6 +2,7 @@
 import { z } from "zod";
 
 export * from "./hook";
+export * from "./quote";
 
 /** Sent on every call from a host or plugin. The hub refuses a caller older than it can serve. */
 export const PROTOCOL_VERSION = 1;
@@ -50,9 +51,19 @@ export interface Lease {
   expires: number;
 }
 
+const handoffHelper = z.strictObject({
+  branch: z.string().regex(/^hypha\/t-[1-9]\d*\.[^\x00-\x20\x7f]+$/),
+  location: z.enum(["remote", "host"]),
+});
 export interface Task {
   /** A lead's work must start at this commit, even when the remote branch has advanced. */
-  checkpoint?: { branch: string; commit: string; taken: boolean; location?: "remote" | "host" | "checkpoint" };
+  checkpoint?: {
+    branch: string;
+    commit: string;
+    taken: boolean;
+    location?: "remote" | "host" | "checkpoint";
+    helpers?: z.infer<typeof handoffHelper>[];
+  };
   id: string;
   /** A2A's contextId: the root task of the thread this task belongs to. */
   contextId: string;
@@ -451,6 +462,7 @@ export const TOOLS = {
       epoch,
       state: z.enum(["completed", "failed", "canceled"]).optional(),
       result: z.string(),
+      handoff_helpers: z.array(handoffHelper).optional(),
       handoff_branch: z
         .enum(["remote", "host", "checkpoint"])
         .optional()

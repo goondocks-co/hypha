@@ -1,7 +1,6 @@
 // Read the same statements for the tool, the introduction and the page. A proposed revision
 // has its own votes. It cannot disturb the last agreement until the final vote comes in.
-import { quote } from "./quote";
-import type { Result, ToolArgs } from "@hypha/protocol";
+import { quote, type Result, type ToolArgs } from "@hypha/protocol";
 import { isChannel, MEMBERS_FRESH_MS, type Read } from "./channels";
 import * as conversations from "./conversations";
 import { first, rows, type Ctx, type Row } from "./db";
@@ -186,16 +185,17 @@ const source = `FROM agreements a JOIN conversations c ON c.id=a.conversation AN
     LEFT JOIN slack_threads t ON t.context_id=c.id`;
 const fields = "a.*, c.project, t.channel, t.thread_ts";
 
-export function* entries(c: Ctx, viewer: string, address?: string) {
+export function* entries(c: Ctx, viewer: string, address?: string, project?: string) {
+  const held = address ? conversations.seats(address, project) : undefined;
   yield* records(
     c,
     viewer,
     rows(
       c,
       `SELECT ${fields} ${source}
-    ${address ? "WHERE a.closed=0 AND a.conversation IN (SELECT conversation FROM participants WHERE address=?)" : ""}
+    ${held ? `WHERE a.closed=0 AND a.conversation IN (${held.sql})` : ""}
     ORDER BY a.number DESC`,
-      ...(address ? [address] : []),
+      ...(held?.args ?? []),
     ),
     address,
   );
@@ -325,9 +325,10 @@ function propose(
   const self = all.find((p) => p.address === address);
   if (!self || self.info.ended)
     return invalid("Propose in a conversation you take part in. Call conversation to list yours.");
-  const wanted = others?.map((name) => name.toLowerCase());
+  const nameOf = (name: string) => (/^T-[1-9]\d*$/.test(name) ? name : name.toLowerCase());
+  const wanted = others?.map(nameOf);
   // A name in this conversation still belongs to its participant even if a host has since taken it.
-  const names = wanted ? all.map((p) => conversations.described(c, viewer, p).name.toLowerCase()) : [];
+  const names = wanted ? all.map((p) => nameOf(conversations.described(c, viewer, p).name)) : [];
   const parties = all.filter((p, i) => !wanted || p === self || wanted.includes(names[i]!));
   if (
     parties.some((p) => p.tasksOnly) ||
@@ -422,8 +423,6 @@ export async function call(
   const address = conversations.identity(c, me);
   if (!address) return missing;
   if (read) await directory.learn(c, read);
-  const moved = conversations.moved(c, address);
-  if (moved && (d.say || d.terms)) return invalid(moved);
   if (conversations.identity(c, me) !== address) return missing;
   const { id, say, version, terms, note, report } = d;
   if ((say === "confirm" || say === "not_done") !== !!report)
@@ -434,6 +433,8 @@ export async function call(
       return { ok: true, agreements: Array.from(entries(c, viewer, address), (e) => e.agreement) };
     if (!d.conversation || !terms) return invalid("Give conversation and terms to propose an agreement.");
     if (me.startsWith("T-")) return missing;
+    const moved = conversations.moved(c, address, d.conversation);
+    if (moved) return invalid(moved);
     return propose(c, viewer, me, address, d.conversation, terms, d.with);
   }
   if (d.conversation || d.with || (say === "change") !== !!terms || (!say && (note || version)))
@@ -442,6 +443,8 @@ export async function call(
   const row = first(c, "SELECT * FROM agreements WHERE number=?", id.slice(2));
   if (!row) return missing;
   const conversation = String(row.conversation);
+  const moved = say && conversations.moved(c, address, conversation);
+  if (moved) return invalid(moved);
   const all = say
     ? conversations.participants(c, conversation)
     : await conversations.readable(c, viewer, me, conversation, address, read);
