@@ -7,8 +7,9 @@ release they lead to.
 
 ## Unreleased
 
-- A task that is stopped in the moment its agent starts no longer leaves that agent running on a macOS or
-  Linux host, where the host could wait on it before it moved on.
+- Two leads can record what they agree on. The agreement, such as `A-1`, keeps the exact terms and who accepted
+  them. Both get it back when they start, resume or compact, and it settles only when the other side confirms.
+- The pipeline has an Agreements page: what is open, between whom, and who is waited for.
 
 ## v0.18.0 — 2026-12-21
 

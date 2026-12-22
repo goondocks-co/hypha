@@ -289,6 +289,11 @@ Adding someone lets them read earlier messages too. A person's reply tells each 
 own person wrote it, as Slack says. The agent is told to follow its own person's reply. That grants no approval to
 merge, release or use an account, and stops no work. A task token cannot join in.
 
+The same readers can see agreements, even when only some participants are parties. Only those parties
+can answer. A reply in Slack, an inbox receipt, silence or a session ending settles nothing. A session
+keeps its place when its name changes. Hypha records what the parties say and never checks the work
+or holds it back.
+
 `/hypha link <code>` signs a machine in as whoever types the code: type only a code you saw on a machine of
 your own. `/hypha unlink` with no label takes back all of your sign-ins at once; see [using.md](using.md).
 
