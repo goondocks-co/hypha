@@ -724,6 +724,39 @@ it("gives the work back only once all that was opened under it has ended, and na
     for (const id of ["T-1", "T-2"]) expect(w.get(id)).toMatchObject({ handoff: "over", updatedAt: w.clock.at });
   }));
 
+it("gives part of moved work only to a host that knows of handoffs", () =>
+  world(async (w) => {
+    const { call } = await moved(w);
+    const lead = await taskLead(w, call);
+    const part = { ask: "Measure it.", parent_id: "T-1" };
+    w.host("U1", "older");
+    const refused = { ok: false, error: "no_host", message: expect.stringContaining("Run `hypha-host update`") };
+    expect(await lead("create_task", { ...part, assignee: "older" })).toMatchObject(refused);
+    // One that took a step back after it was given the work, or that takes what was offered to nobody.
+    w.host("U1", "other", { checkpoint: true });
+    expect(await lead("create_task", { ...part, assignee: "other" })).toMatchObject({ ok: true });
+    w.host("U1", "other");
+    expect(await call("claim", { agent: "other", task_id: "T-2" })).toMatchObject(refused);
+    expect(await lead("create_task", part)).toMatchObject({ ok: true });
+    expect(await call("claim", { agent: "older", task_id: "T-3" })).toMatchObject(refused);
+    // Ordinary work goes to it as before.
+    await call("create_task", { agent: "beta", ask: "Measure it.", assignee: "older" });
+    expect(await call("claim", { agent: "older", task_id: "T-4" })).toMatchObject({ ok: true });
+  }));
+
+it("does not wait for a part opened after the owner closed the handoff", () =>
+  world(async (w) => {
+    const { call, end, press } = await moved(w);
+    const lead = await taskLead(w, call);
+    await lead("create_task", { ask: "Measure it.", parent_id: "T-1", assignee: "desk" });
+    await call("claim", { agent: "desk", task_id: "T-2" });
+    await end();
+    press("close", "H-1");
+    expect(w.get("T-2")).toMatchObject({ state: "working", handoff: "over" });
+    await call("create_task", { agent: "desk", ask: "Tidy up.", parent_id: "T-2", assignee: "desk" });
+    expect(w.get("T-3").handoff).toBe("over");
+  }));
+
 it("keeps what a part of moved work left for as long as the handoff is open, however early it ended", () =>
   world(async (w) => {
     const { call, end, press, inbox } = await moved(w);

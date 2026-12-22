@@ -336,7 +336,9 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
     follows.waits.length ? 1 : 0,
   );
   if (a.checkpoint) c.sql.exec("UPDATE tasks SET checkpoint=? WHERE id=?", JSON.stringify(a.checkpoint), id);
-  if (a.checkpoint || parent?.handoff) c.sql.exec("UPDATE tasks SET handoff='open' WHERE id=?", id);
+  // A part opened after its handoff was closed is not waited for by anyone.
+  const handoff = a.checkpoint ? "open" : parent?.handoff;
+  if (handoff) c.sql.exec("UPDATE tasks SET handoff=? WHERE id=?", handoff, id);
   const task = get(c, id)!;
   record(c, task, "created", a.createdBy, {
     assignee: task.assignee,
