@@ -1,5 +1,15 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { leftElsewhere, tasksDirOf } from "../src/tasks-dir";
@@ -33,6 +43,23 @@ test("gives each hub and each workspace a folder of its own, and the same one ag
   expect(readdirSync(join(first))).toContain("T-1");
   expect(tasksDirOf(state, { ...one, hub: `${one.hub}/` })).toBe(first);
 });
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "writes over no note when the folders cannot be listed",
+  () => {
+    const state = made(),
+      note = join(tasksDirOf(state, one), "hub.json"),
+      was = readFileSync(note, "utf8");
+    chmodSync(state, 0o300);
+    try {
+      expect(() => tasksDirOf(state, { ...one, workspace: "T2" })).toThrow();
+      expect(leftElsewhere(state, "")).toEqual([]);
+    } finally {
+      chmodSync(state, 0o700);
+    }
+    expect(readFileSync(note, "utf8")).toBe(was);
+  },
+);
 
 test("goes on when what is left of another hub cannot be looked at", () => {
   const state = made(),
