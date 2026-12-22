@@ -164,6 +164,12 @@ const say = (state: Plugin["state"], text: string): Plugin => ({ state, line: `C
 export const lineFor = (plugin: Plugin | null | undefined, env: Look["env"]): string | null =>
   (!env.CLAUDE_CONFIG_DIR && plugin?.line) || null;
 
+/** What a person who typed the update is told: what was just done is said wherever they typed it. */
+export const resultFor = (plugin: Plugin | null | undefined, env: Look["env"]): string | null =>
+  plugin && env.CLAUDE_CONFIG_DIR
+    ? `${plugin.line}\nThat is the plugin in Claude Code's default settings folder. CLAUDE_CONFIG_DIR names another one here: unset it before you type a command for the default one.`
+    : (plugin?.line ?? null);
+
 /** The checkout a folder lies in: the nearest folder above it that holds `.git`. Null: it lies in none. */
 function checkout(folder: string): string | null {
   for (let at = realpathSync(folder); at !== dirname(at);) if (existsSync(join((at = dirname(at)), ".git"))) return at;
@@ -184,7 +190,8 @@ async function look(o: Look): Promise<Plugin | null> {
     claude = program("claude", path);
   // With no default folder nothing is installed there, and asking Claude Code would make one.
   if (!claude || !existsSync(join(home, ".claude"))) return null;
-  const { CLAUDE_CONFIG_DIR: _, ...env } = o.env;
+  // Windows takes a variable's name in any case.
+  const env = Object.fromEntries(Object.entries(o.env).filter(([name]) => name.toUpperCase() !== "CLAUDE_CONFIG_DIR"));
   // Claude Code reads the settings of the folder it is run in, and in a checkout the local settings at its
   // root. Hypha's own folders may lie in one, so it is run in a new, empty temporary folder: what is listed and
   // changed is then the person's own.

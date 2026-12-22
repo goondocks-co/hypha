@@ -17,7 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { background, begin, end, files, holder, last, locked, standing } from "../src/auto";
-import { claudePlugin, lineFor, type Look, type Plugin } from "../src/claude-plugin";
+import { claudePlugin, lineFor, resultFor, type Look, type Plugin } from "../src/claude-plugin";
 import type { Outcome, Want } from "../src/update";
 import { windows } from "./shell";
 
@@ -77,7 +77,7 @@ const file = path.join(dir, "standin.json"), at = path.join(dir, "marketplace", 
 const is = JSON.parse(fs.readFileSync(file, "utf8"));
 const said = process.argv.slice(2).join(" ");
 const { GIT_SSH_COMMAND, GIT_TERMINAL_PROMPT, GCM_INTERACTIVE, CLAUDE_CONFIG_DIR } = process.env;
-fs.appendFileSync(path.join(dir, "calls"), JSON.stringify({ said, cwd: process.cwd(), in: fs.readdirSync(process.cwd()), env: { GIT_SSH_COMMAND, GIT_TERMINAL_PROMPT, GCM_INTERACTIVE, CLAUDE_CONFIG_DIR } }) + "\\n");
+fs.appendFileSync(path.join(dir, "calls"), JSON.stringify({ said, cwd: process.cwd(), in: fs.readdirSync(process.cwd()), set: Object.keys(process.env).filter((k) => /^claude_config_dir$/i.test(k)), env: { GIT_SSH_COMMAND, GIT_TERMINAL_PROMPT, GCM_INTERACTIVE, CLAUDE_CONFIG_DIR } }) + "\\n");
 /** A program that says which process it is, does what follows, and stays. */
 const stays = (name, then = "") =>
   "require('node:fs').writeFileSync(" + JSON.stringify(path.join(dir, name + ".pid")) + ", String(process.pid));" + then + "setTimeout(() => {}, 60000)";
@@ -164,7 +164,10 @@ function machine(setup: Partial<Setup> = {}, o: { claude?: boolean; folder?: boo
       ? readFileSync(join(dir, "calls"), "utf8")
           .trim()
           .split("\n")
-          .map((l) => JSON.parse(l) as { said: string; cwd: string; in: string[]; env: Record<string, string> })
+          .map(
+            (l) =>
+              JSON.parse(l) as { said: string; cwd: string; in: string[]; set: string[]; env: Record<string, string> },
+          )
       : [];
   /** The processes a `claude` that never ends left behind it, by what each is. */
   const started = () =>
@@ -618,15 +621,21 @@ it("says nothing and keeps nothing where there is nothing to say, a checkout amo
 it("looks after the default settings folder only, and shows another one nothing", async () => {
   const m = machine();
   m.env.CLAUDE_CONFIG_DIR = join(m.dir, "claude-work");
+  // The same variable to Windows, which does not tell the two apart.
+  m.env.Claude_Config_Dir = m.env.CLAUDE_CONFIG_DIR;
   const result = (await m.look())!;
   expect(result.state).toBe("updated");
   // Whoever started the updater, Claude Code is asked about its default folder.
   expect(m.calls()).toHaveLength(5);
-  for (const c of m.calls()) expect(c.env.CLAUDE_CONFIG_DIR).toBeUndefined();
+  for (const c of m.calls()) expect(c.set).toEqual([]);
   // What was found is about that one: it is not said where another is in use.
   expect(lineFor(result, m.env)).toBeNull();
   expect(lineFor(result, {})).toBe(result.line);
   expect(lineFor(null, {})).toBeNull();
+  // But who typed the update is told what it did, and to which.
+  expect(resultFor(result, m.env)).toStartWith(`${result.line}\nThat is the plugin in Claude Code's default settings`);
+  expect(resultFor(result, {})).toBe(result.line);
+  expect(resultFor(null, m.env)).toBeNull();
 });
 
 it("does not ask Claude Code about a default folder that is not there, which asking would make", async () => {
