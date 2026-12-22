@@ -28,7 +28,12 @@ const endAll = async (files: string[]) => {
     .filter((f) => existsSync(f))
     .map(pidIn)
     .filter((pid) => pid > 0 && alive(pid));
-  for (const pid of pids) process.kill(pid, "SIGKILL");
+  for (const pid of pids)
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Gone since it was looked at.
+    }
   await until(() => !pids.some(alive), 5_000);
 };
 
@@ -153,7 +158,9 @@ setInterval(() => {}, 1000);`,
       const t = Bun.spawn([...TETHER, dir, "--", bun, script], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
       try {
         const files = ["lead.pid", "helper.pid", "apart.pid"];
-        expect(await until(() => files.every((f) => existsSync(join(dir, f))))).toBe(true);
+        // A file is there before what is written to it.
+        const said = (f: string) => existsSync(join(dir, f)) && pidIn(join(dir, f)) > 0;
+        expect(await until(() => files.every(said))).toBe(true);
         t.kill("SIGINT");
         expect(await t.exited).toBe(0); // the lead's own answer to it
         expect(existsSync(join(dir, "interrupted"))).toBe(true);

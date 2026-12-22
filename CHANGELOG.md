@@ -12,6 +12,8 @@ release they lead to.
 - The pipeline has an Agreements page: what is open, between whom, and who is waited for.
 - A session that was open while its hub was updated to 0.18.0 can answer a conversation and say what it is
   working on, with the tools it has.
+- A task that is stopped in the moment its agent starts no longer leaves that agent running on a macOS or
+  Linux host, where the host could wait on it before it moved on.
 
 ## v0.18.0 — 2026-12-21
 
