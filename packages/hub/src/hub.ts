@@ -1,6 +1,6 @@
 // One of these per Slack workspace. It holds the workspace's tasks and everything decided about them.
 import { DurableObject } from "cloudflare:workers";
-import { IDLE_CLOSE_MS, MAX_WAIT_MS, type Result } from "@hypha/protocol";
+import { IDLE_CLOSE_MS, MAX_WAIT_MS, type InboxItem, type Result } from "@hypha/protocol";
 import * as api from "./api";
 import type { Read } from "./channels";
 import { RELEASE } from "./release";
@@ -292,7 +292,13 @@ export class Hub extends DurableObject<Env> {
         : null;
     const gone = renamed(who.person);
     if (gone) return gone;
-    let r = await api.call(this.c, who, tool, args, version, this.read);
+    // The peers hook puts the takeover warning first, including after compaction. Only a caller
+    // reading its own inbox without hooks needs the durable copy as well.
+    const forCaller = (r: Result<Record<string, unknown>>) => {
+      if (r.ok && session && tool === "inbox") r.items = (r.items as InboxItem[]).filter((i) => !i.body.takeover);
+      return r;
+    };
+    let r = forCaller(await api.call(this.c, who, tool, args, version, this.read));
     // The two tools that wait: for something in an inbox, or for a task to end or need a person.
     const ms = Math.min(MAX_WAIT_MS, Math.max(0, (a.wait_s ?? 0) * 1000));
     if (
@@ -307,7 +313,9 @@ export class Hub extends DurableObject<Env> {
       if (since) return since;
       // Read again for the caller, who has said nothing since: this is not word from it (see `answering` in
       // routing.ts, which a host that stopped while its inbox waited would otherwise pass for a while).
-      r = await api.call(this.c, who, tool, tool === "inbox" ? { ...a, ack: [] } : args, version, this.read, false);
+      r = forCaller(
+        await api.call(this.c, who, tool, tool === "inbox" ? { ...a, ack: [] } : args, version, this.read, false),
+      );
     }
     // Saying what an agent is, or naming a lead, changes the list on that person's Home.
     if (r.ok && (tool === "declare" || tool === "task_token")) slack.stale(this.c, who.person);

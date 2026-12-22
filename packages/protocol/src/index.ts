@@ -52,7 +52,7 @@ export interface Lease {
 
 export interface Task {
   /** A lead's work must start at this commit, even when the remote branch has advanced. */
-  checkpoint?: { branch: string; commit: string; taken: boolean };
+  checkpoint?: { branch: string; commit: string; taken: boolean; location?: "remote" | "host" | "checkpoint" };
   id: string;
   /** A2A's contextId: the root task of the thread this task belongs to. */
   contextId: string;
@@ -451,6 +451,10 @@ export const TOOLS = {
       epoch,
       state: z.enum(["completed", "failed", "canceled"]).optional(),
       result: z.string(),
+      handoff_branch: z
+        .enum(["remote", "host", "checkpoint"])
+        .optional()
+        .describe("For a handoff only, where the host found the final branch, or checkpoint if it did not advance."),
     }),
   },
   decline: {

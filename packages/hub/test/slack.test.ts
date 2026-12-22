@@ -964,8 +964,10 @@ describe("the Worker's Slack routes", () => {
     const team = "T0AWAY",
       stub = await used(env.HUB.getByName(team));
     const token = await stub.issue("U1", "laptop");
-    await stub.call(token, "declare", {
-      agent: "alpha",
+    const session = "alpha-session";
+    await stub.enter(token, {
+      session,
+      wish: "alpha",
       kind: "session",
       card: { project: "acme/app" },
       available: true,
@@ -1017,6 +1019,15 @@ describe("the Worker's Slack routes", () => {
     expect(
       await runInDurableObject(stub, (_, state) => state.storage.sql.exec("SELECT id,assignee FROM tasks").toArray()),
     ).toEqual([{ id: "T-1", assignee: "desk" }]);
+    expect((await stub.call(token, "claim", { agent: "desk", task_id: "T-1", checkpoint: "a".repeat(40) })).ok).toBe(
+      true,
+    );
+    const mail = () => stub.call(token, "inbox", { agent: "alpha" }, undefined, session);
+    expect(await mail()).toMatchObject({ items: [] });
+    expect(await stub.peers(token, "alpha", session, undefined, 1, false)).toMatchObject({
+      body: expect.stringContaining("Do not go on with it."),
+    });
+    expect(await mail()).toMatchObject({ items: [] });
   });
 
   it("acts on one button delivery and runs repeated commands inline", async () => {

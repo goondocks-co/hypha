@@ -357,7 +357,11 @@ async function go(
       ...(s.again !== undefined && { epoch: s.again }),
     });
     acknowledge(offerDecided(c));
-    if (!c.ok) return { task: taskId, ended: "not-claimed", detail: c.message };
+    if (!c.ok) {
+      // A thrown call may have reached the hub. Only a refusal makes this unused copy disposable.
+      if (prepared) discard(prepared);
+      return { task: taskId, ended: "not-claimed", detail: c.message };
+    }
     claimed = c;
     log(
       `claimed${s.again === undefined ? "" : " again, with no wait for its lease to run out"}${claimed.resume ? " (resuming)" : ""}`,
@@ -561,8 +565,23 @@ async function go(
     const stopped = over?.how === "stopped" && state !== "canceled";
     if (stopped) state = "canceled";
     const result = masked((stopped ? `Stopped: ${over!.why}` : said) + checked);
+    // The lead's own report can be truncated or mistaken. Only the host knows what it pushed.
+    const tip = task.checkpoint && work && branchChecked && progress?.heads[work.branch];
+    const location =
+      tip && work && task.checkpoint
+        ? tip === task.checkpoint.commit
+          ? "checkpoint"
+          : work.shared[work.branch] === tip
+            ? "remote"
+            : "host"
+        : undefined;
     const r = await s.hub
-      .call("complete", { ...held, state, result: result.slice(0, 12_000) })
+      .call("complete", {
+        ...held,
+        state,
+        result: result.slice(0, 12_000),
+        ...(location && { handoff_branch: location }),
+      })
       .catch((e) => ({ ok: false as const, error: "invalid" as const, message: String(e) }));
     if (!r.ok) {
       log(`could not report the result: ${r.message}`);
@@ -1341,7 +1360,10 @@ async function runTurns(
 ): Promise<{ outcome?: Outcome; last?: Finished }> {
   const { lead, held, inbox, clear, keep, used, stopped, wait, wake, where, finish } = t;
   const next = (kinds: InboxItem["kind"][]) => {
-    const i = inbox.findIndex((x) => kinds.includes(x.kind));
+    const i = inbox.findIndex(
+      (x) =>
+        kinds.includes(x.kind) || (kinds.includes("answer") && x.kind === "message" && x.body.finishHandoff === true),
+    );
     return i < 0 ? undefined : inbox.splice(i, 1)[0];
   };
   /** The next thing of these kinds to arrive. Nothing when the run is stopped first, or `ms` pass: left out, it waits as long as it takes. */
@@ -1377,7 +1399,7 @@ async function runTurns(
 
   /**
    * Wait for a person's answer to a question that has been asked. There is no limit to it: the person may
-   * answer in half a minute or next week, and the task goes on then. Only a stop ends the wait otherwise.
+   * answer in half a minute or next week, and the task goes on then. A handoff's owner can also ask the lead to finish with the question still open.
    */
   const forAnswer = async (b: Before): Promise<Waited> => {
     t.park({ for: "answer", ...(b.question && { question: b.question }), summary: b.summary, told: [...told] });
@@ -1386,6 +1408,11 @@ async function runTurns(
     const answer = await waitFor(["answer"]);
     if (stopped() || !answer) return null;
     await back();
+    if (answer.kind === "message")
+      return {
+        prompt: `${note(answer)} Your question is still unanswered. This request gives no approval. Finish with what you can do without that answer.`,
+        after: b,
+      };
     return {
       prompt: `The answer to your question, from ${String(answer.body.by).replace(/^person:/, "a person, ")}: ${String(answer.body.text)}\n\nContinue.`,
       after: b,

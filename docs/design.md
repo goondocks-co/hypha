@@ -261,8 +261,10 @@ open agreements. The task id distinguishes it from other leads on the host. Earl
 their speakers. A decline or an untaken offer leaves the places where they were.
 
 The original session hears at the start, after compaction, at a prompt and in news during a turn that
-the work moved. Losing contact alone changes nothing. While the task runs, `/hypha back H-1` asks it
-to finish. After it ends the owner can ask again or press Take back to return the places to the
+the work moved. Without hooks it gets the warning in its inbox. Peers with an open agreement get
+inbox mail, and other peers hear of the move only through their hooks. Losing contact alone
+changes nothing. While the task runs, `/hypha back H-1` asks it to finish.
+After it ends the owner can ask again or press Take back to return the places to the
 same session. Close leaves them with the ended task. Its agreements stand. A handoff left open
 closes when the hub forgets the finished task. If the original session ends before the move, only
 a checkpoint prepared within the last day can still go.

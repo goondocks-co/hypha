@@ -691,9 +691,12 @@ export function complete(
   epoch: number,
   state: "completed" | "failed" | "canceled",
   result: string,
+  location?: NonNullable<Task["checkpoint"]>["location"],
 ): Result<{ task: Task }> {
   const h = held(c, taskId, agent, epoch, true);
   if (!h.ok) return h;
+  if (location && h.task.checkpoint)
+    c.sql.exec("UPDATE tasks SET checkpoint=json_set(checkpoint,'$.location',?) WHERE id=?", location, taskId);
   return { ok: true, task: close(c, h.task, state, result, `agent:${agent}`) };
 }
 

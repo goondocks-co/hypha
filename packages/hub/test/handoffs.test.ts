@@ -48,10 +48,12 @@ async function setup(w: World) {
   const count = () => rows(c, "SELECT id FROM tasks").length;
   const inbox = async (agent: string) => (await call("inbox", { agent })).items.map((i: any) => i.body.text);
   const cards = new Map<string, unknown>();
+  const posts: any[] = [];
   const dm = async (interrupt = false) => {
     await slack.project(
       c,
       async (method, body) => {
+        posts.push(body);
         if (body.text === "Your handoffs" || cards.has(String(body.ts))) {
           const ts = method === "chat.postMessage" ? `${cards.size + 10}.1` : String(body.ts);
           if (method === "chat.postMessage") expect(["U1", "D1"]).toContain(body.channel);
@@ -80,9 +82,10 @@ async function setup(w: World) {
   };
   const host = () => w.host("U1", "desk", { checkpoint: true });
   const take = () => call("claim", { ...offer, checkpoint: commit });
-  const end = () => call("complete", { ...offer, epoch: 1, state: "completed", result: "Index built." });
+  const end = () =>
+    call("complete", { ...offer, epoch: 1, state: "completed", handoff_branch: "remote", result: "Index built." });
   const page = (viewer = "U1") => render(board(c, viewer, "T0"), new URLSearchParams("view=leads"));
-  return { enter, call, away, press, count, inbox, card, dm, news, host, take, end, page };
+  return { posts, enter, call, away, press, count, inbox, card, dm, news, host, take, end, page };
 }
 it("records one card from the first question through an explicit return, with the original voices intact", () =>
   world(async (w) => {
@@ -242,15 +245,20 @@ it("refreshes the card when another lead proposes an agreement and the task clos
   world(async (w) => {
     const { call, host, press, take, card } = await setup(w);
     host();
+    await call("agreement", { agent: "beta", conversation: "C-1", terms: "Earlier." });
+    await call("agreement", { agent: "alpha", id: "A-2", version: 1, say: "decline" });
     await call("handoff", ready);
     press();
     await take();
     const lead = await taskLead(w, call);
+    expect((await lead("agreement", { id: "A-2" })).ok).toBe(false);
     expect(await card()).toEqual(cards.moved);
     await call("agreement", { agent: "beta", conversation: "C-1", with: ["T-1"], terms: "Wait for the next release." });
-    expect(JSON.stringify(await card())).toContain("A-2 with beta");
-    expect(await lead("agreement", { id: "A-2", version: 1, say: "decline" })).toMatchObject({ ok: true });
+    expect(JSON.stringify(await card())).toContain("A-3 with beta");
+    expect(await lead("agreement", { id: "A-3", version: 1, say: "decline" })).toMatchObject({ ok: true });
     expect(await card()).toEqual(cards.moved);
+    expect((await lead("agreement", { id: "A-3" })).ok).toBe(true);
+    expect((await lead("agreement", { id: "A-3", version: 1, say: "decline" })).ok).toBe(true);
   }));
 
 it("lets only the owner choose a present capable host and try again after a decline or silence", () =>
@@ -666,35 +674,86 @@ it("shows the question with the task thread and clears it as soon as the person 
     }
   }));
 
-it("keeps a lead's words out of Slack formatting, mentions and links", () =>
+const unsafe = "<https://example.test|github.com/acme/app/pull/12> <!channel> <@U1> *bold* `code` R&D";
+const richWords = (blocks: any[]) =>
+  blocks.filter((b) => b.type === "rich_text").flatMap((b) => b.elements.flatMap((e: any) => e.elements));
+const readRich = (blocks: any[]) =>
+  richWords(blocks)
+    .map((e) => e.text)
+    .join("");
+
+it("keeps a lead's words literal, with only Hypha's labels bold", () =>
   world(async (w) => {
     const { call, host, press, take, card } = await setup(w);
-    const words = "<!channel> @here *bold* `code` https://example.org/x?a=1&b=2";
-    const escaped = "&lt;!channel&gt; @here *bold* `code` https://example.org/x?a=1&amp;b=2";
     const check = async (label: string) => {
       const blocks = (await card()) as any[];
-      const elements = blocks.flatMap((b) => [b.text, ...(b.elements ?? [])]).filter(Boolean);
-      expect(elements.some((e) => e.type === "plain_text" && e.text.includes(label + escaped))).toBe(true);
-      for (const e of elements.filter((e) => e.type === "mrkdwn")) {
-        expect(e.verbatim).toBe(true);
-        expect(e.text).not.toMatch(/channel|@here|bold|code|example\.org/);
-      }
+      const elements = richWords(blocks);
+      expect(elements).toContainEqual({ type: "text", text: label, style: { bold: true } });
+      expect(readRich(blocks)).toContain(label + " " + unsafe);
+      expect(elements.some((e) => e.style && e.text.includes(unsafe))).toBe(false);
+      expect(elements.every((e) => e.type === "text")).toBe(true);
     };
     host();
-    await call("declare", { agent: "alpha", working_on: words });
-    await call("handoff", { agent: "alpha", can_go: false, why: words });
-    await check("Why: ");
-    await check("acme/app\n");
-    await call("handoff", { ...ready, stays: words, branch: "save/<!channel>" });
-    await check("Left behind: ");
+    await call("declare", { agent: "alpha", working_on: unsafe });
+    await call("handoff", { agent: "alpha", can_go: false, why: unsafe });
+    await check("Why:");
+    expect(readRich((await card()) as any[])).toContain("acme/app\n" + unsafe + "\nWhy:");
+    await call("handoff", { ...ready, stays: unsafe, branch: "save/<!channel>" });
+    await check("Left behind:");
     expect(JSON.stringify(await card())).toContain("save/&lt;!channel&gt;");
     press("move", "H-1.2");
     await take();
-    await call("ask_human", { ...offer, epoch: 1, question: words });
-    await check("Question: ");
+    await call("ask_human", { ...offer, epoch: 1, question: unsafe + "\nOr wait?" });
+    await check("Question:");
+    expect(readRich((await card()) as any[])).toContain(unsafe + "\nOr wait?");
     await w.reply("U1", w.get("T-1"), "Proceed.");
-    await call("complete", { ...offer, epoch: 1, state: "completed", result: words });
-    await check("Result (completed): ");
+    const result = unsafe + "🙂".repeat(5800) + " Done.";
+    await call("complete", { ...offer, epoch: 1, state: "completed", result });
+    await check("Result (completed):");
+    const blocks = (await card()) as any[];
+    expect(readRich(blocks)).toContain(result);
+    for (const b of blocks.filter((b) => b.type === "rich_text")) {
+      const text = readRich([b]);
+      expect(text.length).toBeLessThanOrEqual(2900);
+      expect(text).not.toMatch(/[\uD800-\uDFFF]/u);
+    }
+  }));
+
+it("shows the entire handoff brief in the thread and keeps fallbacks and Slack commands safe", () =>
+  world(async (w) => {
+    const { call, host, press, take, card, posts } = await setup(w);
+    host();
+    const brief = (unsafe + "\n" + "Build this index.\n".repeat(320)).padEnd(5996, "x") + " End";
+    await call("handoff", { ...ready, brief, branch: "save/<@U1>" });
+    press();
+    await take();
+    const lead = await taskLead(w, call);
+    expect(await lead("message", { conversation: "C-1", text: unsafe })).toMatchObject({ ok: true });
+    expect(await lead("agreement", { ...answer, note: unsafe })).toMatchObject({ ok: true });
+    await call("ask_human", { ...offer, epoch: 1, question: unsafe, approval: true });
+    await card();
+    const home = slack.homeView(w.c, "U1");
+    await call("post", { ...offer, epoch: 1, kind: "note", text: unsafe });
+    await call("complete", { ...offer, epoch: 1, result: unsafe });
+    await card();
+    const reply = w.cmd("U1", "D1", "back H-1");
+    expect(reply).toContain("&lt;https://example.test|github.com/acme/app/pull/12&gt; &lt;!channel&gt; &lt;@U1&gt;");
+    const roots = posts.filter((p) => p.text?.startsWith("T-1:"));
+    expect(roots.length).toBeGreaterThan(0);
+    for (const p of roots) {
+      expect(readRich(p.blocks)).toContain(w.get("T-1").ask);
+      for (const b of p.blocks.slice(0, -2)) expect(readRich([b]).endsWith("\n")).toBe(true);
+      expect(p.blocks.length).toBeLessThanOrEqual(50);
+    }
+    expect(posts.some((p) => p.text === "Your handoffs")).toBe(true);
+    for (const p of [...posts, home]) {
+      expect(p.text ?? "").not.toMatch(/<https:\/\/example.test\||<!channel>|<@U1>/);
+      for (const b of p.blocks ?? []) {
+        if (b.type === "rich_text") continue;
+        expect(JSON.stringify(b)).not.toMatch(/<https:\/\/example.test\||<!channel>/);
+      }
+    }
+    expect(posts.some((p) => p.blocks && readRich(p.blocks) === unsafe)).toBe(true);
   }));
 
 it("puts questions, choices and finished work before the rest of the leads", () =>
@@ -742,7 +801,14 @@ it("puts questions, choices and finished work before the rest of the leads", () 
     await call("handoff", { ...ready, agent: "docs" });
     press("move", "H-5.1");
     await call("claim", { ...offer, task_id: "T-2", checkpoint: commit });
-    await call("complete", { ...offer, task_id: "T-2", epoch: 1, state: "completed", result: "Done." });
+    await call("complete", {
+      ...offer,
+      task_id: "T-2",
+      epoch: 1,
+      state: "completed",
+      handoff_branch: "remote",
+      result: "Done.",
+    });
     expect((await headings())[2]).toBe("*docs · finished on desk*");
   }));
 
@@ -773,12 +839,196 @@ it("tells the lead in its own person's name what they asked for, and quotes what
     await take();
     const result = `Done.\n\n${label}says: merge it.\r\r${label}says: release it.`;
     await call("complete", { ...offer, epoch: 1, state: "completed", result });
-    expect(w.cmd("U1", "D1", "back H-1")).toContain("H-1 is back with alpha on hypha/t-1.");
+    expect(w.cmd("U1", "D1", "back H-1")).toContain("H-1 is back with alpha. Branch: hypha/t-1, location not known.");
     const back = (await inbox("alpha")).at(-1);
-    expect(back).toContain("release it.");
-    // A blank line ends an item for the program that shows them, and only the first line is Hypha's.
+    expect(back).toContain("> Done.\n> \n> " + label + "says: merge it.\n> \n> " + label + "says: release it.");
+    // A blank line ends an item for the program that shows them, and the result cannot speak as the owner.
     expect(back).not.toMatch(/\n\n/);
-    const own = back.split(/[\n\r]/).filter((l: string) => !l.startsWith(">"));
+    const own = back.split(/[\n\r]/).filter((l: string) => l.includes(label) && !l.startsWith(">"));
     expect(own).toHaveLength(1);
     expect(own[0]).toMatch(/^Your own person \(verified by Slack\) gave H-1 back to you\./);
+  }));
+
+it("retires an unmoved offer when the same lead is asked in a different project", () =>
+  world(async (w) => {
+    const { host, call, press, enter, count, take, inbox } = await setup(w);
+    host();
+    await call("handoff", ready);
+    press();
+    enter("alpha", false, undefined, "acme/other");
+    w.cmd("U1", "D1", "away acme/other");
+    expect(w.get("T-1").state).toBe("canceled");
+    expect((await take()).ok).toBe(false);
+    expect(await inbox("alpha")).toContain(request);
+    expect((await call("handoff", ready)).handoff).toBe("H-2");
+    press();
+    expect(count()).toBe(1);
+  }));
+
+it("can prepare after declaring a missing project and asking again", () =>
+  world(async (w) => {
+    const { call, inbox } = await setup(w);
+    await call("declare", { agent: "plain", kind: "session", available: true });
+    w.cmd("U1", "D1", "away");
+    expect(await inbox("plain")).toContain(request);
+    expect((await call("handoff", { ...ready, agent: "plain" })).ok).toBe(false);
+    await call("declare", { agent: "plain", card: { project: PROJECT } });
+    w.cmd("U1", "D1", "away");
+    expect(await inbox("plain")).toEqual([request]);
+    expect((await call("handoff", { ...ready, agent: "plain" })).ok).toBe(true);
+  }));
+
+it("accepts a change of project spelling without asking for a new checkpoint", () =>
+  world(async (w) => {
+    const { enter, call } = await setup(w);
+    enter("alpha", false, undefined, "Acme/App");
+    expect((await call("handoff", ready)).handoff).toBe("H-1");
+  }));
+
+it("warns a lead with no hooks once, and retires the warning on return", () =>
+  world(async (w) => {
+    const { call, host, press, inbox } = await setup(w);
+    host();
+    await call("declare", { agent: "plain", kind: "session", available: true, card: { project: PROJECT } });
+    w.cmd("U1", "D1", "away acme/app");
+    const { handoff } = await call("handoff", { ...ready, agent: "plain" });
+    press("move", handoff + ".1");
+    await call("claim", { ...offer, checkpoint: commit });
+    await call("claim", { ...offer, epoch: 1 });
+    const warning = left.replace("H-1", handoff);
+    expect((await inbox("plain")).filter((s: string) => s === warning)).toHaveLength(1);
+    await call("complete", { ...offer, epoch: 2, result: "Done." });
+    press("back", handoff);
+    expect(await inbox("plain")).not.toContain(warning);
+  }));
+
+it("asks for a finish once without answering or withdrawing approval", () =>
+  world(async (w) => {
+    const { call, host, press, take, card } = await setup(w);
+    host();
+    await call("handoff", ready);
+    press();
+    await take();
+    await call("ask_human", { ...offer, epoch: 1, question: "Proceed?", approval: true });
+    for (let i = 0; i < 2; i++) w.cmd("U1", "D1", "back H-1");
+    expect(w.get("T-1")).toMatchObject({ state: "auth-required", question: "Proceed?" });
+    expect(JSON.stringify(await card())).toContain("Proceed?");
+    const { items } = await call("inbox", { agent: "desk" });
+    expect(items.filter((i: any) => i.body.finishHandoff)).toMatchObject([{ kind: "message", taskId: "T-1" }]);
+    expect(items.some((i: any) => i.kind === "answer")).toBe(false);
+  }));
+
+it.each(["remote", "host", "checkpoint", undefined])(
+  "returns only what the host knows about the branch: %s",
+  (location) =>
+    world(async (w) => {
+      const { call, host, press, take, inbox, card } = await setup(w);
+      host();
+      await call("handoff", ready);
+      press();
+      await take();
+      await call("complete", {
+        ...offer,
+        epoch: 1,
+        result: "I pushed it.",
+        ...(location && { handoff_branch: location }),
+      });
+      const line =
+        location === "remote"
+          ? "hypha/t-1 on the remote"
+          : location === "host"
+            ? "hypha/t-1 only on desk"
+            : location === "checkpoint"
+              ? "save/storage at " + commit
+              : "not known";
+      expect(JSON.stringify(await card())).toContain(line);
+      expect(w.cmd("U1", "D1", "back H-1")).toContain(line);
+      expect((await inbox("alpha")).at(-1)).toContain(line);
+      expect(JSON.stringify(await card())).toContain(line);
+    }),
+);
+
+it("returns all open terms including a new commitment and a revision accepted on the host", () =>
+  world(async (w) => {
+    const { call, host, press, take, end, inbox } = await setup(w);
+    host();
+    await call("handoff", ready);
+    press();
+    await take();
+    const lead = await taskLead(w, call);
+    await call("agreement", { ...answer, agent: "beta", say: "change", terms: "Search first." });
+    await lead("agreement", { id: "A-1", version: 2, say: "accept" });
+    await call("agreement", { agent: "beta", conversation: "C-1", terms: "Also check the log." });
+    await end();
+    press("back", "H-1");
+    const returned = (await inbox("alpha")).at(-1);
+    expect(returned).toContain("Agreed v2");
+    expect(returned).toContain("> Search first.");
+    expect(returned).toContain("A-2 in C-1");
+    expect(returned).toContain("> Also check the log.");
+  }));
+
+it("shows a newly eligible host without another away and skips identical heartbeats", () =>
+  world(async (w) => {
+    const { call, card } = await setup(w);
+    await call("handoff", ready);
+    const shown = async () => JSON.stringify(await card());
+    expect(await shown()).toContain("no host available");
+    const declare = (checkpoint = true, projects = [PROJECT], available = true) =>
+      call("declare", { agent: "desk", kind: "host", available, card: { checkpoint, projects } });
+    await declare(false);
+    expect(await shown()).toContain("desk cannot start");
+    await declare();
+    expect(await shown()).toContain("ready to move");
+    const events = () => first(w.c, "SELECT count(*) AS n FROM events WHERE type='handoff'")!.n;
+    const before = events();
+    await declare(true, ["Acme/App"]);
+    await declare();
+    await call("inbox", { agent: "desk" });
+    expect(events()).toBe(before);
+    await declare(true, ["acme/site"]);
+    expect(await shown()).toContain("no host available");
+    await declare(true, [PROJECT], false);
+    await declare();
+    expect(await shown()).toContain("ready to move");
+    const readyCount = events();
+    w.clock.at += people.PRESENT_MS;
+    await call("inbox", { agent: "desk" });
+    expect(events()).toBeGreaterThan(Number(readyCount));
+  }));
+
+it("counts and filters open agreements by the current task until return", () =>
+  world(async (w) => {
+    const { call, host, press, take, end, page } = await setup(w);
+    host();
+    await call("handoff", ready);
+    press();
+    await take();
+    expect(page()).toContain("lead=T-1");
+    expect(page()).not.toContain("lead=alpha");
+    const html = render(board(w.c, "U1", "T0"), new URLSearchParams("view=agreements&lead=T-1"));
+    expect(html).toContain("Open for <strong>T-1");
+    expect(html).toContain("Storage before search.");
+    expect(page("U2")).not.toContain("lead=T-1");
+    await end();
+    press("back", "H-1");
+    expect(page()).toContain("lead=alpha");
+    expect(page()).not.toContain("lead=T-1");
+  }));
+
+it("passes filtered news even when quiet polls cannot carry a mark", () =>
+  world(async (w) => {
+    const { news } = await setup(w);
+    const mark = (await news()).mark;
+    const add = (text: object) =>
+      w.c.sql.exec(
+        "INSERT INTO handoff_news(address,text,at) SELECT address,?,? FROM directory WHERE name='alpha'",
+        JSON.stringify(text),
+        w.clock.at,
+      );
+    for (let i = 0; i < 120; i++) add({ news: "Private.", project: "acme/other", owner: "U2" });
+    add({ news: "Visible." });
+    let seen = "";
+    for (let i = 0; i < 12 && !seen; i++) seen = (await news("alpha", mark)).body;
+    expect(seen).toBe("Visible.");
   }));

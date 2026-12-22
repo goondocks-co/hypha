@@ -181,6 +181,15 @@ describe("a host", () => {
     expect(s.h.unlisted()).toBeNull();
   });
 
+  it("keeps mail that came before a reoffer until its run can read it", async () => {
+    const s = setup({}, {}, { "T-1": { assignee: "mac" }, "T-2": { assignee: "mac", state: "completed" } });
+    const mail: InboxItem = { ...offer("T-1", 1), kind: "message", body: { text: "During the outage." } };
+    expect(await s.h.take([mail])).toEqual([]);
+    expect(await s.h.take([mail, offer("T-1", 2)])).toEqual([2, 1]);
+    expect(await s.h.take([{ ...mail, taskId: "T-2", id: 3 }])).toEqual([3]);
+    expect(s.started[0]!.got).toEqual([mail]);
+  });
+
   it("takes an offer for a project it has, with its default lead, confined", async () => {
     const s = setup();
     expect(await s.h.take([offer("T-1", 7)])).toEqual([7]);

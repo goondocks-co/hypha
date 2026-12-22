@@ -19,7 +19,22 @@ export const commit = "a".repeat(40);
 const lead = (state: string, extra: string[]) => [
   divider,
   { type: "section", text: formatted("*alpha · " + state + "*") },
-  section(["acme/app", "Storage", ...extra, "Open agreements: A-1 with beta"].join("\n")),
+  {
+    type: "rich_text",
+    elements: [
+      {
+        type: "rich_text_section",
+        elements: ["acme/app", "Storage", ...extra, "Open agreements: A-1 with beta"].flatMap((line, i) => {
+          const label = /^(Left behind|Why|Result \(completed\)|Branch|Question|Open agreements):/.exec(line)?.[0];
+          return [
+            ...(i ? [{ type: "text", text: "\n" }] : []),
+            ...(label ? [{ type: "text", text: label, style: { bold: true } }] : []),
+            { type: "text", text: line.slice(label?.length ?? 0) },
+          ];
+        }),
+      },
+    ],
+  },
 ];
 const leftBehind = "Left behind: the sign-in";
 const prepared = formatted("Prepared " + date);
@@ -41,7 +56,7 @@ const move = (version: string) => [
 const finished = (note: string) => [
   ...lead("finished on desk", [
     "Result (completed): Index built.",
-    "Branch: hypha/t-1",
+    "Branch: hypha/t-1 on the remote",
     note,
     "Close leaves the agreements open with T-1 and gives nothing back.",
   ]),
@@ -86,7 +101,7 @@ export const cards = {
     actions(button("Take back", "back", "H-1"), close),
   ],
   gone: [...finished("The previous session ended. Resume it before taking this back."), actions(close)],
-  returned: [divider, section("H-1 · Back with alpha on hypha/t-1.")],
+  returned: [divider, section("H-1 · Back with alpha. Branch: hypha/t-1 on the remote.")],
   closed: [divider, section("H-1 · Closed. Open agreements stay with T-1.")],
 };
 export const request =

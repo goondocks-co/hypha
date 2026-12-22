@@ -1,4 +1,5 @@
 // A handoff records a change of responsibility. The work itself lives on an ordinary personal task.
+import { richText, escape, type Line } from "./slack-text";
 import { quote } from "./quote";
 import { branchOf, isTerminal, PROJECT, type ToolArgs, type Result } from "@hypha/protocol";
 import * as agreements from "./agreements";
@@ -49,10 +50,14 @@ function byId(c: Ctx, owner: string, id: string) {
   const row = first(c, "SELECT * FROM handoffs WHERE number=? AND owner=? AND closed IS NULL", id.slice(2), owner);
   return row && details(c, row);
 }
-function close(c: Ctx, h: Handoff, notice: string | null = null) {
+function close(
+  c: Ctx,
+  h: Handoff,
+  notice: string | null = null,
+  reason = "The previous session ended and its checkpoint expired.",
+) {
   c.sql.exec("UPDATE handoffs SET closed=?,notice=? WHERE number=?", c.now(), notice, h.number);
-  if (!h.moved && h.task && !isTerminal(h.task.state))
-    tasks.stop(c, h.task.id, "hub", "The previous session ended and its checkpoint expired.");
+  if (!h.moved && h.task && !isTerminal(h.task.state)) tasks.stop(c, h.task.id, "hub", reason);
   c.sql.exec("UPDATE inbox SET acked=1 WHERE agent=? AND conversation=?", h.address, h.id);
   refresh(c, h.card);
 }
@@ -77,6 +82,27 @@ export function expire(c: Ctx, owner: string | null, cutoff = 0, limit = -1) {
   return expired.length === limit;
 }
 
+// Only changes to the choices on the card matter. A host lists itself again at every heartbeat.
+export function hostChanged(c: Ctx, before: people.Agent | undefined, after: people.Agent) {
+  const offers = (a?: people.Agent) => {
+    if (a?.kind !== "host" || !a.here || !a.available || !Array.isArray(a.card.projects)) return "";
+    const projects = [...new Set(a.card.projects.map((p) => String(p).toLowerCase()))].sort();
+    return projects.length ? JSON.stringify([a.card.checkpoint === true, projects]) : "";
+  };
+  if (offers(before) === offers(after)) return;
+  for (const r of rows(
+    c,
+    `SELECT DISTINCT card FROM handoffs WHERE owner=? AND closed IS NULL
+    AND moved IS NULL AND json_extract(answer,'$.can_go')=1`,
+    after.owner,
+  ))
+    refresh(c, String(r.card));
+}
+
+export function warning(id: string, task: string, host: string, at: number) {
+  return `This work moved to ${task} on ${host} at ${new Date(at).toISOString()}. Your files here are as you left them. Do not go on with it. Send anything you did after the checkpoint with message (task_id "${task}", to "${host}"). Your person can take it back with /hypha back ${id}.`;
+}
+
 export function ask(c: Ctx, owner: string, project: string) {
   if (project && !PROJECT.test(project)) return "Use /hypha away or /hypha away owner/name.";
   expire(c, owner);
@@ -94,6 +120,10 @@ export function ask(c: Ctx, owner: string, project: string) {
       continue;
     const address = directory.address(c, a.name)!;
     let row = first(c, "SELECT * FROM handoffs WHERE address=? AND closed IS NULL", address);
+    if (row && !row.moved && String(row.project).toLowerCase() !== directory.projectOf(a).toLowerCase()) {
+      close(c, details(c, row), null, "The lead changed projects. Choose again.");
+      row = undefined;
+    }
     if (!row) {
       row = first(
         c,
@@ -173,7 +203,7 @@ export function prepare(c: Ctx, owner: string, me: string, d: Answer): Result<Re
   if (!row) return invalid("Your person must ask with /hypha away first.");
   const h = details(c, row);
   if (h.moved) return invalid(`${h.task!.id} holds this work now.`);
-  if (h.ended || directory.projectOf(h.lead) !== h.project)
+  if (h.ended || directory.projectOf(h.lead).toLowerCase() !== h.project.toLowerCase())
     return invalid("Answer from the session and project your person asked.");
   if (d.can_go && (!d.brief || !d.branch || !d.commit || !d.stays || !PROJECT.test(h.project)))
     return invalid("To go, name a project in your card and give brief, branch, full commit and stays.");
@@ -195,8 +225,8 @@ export function prepare(c: Ctx, owner: string, me: string, d: Answer): Result<Re
   refresh(c, h.card);
   return { ok: true, handoff: h.id, message: "Prepared. Your person decides whether to move it." };
 }
-function open(c: Ctx, h: Handoff) {
-  return Array.from(agreements.entries(c, h.owner, h.moved ? h.task!.id : h.address), (e) => e.agreement);
+function open(c: Ctx, h: Handoff, address = h.moved ? h.task!.id : h.address) {
+  return Array.from(agreements.entries(c, h.owner, address), (e) => e.agreement);
 }
 function reportAdvice(current: agreements.Agreement[]) {
   const checks = current.filter((a) => a.report).map((a) => `${a.id} v${a.agreed!.version} report ${a.report}`);
@@ -284,8 +314,17 @@ function change(c: Ctx, h: Handoff, back: boolean) {
     ids.push(id);
     for (const p of e.parties) peers.get(p.address)?.ids.add(id);
   }
+  c.sql.exec("UPDATE inbox SET acked=1 WHERE agent=? AND conversation=?", h.address, h.id);
+  const at = c.now();
   if (!back) {
-    c.sql.exec("UPDATE inbox SET acked=1 WHERE agent=? AND conversation=?", h.address, h.id);
+    tasks.deliver(
+      c,
+      h.name,
+      "message",
+      null,
+      { from: "Hypha", handoff: h.id, takeover: true, text: warning(h.id, t.id, t.assignee!, at) },
+      { address: h.address, conversation: h.id },
+    );
     c.sql.exec("UPDATE handoffs SET agreements=? WHERE number=?", JSON.stringify(ids), h.number);
   }
   // Only a session that loses its listing needs a remembered project and presence.
@@ -297,8 +336,8 @@ function change(c: Ctx, h: Handoff, back: boolean) {
   );
   c.sql.exec(
     `UPDATE handoffs SET ${back ? "closed" : "moved"}=?,notice=? WHERE number=?`,
-    c.now(),
-    back ? `${h.id} · Back with ${h.name} on ${branchOf(t.id)}.` : null,
+    at,
+    back ? `${h.id} · Back with ${h.name}. Branch: ${where(h)}.` : null,
     h.number,
   );
   // Other leads in the project get news between turns. A conversation can reach outside it.
@@ -360,6 +399,21 @@ export function claim(c: Ctx, owner: string, me: string, d: ToolArgs<"claim">) {
   change(c, lead, false);
   return { ...result, task: tasks.get(c, t.id)! };
 }
+function where(h: Handoff) {
+  const t = h.task!,
+    branch = branchOf(t.id);
+  const checkpoint = `${h.answer!.branch} at ${h.answer!.commit}`;
+  switch (t.checkpoint?.location) {
+    case "remote":
+      return `${branch} on the remote`;
+    case "host":
+      return `${branch} only on ${t.assignee}`;
+    case "checkpoint":
+      return `No new commit. Continue from ${checkpoint}`;
+    default:
+      return `${branch}, location not known. Check ${t.assignee} before continuing from ${checkpoint}`;
+  }
+}
 export function back(c: Ctx, owner: string, id: string, action?: string) {
   const h = byId(c, owner, id),
     t = h?.task;
@@ -369,7 +423,7 @@ export function back(c: Ctx, owner: string, id: string, action?: string) {
     if (!h.finishing) {
       const text = "Bring your branch up to date and finish. I want to take this work back.";
       tasks.record(c, t, "message", `person:${owner}`, { to: t.assignee, text });
-      tasks.deliver(c, t.assignee!, "message", t.id, { from: "Your person", text });
+      tasks.deliver(c, t.assignee!, "message", t.id, { from: "Your person", text, finishHandoff: true });
       c.sql.exec("UPDATE handoffs SET finishing=? WHERE number=?", c.now(), h.number);
       refresh(c, h.card);
     }
@@ -385,23 +439,22 @@ export function back(c: Ctx, owner: string, id: string, action?: string) {
     refresh(c, h.card);
     return "The previous session ended. Resume it before taking this back.";
   }
-  const reports = reportAdvice(open(c, h));
   change(c, h, true);
-  const text = `Your own person (verified by Slack) gave ${h.id} back to you. Take up ${branchOf(t.id)}. Check your local changes before continuing.${reports} ${t.id} ended as ${t.state}:\n${quote(t.result || "No result given.")}`;
+  const current = open(c, h, h.address);
+  const text = `Your own person (verified by Slack) gave ${h.id} back to you. Branch: ${where(h)}. Check your local changes before continuing.${reportAdvice(current)} ${t.id} ended as ${t.state}:\n${quote(t.result || "No result given.")}`;
   tasks.deliver(
     c,
     h.name,
     "message",
     null,
-    { from: "Hypha", handoff: id, text },
+    { from: "Hypha", handoff: id, text: [text, ...current.map(agreements.introduction)].join("\n") },
     { address: h.address, conversation: id },
   );
-  return `${h.id} is back with ${h.name} on ${branchOf(t.id)}. ${t.id} ${t.state}: ${t.result || "No result given."}`;
+  return escape(
+    `${h.id} is back with ${h.name}. Branch: ${where(h)}. ${t.id} ${t.state}: ${t.result || "No result given."}`,
+  );
 }
 
-// Only Hypha's own headings, dates and thread links use Slack formatting. Keep everything a lead
-// supplies, including a branch name, in plain text. Break long results between characters.
-const escape = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const plain = (s: string) => ({ type: "plain_text", text: escape(s), emoji: false });
 const formatted = (text: string) => ({ type: "mrkdwn", text, verbatim: true });
 const section = (s: string) => ({ type: "section", text: plain(s) });
@@ -420,7 +473,7 @@ type Thread = (channel: string, ts: string) => string;
 function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
   const d = h.answer,
     t = h.task;
-  const lines = [h.project, h.work].filter(Boolean);
+  const lines: Line[] = [h.project, h.work].filter((line): line is string => !!line);
   const context = [plain([h.id, d?.branch, d?.commit?.slice(0, 7)].filter(Boolean).join(" · "))];
   const times = [];
   let state = "not answered yet",
@@ -437,15 +490,15 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
     if (earlier) lines.push("Waiting for a new answer.");
     if (!d.can_go) {
       state = "stays on this machine";
-      lines.push("Why: " + d.why);
+      lines.push(["Why:", d.why!]);
     } else if (t && h.moved) {
       times.push(`Moved to ${t.id} on ${t.assignee} ${when(h.moved)}`);
       if (isTerminal(t.state)) {
         priority = 2;
         state = `finished on ${t.assignee}`;
-        if (t.result) lines.push(`Result (${t.state}): ${t.result}`);
-        else lines.push(`Result: ${t.state}`);
-        lines.push("Branch: " + branchOf(t.id));
+        if (t.result) lines.push([`Result (${t.state}):`, t.result]);
+        else lines.push(["Result:", t.state]);
+        lines.push(["Branch:", where(h)]);
         const buttons = [];
         if (h.ended) lines.push("The previous session ended. Resume it before taking this back.");
         else {
@@ -459,7 +512,7 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
         if (t.question) {
           priority = 0;
           state = "waiting for your answer";
-          lines.push("Question: " + t.question);
+          lines.push(["Question:", t.question]);
           const th = first(c, "SELECT channel,thread_ts FROM slack_threads WHERE context_id=?", t.contextId);
           if (th?.thread_ts) link = `<${thread(String(th.channel), String(th.thread_ts))}|Answer in ${t.id}’s thread>`;
           else lines.push(`Answer in ${t.id}’s thread.`);
@@ -492,29 +545,17 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
         );
       }
     }
-    if (d.stays && !(h.moved && t && isTerminal(t.state))) lines.push("Left behind: " + d.stays);
+    if (d.stays && !(h.moved && t && isTerminal(t.state))) lines.push(["Left behind:", d.stays]);
   }
   const agreements = open(c, h).map((a) => {
     const others = a.parties.filter((p) => p.name !== (h.moved ? t?.id : h.name)).map((p) => p.name);
     return `${a.id} with ${others.join(", ")}`;
   });
-  if (agreements.length) lines.push("Open agreements: " + agreements.join("; "));
+  if (agreements.length) lines.push(["Open agreements:", agreements.join("; ")]);
   if (h.notice) lines.push(h.notice);
 
   const body: Block[] = [divider, { type: "section", text: formatted(`*${h.name} · ${state}*`) }];
-  let part = "",
-    length = 0;
-  for (const ch of lines.join("\n")) {
-    const size = escape(ch).length;
-    if (length + size > 2900) {
-      body.push(section(part));
-      part = "";
-      length = 0;
-    }
-    part += ch;
-    length += size;
-  }
-  if (part) body.push(section(part));
+  body.push(...richText(lines));
   if (link) body.push({ type: "section", text: formatted(link) });
   body.push({ type: "context", elements: [...context, ...times.map(formatted)] });
   if (controls) body.push(controls);

@@ -666,7 +666,10 @@ export function host(d: Deps): Host {
       // Counted while it is decided: an offer being looked at is neither running nor waiting yet.
       taking++;
       try {
-        for (const item of items) {
+        // Mail can predate a reoffer. Start that run before giving it the earlier mail.
+        const offered = new Set(items.filter((i) => i.kind === "offer").map((i) => i.taskId));
+        const later = (i: InboxItem) => Number(i.kind === "message" && offered.has(i.taskId));
+        for (const item of [...items].sort((a, b) => later(a) - later(b))) {
           try {
             if (item.kind === "offer" && item.taskId) {
               if (!(await consider(item.id, item.taskId))) continue;
@@ -682,6 +685,14 @@ export function host(d: Deps): Host {
                 if (!r && waiting.waits(d.tasksDir, about)) {
                   void restore();
                   continue;
+                }
+                // An offer held for room, or a run yet to be recovered, can still read this mail.
+                if (!r && item.kind === "message") {
+                  const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: about });
+                  if (
+                    !got.ok ? got.error !== "not_found" : !isTerminal(got.task.state) && got.task.assignee === cfg.name
+                  )
+                    continue;
                 }
                 // One being taken up again is given nothing until the hub has said it is still this host's:
                 // an answer told to the hub as read must be one that is written down here.

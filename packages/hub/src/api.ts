@@ -38,12 +38,17 @@ function actAs(c: Ctx, who: people.Who, name: string, heard = true): Result<{ ag
   name = name.toLowerCase();
   if (who.taskId)
     return who.agent === name ? { ok: true, agent: name } : no("not_yours", `This token acts only as ${who.agent}.`);
-  if (!people.agent(c, name)) {
+  const before = people.agent(c, name);
+  if (!before) {
     const made = people.declare(c, who.person, { name });
     if (!made.ok) return made;
   } else if (!people.mayActAs(c, who, name))
     return no("not_yours", `The name ${name} belongs to someone else's agent.`);
-  if (heard) people.touch(c, name);
+  if (heard) {
+    people.touch(c, name);
+    if (before?.kind === "host" && !before.here && before.available)
+      handoffs.hostChanged(c, before, people.agent(c, name)!);
+  }
   return { ok: true, agent: name };
 }
 
@@ -186,7 +191,7 @@ export async function call(
     if (exchange && !people.mayActAs(c, who, a.agent.toLowerCase()))
       return no("not_yours", "Use one of your own agents.");
     const writing = tool === "agreement" && ("say" in a || "terms" in a);
-    const as = actAs(c, who, a.agent, heard && (!exchange || writing));
+    const as = actAs(c, who, a.agent, heard && tool !== "declare" && (!exchange || writing));
     if (!as.ok) return as;
     me = as.agent;
   }
@@ -228,6 +233,7 @@ export async function call(
       };
     case "declare": {
       const d = a as ToolArgs<"declare">;
+      const before = people.agent(c, me);
       const said = people.declare(c, who.person, {
         name: me,
         ...(d.kind && { kind: who.taskId ? "lead" : d.kind }),
@@ -235,6 +241,7 @@ export async function call(
         ...(d.working_on !== undefined && { working_on: d.working_on }),
         ...(d.available !== undefined && { available: d.available }),
       });
+      if (said.ok) handoffs.hostChanged(c, before, said.agent);
       if (said.ok && !who.taskId && d.card?.ended && !said.agent.available) handoffs.expire(c, who.person);
       if (!said.ok || who.taskId || !d.working_on) return said;
       // The line is written before anything is waited for, so of two who speak at once one reads the other's.
@@ -355,7 +362,7 @@ export async function call(
     }
     case "complete": {
       const d = a as ToolArgs<"complete">;
-      return tasks.complete(c, d.task_id, me, d.epoch, d.state ?? "completed", d.result);
+      return tasks.complete(c, d.task_id, me, d.epoch, d.state ?? "completed", d.result, d.handoff_branch);
     }
     case "decline": {
       const d = a as ToolArgs<"decline">;

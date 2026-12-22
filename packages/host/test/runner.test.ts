@@ -837,6 +837,63 @@ describe("a task on a host", () => {
   const refusing = (remote: string) =>
     writeFileSync(join(remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
 
+  it.each(["refused", "unknown"])("keeps a prepared handoff only when claim is uncertain: %s", async (outcome) => {
+    const { h } = hub({
+      claim: () => {
+        if (outcome === "unknown") throw Error("No response.");
+        return { ok: false, error: "wrong_state", message: "Canceled." };
+      },
+    });
+    const w = world(harness([]), h);
+    const checkpoint = { branch: "save/storage", commit: sh(w.checkout, "rev-parse", "HEAD"), taken: false };
+    sh(w.checkout, "push", "-q", "origin", "HEAD:refs/heads/save/storage");
+    const r = run({ ...w.settings, checkpoint }, "T-1");
+    await r.done;
+    expect(heldRefused()).toEqual([expect.stringContaining("checkpoint")]);
+    expect(await r.acknowledged).toBe(outcome === "refused");
+    expect(existsSync(join(w.settings.tasksDir, "T-1"))).toBe(outcome === "unknown");
+  });
+
+  it.each(["remote", "host", "checkpoint"])(
+    "reports where a handoff finished from what git saw: %s",
+    async (location) => {
+      const d = harness([location === "checkpoint" ? say("VERDICT: done") : commitAndSay("VERDICT: done")]);
+      const { h, of } = hub({
+        claim: () => ({ ok: true, epoch: 1, resume: false, task: { id: "T-1", ask: "Continue.", checkpoint } }),
+      });
+      const w = world(d, h);
+      const checkpoint = { branch: "save/storage", commit: sh(w.checkout, "rev-parse", "HEAD"), taken: false };
+      sh(w.checkout, "push", "-q", "origin", "HEAD:refs/heads/save/storage");
+      if (location !== "remote") refusing(w.remote);
+      expect((await run({ ...w.settings, checkpoint }, "T-1").done).ended).toBe("completed");
+      const fields = heldRefused();
+      expect(of("complete")[0].handoff_branch).toBe(location);
+      expect(fields).toEqual([expect.stringContaining("checkpoint"), expect.stringContaining("handoff_branch")]);
+      expect(hasBranch(w.remote)).toBe(location === "remote");
+      expect(hasBranch(w.checkout)).toBe(location !== "checkpoint");
+    },
+  );
+
+  it("wakes a parked lead to finish without treating the request as an answer", async () => {
+    const d = harness([say("VERDICT: blocked\\nQUESTION: Push it?"), say("VERDICT: partial")]);
+    const { h, of } = hub();
+    const quiet = place();
+    const w = world(d, h, { place: quiet.p });
+    const r = run(w.settings, "T-1");
+    try {
+      await until(() => quiet.did.length === 1);
+      r.deliver(item("message", { from: "Your person", text: "Finish.", finishHandoff: true }));
+      await until(() => quiet.did.length > 1, 1000);
+      expect((await r.done).ended).toBe("completed");
+      expect(d.prompts[1]).toContain("Finish.");
+      expect(d.prompts[1]).toContain("unanswered");
+      expect(of("ask_human")).toHaveLength(1);
+    } finally {
+      r.abandon("Test ended.");
+      await r.done;
+    }
+  });
+
   it("keeps commits, reports them as on this host only and says so to the host, when neither the remote nor the owner's checkout takes them", async () => {
     const { h, of } = hub(),
       d = harness([commitAndSay("VERDICT: done")]),

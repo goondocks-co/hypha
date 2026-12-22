@@ -7,6 +7,7 @@ import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
+import { warning } from "./handoffs";
 import { firstLine, quote } from "./quote";
 import * as tasks from "./tasks";
 
@@ -146,26 +147,28 @@ export async function peers(
   );
   const moved = Number(handoff?.number);
   if (handoff && (!turn || moved !== last?.moved)) {
-    lines.push(
-      `This work moved to ${handoff.id} on ${handoff.assignee} at ${new Date(Number(handoff.moved)).toISOString()}. Your files here are as you left them. Do not go on with it. Send anything you did after the checkpoint with message (task_id "${handoff.id}", to "${handoff.assignee}"). Your person can take it back with /hypha back H-${moved}.`,
-    );
+    lines.push(warning("H-" + moved, String(handoff.id), String(handoff.assignee), Number(handoff.moved)));
   }
-  let heard = last?.news ?? 0;
+  let heard = last?.news ?? 0,
+    shown = 0;
   if (!turn)
     for (const item of rows(
       c,
       "SELECT id,text FROM handoff_news WHERE address=? AND id>? ORDER BY id LIMIT ?",
       address,
       heard,
-      LIMIT,
+      LIMIT * 4,
     )) {
       const entry = JSON.parse(String(item.text));
       if (
         !entry.owner ||
         (project.toLowerCase() === entry.project.toLowerCase() && directory.knows(c, who.person, entry.owner, project))
-      )
+      ) {
         lines.push(entry.news);
+        shown++;
+      }
       heard = Number(item.id);
+      if (shown === LIMIT) break;
     }
   let asked = Array.isArray(saved) ? undefined : saved?.asked;
   const involved = turn ? [] : [...agreements.entries(c, who.person, String(address))];
@@ -253,7 +256,13 @@ export async function peers(
     if (involved.length > LIMIT)
       lines.push(`${involved.length - LIMIT} more. Call agreement with agent "${me}" alone to list them.`);
   }
-  if (!lines.length && heard === (last?.news ?? 0)) return { ok: true, body: "", mark: seen ?? "" };
+  if (!lines.length) {
+    // A quiet hook gets a 204 with no mark. Drop only the hidden rows just scanned for this reader
+    // so that a long run of them cannot keep later news out of reach.
+    if (heard > (last?.news ?? 0))
+      c.sql.exec("DELETE FROM handoff_news WHERE address=? AND id>? AND id<=?", address, last?.news ?? 0, heard);
+    return { ok: true, body: "", mark: seen ?? "" };
+  }
   const snapshot = JSON.stringify({
     ...(moved && { moved }),
     ...(heard && { news: heard }),

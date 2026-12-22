@@ -218,7 +218,7 @@ export function catalog(c: Ctx, viewer: string, leads: string[]) {
   const audience = [viewer, JSON.stringify(shared)];
   // A lead link belongs to today's holder of an address, never to the next holder of a name.
   const seats = `JOIN json_each(a.members) m JOIN participants p ON p.member=m.value
-    JOIN directory d ON d.address=p.address AND d.name IN (SELECT value FROM json_each(?))`;
+    LEFT JOIN directory d ON d.address=p.address JOIN json_each(?) lead ON lead.value=COALESCE(d.name,p.address)`;
   return {
     projects(includeClosed: boolean) {
       return rows(
@@ -232,8 +232,8 @@ export function catalog(c: Ctx, viewer: string, leads: string[]) {
       return new Map(
         rows(
           c,
-          `SELECT d.name,count(*) AS n ${source} ${seats}
-        WHERE a.closed=0 AND ${visible} GROUP BY d.name`,
+          `SELECT lead.value AS name,count(*) AS n ${source} ${seats}
+        WHERE a.closed=0 AND ${visible} GROUP BY lead.value`,
           JSON.stringify(leads),
           ...audience,
         ).map((r) => [String(r.name), Number(r.n)]),
@@ -241,7 +241,7 @@ export function catalog(c: Ctx, viewer: string, leads: string[]) {
     },
     list(project: string, lead: string) {
       const where = `${source} ${lead ? seats : ""} WHERE ${visible}
-        ${project ? "AND lower(c.project)=lower(?)" : ""} ${lead ? "AND a.closed=0 AND d.name=?" : ""}`;
+        ${project ? "AND lower(c.project)=lower(?)" : ""} ${lead ? "AND a.closed=0 AND lead.value=?" : ""}`;
       const args = [
         ...(lead ? [JSON.stringify(leads)] : []),
         ...audience,
@@ -560,6 +560,15 @@ function write(
     agreement.since,
     id.slice(2),
   );
+  // A task must still be able to read and retry its own answer after it closes a new agreement.
+  if (s.say === "propose")
+    for (const p of parties)
+      if (p.address.startsWith("T-"))
+        c.sql.exec(
+          "UPDATE handoffs SET agreements=json_insert(agreements,'$[#]',?) WHERE task=? AND closed IS NULL",
+          id,
+          p.address,
+        );
   if (closed || s.say === "propose") {
     for (const r of rows(
       c,
