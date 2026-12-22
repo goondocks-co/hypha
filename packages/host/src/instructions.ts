@@ -93,6 +93,10 @@ export interface Before {
   log: string[];
 }
 
+/** What to do, as the lead reads it. A guest's words are kept apart from Hypha's; the owner's own agents speak for the owner. */
+export const requested = (ask: string, by: string | undefined, guest: boolean): string =>
+  guest ? `Do the work requested by ${by ?? "someone else"}:\n${quote(ask)}` : ask;
+
 export function firstPrompt(ask: string, before?: Before): string {
   if (!before) return ask;
   return `${ask}

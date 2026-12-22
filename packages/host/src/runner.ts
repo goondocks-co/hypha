@@ -41,7 +41,7 @@ import {
   remove,
 } from "./git";
 import { offerDecided, type Hub } from "./hub";
-import { firstPrompt, instructions, listed, read } from "./instructions";
+import { firstPrompt, requested, instructions, listed, read } from "./instructions";
 import { lead as startLead, type Finished, type Lead } from "./lead";
 import { start as startProxy, type Proxy, type ProxyEvent } from "./proxy";
 import type { Running, Sandbox } from "./sandbox";
@@ -854,10 +854,7 @@ async function go(
     // ---- the turns ----
     const kept = work;
     /** The ask, with what a lead that picks the task up needs to know of what was done before. */
-    const ask =
-      !task.checkpoint && (s.guest || task.createdBy?.startsWith("agent:"))
-        ? `Do the work requested by ${task.createdBy}:\n${quote(task.ask)}`
-        : task.ask;
+    const ask = requested(task.ask, task.createdBy, s.guest && !task.checkpoint);
     const picked = async () => {
       const history = await s.hub.call<"get_task", { events: TaskEvent[] }>("get_task", { task_id: taskId });
       const decisions = history.ok
