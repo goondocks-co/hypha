@@ -37,6 +37,7 @@ import {
 } from "@hypha/protocol";
 import { EVENTS, SESSION_DRIVERS, WOKE, type Event, type Input, type SessionDriver } from "../drivers/session";
 import { begin, take, standing as updates } from "../auto";
+import { lineFor } from "../claude-plugin";
 import { behind, releaseOf } from "../hub";
 import { clearOld } from "../update";
 import { BUILT, VERSION } from "../version";
@@ -854,9 +855,10 @@ async function status(d: SessionDriver, args: string[], io: Io): Promise<number>
     session = args.find((a) => a && !/^https?:\/\//.test(a)) ?? d.current(io.env).session,
     say = (line: string) => io.out(line + "\n");
   say(`Program: hypha-host ${VERSION}, protocol ${PROTOCOL_VERSION}, at ${process.execPath}`);
-  const current = updates({ built: BUILT, env: io.env });
+  const current = updates({ built: BUILT }),
+    plugin = lineFor(current.plugin, io.env);
   say(current.line);
-  if (current.plugin) say(current.plugin.line);
+  if (plugin) say(plugin);
   say(
     Bun.which("git") ? "Tools: git (found)" : "Tools: git is missing, so a project is known by its folder's name only",
   );

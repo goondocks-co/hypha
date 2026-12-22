@@ -25,6 +25,7 @@ import { STOP, kept, startsSoon, stepFailure, unit } from "./service";
 import { leave, session } from "./session";
 import { program } from "./session/alive";
 import { holder, other, ours } from "./single";
+import { lineFor } from "./claude-plugin";
 import { background, begin, end, files, holder as updating, locked, mover, standing, wish } from "./auto";
 import { clearOld, isChannel, update } from "./update";
 import { BUILT, VERSION } from "./version";
@@ -322,11 +323,13 @@ if (cmd === "update") {
     process.exit(1);
   }
   (r.ok ? console.log : console.error)(r.note);
-  if (r.plugin) console.log(r.plugin.line);
+  const told = lineFor(r.plugin, process.env);
+  if (told) console.log(told);
   // And what the program does by itself here, and how its last try went.
   if (check) {
-    const s = standing({ built: BUILT, env: process.env });
-    console.log(s.plugin ? `${s.line}\n${s.plugin.line}` : s.line);
+    const s = standing({ built: BUILT }),
+      plugin = lineFor(s.plugin, process.env);
+    console.log(plugin ? `${s.line}\n${plugin}` : s.line);
   }
   process.exit(r.ok ? 0 : 1);
 }

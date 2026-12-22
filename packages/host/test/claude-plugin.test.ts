@@ -2,11 +2,22 @@
 // four commands the program gives it and writes down every one. No test here reaches a real Claude Code:
 // each names a PATH and a home of its own.
 import { afterEach, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { background, begin, end, files, holder, last, locked, standing } from "../src/auto";
-import { claudePlugin, type Look, type Plugin } from "../src/claude-plugin";
+import { claudePlugin, lineFor, type Look, type Plugin } from "../src/claude-plugin";
 import type { Outcome, Want } from "../src/update";
 import { windows } from "./shell";
 
@@ -43,6 +54,8 @@ interface Setup {
   offers: string | null;
   /** The version the update leaves, when it is not the one the marketplace was read to name. */
   lands?: string;
+  /** What the list does once the update has run: stop working, lose the install, or give it no version. */
+  then?: "fails" | "gone" | "unversioned";
   /** What a command does in place of working: stop with these words, or never end. */
   fails: Record<string, string>;
   hangs: string[];
@@ -63,8 +76,8 @@ const dir = ${JSON.stringify(dir)};
 const file = path.join(dir, "standin.json"), at = path.join(dir, "marketplace", ".claude-plugin");
 const is = JSON.parse(fs.readFileSync(file, "utf8"));
 const said = process.argv.slice(2).join(" ");
-const { GIT_SSH_COMMAND, GIT_TERMINAL_PROMPT, GCM_INTERACTIVE } = process.env;
-fs.appendFileSync(path.join(dir, "calls"), JSON.stringify({ said, cwd: process.cwd(), in: fs.readdirSync(process.cwd()), env: { GIT_SSH_COMMAND, GIT_TERMINAL_PROMPT, GCM_INTERACTIVE } }) + "\\n");
+const { GIT_SSH_COMMAND, GIT_TERMINAL_PROMPT, GCM_INTERACTIVE, CLAUDE_CONFIG_DIR } = process.env;
+fs.appendFileSync(path.join(dir, "calls"), JSON.stringify({ said, cwd: process.cwd(), in: fs.readdirSync(process.cwd()), env: { GIT_SSH_COMMAND, GIT_TERMINAL_PROMPT, GCM_INTERACTIVE, CLAUDE_CONFIG_DIR } }) + "\\n");
 /** A program that says which process it is, does what follows, and stays. */
 const stays = (name, then = "") =>
   "require('node:fs').writeFileSync(" + JSON.stringify(path.join(dir, name + ".pid")) + ", String(process.pid));" + then + "setTimeout(() => {}, 60000)";
@@ -89,6 +102,9 @@ else if (said === ${JSON.stringify(REFRESH)}) {
 } else if (said === ${JSON.stringify(UPDATE)}) {
   const offered = JSON.parse(fs.readFileSync(path.join(at, "marketplace.json"), "utf8")).plugins[0].source.ref;
   for (const p of is.plugins) if (p.id === "hypha@hypha" && p.scope === "user") p.version = is.lands ?? offered.slice(1);
+  if (is.then === "fails") is.fails[${JSON.stringify(LIST)}] = "broken";
+  if (is.then === "gone") is.plugins = [];
+  if (is.then === "unversioned") for (const p of is.plugins) delete p.version;
   fs.writeFileSync(file, JSON.stringify(is));
 } else {
   console.error("the stand-in was not expected to be asked: " + said);
@@ -97,7 +113,7 @@ else if (said === ${JSON.stringify(REFRESH)}) {
 `;
 
 /** A made-up machine: a home, Hypha's folder, and a `claude` on its PATH unless it has none. */
-function machine(setup: Partial<Setup> = {}, o: { claude?: boolean } = {}) {
+function machine(setup: Partial<Setup> = {}, o: { claude?: boolean; folder?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "hypha-plugin-")),
     bin = join(dir, "bin"),
     home = join(dir, "home"),
@@ -105,6 +121,8 @@ function machine(setup: Partial<Setup> = {}, o: { claude?: boolean } = {}) {
     self = join(dir, "hypha-host");
   made.push(dir);
   for (const d of [bin, home, state]) mkdirSync(d);
+  // Claude Code's own default folder, which there is wherever anything is installed in it.
+  if (o.folder !== false) mkdirSync(join(home, ".claude"));
   writeFileSync(self, "old host");
   writeFileSync(
     join(dir, "standin.json"),
@@ -191,7 +209,7 @@ const endAll = async (pids: number[]) => {
 
 const line = (text: string) => `Claude Code plugin: ${text}`;
 /** What is found of the plugin in Claude Code's default folder. */
-const found = (state: Plugin["state"], text: string): Plugin => ({ state, line: line(text), folder: null });
+const found = (state: Plugin["state"], text: string): Plugin => ({ state, line: line(text) });
 const OPEN = "A session that is already open keeps 0.17.1 until you start it again or type /reload-plugins in it.";
 
 it("brings an older plugin to the marketplace's release with Claude Code's two commands, and nothing else", async () => {
@@ -594,25 +612,67 @@ it("says nothing and keeps nothing where there is nothing to say, a checkout amo
   expect(checkout.said()).toEqual([]);
 });
 
-it("keeps whose Claude Code it looked at, and says it only to that one", async () => {
-  const m = machine(),
-    other = join(m.dir, "claude-work");
-  const about = (env?: Record<string, string | undefined>) =>
-    standing({ built: true, dir: m.state, homeDir: m.state, ...(env && { env }) }).plugin;
-  const theirs = { ...m.env, CLAUDE_CONFIG_DIR: other };
-  // The default folder, however it is named.
-  const named = { ...m.env, CLAUDE_CONFIG_DIR: join(m.home, ".claude") };
-  m.env.CLAUDE_CONFIG_DIR = named.CLAUDE_CONFIG_DIR;
-  expect((await go(m, "0.18.0"))!.plugin!.folder).toBeNull();
-  delete m.env.CLAUDE_CONFIG_DIR;
-  expect(about(m.env)).not.toBeNull();
-  expect(about(named)).not.toBeNull();
-  expect(about(theirs)).toBeNull();
+it("looks after the default settings folder only, and shows another one nothing", async () => {
+  const m = machine();
+  m.env.CLAUDE_CONFIG_DIR = join(m.dir, "claude-work");
+  const result = (await m.look())!;
+  expect(result.state).toBe("updated");
+  // Whoever started the updater, Claude Code is asked about its default folder.
+  expect(m.calls()).toHaveLength(5);
+  for (const c of m.calls()) expect(c.env.CLAUDE_CONFIG_DIR).toBeUndefined();
+  // What was found is about that one: it is not said where another is in use.
+  expect(lineFor(result, m.env)).toBeNull();
+  expect(lineFor(result, {})).toBe(result.line);
+  expect(lineFor(null, {})).toBeNull();
+});
 
-  m.env.CLAUDE_CONFIG_DIR = other;
-  expect((await go(m, "0.18.0"))!.plugin!.folder).toBe(resolve(other));
-  expect(about(theirs)).not.toBeNull();
-  expect(about({ ...m.env, CLAUDE_CONFIG_DIR: undefined })).toBeNull();
-  // The host's page is about no one of them, and is told which it was.
-  expect(about()!.folder).toBe(resolve(other));
+it("does not ask Claude Code about a default folder that is not there, which asking would make", async () => {
+  const m = machine({}, { folder: false });
+  expect(await m.look()).toBeNull();
+  expect(m.said()).toEqual([]);
+});
+
+it("does not call the offered version installed when it cannot be read after the update", async () => {
+  for (const then of ["fails", "gone", "unversioned"] as const) {
+    const m = machine({ then });
+    expect([then, await m.look()]).toEqual([
+      then,
+      found(
+        "updated",
+        "the update of 0.17.1 ran, but the version now installed could not be read. To see it, type: claude plugin list",
+      ),
+    ]);
+    expect(m.said()).toEqual([LIST, MARKETS, REFRESH, UPDATE, LIST]);
+  }
+});
+
+it("changes nothing where the temporary folder lies in a checkout, however it is reached", async () => {
+  const m = machine(),
+    repo = join(m.dir, "repo"),
+    inside = join(repo, "some", "tmp");
+  mkdirSync(inside, { recursive: true });
+  // A worktree's `.git` is a file.
+  writeFileSync(join(repo, ".git"), "gitdir: elsewhere\n");
+  const ways = [inside];
+  if (!windows) {
+    symlinkSync(inside, join(m.dir, "link"));
+    ways.push(join(m.dir, "link"));
+  }
+  const names = ["TMPDIR", "TMP", "TEMP"],
+    was = names.map((n) => process.env[n]);
+  try {
+    for (const way of ways) {
+      for (const n of names) process.env[n] = way;
+      expect(tmpdir()).toBe(way);
+      expect(await m.look()).toEqual(
+        found("left", `not checked: the temporary folder is inside the git checkout at ${realpathSync(repo)}.`),
+      );
+      expect(readdirSync(inside)).toEqual([]);
+    }
+  } finally {
+    for (const [i, n] of names.entries())
+      if (was[i] === undefined) delete process.env[n];
+      else process.env[n] = was[i];
+  }
+  expect(m.said()).toEqual([]);
 });

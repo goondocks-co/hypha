@@ -625,13 +625,11 @@ Claude Code's own `claude plugin marketplace update hypha` and
   the update can still arrive early; the line then says so, and to run `hypha-host update`.
 - It accepts nothing for you. Where Claude Code wants a confirmation, or an update fails, the plugin stays as
   it is and the line says what to type.
-- It acts on the Claude Code of the environment it runs in: your default folder, or the one
-  `CLAUDE_CONFIG_DIR` names there. A plugin installed in another account's folder is updated by the commands
-  under [Claude Code](#claude-code), run for that folder. What it found is kept with the folder it is about:
-  a session's status and `update --check` say it only for that folder, and the host's page names the folder
-  when it is not the default one.
-- Claude Code is run in a new, empty folder, so no project's settings come into it, and its `git` asks no
-  questions: ssh is used as it is for the host's own git.
+- It looks after Claude Code's default settings folder (`~/.claude`) only: a second one, named by
+  `CLAUDE_CONFIG_DIR`, is yours to update, with the two commands under [Claude Code](#claude-code).
+- Claude Code is run in a new, empty temporary folder, so no project's settings come into it, and its `git`
+  asks no questions: ssh is used as it is for the host's own git. Where that folder lies in a git checkout
+  (`TMPDIR` pointing into one), nothing is done and the line says so.
 - A session that is already open keeps the plugin it started with until you start it again or type
   `/reload-plugins` in it.
 - What it did is said beside the program's update: a `Claude Code plugin:` line from `hypha-host update`,

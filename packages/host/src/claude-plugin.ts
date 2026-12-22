@@ -9,11 +9,12 @@
 // release's tag, and the plugin at a tag has the tag's version; of another's nothing of the kind is known,
 // so it is left as it is. No file of Claude Code's is written here, and no flag that
 // accepts something for the person is ever passed: where Claude Code wants a confirmation, the plugin stays
-// as it is and the person is told what to type. Codex is not done this way: a changed hook there has to be
+// as it is and the person is told what to type. Only Claude Code's default settings folder is looked after: a
+// second one, named by CLAUDE_CONFIG_DIR, is its owner's to update. Codex is not done this way: a changed hook there has to be
 // reviewed by the person, so an update by itself could turn Hypha's hooks off.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { unattendedIn } from "./git";
 import { endFamily, program } from "./tree";
 import { isRelease, newer, REPO } from "./update";
@@ -34,7 +35,7 @@ const LIMITS = { ask: 30_000, change: 180_000 };
 /** More than any list of plugins is. */
 const MOST = 4_000_000;
 
-interface Found {
+export interface Plugin {
   /**
    * "failed": it should have been updated and was not. "ahead": it is now later than this program. The line
    * of either says what to type.
@@ -42,11 +43,6 @@ interface Found {
   state: "current" | "updated" | "left" | "failed" | "ahead";
   /** One line for a person, starting "Claude Code plugin:". */
   line: string;
-}
-
-export interface Plugin extends Found {
-  /** Whose Claude Code this is about: its settings folder, or null for the default one. */
-  folder: string | null;
 }
 
 export interface Look {
@@ -160,16 +156,16 @@ function offered(location: string): string | null {
   }
 }
 
-const say = (state: Found["state"], text: string): Found => ({ state, line: `Claude Code plugin: ${text}` });
+const say = (state: Plugin["state"], text: string): Plugin => ({ state, line: `Claude Code plugin: ${text}` });
 
-const homeOf = (env: Look["env"]): string => env.HOME ?? env.USERPROFILE ?? homedir();
+/** What a shell or a session is shown: nothing when it uses another settings folder, which this is not about. */
+export const lineFor = (plugin: Plugin | null | undefined, env: Look["env"]): string | null =>
+  (!env.CLAUDE_CONFIG_DIR && plugin?.line) || null;
 
-/** The settings folder Claude Code uses with this environment, when it is not its default one. Null: it is. */
-export function settingsFolder(env: Look["env"]): string | null {
-  const named = env.CLAUDE_CONFIG_DIR;
-  if (!named) return null;
-  const at = resolve(named);
-  return at === resolve(homeOf(env), ".claude") ? null : at;
+/** The checkout a folder lies in: the nearest folder above it that holds `.git`. Null: it lies in none. */
+function checkout(folder: string): string | null {
+  for (let at = realpathSync(folder); at !== dirname(at);) if (existsSync(join((at = dirname(at)), ".git"))) return at;
+  return null;
 }
 
 /** Is the marketplace Claude Code lists under our name the one in Hypha's own repository? */
@@ -177,19 +173,25 @@ const hyphas = (m: Record<string, unknown>): boolean =>
   (m.source === "github" && String(m.repo).toLowerCase() === REPO) ||
   (m.source === "git" && ADDRESS.test(String(m.url)));
 
-async function look(o: Look): Promise<Found | null> {
+async function look(o: Look): Promise<Plugin | null> {
   // A task never changes what its owner has installed.
   if (o.env.HYPHA_TASK_ID) return null;
   // Claude Code's own installer puts it beside this program, which a service's PATH may not name.
-  const path = [o.env.PATH, join(homeOf(o.env), ".local", "bin")].filter(Boolean).join(delimiter),
+  const home = o.env.HOME ?? o.env.USERPROFILE ?? homedir(),
+    path = [o.env.PATH, join(home, ".local", "bin")].filter(Boolean).join(delimiter),
     claude = program("claude", path);
-  if (!claude) return null;
+  // With no default folder nothing is installed there, and asking Claude Code would make one.
+  if (!claude || !existsSync(join(home, ".claude"))) return null;
+  const { CLAUDE_CONFIG_DIR: _, ...env } = o.env;
   // Claude Code reads the settings of the folder it is run in, and in a checkout the local settings at its
   // root. Hypha's own folders may lie in one, so it is run in a new, empty temporary folder: what is listed and
   // changed is then the person's own.
   const cwd = mkdtempSync(join(tmpdir(), `${FOLDER}${process.pid}-`));
   try {
-    return await asked(o, claude, cwd);
+    // A temporary folder may itself be in one (TMPDIR says where it is): then nothing is asked or changed.
+    const inside = checkout(cwd);
+    if (inside) return say("left", `not checked: the temporary folder is inside the git checkout at ${inside}.`);
+    return await asked({ ...o, env }, claude, cwd);
   } finally {
     try {
       rmSync(cwd, { recursive: true, force: true });
@@ -210,7 +212,7 @@ export function clearFolders(pid: number): void {
   }
 }
 
-async function asked(o: Look, claude: string[], cwd: string): Promise<Found | null> {
+async function asked(o: Look, claude: string[], cwd: string): Promise<Plugin | null> {
   const limits = o.limits ?? LIMITS;
   const ask = (...args: string[]) => run([...claude, ...args], cwd, o.env, limits.ask),
     // What reaches a repository runs git: nobody is there to answer it or ssh, as for the host's own git.
@@ -274,9 +276,13 @@ async function asked(o: Look, claude: string[], cwd: string): Promise<Found | nu
         ? `still ${has}: Claude Code wants you to confirm this update. Type: ${UPDATE}`
         : `still ${has}: Claude Code could not update it (${why(updated, limits.change)}). Type: ${UPDATE}`,
     );
-  // Asked again, so that what is said is what is there. A list that cannot be had leaves the command's word.
-  const after = (await installed()).entry,
-    now = after ? String(after.version ?? "") : next;
+  // Asked again, so that what is said is what is there.
+  const now = String((await installed()).entry?.version ?? "");
+  if (!isRelease(now))
+    return say(
+      "updated",
+      `the update of ${has} ran, but the version now installed could not be read. To see it, type: claude plugin list`,
+    );
   if (now === has) return say("failed", `still ${has} after Claude Code's update. Type: ${UPDATE}`);
   // A refresh of the marketplace by someone else can come between reading it and updating from it, and Claude
   // Code has no way to hold an update to what was read. It takes a release published within those seconds, and
@@ -297,9 +303,6 @@ async function asked(o: Look, claude: string[], cwd: string): Promise<Found | nu
  * there is nothing to say (no Claude Code, the plugin is not installed for the person, or this is a task).
  * It never throws.
  */
-export async function claudePlugin(o: Look): Promise<Plugin | null> {
-  const found = await look(o).catch((e) =>
-    say("left", `not checked: ${String((e as Error)?.message ?? e).slice(0, 200)}.`),
-  );
-  return found && { ...found, folder: settingsFolder(o.env) };
+export function claudePlugin(o: Look): Promise<Plugin | null> {
+  return look(o).catch((e) => say("left", `not checked: ${String((e as Error)?.message ?? e).slice(0, 200)}.`));
 }
