@@ -65,8 +65,11 @@ export type Kind = "member" | "guest" | "outside";
  * A reading that failed keeps nothing, so what was not learned stays unknown, and unknown counts as no.
  */
 export async function learnMembers(c: Ctx, read: Read, channel: string): Promise<void> {
-  const ch = first(c, "SELECT read_at FROM slack_channels WHERE channel = ?", channel);
-  if (!ch || c.now() - (ch.read_at as number) > MEMBERS_FRESH_MS) {
+  const readAt = () => first(c, "SELECT read_at FROM slack_channels WHERE channel = ?", channel)?.read_at as number;
+  // A reading is as old as its question. Two can be under way at once, and the earlier may be answered last.
+  const asked = c.now(),
+    before = readAt();
+  if (before === undefined || asked - before > MEMBERS_FRESH_MS) {
     const members: string[] = [];
     let cursor = "",
       whole = false,
@@ -83,14 +86,14 @@ export async function learnMembers(c: Ctx, read: Read, channel: string): Promise
       cursor = String(r.response_metadata?.next_cursor ?? "");
       whole = !cursor;
     }
-    if (!failed) {
+    if (!failed && !(readAt() >= asked)) {
       c.sql.exec("DELETE FROM slack_members WHERE channel = ?", channel);
       for (const m of new Set(members))
         c.sql.exec("INSERT INTO slack_members (channel, person) VALUES (?, ?)", channel, m);
       c.sql.exec(
         "INSERT INTO slack_channels (channel, read_at, whole) VALUES (?, ?, ?) ON CONFLICT (channel) DO UPDATE SET read_at = excluded.read_at, whole = excluded.whole",
         channel,
-        c.now(),
+        asked,
         whole ? 1 : 0,
       );
     }

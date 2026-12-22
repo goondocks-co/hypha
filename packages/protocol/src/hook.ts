@@ -97,6 +97,7 @@ export const HOOK_SITUATIONS = [
   "peers at the start",
   "peers unchanged",
   "work in a turn",
+  "work in a first turn", // Ann's session was never told of the others: the hub was too slow at its start
   "a silent arrival in a turn",
   "a reminder alone",
   "a lead came",
@@ -260,6 +261,15 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     status: 200,
     body: "Joined: app-ann-2 (yours, here, reachable) is working on:\n> Fixing the build",
     headers: { [PEERS_SEEN]: "2" },
+  },
+  {
+    shows: "work is told during a turn to a session that has heard nothing yet",
+    given: "work in a first turn",
+    route: "peers",
+    fields: { ...mine, turn: "1" },
+    status: 200,
+    body: "app-ann-2 (yours, here, reachable) is working on:\n> Fixing the build",
+    headers: { [PEERS_SEEN]: "1" },
   },
   {
     shows: "a silent arrival waits until the turn is over",

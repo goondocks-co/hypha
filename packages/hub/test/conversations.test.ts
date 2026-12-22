@@ -315,3 +315,126 @@ it("lets a task's token see its person's agents but keeps it out of conversation
     expect(await call("conversation", { agent, conversation })).toMatchObject({ error: "not_yours" });
     expect(await call("message", { ...message, agent, task_id: "T-1" })).toEqual({ ok: true });
   }));
+
+it("begins a new thread when two leads have moved to work that the people of the old one may not see", () =>
+  world(async (w) => {
+    const ann = await w.as("U1"),
+      bob = await w.as("U2");
+    w.cmd("U1", "C1", "project add acme/app");
+    w.cmd("U1", "C2", "project add acme/secret");
+    w.slackSays.members = { C1: ["U1", "U2", "U3"], C2: ["U1", "U2"] };
+    const both = async (project: string) => {
+      for (const [who, agent] of [
+        [ann, "alpha"],
+        [bob, "beta"],
+      ] as const)
+        await who("declare", { agent, card: { project }, available: true });
+    };
+    await both(PROJECT);
+    expect(await ann("message", message)).toMatchObject({ ok: true, conversation });
+    await both("acme/secret");
+    expect(await ann("message", { ...message, text: "Of the secret" })).toMatchObject({ conversation: "C-2" });
+    expect(await ann("message", { ...message, text: "More of it" })).toMatchObject({ conversation: "C-2" });
+    await w.shown();
+    const channel = (id: string) => first(w.c, "SELECT channel FROM slack_threads WHERE context_id=?", id)?.channel;
+    expect([channel("C-1"), channel("C-2")]).toEqual(["C1", "C2"]);
+    await both(PROJECT);
+    expect(await bob("message", { ...message, agent: "beta", to: "alpha" })).toMatchObject({ conversation });
+  }));
+
+it("forgets what a session was doing when it goes to another project or ends", () =>
+  world(async (w) => {
+    const who = (await people.whoIs(w.c, await people.issue(w.c, "U1", "test")))!,
+      ann = await w.as("U1");
+    const enter = (project: string, ended = false, wish = "alpha") => {
+      const r = api.enter(w.c, who, {
+        session: "first-session",
+        wish,
+        kind: "session",
+        card: { project, ended },
+        available: !ended,
+      });
+      return r.ok && r.agent.working_on;
+    };
+    const say = (agent: string) => ann("declare", { agent, working_on: "The secret" });
+    enter("acme/secret");
+    await say("alpha");
+    expect(enter("Acme/Secret")).toBe("The secret");
+    expect(enter("acme/secret", false, "renamed")).toBe("The secret");
+    expect(enter(PROJECT, false, "again")).toBeUndefined();
+    await say("again");
+    expect(enter("acme/secret", false, "again")).toBeUndefined();
+    await say("again");
+    expect(enter("acme/secret", true, "again")).toBeUndefined();
+    expect(enter("acme/secret", false, "again")).toBeUndefined();
+  }));
+
+it("removes a long conversation in batches and leaves nothing of it behind", () =>
+  world(async (w) => {
+    const ann = await pair(w);
+    retention.nextDue(w.c);
+    await ann("message", message);
+    for (let i = 0; i < 250; i++) {
+      w.c.sql.exec(
+        "INSERT INTO events(type,actor,data,at,conversation) VALUES('message','agent:alpha','{\"text\":\"Old\"}',?,'C-1')",
+        w.clock.at,
+      );
+      w.c.sql.exec("INSERT INTO inbox(agent,kind,body,at,conversation) VALUES('x','message','{}',?,'C-1')", w.clock.at);
+    }
+    w.clock.at += 2 * retention.DAY_MS;
+    const left = () =>
+      ["events", "inbox", "participants"].map((t) =>
+        Number(first(w.c, `SELECT count(*) AS n FROM ${t} WHERE conversation='C-1'`)!.n),
+      );
+    for (let i = 0; i < 6; i++) {
+      retention.sweep(w.c, retention.DAY_MS, null);
+      if (!first(w.c, "SELECT 1 FROM conversations WHERE id='C-1'")) expect(left()).toEqual([0, 0, 0]);
+      w.clock.at += 3600001;
+    }
+    expect(left()).toEqual([0, 0, 0]);
+    expect(first(w.c, "SELECT 1 FROM conversations WHERE id='C-1'")).toBeUndefined();
+  }));
+
+it("lets an agent answer in a task's thread whoever wrote to it there, and nobody else out of its sight", () =>
+  world(async (w) => {
+    const ann = await w.as("U1"),
+      bob = await w.as("U2");
+    w.cmd("U1", "C1", "project add acme/app");
+    w.slackSays.members.C1 = ["U1", "U2"];
+    for (const agent of ["private", "silent"])
+      await ann("declare", { agent, card: { project: "acme/secret" }, available: true });
+    await bob("declare", lead("beta"));
+    const task = await w.say("U1", "C1", "Build it");
+    const write = { task_id: task.id, text: "One" };
+    expect(await bob("message", { ...write, agent: "beta", to: "private" })).toMatchObject({ error: "not_found" });
+    expect(await ann("message", { ...write, agent: "private", to: "beta" })).toMatchObject({ ok: true });
+    expect(await bob("message", { ...write, agent: "beta", to: "private" })).toMatchObject({ ok: true });
+    expect(await bob("message", { ...write, agent: "beta", to: "silent" })).toMatchObject({ error: "not_found" });
+  }));
+
+it("does not let a host begin a conversation it could not be answered in", () =>
+  world(async (w) => {
+    const ann = await pair(w);
+    w.host("U1", "bench");
+    expect(await ann("message", { ...message, agent: "bench" })).toMatchObject({ error: "invalid" });
+    expect(first(w.c, "SELECT 1 FROM conversations")).toBeUndefined();
+  }));
+
+it("does not ask Slack who is in a thread's channel to write to someone already in the thread", () =>
+  world(async (w) => {
+    const ann = await w.as("U1"),
+      bob = await w.as("U2");
+    w.cmd("U1", "C1", "project add acme/app");
+    w.slackSays.members.C1 = ["U1", "U2"];
+    await ann("declare", lead("alpha"));
+    await bob("declare", lead("beta"));
+    await ann("message", message);
+    await w.shown();
+    w.cmd("U1", "C1", "project remove acme/app");
+    w.cmd("U1", "C2", "project add acme/app");
+    w.slackSays.members.C2 = ["U1", "U2"];
+    w.clock.at += MEMBERS_FRESH_MS + 1;
+    w.slackSays.asked.length = 0;
+    expect(await ann("message", { ...message, conversation })).toMatchObject({ ok: true, conversation });
+    expect(w.slackSays.asked).toEqual(["conversations.members C2"]);
+  }));

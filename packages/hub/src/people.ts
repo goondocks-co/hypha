@@ -129,6 +129,8 @@ export interface Agent {
 
 const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 
+const projectIn = (card: unknown) => String(JSON.parse(String(card)).project ?? "").toLowerCase();
+
 /** Say what an agent is, or say it again to stay listed. The first person to use a name keeps it. */
 export function declare(
   c: Ctx,
@@ -155,7 +157,9 @@ export function declare(
     (a.available ?? (was ? !!was.available : false)) ? 1 : 0,
     c.now(),
   );
-  if (a.working_on !== undefined)
+  // What was said in one project is not told to the people of the next.
+  const elsewhere = was && a.card && projectIn(was.card) !== projectIn(JSON.stringify(a.card));
+  if (a.working_on !== undefined || elsewhere)
     c.sql.exec("UPDATE agents SET working_on = ?, said_at = ? WHERE name = ?", a.working_on || null, c.now(), a.name);
   return { ok: true, agent: agent(c, a.name)! };
 }
@@ -222,7 +226,14 @@ export function nameFor(c: Ctx, person: string, s: Session): string {
 
 /** The name is this session's from now on, and no other name is. */
 export function bind(c: Ctx, person: string, name: string, session: string): void {
-  const prior = first(c, "SELECT working_on, said_at FROM agents WHERE owner = ? AND session = ?", person, session);
+  const prior = first(
+    c,
+    `SELECT a.working_on, a.said_at FROM agents a JOIN agents b ON b.name = ? WHERE a.owner = ? AND a.session = ?
+    AND lower(ifnull(json_extract(a.card, '$.project'), '')) = lower(ifnull(json_extract(b.card, '$.project'), ''))`,
+    name,
+    person,
+    session,
+  );
   // The old name can still have task mail, but it no longer describes a running session.
   c.sql.exec(
     `UPDATE agents SET session = NULL, working_on = NULL, said_at = NULL, available = 0, card = '{"ended":true}'

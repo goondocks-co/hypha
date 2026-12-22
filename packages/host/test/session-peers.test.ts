@@ -101,6 +101,39 @@ it("restores the terms and the unanswered proposal on each fresh introduction", 
   }
 });
 
+it("asks again during a long first turn when the hub was too slow at the start", async () => {
+  const env = { CLAUDE_CODE_SESSION_ID: session },
+    dir = join(m.top, "state", "sessions"),
+    news = claude.hooks.PostToolUse.at(-1)!.hooks[0]!.command,
+    flagged = () => existsSync(join(dir, "news-" + session));
+  m.hub.on.peers = async () => {
+    await Bun.sleep(2000);
+  };
+  await m.run(sh, declare, {}, env);
+  delete m.hub.on.peers;
+  await m.run(sh, prompt, {}, env);
+  const waiter = m.start(sh, claude.hooks.SessionStart[0]!.hooks[1]!.command, {}, env);
+  try {
+    await Bun.sleep(3000);
+    expect(flagged()).toBe(false);
+    const file = readdirSync(dir)
+      .map((f) => join(dir, f))
+      .find((f) => readFileSync(f, "utf8").includes("askAfter"))!;
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), askAfter: 1 }));
+    await m.until(flagged, 8000);
+    m.hub.given = ["nothing waiting", "work in a first turn"];
+    expect((await m.run(sh, news, { hook_event_name: "PostToolUse" }, env)).out).toContain("Fixing the build");
+    expect(requests().map((r) => [r.seen, r.turn])).toEqual([
+      [undefined, undefined],
+      [undefined, "1"],
+    ]);
+  } finally {
+    m.hub.given = ["a session listed"];
+    await m.run(sh, claude.hooks.SessionEnd[0]!.hooks[0]!.command, {}, env);
+    await waiter.done;
+  }
+}, 30000);
+
 it("keeps a turn going through a compaction, and tells the leads again", async () => {
   const active = () => readdirSync(join(m.top, "state", "sessions")).some((f) => f.endsWith(".active"));
   await m.run(sh, declare);
