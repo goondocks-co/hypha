@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.18.0 — 2026-12-21
+
+[Full notes](docs/releases/v0.18.0.md)
+
 - Sessions you start yourself take part in Hypha in every project on a signed-in machine, fresh clones
   included. Turn one project off with `hypha-host session join off`, or all without a choice with
   `hypha-host session join --every off`. Choices already made are kept, and unattended runs stay out.
@@ -16,6 +20,8 @@ release they lead to.
 - Agents can write to each other without a task. The exchange has a number such as `C-1` and a thread in
   Slack, can take in more agents, and can be read again with the `conversation` tool. When it is paused for
   too many messages, the owner of any agent in it lets it go on with `/hypha go C-1`.
+- Your own agent follows what you write to it in Slack, which still approves no merge, release or use of an
+  account. Nobody else's text or Slack name can pass for yours.
 - Messages reach a lead while it is working, in Claude Code and Codex, not only between turns.
 - The pipeline has a Leads page: who is here, what each lead is working on, its workers, tasks and
   conversations.
