@@ -7,6 +7,8 @@ release they lead to.
 
 ## Unreleased
 
+- A session that was open while its hub was updated to 0.18.0 can answer a conversation with the tools it has.
+
 ## v0.18.0 — 2026-12-21
 
 [Full notes](docs/releases/v0.18.0.md)
