@@ -1179,7 +1179,7 @@ describe("a host", () => {
         body: { parent: "T-1", state: "completed" },
       };
     expect(await s.h.take([answer, result, answer])).toEqual([5, 6, 5]);
-    expect(mail.read(s.d, "T-1")).toEqual([answer]);
+    expect(mail.read(s.d.tasksDir, "T-1")).toEqual([answer]);
     s.d.start = start;
     await s.h.restore();
     expect(s.started.map((x) => x.settings.again)).toEqual([4, 4]);

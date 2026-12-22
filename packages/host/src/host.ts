@@ -581,7 +581,7 @@ export function host(d: Deps): Host {
   }
 
   async function restore(): Promise<void> {
-    const old = forgetOld(d);
+    const old = forgetOld(d.tasksDir);
     if (old) d.log(`took away ${old} file${old === 1 ? "" : "s"} of tasks nothing was written about for a month`);
     // A wait first: it takes no place, and a part of it that was at work here needs one.
     await restoreWaits();
@@ -701,7 +701,7 @@ export function host(d: Deps): Host {
                 // An answer to a task with no run here, as one that was cut off and is yet to go on, is written
                 // down for its next run. It is not left at the hub: while an answer is unread there, or the end
                 // of a task a lead opened, the hub offers the task to nobody. That end the lead asks for itself.
-                if (!r && item.kind === "answer") mail.add(d, about, item);
+                if (!r && item.kind === "answer") mail.add(d.tasksDir, about, item);
                 // An offer held for room, or a run yet to be recovered, can still read this mail.
                 if (!r && item.kind === "message") {
                   const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: about });
@@ -788,8 +788,3 @@ export async function serve(h: Host, d: Pick<Deps, "hub" | "cfg" | "log">, signa
   };
   await Promise.all([listed, read(d.cfg.name), read(leadName(d.cfg.name))]);
 }
-
-export const folders = (stateDir: string, homeDir: string) => ({
-  tasksDir: join(stateDir, "tasks"),
-  secretsDir: join(homeDir, "secrets"),
-});

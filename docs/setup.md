@@ -1240,8 +1240,9 @@ project's choice for the sessions of every harness. `~/.local/state/hypha/` hold
 one folder per task and `tasks/T-n.lead.jsonl`, the lead's own output (kept for a month after it was last
 written to), and `sessions/` with a small record of
 each session that is open. A task that is waiting for a person, or for tasks its lead opened, has
-`waiting.json` in its folder; it goes when the task goes on. The updater keeps three small files there: `update.stamp` (when it last
-looked), `update.json` (what it last did) and `update.lock` (while one is at work).
+`waiting.json` in its folder; it goes when the task goes on. A machine that has been linked to another
+hub keeps that one's tasks beside these in a folder of their own, `tasks-` and twelve letters and digits. The
+updater keeps three small files there: `update.stamp` (when it last looked), `update.json` (what it last did) and `update.lock` (while one is at work).
 
 ## When something is not right
 
