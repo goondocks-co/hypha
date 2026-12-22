@@ -51,6 +51,8 @@ export interface Lease {
 }
 
 export interface Task {
+  /** A lead's work must start at this commit, even when the remote branch has advanced. */
+  checkpoint?: { branch: string; commit: string; taken: boolean };
   id: string;
   /** A2A's contextId: the root task of the thread this task belongs to. */
   contextId: string;
@@ -404,6 +406,10 @@ export const TOOLS = {
     input: z.strictObject({
       agent,
       task_id,
+      checkpoint: z
+        .string()
+        .optional()
+        .describe("For a handoff, the full commit you fetched from the named remote branch."),
       epoch: z
         .number()
         .int()
@@ -470,6 +476,43 @@ export const TOOLS = {
     description:
       "For a host: a token good only for one task you hold, for the lead you are about to start. It stops working when the lease ends.",
     input: z.strictObject({ agent, task_id, epoch, lead: z.string().describe("The name the lead will use") }),
+  },
+  handoff: {
+    title: "Prepare a Handoff",
+    description:
+      "When your person asks, say whether your work can continue on another machine. Commit unfinished work on a branch of your own and push that branch to the project's remote. Never push to the main branch for this. Give branch, full commit, brief and stays with can_go true, or can_go false and why. Include your workers. Hypha adds your agreements and conversations. You can revise this until the work moves. Only your person can move it. Nothing here stops a process or grants permission to merge, release or use an account.",
+    input: z.strictObject({
+      agent,
+      can_go: z.boolean(),
+      why: z.string().trim().min(1).max(500).optional(),
+      brief: z
+        .string()
+        .trim()
+        .min(1)
+        .max(6000)
+        .optional()
+        .describe(
+          "What the work is, decisions and why, what you tried and dropped, what you verified and how, what remains and the next step.",
+        ),
+      branch: z
+        .string()
+        .max(255)
+        .regex(/^(?!-|main$|HEAD$|.*\.\.|.*@\{|.*\/\.|.*\.lock(?:\/|$)|.*\/\/|.*[./]$|\.)[^\x00-\x20\x7f~^:?*\[\\]+$/)
+        .optional(),
+      commit: z
+        .string()
+        .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i)
+        .optional(),
+      stays: z
+        .string()
+        .trim()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe(
+          "What only this machine has, including uncommitted files, running processes, sign-ins or devices. Say none if nothing stays.",
+        ),
+    }),
   },
   agreement: {
     title: "Record or Read an Agreement",
