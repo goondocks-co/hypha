@@ -13,6 +13,7 @@ import { waits } from "./waiting";
 import { folders, host, serve } from "./host";
 import { connect, hubSaid, releaseOf } from "./hub";
 import { ghSignedIn, remotes } from "./remotes";
+import { clear as clearMail } from "./mail";
 import { clearLeft, run } from "./runner";
 import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
@@ -691,12 +692,18 @@ if (cmd === "run") {
     }
     // And the folders of tasks that were cut off at work here, once they have ended: until then one is kept
     // as it is, for the task to go on in if it comes back to this host.
-    await clearLeft(at.tasksDir, {
-      ended: async (task) => {
+    const look = {
+      ended: async (task: string) => {
         const r = await hub.call<"get_task", { task: Task }>("get_task", { task_id: task });
         return r.ok ? isTerminal(r.task.state) : null;
       },
-      here: (task) => h.running().includes(task) || h.waiting().includes(task) || waits(at.tasksDir, task),
+      here: (task: string) => h.running().includes(task) || h.waiting().includes(task) || waits(at.tasksDir, task),
+    };
+    await clearMail({ tasksDir: at.tasksDir, hubUrl, workspace: signedIn!.workspace }, look).catch((e) =>
+      log(`clearing up: ${String(e).slice(0, 160)}`),
+    );
+    await clearLeft(at.tasksDir, {
+      ...look,
       said: async (task, run, text) =>
         (await hub.call("post", { agent: cfg.name, task_id: task, epoch: run, kind: "usage", text })).ok,
       log,

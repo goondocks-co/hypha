@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -1908,7 +1908,7 @@ describe("a wait that is written down", () => {
     await until(() => never.did.length === 1);
     r.deliver(answered(7));
     // It is in the task's folder by the time the host could tell the hub it was read.
-    expect(mail.read(w.settings.tasksDir, "T-1")).toMatchObject([{ id: 7, kind: "answer" }]);
+    expect(mail.read(w.settings, "T-1")).toMatchObject([{ id: 7, kind: "answer" }]);
     // The answer is in hand and there is no room to go on: the host stops now.
     await until(() => never.did.length === 2);
     r.abandon("this host was stopped");
@@ -2215,7 +2215,7 @@ describe("a task that was cut off at work", () => {
   }, 30_000);
 
   /** What of a task's mail is on the disk: a host that is killed outright leaves exactly this. */
-  const kept = (w: { settings: Settings }) => mail.read(w.settings.tasksDir, "T-1").map((x) => x.id);
+  const kept = (w: { settings: Settings }) => mail.read(w.settings, "T-1").map((x) => x.id);
 
   it("is given what had arrived for it and no whole turn had dealt with, and nothing it had dealt with", async () => {
     // The first message is a turn of its own, which ends. The second is in the turn that is cut off, and the
@@ -2290,7 +2290,7 @@ describe("a task that was cut off at work", () => {
       if (line === "begun") atFirst = kept(w);
     });
     const w = world(d, hub(claimed(2, session)).h);
-    mail.keep(w.settings.tasksDir, "T-1", [item("message", { from: "pat", text: "Before." }, 5)]);
+    mail.keep(w.settings, "T-1", [item("message", { from: "pat", text: "Before." }, 5)]);
     expect((await run(w.settings, "T-1").done).ended).toBe("completed");
     expect(atFirst).toEqual([5]);
     expect(d.prompts[1]).toContain("Before.");
@@ -2316,23 +2316,105 @@ describe("a task that was cut off at work", () => {
     expect(unheard).toEqual([6]);
     expect(kept(w)).toEqual([6]);
     // Once the task has ended some other way it is for nobody.
-    const o = { here: () => false, log: () => {} };
-    await clearLeft(w.settings.tasksDir, { ...o, ended: async () => false });
+    const o = { here: () => false };
+    await mail.clear(w.settings, { ...o, ended: async () => false });
     expect(kept(w)).toEqual([6]);
-    await clearLeft(w.settings.tasksDir, { ...o, ended: async () => true });
+    await mail.clear({ ...w.settings, workspace: "T-other" }, { ...o, ended: async () => true });
+    expect(kept(w)).toEqual([6]);
+    await mail.clear(w.settings, { ...o, ended: async () => true });
     expect(kept(w)).toEqual([]);
+  });
+
+  it("keeps nothing of what a failed turn was given once the hub has the result", async () => {
+    const d = harness(["echo ready; sleep 0.3; " + say("VERDICT: done"), "exit 3"], (line) => {
+      if (line === "ready") r.deliver(item("message", { from: "pat", text: "Mind the README." }, 6));
+    });
+    let atEnd: number[] | undefined;
+    const w = world(d, hub({ ...claimed(1, null), complete: () => ((atEnd = kept(w)), { ok: true }) }).h),
+      r = run(w.settings, "T-1");
+    expect((await r.done).ended).toBe("failed");
+    expect([atEnd, kept(w)]).toEqual([[6], []]);
   });
 
   it("leaves an item unread when it cannot be written down", async () => {
     const w = world(harness([say("VERDICT: done")]), hub(claimed(1, null)).h),
       r = run(w.settings, "T-1");
-    mkdirSync(mail.fileOf(w.settings.tasksDir, "T-1") + ".tmp", { recursive: true });
+    mkdirSync(mail.fileOf(w.settings, "T-1") + ".tmp", { recursive: true });
     const letter = item("message", { from: "pat", text: "Mind the README." }, 8);
     expect(() => r.deliver(letter)).toThrow();
-    rmSync(mail.fileOf(w.settings.tasksDir, "T-1") + ".tmp", { recursive: true });
+    rmSync(mail.fileOf(w.settings, "T-1") + ".tmp", { recursive: true });
     r.deliver(letter);
     expect(kept(w)).toEqual([8]);
     await r.done;
+  });
+
+  it("writes down what a program before this one kept with the wait, before it goes on", async () => {
+    const d = harness(
+      [say("VERDICT: blocked\\nQUESTION: Tabs or spaces?"), "echo begun; sleep 0.2; " + say("VERDICT: done")],
+      (line) => {
+        if (line === "begun") begun = kept(w);
+      },
+    );
+    let begun: number[] | undefined;
+    const w = world(d, hub({ ...claimed(1, null), ask_human: () => ({ ok: true }) }).h),
+      r = run(w.settings, "T-1"),
+      wait = join(w.settings.tasksDir, "T-1", "waiting.json");
+    await until(() => existsSync(wait));
+    r.abandon("this host was stopped");
+    await r.done;
+    const old = {
+      ...one(w.settings.tasksDir, "T-1")!,
+      arrived: [item("answer", { by: "person:U1", text: "Spaces." }, 4)],
+    };
+    // While it cannot be written, nothing is begun and the wait stays as it is, to be tried again.
+    const inTheWay = mail.fileOf(w.settings, "T-1") + ".tmp";
+    mkdirSync(inTheWay);
+    const held = run(w.settings, "T-1", old);
+    expect([await held.acknowledged, (await held.done).ended, existsSync(wait)]).toEqual([false, "lost", true]);
+    expect(() => held.deliver(item("message", { from: "pat", text: "Hello." }, 5))).toThrow();
+    rmSync(inTheWay, { recursive: true });
+    const again = run(w.settings, "T-1", old);
+    expect(kept(w)).toEqual([4]);
+    expect((await again.done).ended).toBe("completed");
+    expect(begun).toEqual([4]);
+    expect(d.prompts[1]).toContain("Spaces.");
+  }, 30_000);
+
+  it("is not given what arrived for the task of the same name in another workspace or on another hub", async () => {
+    const d = harness([say("VERDICT: done")]),
+      w = world(d, hub(claimed(1, null)).h),
+      others = [
+        { ...w.settings, workspace: "T-other" },
+        { ...w.settings, hubUrl: "https://other.example.test/mcp" },
+      ];
+    for (const o of others) mail.keep(o, "T-1", [item("message", { from: "pat", text: "Not for you." }, 5)]);
+    expect((await run(w.settings, "T-1").done).ended).toBe("completed");
+    expect(d.prompts).toHaveLength(1);
+    expect(others.map((o) => mail.read(o, "T-1").length)).toEqual([1, 1]);
+  });
+
+  it("puts aside what makes no sense, and begins nothing while the file cannot be read", async () => {
+    const d = harness([say("VERDICT: done")]),
+      h = hub(claimed(1, null)),
+      w = world(d, h.h),
+      f = mail.fileOf(w.settings, "T-1");
+    mkdirSync(f, { recursive: true }); // there, and not to be read as a file
+    const r = run(w.settings, "T-1");
+    expect([await r.acknowledged, (await r.done).ended, h.of("claim").length]).toEqual([false, "not-claimed", 0]);
+    rmSync(f, { recursive: true });
+    writeFileSync(f, '{"v":1,"items":[{"id"');
+    expect((await run(w.settings, "T-1").done).ended).toBe("completed");
+    const aside = readdirSync(w.settings.tasksDir).filter((n) => n.endsWith(".unread"));
+    expect(aside).toHaveLength(1);
+    expect(readFileSync(join(w.settings.tasksDir, aside[0]!), "utf8")).toBe('{"v":1,"items":[{"id"');
+  });
+
+  it("stands by a result the hub took when the file of what arrived cannot be taken away", async () => {
+    const d = harness([say("VERDICT: done")]),
+      h = hub({ ...claimed(1, null), complete: () => (mkdirSync(mail.fileOf(w.settings, "T-1")), { ok: true }) }),
+      w = world(d, h.h);
+    expect((await run(w.settings, "T-1").done).ended).toBe("completed");
+    expect(h.of("complete")).toHaveLength(1);
   });
 
   it("is claimed again by the epoch its run held it by when its host asks for it, and goes on by the new one", async () => {

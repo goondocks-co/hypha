@@ -579,7 +579,7 @@ export function host(d: Deps): Host {
 
   async function restore(): Promise<void> {
     const old = forgetOld(d.tasksDir);
-    if (old) d.log(`took away ${old} lead log${old === 1 ? "" : "s"} of tasks that ended more than a month ago`);
+    if (old) d.log(`took away ${old} file${old === 1 ? "" : "s"} of tasks nothing was written about for a month`);
     // A wait first: it takes no place, and a part of it that was at work here needs one.
     await restoreWaits();
     for (const g of going.all(d.tasksDir)) await takeUp(g);

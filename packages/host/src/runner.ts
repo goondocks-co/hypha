@@ -251,15 +251,36 @@ export const masked = (text: string) => text.replace(/[A-Za-z0-9_-]{2,16}\*{6,}[
 export function run(s: Settings, taskId: string, waited?: Waiting): Run {
   // What had arrived for it here before and was not dealt with comes first. A program before mail.ts kept that
   // of a wait with the wait. The hub gives again what it was not told was read.
-  const owed = new Map([...(waited?.arrived ?? []), ...mail.read(s.tasksDir, taskId)].map((x) => [x.id, x])),
-    inbox: InboxItem[] = [...owed.values()],
+  // With a file that cannot be read or written now nothing is begun, and all is left as it is: the offer stays
+  // unread and the wait stays kept, so the host tries again.
+  const owed = new Map<number, InboxItem>();
+  try {
+    const kept = mail.read(s, taskId, (f) =>
+      s.log(`${taskId} what had arrived for it makes no sense, and is kept in ${f}`),
+    );
+    for (const x of [...(waited?.arrived ?? []), ...kept]) owed.set(x.id, x);
+    if (waited?.arrived.length) mail.keep(s, taskId, [...owed.values()]);
+  } catch (e) {
+    const detail = `what had arrived for it could not be read or written here: ${String(e).slice(0, 160)}`;
+    return {
+      task: taskId,
+      acknowledged: Promise.resolve(false),
+      deliver: () => {
+        throw new Error(detail);
+      },
+      info: () => ({ harness: s.driver.name }),
+      abandon: () => {},
+      done: Promise.resolve({ task: taskId, ended: waited ? "lost" : "not-claimed", detail }),
+    };
+  }
+  const inbox: InboxItem[] = [...owed.values()],
     had = new Set(owed.keys()),
     hooks: Hooks = {};
   const claim = Promise.withResolvers<boolean>();
   const deliver = (item: InboxItem) => {
     if (had.has(item.id)) return;
     // Written down before anything else: when that fails, the item stays unread and comes again.
-    if (item.kind !== "stop") mail.keep(s.tasksDir, taskId, [...owed.values(), item]);
+    if (item.kind !== "stop") mail.keep(s, taskId, [...owed.values(), item]);
     had.add(item.id);
     if (item.kind !== "stop") owed.set(item.id, item);
     inbox.push(item);
@@ -604,7 +625,12 @@ async function go(
       log(`could not report the result: ${r.message}`);
       return { task: taskId, ended: "lost", detail: r.message };
     }
-    mail.drop(s.tasksDir, taskId); // the task has ended, so what it had not read is for nobody
+    try {
+      mail.drop(s, taskId); // the task has ended, so what it had not read is for nobody
+    } catch (e) {
+      // The hub has the result all the same. The hourly look takes the file away.
+      log(`could not take away what had arrived for it: ${String(e).slice(0, 160)}`);
+    }
     return { task: taskId, ended: state, detail: result.slice(0, 300) };
   };
 
@@ -913,7 +939,7 @@ async function go(
       turned() {
         for (const id of given.splice(0)) owed.delete(id);
         try {
-          mail.keep(s.tasksDir, taskId, [...owed.values()]);
+          mail.keep(s, taskId, [...owed.values()]);
         } catch (e) {
           // Then a run after this one is told again what this one has dealt with.
           log(`could not write down what it has read: ${String(e).slice(0, 160)}`);
@@ -1043,9 +1069,6 @@ export async function clearLeft(
   // wrong with another task's folder below keeps these from being tried.
   for (const task of discardLeft(tasksDir, o.here))
     o.log(`${task} the folder it was at work in can be removed now, and is gone`);
-  // What had arrived for a task that has ended since is for nobody now.
-  for (const task of mail.all(tasksDir))
-    if (!o.here(task) && (await o.ended(task).catch(() => null)) && !o.here(task)) mail.drop(tasksDir, task);
   for (const g of going.all(tasksDir)) {
     if (o.here(g.task)) continue;
     const log = (text: string) => o.log(`${g.task} ${text}`);

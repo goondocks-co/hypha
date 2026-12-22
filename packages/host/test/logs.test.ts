@@ -17,16 +17,19 @@ test("takes away a lead log a month old whose task is gone, and nothing else", (
   aged("T-2.lead.jsonl", 29); // not a month yet: stays
   aged("T-3.lead.jsonl", 40); // old, but its task still has a folder here (it waits for a person): stays
   mkdirSync(join(dir, "T-3"));
+  aged("T-5.0123456789ab.mail.json", 40); // what had arrived for a task of a hub this machine has left: goes
+  aged("T-6.0123456789ab.mail.json", 29);
   aged("notes.txt", 400); // not Hypha's lead log: never touched
   aged("T-4.lead.jsonl.bak", 400);
   mkdirSync(join(dir, "shared"));
 
-  expect(forgetOld(dir, now)).toBe(1);
+  expect(forgetOld(dir, now)).toBe(2);
   expect(readdirSync(dir).sort()).toEqual([
     "T-2.lead.jsonl",
     "T-3",
     "T-3.lead.jsonl",
     "T-4.lead.jsonl.bak",
+    "T-6.0123456789ab.mail.json",
     "notes.txt",
     "shared",
   ]);
