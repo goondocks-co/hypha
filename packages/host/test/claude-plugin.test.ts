@@ -312,7 +312,7 @@ it("takes only the marketplace in Hypha's own repository, however its address is
   expect(await none.look()).toEqual(
     found("left", "0.17.1, and Claude Code has no marketplace named hypha, so it is left as it is."),
   );
-});
+}, 30_000); // it starts some forty small programs, one after another
 
 it("says so when the plugin ends up later than the program, as a refresh between can leave it", async () => {
   const m = machine({ lands: "0.19.0" });

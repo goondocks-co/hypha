@@ -14,6 +14,7 @@ import type { Outcome, Place, Run, Settings } from "./runner";
 import type { Sandbox } from "./sandbox";
 import { forgetOld } from "./logs";
 import * as going from "./going";
+import * as mail from "./mail";
 import type { Going } from "./going";
 import * as waiting from "./waiting";
 import { VERSION } from "./version";
@@ -329,6 +330,8 @@ export function host(d: Deps): Host {
     const r = d.start(settings, taskId, waited);
     runs.set(taskId, { run: r, preview: preview(settings) });
     if (id !== null) offers.set(id, r.acknowledged);
+    // One the hub has not settled was never begun: what was cut off here is then asked for again.
+    void r.acknowledged.then((settled) => settled || lookedAt.delete(taskId));
     if (settings.checkpoint && !settings.checkpoint.taken && !waited) {
       preparing.add(taskId);
       void r.acknowledged.then(() => preparing.delete(taskId));
@@ -578,8 +581,8 @@ export function host(d: Deps): Host {
   }
 
   async function restore(): Promise<void> {
-    const old = forgetOld(d.tasksDir);
-    if (old) d.log(`took away ${old} lead log${old === 1 ? "" : "s"} of tasks that ended more than a month ago`);
+    const old = forgetOld(d);
+    if (old) d.log(`took away ${old} file${old === 1 ? "" : "s"} of tasks nothing was written about for a month`);
     // A wait first: it takes no place, and a part of it that was at work here needs one.
     await restoreWaits();
     for (const g of going.all(d.tasksDir)) await takeUp(g);
@@ -695,6 +698,10 @@ export function host(d: Deps): Host {
                   void restore();
                   continue;
                 }
+                // An answer to a task with no run here, as one that was cut off and is yet to go on, is written
+                // down for its next run. It is not left at the hub: while an answer is unread there, or the end
+                // of a task a lead opened, the hub offers the task to nobody. That end the lead asks for itself.
+                if (!r && item.kind === "answer") mail.add(d, about, item);
                 // An offer held for room, or a run yet to be recovered, can still read this mail.
                 if (!r && item.kind === "message") {
                   const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: about });

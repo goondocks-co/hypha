@@ -10,6 +10,7 @@ import { remotes } from "../src/remotes";
 import type { Outcome, Run, Settings } from "../src/runner";
 import type { Sandbox } from "../src/sandbox";
 import * as going from "../src/going";
+import * as mail from "../src/mail";
 import { put } from "../src/secrets";
 import { VERSION } from "../src/version";
 import { fileOf, keep, type Waiting } from "../src/waiting";
@@ -1154,6 +1155,39 @@ describe("a host", () => {
     expect(s.started).toHaveLength(2);
   });
 
+  it("asks again for work it was cut off from when the run could not begin, and keeps what arrives until it does", async () => {
+    const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
+    cutOff(tasksDir, "T-1");
+    const s = setup({ tasksDir }, {}, { "T-1": { ...mine(4), assignee: "mac" } });
+    s.d.hub.takes = async () => true;
+    const start = s.d.start;
+    s.d.start = (...a) => ({
+      ...start(...a),
+      acknowledged: Promise.resolve(false),
+      done: Promise.resolve({ task: "T-1", ended: "not-claimed", detail: "its file could not be read" }),
+    });
+    await s.h.restore();
+    expect([s.started.length, s.h.running()]).toEqual([1, []]);
+    // Nobody is there to be told. While either is unread the hub offers the task to nobody, so neither is left
+    // there: the answer is written down for the next run, once, and that asks for the end of what it opened.
+    const answer = answerFor("T-1", 5),
+      result: InboxItem = {
+        ...answer,
+        id: 6,
+        kind: "result",
+        taskId: "T-2",
+        body: { parent: "T-1", state: "completed" },
+      };
+    expect(await s.h.take([answer, result, answer])).toEqual([5, 6, 5]);
+    expect(mail.read(s.d, "T-1")).toEqual([answer]);
+    s.d.start = start;
+    await s.h.restore();
+    expect(s.started.map((x) => x.settings.again)).toEqual([4, 4]);
+    const more = answerFor("T-1", 7);
+    expect(await s.h.take([more])).toEqual([7]);
+    expect(s.started[1]!.got).toEqual([more]);
+  });
+
   it("asks for nothing a hub would not give: one that takes no claim by its epoch, a host taking no work, a full host", async () => {
     const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
     for (const id of ["T-1", "T-2"]) cutOff(tasksDir, id);
@@ -1279,7 +1313,8 @@ describe("a host", () => {
   });
 
   it("passes what arrives for a running task to it, and leaves an offer that was taken elsewhere", async () => {
-    const s = setup({}, {}, { "T-9": { state: "working" } });
+    const tasksDir = mkdtempSync(join(tmpdir(), "hypha-host-"));
+    const s = setup({ tasksDir }, {}, { "T-9": { state: "working" } });
     await s.h.take([offer("T-1")]);
     const answer: InboxItem = { id: 2, agent: "mac", kind: "answer", taskId: "T-1", body: { text: "yes" }, at: 0 };
     expect(await s.h.take([answer, { ...answer, id: 3, taskId: "T-404" }, offer("T-9", 4)])).toEqual([2, 3, 4]);

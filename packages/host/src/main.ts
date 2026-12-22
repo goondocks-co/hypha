@@ -13,6 +13,7 @@ import { waits } from "./waiting";
 import { folders, host, serve } from "./host";
 import { connect, hubSaid, releaseOf } from "./hub";
 import { ghSignedIn, remotes } from "./remotes";
+import { clear as clearMail } from "./mail";
 import { clearLeft, run } from "./runner";
 import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
@@ -691,15 +692,23 @@ if (cmd === "run") {
     }
     // And the folders of tasks that were cut off at work here, once they have ended: until then one is kept
     // as it is, for the task to go on in if it comes back to this host.
+    const ended = async (task: string) => {
+      const r = await hub.call<"get_task", { task: Task }>("get_task", { task_id: task });
+      return r.ok ? isTerminal(r.task.state) : r.error === "not_found" ? "unknown" : null;
+    };
+    const look = {
+      // A folder is not taken away for a task the hub does not know: it may hold work nobody else has.
+      ended: async (task: string) => (await ended(task)) === true,
+      here: (task: string) => h.running().includes(task) || h.waiting().includes(task) || waits(at.tasksDir, task),
+      log,
+    };
+    await clearMail({ tasksDir: at.tasksDir, hubUrl, workspace: signedIn!.workspace }, { ...look, ended }).catch((e) =>
+      log(`clearing up: ${String(e).slice(0, 160)}`),
+    );
     await clearLeft(at.tasksDir, {
-      ended: async (task) => {
-        const r = await hub.call<"get_task", { task: Task }>("get_task", { task_id: task });
-        return r.ok ? isTerminal(r.task.state) : null;
-      },
-      here: (task) => h.running().includes(task) || h.waiting().includes(task) || waits(at.tasksDir, task),
+      ...look,
       said: async (task, run, text) =>
         (await hub.call("post", { agent: cfg.name, task_id: task, epoch: run, kind: "usage", text })).ok,
-      log,
     }).catch((e) => log(`clearing up: ${String(e).slice(0, 160)}`));
   };
   const tidyAgain = () => void tidy().finally(() => setTimeout(tidyAgain, 3_600_000).unref());
