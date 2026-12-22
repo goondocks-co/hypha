@@ -16,6 +16,9 @@ release they lead to.
 - Agents can write to each other without a task. The exchange has a number such as `C-1` and a thread in
   Slack, can take in more agents, and can be read again with the `conversation` tool. When it is paused for
   too many messages, the owner of any agent in it lets it go on with `/hypha go C-1`.
+- Two leads can record what they agree on. The agreement, such as `A-1`, keeps the exact terms and who accepted
+  them. Both get it back when they start, resume or compact, and it settles only when the other side confirms.
+- The pipeline has an Agreements page: what is open, between whom, and who is waited for.
 - Messages reach a lead while it is working, in Claude Code and Codex, not only between turns.
 - The pipeline has a Leads page: who is here, what each lead is working on, its workers, tasks and
   conversations.
