@@ -109,14 +109,26 @@ export function sessionProcess(platform = process.platform): number | undefined 
  * be learned about what started the hook, the test only ever says true, and the hook's own life is its limit.
  * `found` is told the number of the session's own process once it is known.
  */
-export function session(found: (pid: number) => void = () => {}, platform = process.platform): () => boolean {
+export function session(
+  found: (pid: number) => void = () => {},
+  platform = process.platform,
+  again = 5_000,
+): () => boolean {
   const first = process.ppid;
   if (platform === "win32") {
     // A process that has gone keeps no trace in its children, whose parent number never changes: so the
     // session's own process is found once, and looked for by its number from then on. Until Windows has
     // answered, and if it never does, what is watched is the process that started this one.
     let there = () => exists(first);
-    void windows(first)
+    // A machine that is busy, as one often is while it starts, can take longer over this than it is given.
+    const ask = async () => {
+      for (let i = 0; ; i++) {
+        const line = await windows(first).catch(() => []);
+        if (line[0]?.pid === first || i === 2 || !exists(first)) return line;
+        await Bun.sleep(again);
+      }
+    };
+    void ask()
       .then((line) => {
         if (line[0]?.pid !== first) return;
         for (const [i, p] of line.entries()) {

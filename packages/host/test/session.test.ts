@@ -555,12 +555,13 @@ it.skipIf(process.platform !== "win32")(
     expect(entry().pid).toBeUndefined();
     hub.given = ["nothing waiting"];
     const waiter = start(["wake"]);
-    await until(() => entry().pid === process.pid, 30_000);
+    // Long enough for a second answer when a busy machine was too slow with the first.
+    await until(() => entry().pid === process.pid, 60_000);
     hub.given = ["a session listed", "nothing waiting"];
     await run(["end"]);
     await waiter.done;
   },
-  60_000,
+  90_000,
 );
 
 it("ends a waiter with its session, with a refusal, and at the end of its life", async () => {
