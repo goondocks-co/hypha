@@ -282,10 +282,9 @@ const agent = z
     "Your own agent name: who is making this call, never who the work or the message is for. Call whoami first to see the names you already use.",
   );
 const task_id = z.string().describe("A task id such as T-12");
-const conversation = z
-  .string()
-  .regex(/^C-[1-9][0-9]*$/)
-  .describe("A conversation id such as C-12");
+const CONVERSATION = /^C-[1-9][0-9]*$/;
+export const isConversation = (id: string): boolean => CONVERSATION.test(id);
+const conversation = z.string().regex(CONVERSATION).describe("A conversation id such as C-12");
 const epoch = z.number().int().describe("The epoch returned by claim");
 const wait_s = z
   .number()
