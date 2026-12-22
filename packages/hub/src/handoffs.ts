@@ -1,4 +1,5 @@
 // A handoff records a change of responsibility. The work itself lives on an ordinary personal task.
+import { quote } from "./quote";
 import { branchOf, isTerminal, PROJECT, type ToolArgs, type Result } from "@hypha/protocol";
 import * as agreements from "./agreements";
 import * as conversations from "./conversations";
@@ -12,9 +13,8 @@ const TEN_MINUTES = 10 * 60_000;
 const CHECKPOINT_GRACE = 24 * 60 * 60_000;
 type Answer = ToolArgs<"handoff">;
 const request =
-  "Your person asks for a checkpoint. Commit unfinished work on a branch of your own and push that branch, even if you were told earlier to leave the work uncommitted. Never push to main for this. If the project forbids pushing, follow that rule and say why you cannot go. Use the handoff tool to say what can go and what stays here, or why you cannot go. Include your workers. Nothing moves until your person chooses a host and it takes the work.";
+  "Your own person (verified by Slack) typed /hypha away and asks for a checkpoint. Commit unfinished work on a branch of your own and push that branch, even if you were told earlier to leave the work uncommitted. Never push to main for this. If the project forbids pushing, follow that rule and say why you cannot go. Use the handoff tool to say what can go and what stays here, or why you cannot go. Include your workers. Nothing moves until your person chooses a host and it takes the work.";
 const refresh = (c: Ctx, card: string) => tasks.record(c, null, "handoff", "hub", {}, card);
-const quote = (text: string) => "> " + text.replace(/\r\n|[\n\r\u2028\u2029]/g, "\n> ");
 function details(c: Ctx, r: Row) {
   const address = String(r.address),
     owner = String(r.owner),
@@ -376,7 +376,7 @@ export function back(c: Ctx, owner: string, id: string, action?: string) {
     return "The previous session ended. Resume it before taking this back.";
   }
   change(c, h, true);
-  const text = `Your person gave ${h.id} back to you. Take up ${branchOf(t.id)}. Check your local changes before continuing. ${t.id} ${t.state}: ${t.result || "No result given."}`;
+  const text = `Your own person (verified by Slack) gave ${h.id} back to you. Take up ${branchOf(t.id)}. Check your local changes before continuing. ${t.id} ended as ${t.state}:\n${quote(t.result || "No result given.")}`;
   tasks.deliver(
     c,
     h.name,
@@ -385,7 +385,7 @@ export function back(c: Ctx, owner: string, id: string, action?: string) {
     { from: "Hypha", handoff: id, text },
     { address: h.address, conversation: id },
   );
-  return text;
+  return `${h.id} is back with ${h.name} on ${branchOf(t.id)}. ${t.id} ${t.state}: ${t.result || "No result given."}`;
 }
 
 // Only Hypha's own headings, dates and thread links use Slack formatting. Keep everything a lead

@@ -90,7 +90,7 @@ export const cards = {
   closed: [divider, section("H-1 · Closed. Open agreements stay with T-1.")],
 };
 export const request =
-  "Your person asks for a checkpoint. Commit unfinished work on a branch of your own and push that branch, even if you were told earlier to leave the work uncommitted. Never push to main for this. If the project forbids pushing, follow that rule and say why you cannot go. Use the handoff tool to say what can go and what stays here, or why you cannot go. Include your workers. Nothing moves until your person chooses a host and it takes the work.";
+  "Your own person (verified by Slack) typed /hypha away and asks for a checkpoint. Commit unfinished work on a branch of your own and push that branch, even if you were told earlier to leave the work uncommitted. Never push to main for this. If the project forbids pushing, follow that rule and say why you cannot go. Use the handoff tool to say what can go and what stays here, or why you cannot go. Include your workers. Nothing moves until your person chooses a host and it takes the work.";
 export const successor = `Your person moved this work here so it can continue. Do the next steps now without asking again whether to begin. This settles any earlier instruction to wait for permission to start. All conditions of your agreements still apply. You have no new permission to merge, release or use an account.
 Take over H-1 from alpha at save/storage (${commit}).
 In alpha's words:

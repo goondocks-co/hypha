@@ -1,5 +1,6 @@
 // Read the same statements for the tool, the introduction and the page. A proposed revision
 // has its own votes. It cannot disturb the last agreement until the final vote comes in.
+import { quote } from "./quote";
 import type { Result, ToolArgs } from "@hypha/protocol";
 import type { Read } from "./channels";
 import * as conversations from "./conversations";
@@ -395,8 +396,6 @@ export async function call(
     ...(note && { note }),
   });
 }
-
-const quote = (text: string) => "> " + text.replace(/\r\n|[\n\r\u2028\u2029]/g, "\n> ");
 
 function write(
   c: Ctx,
