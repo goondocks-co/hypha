@@ -325,7 +325,7 @@ if (cmd === "update") {
   if (r.plugin) console.log(r.plugin.line);
   // And what the program does by itself here, and how its last try went.
   if (check) {
-    const s = standing({ built: BUILT });
+    const s = standing({ built: BUILT, env: process.env });
     console.log(s.plugin ? `${s.line}\n${s.plugin.line}` : s.line);
   }
   process.exit(r.ok ? 0 : 1);

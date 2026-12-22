@@ -1028,9 +1028,13 @@ system that ends what a host started (systemd does) would end the updater with i
 
 The updater then sees to the plugin, under the same lock. Claude Code updates a marketplace a person added
 only where they turned that on, so the program asks it to, with its own commands, for the person's own
-install of `hypha@hypha` from a fetched marketplace, and only up to a release the program is not behind. It
-reads the refreshed marketplace file to learn that release, writes no file of Claude Code's, and passes no
-flag that accepts anything. Whatever becomes of it, the program's update stands. Codex is left to its
+install of `hypha@hypha` from the marketplace in this repository, and only up to a release the program is not
+behind. That repository's marketplace names a release's tag, and the plugin at a tag has the tag's version;
+of another's nothing of the kind is known. The program reads the refreshed marketplace file to learn that
+release, writes no file of Claude Code's, and passes no flag that accepts anything. Claude Code cannot be
+held to what was read, so a release published in between can put the plugin ahead; that is said, and the next
+look brings the program up. Whatever becomes of it, the program's update stands. An updater that is ended
+takes Claude Code and its git with it. Codex is left to its
 person: it runs a changed hook only once reviewed. A program moves ahead of its hub and its plugins this way, so a
 release's program works with the hub and the plugins of the release before it. That hub is kept as text
 under the host's tests, which refuse a call it would not take and an answer it did not give. A hub says which

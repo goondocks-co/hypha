@@ -582,8 +582,11 @@ function overview() {
       ? [
           fact(
             "Claude Code plugin",
-            { current: "Current", updated: "Updated", left: "Left as it is", failed: "Not updated" }[state.plugin.state],
-            state.plugin.line.replace("Claude Code plugin: ", ""),
+            { current: "Current", updated: "Updated", left: "Left as it is", failed: "Not updated", ahead: "Ahead" }[
+              state.plugin.state
+            ],
+            (state.plugin.folder ? state.plugin.folder + ": " : "") +
+              state.plugin.line.replace("Claude Code plugin: ", ""),
           ),
         ]
       : []),
@@ -678,7 +681,9 @@ function overview() {
   issue("Host not listed", state.unlisted);
   issue("Hub needs an update", state.hubOld);
   issue("Update failed", state.updateFailed);
-  issue("Claude Code plugin was not updated", state.plugin?.state === "failed" ? state.plugin.line : null);
+  const told = state.plugin && state.plugin.line + (state.plugin.folder ? " (" + state.plugin.folder + ")" : "");
+  issue("Claude Code plugin was not updated", state.plugin?.state === "failed" ? told : null);
+  issue("Claude Code plugin is ahead of this program", state.plugin?.state === "ahead" ? told : null);
   issue("A newer program is waiting", state.newer);
   issue(
     "This machine cannot sandbox tasks",

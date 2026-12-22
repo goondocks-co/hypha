@@ -171,16 +171,22 @@ describe("the host's own page, as a browser runs it", () => {
       raised = () => $("issues").textContent ?? "";
     await look();
     expect(fact()).not.toContain("Claude Code plugin");
-    facts.plugin = { state: "current", line: "Claude Code plugin: 0.18.0, current." };
+    facts.plugin = { state: "current", line: "Claude Code plugin: 0.18.0, current.", folder: null };
     await look();
     expect(fact()).toContain("Claude Code pluginCurrent0.18.0, current.");
     expect(raised()).not.toContain("Claude Code plugin");
-    const line = "Claude Code plugin: still 0.17.1: type claude plugin update hypha@hypha";
-    facts.plugin = { state: "failed", line };
+    const line = "Claude Code plugin: still 0.17.1: type claude plugin update hypha@hypha --scope user";
+    facts.plugin = { state: "failed", line, folder: null };
     await look();
     expect(fact()).toContain("Not updated");
     expect(raised()).toContain("Claude Code plugin was not updated");
     expect(raised()).toContain(line);
+    // Another folder than Claude Code's own is named, beside the program and where it is raised.
+    facts.plugin = { state: "ahead", line: "Claude Code plugin: updated from 0.17.1 to 0.19.0.", folder: "/work" };
+    await look();
+    expect(fact()).toContain("Claude Code pluginAhead/work: updated from 0.17.1 to 0.19.0.");
+    expect(raised()).toContain("Claude Code plugin is ahead of this program");
+    expect(raised()).toContain("updated from 0.17.1 to 0.19.0. (/work)");
     facts.plugin = null;
   });
 

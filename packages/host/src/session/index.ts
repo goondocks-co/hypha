@@ -854,7 +854,7 @@ async function status(d: SessionDriver, args: string[], io: Io): Promise<number>
     session = args.find((a) => a && !/^https?:\/\//.test(a)) ?? d.current(io.env).session,
     say = (line: string) => io.out(line + "\n");
   say(`Program: hypha-host ${VERSION}, protocol ${PROTOCOL_VERSION}, at ${process.execPath}`);
-  const current = updates({ built: BUILT });
+  const current = updates({ built: BUILT, env: io.env });
   say(current.line);
   if (current.plugin) say(current.plugin.line);
   say(

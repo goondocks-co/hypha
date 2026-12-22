@@ -4,8 +4,8 @@
 import { afterEach, expect, it } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
-import { background, begin, files, holder, last, locked, standing } from "../src/auto";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { background, begin, end, files, holder, last, locked, standing } from "../src/auto";
 import { claudePlugin, type Look, type Plugin } from "../src/claude-plugin";
 import type { Outcome, Want } from "../src/update";
 import { windows } from "./shell";
@@ -24,6 +24,10 @@ const LIST = "plugin list --json";
 const MARKETS = "plugin marketplace list --json";
 const REFRESH = "plugin marketplace update hypha";
 const UPDATE = "plugin update hypha@hypha --scope user";
+/** What a person is told to type. */
+const TYPE_REFRESH = "claude plugin marketplace update hypha";
+const TYPE_UPDATE = "claude plugin update hypha@hypha --scope user";
+const HYPHAS = { name: "hypha", source: "github", repo: "goondocks-co/hypha" };
 
 interface Entry {
   id: string;
@@ -34,9 +38,11 @@ interface Entry {
 interface Setup {
   plugins: Entry[];
   /** `claude plugin marketplace list --json`, but for where the marketplace's files are. */
-  marketplaces: { name: string; source: string }[];
+  marketplaces: { name: string; source: string; repo?: string; url?: string }[];
   /** The tag the marketplace names once it is refreshed. */
   offers: string | null;
+  /** The version the update leaves, when it is not the one the marketplace was read to name. */
+  lands?: string;
   /** What a command does in place of working: stop with these words, or never end. */
   fails: Record<string, string>;
   hangs: string[];
@@ -57,11 +63,18 @@ const dir = ${JSON.stringify(dir)};
 const file = path.join(dir, "standin.json"), at = path.join(dir, "marketplace", ".claude-plugin");
 const is = JSON.parse(fs.readFileSync(file, "utf8"));
 const said = process.argv.slice(2).join(" ");
-fs.appendFileSync(path.join(dir, "calls"), JSON.stringify({ said, cwd: process.cwd(), prompt: process.env.GIT_TERMINAL_PROMPT }) + "\\n");
+const { GIT_SSH_COMMAND, GIT_TERMINAL_PROMPT, GCM_INTERACTIVE } = process.env;
+fs.appendFileSync(path.join(dir, "calls"), JSON.stringify({ said, cwd: process.cwd(), in: fs.readdirSync(process.cwd()), env: { GIT_SSH_COMMAND, GIT_TERMINAL_PROMPT, GCM_INTERACTIVE } }) + "\\n");
+/** A program that says which process it is, does what follows, and stays. */
+const stays = (name, then = "") =>
+  "require('node:fs').writeFileSync(" + JSON.stringify(path.join(dir, name + ".pid")) + ", String(process.pid));" + then + "setTimeout(() => {}, 60000)";
 if (is.hangs.includes(said)) {
-  // With something of its own that holds its output open, as a clone would.
-  child.spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "inherit" });
-  setTimeout(() => {}, 30000);
+  // As a clone would be: a git of its own, which has an ssh of its own, both holding its output open.
+  const ssh = stays("ssh");
+  const git = stays("git", "require('node:child_process').spawn(process.execPath, ['-e', " + JSON.stringify(ssh) + "], { stdio: 'inherit' });");
+  fs.writeFileSync(path.join(dir, "claude.pid"), String(process.pid));
+  child.spawn(process.execPath, ["-e", git], { stdio: "inherit" });
+  setTimeout(() => {}, 60000);
 } else if (is.fails[said] !== undefined) {
   console.log("Checking…");
   console.error(is.fails[said]);
@@ -75,7 +88,7 @@ else if (said === ${JSON.stringify(REFRESH)}) {
   console.log("Successfully updated marketplace: hypha");
 } else if (said === ${JSON.stringify(UPDATE)}) {
   const offered = JSON.parse(fs.readFileSync(path.join(at, "marketplace.json"), "utf8")).plugins[0].source.ref;
-  for (const p of is.plugins) if (p.id === "hypha@hypha" && p.scope === "user") p.version = offered.slice(1);
+  for (const p of is.plugins) if (p.id === "hypha@hypha" && p.scope === "user") p.version = is.lands ?? offered.slice(1);
   fs.writeFileSync(file, JSON.stringify(is));
 } else {
   console.error("the stand-in was not expected to be asked: " + said);
@@ -97,7 +110,7 @@ function machine(setup: Partial<Setup> = {}, o: { claude?: boolean } = {}) {
     join(dir, "standin.json"),
     JSON.stringify({
       plugins: [plugin("0.17.1")],
-      marketplaces: [{ name: "hypha", source: "github" }],
+      marketplaces: [HYPHAS],
       offers: "v0.18.0",
       fails: {},
       hangs: [],
@@ -106,6 +119,8 @@ function machine(setup: Partial<Setup> = {}, o: { claude?: boolean } = {}) {
   );
   const path = [bin];
   if (o.claude !== false) {
+    // What the program asks for the owner's ssh; after the stand-in, so that no real claude beside it is found.
+    path.push(dirname(Bun.which("git")!));
     if (windows) {
       // The shape of the script npm writes, which is what the program starts Node from (tree.ts).
       const cli = join(bin, "node_modules", "claude", "cli.js");
@@ -124,30 +139,59 @@ function machine(setup: Partial<Setup> = {}, o: { claude?: boolean } = {}) {
     HOME: home,
     USERPROFILE: home,
     SystemRoot: process.env.SystemRoot,
+    GIT_CONFIG_NOSYSTEM: "1",
   };
   const calls = () =>
     existsSync(join(dir, "calls"))
       ? readFileSync(join(dir, "calls"), "utf8")
           .trim()
           .split("\n")
-          .map((l) => JSON.parse(l) as { said: string; cwd: string; prompt?: string })
+          .map((l) => JSON.parse(l) as { said: string; cwd: string; in: string[]; env: Record<string, string> })
       : [];
+  /** The processes a `claude` that never ends left behind it, by what each is. */
+  const started = () =>
+    ["claude", "git", "ssh"].flatMap((n) =>
+      existsSync(join(dir, `${n}.pid`)) ? [Number(readFileSync(join(dir, `${n}.pid`), "utf8"))] : [],
+    );
   return {
     dir,
     self,
     state,
     env,
+    home,
     calls,
+    started,
     said: () => calls().map((c) => c.said),
     versions: () =>
       (JSON.parse(readFileSync(join(dir, "standin.json"), "utf8")) as Setup).plugins.map(
         (p) => `${p.scope} ${p.version}`,
       ),
-    look: (more: Partial<Look> = {}) => claudePlugin({ program: "0.18.0", env, cwd: state, ...more }),
+    look: (more: Partial<Look> = {}) => claudePlugin({ program: "0.18.0", env, ...more }),
   };
 }
 
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+/** Waits until what is asked is so: what is ended is gone a moment after. */
+const until = async (what: () => boolean, ms = 15_000) => {
+  for (const stop = Date.now() + ms; Date.now() < stop; await Bun.sleep(50)) if (what()) return true;
+  return what();
+};
+/** Ends what a test left running, should it have failed before its own end of them. */
+const endAll = async (pids: number[]) => {
+  for (const pid of pids.filter(alive)) process.kill(pid, "SIGKILL");
+  await until(() => !pids.some(alive), 5_000);
+};
+
 const line = (text: string) => `Claude Code plugin: ${text}`;
+/** What is found of the plugin in Claude Code's default folder. */
+const found = (state: Plugin["state"], text: string): Plugin => ({ state, line: line(text), folder: null });
 const OPEN = "A session that is already open keeps 0.17.1 until you start it again or type /reload-plugins in it.";
 
 it("brings an older plugin to the marketplace's release with Claude Code's two commands, and nothing else", async () => {
@@ -158,45 +202,37 @@ it("brings an older plugin to the marketplace's release with Claude Code's two c
       plugin("0.17.1"),
       plugin("0.1.0", { id: "other@elsewhere" }),
     ],
-    marketplaces: [
-      { name: "elsewhere", source: "directory" },
-      { name: "hypha", source: "github" },
-    ],
+    marketplaces: [{ name: "elsewhere", source: "directory" }, HYPHAS],
   });
-  expect(await m.look()).toEqual({ state: "updated", line: line(`updated from 0.17.1 to 0.18.0. ${OPEN}`) });
+  expect(await m.look()).toEqual(found("updated", `updated from 0.17.1 to 0.18.0. ${OPEN}`));
   expect(m.said()).toEqual([LIST, MARKETS, REFRESH, UPDATE, LIST]);
-  // Run where no project's settings are, and with git told not to ask anybody anything.
-  for (const c of m.calls()) {
-    expect(c.cwd.endsWith("state")).toBe(true);
-    expect(c.prompt).toBe("0");
-  }
   // The project's own install, and every other plugin, are as they were.
   expect(m.versions()).toEqual(["user 9.9.9", "project 0.17.1", "user 0.18.0", "user 0.1.0"]);
 });
 
 it("costs one list and changes nothing for a plugin that needs nothing", async () => {
   const cases: [Partial<Setup>, Partial<Look>, Plugin | null][] = [
-    [{ plugins: [plugin("0.18.0")] }, {}, { state: "current", line: line("0.18.0, current.") }],
+    [{ plugins: [plugin("0.18.0")] }, {}, found("current", "0.18.0, current.")],
     // A host on a beta is ahead of every marketplace: the newest stable release is what there is to have.
     [
       { plugins: [plugin("0.18.0")] },
       { program: "0.19.0-beta.1", release: "0.18.0" },
-      { state: "current", line: line("0.18.0, current.") },
+      found("current", "0.18.0, current."),
     ],
     [
       { plugins: [plugin("0.19.0")] },
       {},
-      { state: "left", line: line("0.19.0, newer than this hypha-host (0.18.0), so it is left as it is.") },
+      found("left", "0.19.0, newer than this hypha-host (0.18.0), so it is left as it is."),
     ],
     [
       { plugins: [plugin("0.17.1", { enabled: false })] },
       {},
-      { state: "left", line: line("0.17.1, turned off in Claude Code, so it is left as it is.") },
+      found("left", "0.17.1, turned off in Claude Code, so it is left as it is."),
     ],
     [
       { plugins: [plugin("unknown")] },
       {},
-      { state: "left", line: line("its version, unknown, is no release's, so it is left as it is.") },
+      found("left", "its version, unknown, is no release's, so it is left as it is."),
     ],
     // Not installed, or installed only for one project: there is nothing to do and nothing to say.
     [{ plugins: [] }, {}, null],
@@ -210,23 +246,95 @@ it("costs one list and changes nothing for a plugin that needs nothing", async (
   }
 });
 
-it("leaves a marketplace that is not fetched from a repository", async () => {
-  const cases: [Setup["marketplaces"], string][] = [
-    [[{ name: "hypha", source: "directory" }], "0.17.1, from a folder on this machine, so it is left as it is."],
-    [[{ name: "hypha", source: "file" }], "0.17.1, from a folder on this machine, so it is left as it is."],
+it("takes only the marketplace in Hypha's own repository, however its address is written", async () => {
+  const git = (url: string) => ({ name: "hypha", source: "git", url });
+  const ours = [
+    HYPHAS,
+    { ...HYPHAS, repo: "GoonDocks-Co/Hypha" },
+    git("https://github.com/goondocks-co/hypha.git"),
+    git("https://github.com/goondocks-co/hypha"),
+    git("HTTPS://GitHub.com/Goondocks-Co/Hypha.git"),
+    git("git@github.com:goondocks-co/hypha.git"),
+    git("git@github.com:goondocks-co/hypha"),
+    git("ssh://git@github.com/goondocks-co/hypha.git"),
+  ];
+  for (const marketplace of ours) {
+    const m = machine({ marketplaces: [marketplace] });
+    expect([marketplace, (await m.look())!.state]).toEqual([marketplace, "updated"]);
+  }
+  const theirs = [
+    { ...HYPHAS, repo: "someone/hypha" },
+    { ...HYPHAS, repo: "goondocks-co/hypha-fork" },
+    { name: "hypha", source: "url", url: "https://github.com/goondocks-co/hypha" },
+    { name: "hypha", source: "directory" },
+    { name: "hypha", source: "file" },
+    { name: "hypha", source: "npm" },
+    git("https://github.com/someone/hypha.git"),
+    git("https://github.com/goondocks-co/hypha-fork.git"),
+    git("https://gitlab.com/goondocks-co/hypha.git"),
+    git("https://github.com.example.com/goondocks-co/hypha.git"),
+    git("https://example.com/https://github.com/goondocks-co/hypha"),
+    git("git@github.com:someone/hypha.git"),
+  ];
+  for (const marketplace of theirs) {
+    const m = machine({ marketplaces: [marketplace] });
+    expect([marketplace, await m.look()]).toEqual([
+      marketplace,
+      found("left", "0.17.1, from another marketplace than Hypha's own, so it is left as it is."),
+    ]);
+    expect(m.said()).toEqual([LIST, MARKETS]);
+  }
+  const none = machine({ marketplaces: [{ ...HYPHAS, name: "other" }] });
+  expect(await none.look()).toEqual(
+    found("left", "0.17.1, and Claude Code has no marketplace named hypha, so it is left as it is."),
+  );
+});
+
+it("says so when the plugin ends up later than the program, as a refresh between can leave it", async () => {
+  const m = machine({ lands: "0.19.0" });
+  expect(await m.look()).toEqual(
+    found(
+      "ahead",
+      "updated from 0.17.1 to 0.19.0, which is newer than this hypha-host (0.18.0). Type: hypha-host update",
+    ),
+  );
+});
+
+it("runs Claude Code in a new, empty folder of its own, and removes it", async () => {
+  // Where Hypha keeps its own things may lie in a checkout, whose local settings Claude Code would then read.
+  const m = machine();
+  mkdirSync(join(m.state, ".claude"));
+  writeFileSync(join(m.state, ".claude", "settings.local.json"), "{}");
+  await go(m, "0.18.0");
+  const used = m.calls();
+  expect(used.map((c) => c.said)).toEqual([LIST, MARKETS, REFRESH, UPDATE, LIST]);
+  for (const c of used) {
+    expect(basename(c.cwd)).toStartWith("hypha-claude-");
+    expect(c.in).toEqual([]);
+    expect(existsSync(c.cwd)).toBe(false);
+  }
+});
+
+it("lets nothing that Claude Code's git runs ask a question, and keeps the ssh a person chose", async () => {
+  const cases: [(m: ReturnType<typeof machine>) => void, (ssh: string | undefined) => void][] = [
+    [() => {}, (ssh) => expect(ssh).toStartWith("ssh -o BatchMode=yes ")],
+    [(m) => void (m.env.GIT_SSH_COMMAND = "ssh -i work"), (ssh) => expect(ssh).toBe("ssh -i work")],
+    [(m) => void (m.env.GIT_SSH = "/usr/local/bin/my-ssh"), (ssh) => expect(ssh).toBeUndefined()],
     [
-      [{ name: "hypha", source: "npm" }],
-      "0.17.1, from a marketplace that is not a repository, so it is left as it is.",
-    ],
-    [
-      [{ name: "other", source: "github" }],
-      "0.17.1, and Claude Code has no marketplace named hypha, so it is left as it is.",
+      (m) => writeFileSync(join(m.home, ".gitconfig"), "[core]\n\tsshCommand = ssh -F other\n"),
+      (ssh) => expect(ssh).toBeUndefined(),
     ],
   ];
-  for (const [marketplaces, said] of cases) {
-    const m = machine({ marketplaces });
-    expect(await m.look()).toEqual({ state: "left", line: line(said) });
-    expect(m.said()).toEqual([LIST, MARKETS]);
+  for (const [given, check] of cases) {
+    const m = machine();
+    given(m);
+    expect((await m.look())!.state).toBe("updated");
+    const reaching = m.calls().filter((c) => c.said === REFRESH || c.said === UPDATE);
+    expect(reaching).toHaveLength(2);
+    for (const c of reaching) {
+      check(c.env.GIT_SSH_COMMAND);
+      expect([c.env.GIT_TERMINAL_PROMPT, c.env.GCM_INTERACTIVE]).toEqual(["0", "never"]);
+    }
   }
 });
 
@@ -234,20 +342,15 @@ it("never moves the plugin past the program, or to what names no release", async
   const cases: [string | null, Plugin][] = [
     [
       "v0.19.0",
-      {
-        state: "left",
-        line: line("still 0.17.1: its marketplace offers 0.19.0, which is newer than this hypha-host (0.18.0)."),
-      },
+      found("left", "still 0.17.1: its marketplace offers 0.19.0, which is newer than this hypha-host (0.18.0)."),
     ],
-    ["v0.17.1", { state: "left", line: line("0.17.1, the newest its marketplace offers.") }],
+    ["v0.17.1", found("left", "0.17.1, the newest its marketplace offers.")],
     ...["main", null].map((ref): [string | null, Plugin] => [
       ref,
-      {
-        state: "failed",
-        line: line(
-          "still 0.17.1: its marketplace does not say which release it gives, so it was not updated by itself. To update it, type: claude plugin update hypha@hypha",
-        ),
-      },
+      found(
+        "failed",
+        `still 0.17.1: its marketplace does not say which release it gives, so it was not updated by itself. To update it, type: ${TYPE_UPDATE}`,
+      ),
     ]),
   ];
   for (const [offers, found] of cases) {
@@ -266,17 +369,14 @@ it("accepts nothing for the person: where Claude Code wants a confirmation it sa
   const asks =
     "This marketplace runs a command to fetch the plugin. Re-run in a terminal to confirm it, or pass -y/--yes to accept.";
   const m = machine({ fails: { [UPDATE]: asks } });
-  expect(await m.look()).toEqual({
-    state: "failed",
-    line: line("still 0.17.1: Claude Code wants you to confirm this update. Type: claude plugin update hypha@hypha"),
-  });
+  expect(await m.look()).toEqual(
+    found("failed", `still 0.17.1: Claude Code wants you to confirm this update. Type: ${TYPE_UPDATE}`),
+  );
   expect(m.said()).toEqual([LIST, MARKETS, REFRESH, UPDATE]);
   expect(m.versions()).toEqual(["user 0.17.1"]);
   const refresh = machine({ fails: { [REFRESH]: asks } });
   expect((await refresh.look())!.line).toBe(
-    line(
-      "still 0.17.1: Claude Code wants you to confirm this. Type: claude plugin marketplace update hypha, then claude plugin update hypha@hypha",
-    ),
+    line(`still 0.17.1: Claude Code wants you to confirm this. Type: ${TYPE_REFRESH}, then ${TYPE_UPDATE}`),
   );
   expect(refresh.said()).toEqual([LIST, MARKETS, REFRESH]);
   for (const c of [...m.said(), ...refresh.said()]) expect(c).not.toMatch(/ -y\b|--yes|--accept-command/);
@@ -284,17 +384,17 @@ it("accepts nothing for the person: where Claude Code wants a confirmation it sa
 
 it("says why a command failed, and what to type", async () => {
   const refresh = machine({ fails: { [REFRESH]: "✘ Failed to update marketplace(s): the network is down." } });
-  expect(await refresh.look()).toEqual({
-    state: "failed",
-    line: line(
-      "still 0.17.1: its marketplace could not be refreshed (Failed to update marketplace(s): the network is down). Type: claude plugin marketplace update hypha, then claude plugin update hypha@hypha",
+  expect(await refresh.look()).toEqual(
+    found(
+      "failed",
+      `still 0.17.1: its marketplace could not be refreshed (Failed to update marketplace(s): the network is down). Type: ${TYPE_REFRESH}, then ${TYPE_UPDATE}`,
     ),
-  });
+  );
   expect(refresh.said()).toEqual([LIST, MARKETS, REFRESH]);
   const update = machine({ fails: { [UPDATE]: '✘ Failed to update plugin "hypha@hypha": no room' } });
   expect((await update.look())!.line).toBe(
     line(
-      'still 0.17.1: Claude Code could not update it (Failed to update plugin "hypha@hypha": no room). Type: claude plugin update hypha@hypha',
+      `still 0.17.1: Claude Code could not update it (Failed to update plugin "hypha@hypha": no room). Type: ${TYPE_UPDATE}`,
     ),
   );
   // The line that says what failed, not whatever was printed after it; a word such as "confirm" alone is no
@@ -302,7 +402,7 @@ it("says why a command failed, and what to type", async () => {
   const more = machine({ fails: { [UPDATE]: "✘ Failed to update: cannot confirm the sign-in\nSee the log." } });
   expect((await more.look())!.line).toBe(
     line(
-      "still 0.17.1: Claude Code could not update it (Failed to update: cannot confirm the sign-in). Type: claude plugin update hypha@hypha",
+      `still 0.17.1: Claude Code could not update it (Failed to update: cannot confirm the sign-in). Type: ${TYPE_UPDATE}`,
     ),
   );
   const markets = machine({ fails: { [MARKETS]: "broken" } });
@@ -310,10 +410,9 @@ it("says why a command failed, and what to type", async () => {
   expect(markets.said()).toEqual([LIST, MARKETS]);
   // A Claude Code that cannot list its plugins may not have ours at all: said, and not raised as a failure.
   const old = machine({ fails: { [LIST]: "error: unknown option '--json'" } });
-  expect(await old.look()).toEqual({
-    state: "left",
-    line: line("not checked: claude plugin list --json did not work (error: unknown option '--json')."),
-  });
+  expect(await old.look()).toEqual(
+    found("left", "not checked: claude plugin list --json did not work (error: unknown option '--json')."),
+  );
 });
 
 it("ends a claude that does not finish, and what it started, at the time limit", async () => {
@@ -324,15 +423,52 @@ it("ends a claude that does not finish, and what it started, at the time limit",
   ];
   for (const [hangs, state, said] of cases) {
     const m = machine({ hangs: [hangs] }),
-      from = Date.now();
-    const limit = 3000;
-    const found = await m.look({
-      limits: hangs === LIST ? { ask: limit, change: 20_000 } : { ask: 20_000, change: limit },
-    });
-    expect(found!.state).toBe(state);
-    expect(found!.line).toContain("it did not finish in 3 seconds");
-    expect(Date.now() - from).toBeLessThan(15_000);
-    expect(m.said()).toEqual(said);
+      from = Date.now(),
+      limit = 3000;
+    try {
+      const result = await m.look({
+        limits: hangs === LIST ? { ask: limit, change: 20_000 } : { ask: 20_000, change: limit },
+      });
+      expect(result!.state).toBe(state);
+      expect(result!.line).toContain("it did not finish in 3 seconds");
+      expect(Date.now() - from).toBeLessThan(15_000);
+      expect(m.said()).toEqual(said);
+      const pids = m.started();
+      expect(pids).toHaveLength(3);
+      expect(await until(() => !pids.some(alive))).toBe(true);
+    } finally {
+      await endAll(m.started());
+    }
+  }
+}, 60_000);
+
+it("leaves nothing running when an updater is ended during a plugin command", async () => {
+  // As `hypha-host uninstall` does: a real updater, its claude, that claude's git, and that git's ssh.
+  const m = machine({ hangs: [REFRESH] }),
+    file = join(m.dir, "updater.ts");
+  writeFileSync(
+    file,
+    `import { locked } from ${JSON.stringify(join(import.meta.dir, "../src/auto.ts"))};
+await locked(${JSON.stringify({ channel: "stable", current: "0.18.0", self: m.self, built: true, dir: m.state, claude: { env: m.env } }).slice(0, -1)},
+  run: async () => ({ ok: true, updated: false, note: "", latest: "0.18.0" }) });`,
+  );
+  const updater = Bun.spawn([process.execPath, file], { stdin: "ignore", stdout: "ignore", stderr: "inherit" });
+  try {
+    expect(await until(() => m.started().length === 3)).toBe(true);
+    const pids = m.started();
+    expect(pids.map(alive)).toEqual([true, true, true]);
+    expect(holder(files(m.state).lock)).toBe(updater.pid);
+    expect(end({ dir: m.state, is: (pid) => pid === updater.pid })).toBe(true);
+    expect(existsSync(files(m.state).lock)).toBe(false);
+    await updater.exited;
+    expect(await until(() => !pids.some(alive))).toBe(true);
+    // Nor the folder it had made for the command, which it did not get to remove itself.
+    const made = m.calls().at(-1)!.cwd;
+    expect(await until(() => !existsSync(made))).toBe(true);
+  } finally {
+    updater.kill("SIGKILL");
+    await updater.exited;
+    await endAll(m.started());
   }
 }, 60_000);
 
@@ -456,4 +592,27 @@ it("says nothing and keeps nothing where there is nothing to say, a checkout amo
   });
   expect(r!.plugin).toBeUndefined();
   expect(checkout.said()).toEqual([]);
+});
+
+it("keeps whose Claude Code it looked at, and says it only to that one", async () => {
+  const m = machine(),
+    other = join(m.dir, "claude-work");
+  const about = (env?: Record<string, string | undefined>) =>
+    standing({ built: true, dir: m.state, homeDir: m.state, ...(env && { env }) }).plugin;
+  const theirs = { ...m.env, CLAUDE_CONFIG_DIR: other };
+  // The default folder, however it is named.
+  const named = { ...m.env, CLAUDE_CONFIG_DIR: join(m.home, ".claude") };
+  m.env.CLAUDE_CONFIG_DIR = named.CLAUDE_CONFIG_DIR;
+  expect((await go(m, "0.18.0"))!.plugin!.folder).toBeNull();
+  delete m.env.CLAUDE_CONFIG_DIR;
+  expect(about(m.env)).not.toBeNull();
+  expect(about(named)).not.toBeNull();
+  expect(about(theirs)).toBeNull();
+
+  m.env.CLAUDE_CONFIG_DIR = other;
+  expect((await go(m, "0.18.0"))!.plugin!.folder).toBe(resolve(other));
+  expect(about(theirs)).not.toBeNull();
+  expect(about({ ...m.env, CLAUDE_CONFIG_DIR: undefined })).toBeNull();
+  // The host's page is about no one of them, and is told which it was.
+  expect(about()!.folder).toBe(resolve(other));
 });

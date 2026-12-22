@@ -10,9 +10,10 @@
 // has turned it off. Everything it writes is in the state folder, beside the host's log.
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudePlugin, type Look, type Plugin } from "./claude-plugin";
+import { claudePlugin, clearFolders, settingsFolder, type Look, type Plugin } from "./claude-plugin";
 import { home, state } from "./config";
 import { exists as alive } from "./session/alive";
+import { endFamily } from "./tree";
 import { clearStaged, isChannel, isRelease, newer, update, type Channel, type Outcome, type Want } from "./update";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -247,8 +248,7 @@ export async function locked(o: Run): Promise<(Outcome & { plugin?: Plugin }) | 
     const newest = r.ok && !!version && isRelease(version) && !(r.latest && newer(r.latest, version));
     if (!o.claude || !o.built || !newest || !held.owned()) return r;
     const plugin =
-      (await claudePlugin({ ...o.claude, program: version!, ...(r.release && { release: r.release }), cwd: dir })) ??
-      undefined;
+      (await claudePlugin({ ...o.claude, program: version!, ...(r.release && { release: r.release }) })) ?? undefined;
     keep(plugin);
     return { ...r, ...(plugin && { plugin }) };
   } finally {
@@ -265,8 +265,9 @@ export async function background(o: Omit<Run, "channel" | "force"> & { homeDir?:
 }
 
 /**
- * End an updater that is running and clear what it had downloaded: `hypha-host uninstall` leaves nothing of
- * Hypha running. Returns whether one was ended. `is` says whether a process is this program.
+ * End an updater that is running, with what it started (Claude Code, and the git that runs), and clear what it
+ * had downloaded: `hypha-host uninstall` leaves nothing of Hypha running. Returns whether one was ended. `is`
+ * says whether a process is this program.
  */
 export function end(o: { dir?: string; self?: string; is: (pid: number) => boolean }): boolean {
   const at = files(o.dir ?? state()),
@@ -274,7 +275,7 @@ export function end(o: { dir?: string; self?: string; is: (pid: number) => boole
   let ended = false;
   if (pid && pid !== process.pid && o.is(pid)) {
     try {
-      process.kill(pid, "SIGKILL");
+      endFamily(pid);
       ended = true;
       // Until it has gone, Windows will not remove the download it holds open.
       for (let n = 0; n < 30 && alive(pid); n++) Bun.sleepSync(100);
@@ -282,6 +283,7 @@ export function end(o: { dir?: string; self?: string; is: (pid: number) => boole
       // gone by itself
     }
   }
+  if (ended) clearFolders(pid!);
   if (!holder(at.lock) || ended) rmSync(at.lock, { force: true });
   // Whatever its number, a download whose run was this updater is nobody's now.
   if (o.self) clearStaged(o.self, (p) => p !== pid && alive(p));
@@ -309,18 +311,29 @@ export interface Standing {
   plugin: Plugin | null;
 }
 
+/** What was found of the plugin, for whoever asks with `env`: nothing when it was another Claude Code's. */
+const about = (plugin: Plugin | undefined, env: Look["env"] | undefined): Plugin | null =>
+  plugin && (!env || plugin.folder === settingsFolder(env)) ? plugin : null;
+
 /**
  * Whether the program keeps itself current here and what its updater last did, from its own files alone:
  * saying so never asks the network. With it off nothing is written any more, so the person is told how to look.
  */
-export function standing(o: { built: boolean; dir?: string; homeDir?: string; now?: number }): Standing {
+export function standing(o: {
+  built: boolean;
+  dir?: string;
+  homeDir?: string;
+  now?: number;
+  /** Whose Claude Code the plugin line has to be about. Left out: whichever was looked at, which it names. */
+  env?: Look["env"];
+}): Standing {
   const dir = o.dir ?? state(),
     homeDir = o.homeDir ?? home(),
     now = o.now ?? Date.now(),
     w = wish(homeDir),
     l = last(dir),
     on = o.built && w.on,
-    base = { on, channel: w.channel, last: l, plugin: (on && l?.plugin) || null };
+    base = { on, channel: w.channel, last: l, plugin: on ? about(l?.plugin, o.env) : null };
   if (!o.built)
     return {
       ...base,

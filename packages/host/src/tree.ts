@@ -29,17 +29,57 @@ export function endTree(proc: Subprocess, signal: "SIGINT" | "SIGKILL"): void {
  * be listed.
  */
 export function descendants(pid: number): number[] {
+  const kids = children(pid);
+  return [...kids.flatMap(descendants), ...kids];
+}
+
+/** What a process started itself that is still running (macOS and Linux). Empty where they cannot be listed. */
+function children(pid: number): number[] {
   try {
     const out = Bun.spawnSync(["pgrep", "-P", String(pid)], { stdout: "pipe", stderr: "ignore" });
-    const kids = out.stdout
+    return out.stdout
       .toString()
       .split("\n")
       .map((l) => Number(l.trim()))
       .filter((n) => Number.isInteger(n) && n > 0);
-    return [...kids.flatMap(descendants), ...kids];
   } catch {
     return [];
   }
+}
+
+/**
+ * End a process by its number, with everything it started: one this program did not start (`hypha-host
+ * uninstall` ends an updater so), or one given up on. On macOS and Linux each is stopped before what it
+ * started is listed, so that none starts another in between and none is left with nobody when its parent
+ * goes. Throws when the process has gone already.
+ */
+export function endFamily(pid: number): void {
+  if (process.platform === "win32") {
+    const done = Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], {
+      stdout: "ignore",
+      stderr: "ignore",
+      windowsHide: true,
+    });
+    if (done.exitCode !== 0) process.kill(pid, "SIGKILL");
+    return;
+  }
+  process.kill(pid, "SIGSTOP");
+  const found = [pid];
+  // The list grows as it is read: what each one found had started is looked for in its turn.
+  for (const parent of found)
+    for (const child of children(parent))
+      try {
+        process.kill(child, "SIGSTOP");
+        found.push(child);
+      } catch {
+        // gone already
+      }
+  for (const one of found.reverse())
+    try {
+      process.kill(one, "SIGKILL");
+    } catch {
+      // gone already
+    }
 }
 
 /**

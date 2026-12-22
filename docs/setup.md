@@ -613,19 +613,25 @@ goes on working.
 
 **The plugin in Claude Code.** Once the program is the newest on its channel, the updater, and a
 `hypha-host update` you type, bring Hypha's plugin in Claude Code to the release its marketplace gives, with
-Claude Code's own `claude plugin marketplace update hypha` and `claude plugin update hypha@hypha` (for your
-own install, `--scope user`). You do not need to turn on auto-update in Claude Code.
+Claude Code's own `claude plugin marketplace update hypha` and
+`claude plugin update hypha@hypha --scope user`. You do not need to turn on auto-update in Claude Code.
 
-- It does so only for a plugin that is installed for you (user scope), turned on, and from the marketplace
-  named `hypha` fetched from a repository. It installs nothing, turns nothing on, touches no other plugin or
-  marketplace, and leaves a marketplace that is a folder on your machine alone.
+- It does so only for a plugin that is installed for you (user scope), turned on, and from Hypha's own
+  marketplace: `goondocks-co/hypha` on GitHub, added by that name or by its https or ssh address. A
+  marketplace called `hypha` from anywhere else, a fork or a folder on your machine among them, is left as it
+  is. It installs nothing, turns nothing on, and touches no other plugin or marketplace.
 - It never takes the plugin past the program: a marketplace that names a newer release than your
-  `hypha-host` is left until the program is there.
+  `hypha-host` is left until the program is there. A release published in the seconds between that look and
+  the update can still arrive early; the line then says so, and to run `hypha-host update`.
 - It accepts nothing for you. Where Claude Code wants a confirmation, or an update fails, the plugin stays as
   it is and the line says what to type.
 - It acts on the Claude Code of the environment it runs in: your default folder, or the one
   `CLAUDE_CONFIG_DIR` names there. A plugin installed in another account's folder is updated by the commands
-  under [Claude Code](#claude-code), run for that folder.
+  under [Claude Code](#claude-code), run for that folder. What it found is kept with the folder it is about:
+  a session's status and `update --check` say it only for that folder, and the host's page names the folder
+  when it is not the default one.
+- Claude Code is run in a new, empty folder, so no project's settings come into it, and its `git` asks no
+  questions: ssh is used as it is for the host's own git.
 - A session that is already open keeps the plugin it started with until you start it again or type
   `/reload-plugins` in it.
 - What it did is said beside the program's update: a `Claude Code plugin:` line from `hypha-host update`,
@@ -910,7 +916,7 @@ day, so a new plugin can follow the program by up to a day; `hypha-host update` 
 yourself, for a plugin it leaves alone or where it says it could not, in a shell:
 
     claude plugin marketplace update hypha
-    claude plugin update hypha@hypha
+    claude plugin update hypha@hypha --scope user
 
 then `/reload-plugins` in a session that is open, or start a new one. Updating the hub does not update any
 plugin. The plugin needs a `hypha-host` of its own release or a later one: a session whose `hypha-host`
