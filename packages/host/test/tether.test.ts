@@ -131,7 +131,8 @@ setInterval(() => {}, 1000);`,
         };
       });
       try {
-        await Promise.all(tries.map(({ t }) => t.exited));
+        // Well before a lead that nobody interrupted would end by itself.
+        expect(await until(() => tries.every(({ t }) => t.exitCode !== null || t.signalCode !== null))).toBe(true);
         const left = () => tries.filter(({ file }) => alive(pidIn(file))).length;
         await until(() => !left(), 5_000);
         expect(left()).toBe(0);
