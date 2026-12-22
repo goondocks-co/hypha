@@ -316,8 +316,9 @@ can only read. It shows the same tasks the person may see.
 
 The hub keeps finished tasks and their history for 90 days by default. This includes the ask, answers,
 posts and result. Whoever deployed the hub can set `RETAIN_DAYS` in its configuration. Usage stays for the
-same period or 30 days, whichever is longer. A handoff still out keeps its task and conversations longer. The cards and replies stay in Slack under the workspace's
-own Slack retention settings.
+same period or 30 days, whichever is longer. A handoff left open closes when the hub forgets the finished
+task. This gives nothing back and settles no agreement. The cards and replies stay in Slack under
+the workspace's own Slack retention settings.
 
 ## What you trust, and what is not protected
 

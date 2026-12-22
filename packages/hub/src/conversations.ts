@@ -11,7 +11,7 @@ import { deliver, get, record } from "./tasks";
 // Agent names are lower case. Only the hub can supply an upper-case task id here.
 export const identity = (c: Ctx, me: string) => (me.startsWith("T-") ? me : directory.address(c, me));
 export function moved(c: Ctx, address: string) {
-  const h = first(c, "SELECT task FROM handoffs WHERE address=? AND moved IS NOT NULL AND returned IS NULL", address);
+  const h = first(c, "SELECT task FROM handoffs WHERE address=? AND moved IS NOT NULL AND closed IS NULL", address);
   return h ? `${h.task} holds this work now. Send any later changes to it with message.` : undefined;
 }
 
@@ -38,7 +38,7 @@ export function participants(c: Ctx, id: string) {
       original: String(r.name),
       tasksOnly,
       info: {
-        name: task?.id ?? a?.name ?? String(r.name),
+        name: String(r.address).startsWith("T-") ? String(r.address) : (a?.name ?? String(r.name)),
         owner: String(r.owner),
         working_on: a?.working_on ?? null,
         here: task ? !!task.lease : (a?.here ?? false),

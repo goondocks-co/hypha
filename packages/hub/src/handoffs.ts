@@ -8,6 +8,8 @@ import * as people from "./people";
 import * as routing from "./routing";
 import * as tasks from "./tasks";
 
+const TEN_MINUTES = 10 * 60_000;
+const CHECKPOINT_GRACE = 24 * 60 * 60_000;
 type Answer = ToolArgs<"handoff">;
 const request =
   "Your person asks you to prepare a handoff with the handoff tool. Include your workers. Say what can travel and what stays here, or why you cannot go. Nothing moves until your person chooses a host and it takes the work.";
@@ -37,23 +39,49 @@ function details(c: Ctx, r: Row) {
     task: r.task ? tasks.get(c, String(r.task)) : undefined,
     moved: Number(r.moved),
     finishing: !!r.finishing,
-    returned: !!r.returned,
     notice: String(r.notice ?? ""),
   };
 }
 type Handoff = ReturnType<typeof details>;
 function byId(c: Ctx, owner: string, id: string) {
   if (!/^H-[1-9]\d*$/.test(id)) return;
-  const row = first(c, "SELECT * FROM handoffs WHERE number=? AND owner=?", id.slice(2), owner);
+  const row = first(c, "SELECT * FROM handoffs WHERE number=? AND owner=? AND closed IS NULL", id.slice(2), owner);
   return row && details(c, row);
 }
+function close(c: Ctx, h: Handoff) {
+  c.sql.exec("UPDATE handoffs SET closed=? WHERE number=?", c.now(), h.number);
+  if (!h.moved && h.task && !isTerminal(h.task.state))
+    tasks.stop(c, h.task.id, "hub", "The previous session ended and its checkpoint expired.");
+  c.sql.exec("UPDATE inbox SET acked=1 WHERE agent=? AND conversation=?", h.address, h.id);
+  refresh(c, h.card);
+}
+
+// An absent session can still be working. Only an explicit end or the loss of its address counts here.
+// The sweep also retires a result once the workspace would normally forget the task.
+export function expire(c: Ctx, owner: string | null, cutoff = 0, limit = -1) {
+  const expired = rows(
+    c,
+    `SELECT h.* FROM handoffs h LEFT JOIN directory d ON d.address=h.address
+    LEFT JOIN tasks t ON t.id=h.task WHERE h.closed IS NULL AND (? IS NULL OR h.owner=?) AND (
+      (h.moved IS NULL AND (d.name IS NULL OR d.kind!='session' OR (d.available=0 AND json_extract(d.card,'$.ended')=1))
+        AND (json_extract(h.answer,'$.can_go') IS NOT 1 OR h.prepared < ?))
+      OR (h.moved IS NOT NULL AND t.result IS NOT NULL AND t.updated_at < ?)) LIMIT ?`,
+    owner,
+    owner,
+    c.now() - CHECKPOINT_GRACE,
+    cutoff,
+    limit,
+  );
+  for (const row of expired) close(c, details(c, row));
+  return expired.length === limit;
+}
+
 export function ask(c: Ctx, owner: string, project: string) {
   if (project && !PROJECT.test(project)) return "Use /hypha away or /hypha away owner/name.";
-  let card = first(
-    c,
-    "SELECT card FROM handoffs WHERE owner=? AND returned IS NULL ORDER BY number DESC LIMIT 1",
-    owner,
-  )?.card as string | undefined;
+  expire(c, owner);
+  const now = c.now();
+  const recent = first(c, "SELECT card FROM handoffs WHERE owner=? ORDER BY number DESC LIMIT 1", owner);
+  let card = recent?.card as string | undefined;
   let count = 0;
   for (const a of directory.leads(people.agents(c))) {
     if (
@@ -64,7 +92,7 @@ export function ask(c: Ctx, owner: string, project: string) {
     )
       continue;
     const address = directory.address(c, a.name)!;
-    let row = first(c, "SELECT * FROM handoffs WHERE address=? AND returned IS NULL", address);
+    let row = first(c, "SELECT * FROM handoffs WHERE address=? AND closed IS NULL", address);
     if (!row) {
       row = first(
         c,
@@ -73,7 +101,7 @@ export function ask(c: Ctx, owner: string, project: string) {
         address,
         a.name,
         directory.projectOf(a),
-        c.now(),
+        now,
       )!;
       if (!card) {
         card = "H-" + row.number;
@@ -84,25 +112,50 @@ export function ask(c: Ctx, owner: string, project: string) {
           "person:" + owner,
         );
       }
-      c.sql.exec("UPDATE handoffs SET card=? WHERE number=?", card, row.number!);
     }
-    if (row.answer) continue;
+    if (row.moved || (row.prepared != null && Number(row.prepared) > now - TEN_MINUTES)) continue;
     const id = "H-" + row.number;
-    // One unanswered request in the inbox is enough, even when the command is repeated.
-    if (!first(c, "SELECT id FROM inbox WHERE agent=? AND acked=0 AND json_extract(body,'$.handoff')=?", address, id))
-      tasks.deliver(c, a.name, "message", null, { handoff: id, text: request }, { address, conversation: id });
+    if (first(c, "SELECT 1 FROM inbox WHERE agent=? AND acked=0 AND conversation=?", address, id)) continue;
+    c.sql.exec("UPDATE handoffs SET card=?,asked=? WHERE number=?", card!, now, row.number!);
+    tasks.deliver(c, a.name, "message", null, { handoff: id, text: request }, { address, conversation: id });
     count++;
   }
-  if (!card) return "None of your leads here can be reached.";
-  refresh(c, card);
-  return `Asked ${count} leads. See your handoffs in your direct messages. Nothing moves without your say.`;
+  if (!card || !first(c, "SELECT 1 FROM handoffs WHERE card=? AND closed IS NULL", card))
+    return "None of your leads here can be reached.";
+  const finished = rows(
+    c,
+    `SELECT COALESCE(d.name,h.name) AS lead, t.assignee, h.number FROM handoffs h
+    JOIN tasks t ON t.id=h.task LEFT JOIN directory d ON d.address=h.address
+    WHERE h.card=? AND h.closed IS NULL AND h.moved IS NOT NULL AND t.result IS NOT NULL
+    AND (?='' OR h.project=? COLLATE NOCASE)`,
+    card,
+    project,
+    project,
+  );
+  // The card follows one thread. A new message never changes the handoff ids a press may already carry.
+  const last = first(
+    c,
+    "SELECT at FROM events WHERE conversation=? AND type='handoffs_asked' ORDER BY id DESC LIMIT 1",
+    card,
+  );
+  const previous =
+    !last || Number(last.at) <= now - TEN_MINUTES
+      ? first(c, "SELECT thread_ts FROM slack_threads WHERE context_id=?", card)?.thread_ts
+      : null;
+  tasks.record(c, null, "handoffs_asked", "hub", previous ? { previous } : {}, card);
+  const waiting = finished.map((r) => `${r.lead} finished on ${r.assignee} (H-${r.number}).`);
+  return [
+    `Asked ${count} ${count === 1 ? "lead" : "leads"}.`,
+    ...waiting,
+    "See your handoffs in your direct messages. Nothing moves without your say.",
+  ].join(" ");
 }
 
 export function prepare(c: Ctx, owner: string, me: string, d: Answer): Result<Record<string, unknown>> {
   const invalid = (message: string) => ({ ok: false as const, error: "invalid" as const, message });
   const row = first(
     c,
-    "SELECT * FROM handoffs WHERE owner=? AND address=? AND returned IS NULL",
+    "SELECT * FROM handoffs WHERE owner=? AND address=? AND closed IS NULL",
     owner,
     directory.address(c, me) ?? "",
   );
@@ -125,16 +178,13 @@ export function prepare(c: Ctx, owner: string, me: string, d: Answer): Result<Re
       c.now(),
       h.number,
     );
-    c.sql.exec("UPDATE inbox SET acked=1 WHERE agent=? AND conversation=?", h.address, h.id);
-  }
+  } else c.sql.exec("UPDATE handoffs SET prepared=? WHERE number=?", c.now(), h.number);
+  c.sql.exec("UPDATE inbox SET acked=1 WHERE agent=? AND conversation=?", h.address, h.id);
   refresh(c, h.card);
   return { ok: true, handoff: h.id, message: "Prepared. Your person decides whether to move it." };
 }
 function open(c: Ctx, h: Handoff) {
-  return Array.from(
-    agreements.entries(c, h.owner, h.moved && !h.returned ? h.task!.id : h.address),
-    (e) => e.agreement,
-  );
+  return Array.from(agreements.entries(c, h.owner, h.moved ? h.task!.id : h.address), (e) => e.agreement);
 }
 function firstWords(c: Ctx, h: Handoff) {
   const d = h.answer!;
@@ -166,7 +216,7 @@ const choices = (c: Ctx, h: Handoff) =>
 const old = (host: string) => `${host} cannot start from a checkpoint. Run hypha-host update on that machine.`;
 function move(c: Ctx, h: Handoff, revision: number, host?: string) {
   const d = h.answer;
-  if (!d?.can_go || h.returned) return;
+  if (!d?.can_go) return;
   const tell = (message: string) => {
     c.sql.exec("UPDATE handoffs SET notice=? WHERE number=?", message, h.number);
     refresh(c, h.card);
@@ -213,13 +263,16 @@ function change(c: Ctx, h: Handoff, back: boolean) {
     ids.push(id);
     for (const p of e.parties) peers.get(p.address)?.ids.add(id);
   }
-  if (!back) c.sql.exec("UPDATE handoffs SET agreements=? WHERE number=?", JSON.stringify(ids), h.number);
+  if (!back) {
+    c.sql.exec("UPDATE inbox SET acked=1 WHERE agent=? AND conversation=?", h.address, h.id);
+    c.sql.exec("UPDATE handoffs SET agreements=? WHERE number=?", JSON.stringify(ids), h.number);
+  }
   c.sql.exec(
     "UPDATE participants SET address=? WHERE address=? AND conversation IN (SELECT id FROM conversations WHERE closing=0)",
     to,
     from,
   );
-  c.sql.exec(`UPDATE handoffs SET ${back ? "returned" : "moved"}=?,notice=NULL WHERE number=?`, c.now(), h.number);
+  c.sql.exec(`UPDATE handoffs SET ${back ? "closed" : "moved"}=?,notice=NULL WHERE number=?`, c.now(), h.number);
   // Other leads in the project get news between turns. A conversation can reach outside it.
   for (const a of directory.leads(people.agents(c))) {
     const address = directory.address(c, a.name)!;
@@ -256,7 +309,8 @@ function change(c: Ctx, h: Handoff, back: boolean) {
 export function claim(c: Ctx, owner: string, me: string, d: ToolArgs<"claim">) {
   const t = tasks.get(c, d.task_id);
   if (!t?.checkpoint) return routing.claim(c, d.task_id, me, d.epoch);
-  const h = first(c, "SELECT * FROM handoffs WHERE task=? AND owner=?", t.id, owner);
+  if (!t.checkpoint.taken) expire(c, owner);
+  const h = first(c, "SELECT * FROM handoffs WHERE task=? AND owner=? AND closed IS NULL", t.id, owner);
   if (!h || t.assignee !== me || people.agent(c, me)?.kind !== "host")
     return { ok: false as const, error: "not_yours" as const, message: "Only the chosen host may claim this." };
   if (people.agent(c, me)?.card.checkpoint !== true || (!t.checkpoint.taken && d.checkpoint !== t.checkpoint.commit))
@@ -281,9 +335,9 @@ export function claim(c: Ctx, owner: string, me: string, d: ToolArgs<"claim">) {
 export function back(c: Ctx, owner: string, id: string, action?: string) {
   const h = byId(c, owner, id),
     t = h?.task;
-  if (!h?.moved || !t || h.returned) return "No such handoff to take back.";
+  if (!h?.moved || !t) return "No such handoff to take back.";
   if (!isTerminal(t.state)) {
-    if (action === "back") return "The task is still at work.";
+    if (action === "back" || action === "close") return "The task is still at work.";
     if (!h.finishing) {
       const text = "Bring your branch up to date and finish. I want to take this work back.";
       tasks.record(c, t, "message", `person:${owner}`, { to: t.assignee, text });
@@ -292,6 +346,11 @@ export function back(c: Ctx, owner: string, id: string, action?: string) {
       refresh(c, h.card);
     }
     return `Asked ${t.id} to finish. Take it back once it ends.`;
+  }
+  if (action === "close") {
+    close(c, h);
+    tasks.record(c, t, "handoff_closed", `person:${owner}`, { handoff: id });
+    return "Closed without giving the work back.";
   }
   if (action === "finish") return "The task ended. Press Take back.";
   if (h.ended) {
@@ -336,7 +395,7 @@ export function blocks(c: Ctx, card: string) {
     group = empty();
     pages.push(group);
   };
-  for (const row of rows(c, "SELECT * FROM handoffs WHERE card=? ORDER BY number", card)) {
+  for (const row of rows(c, "SELECT * FROM handoffs WHERE card=? AND closed IS NULL ORDER BY number", card)) {
     const h = details(c, row),
       d = h.answer,
       t = h.task;
@@ -344,13 +403,18 @@ export function blocks(c: Ctx, card: string) {
     for (const a of open(c, h))
       lines.push(
         `${a.id} with ${a.parties
-          .filter((p) => p.name !== (h.moved && !h.returned ? t?.id : h.name))
+          .filter((p) => p.name !== (h.moved ? t?.id : h.name))
           .map((p) => p.name)
           .join(", ")}`,
       );
     let controls, choice;
     if (!d) lines.push(`No answer since ${date(h.asked)}. Checkpoint and what stays are unknown.`);
     else {
+      lines.push(
+        !h.moved && !h.ended && h.asked > h.prepared
+          ? `Previous answer from ${date(h.prepared)}. Waiting for a new answer.`
+          : `Prepared ${date(h.prepared)}.`,
+      );
       lines.push(d.can_go ? "Can go. " + d.branch + " at " + d.commit : "Stays here. " + d.why);
       if (!d.can_go && !d.branch && !d.commit && !d.stays) lines.push("Checkpoint and what stays are unknown.");
       else {
@@ -358,15 +422,17 @@ export function blocks(c: Ctx, card: string) {
         lines.push("Stays here: " + (d.stays ?? "unknown"));
       }
       if (t && h.moved) {
-        if (!h.returned) lines.push(`${t.id} on ${t.assignee} holds this work since ${date(h.moved)}.`);
+        lines.push(`${t.id} on ${t.assignee} holds this work since ${date(h.moved)}.`);
         if (isTerminal(t.state)) {
           lines.push(`${t.id} ${t.state}. ${t.result || "No result given."} Branch: ${branchOf(t.id)}.`);
-          if (h.returned) lines.push(`Back with ${h.name}.`);
-          else if (h.ended) lines.push("The previous session ended. Resume it before taking this back.");
+          const buttons = [];
+          if (h.ended) lines.push("The previous session ended. Resume it before taking this back.");
           else {
             lines.push(`Give the work and its open commitments back to ${h.name}.`);
-            controls = actions(button("Take back", "back", h.id));
+            buttons.push(button("Take back", "back", h.id));
           }
+          lines.push(`Close without giving anything back. Open agreements stay with the ended task ${t.id}.`);
+          controls = actions(...buttons, button("Close", "close", h.id));
         } else if (h.finishing) lines.push("Asked to update its branch and finish. Nothing returns automatically.");
         else {
           lines.push("Ask it to update its branch and finish.");
@@ -378,7 +444,8 @@ export function blocks(c: Ctx, card: string) {
         );
       else if (d.can_go) {
         if (t) lines.push(`${t.id}: ${t.result || t.state} ${h.name} remains responsible.`);
-        if (!h.lead?.here) lines.push(`Prepared ${date(h.prepared)}. The session may still be working.`);
+        if (h.ended) lines.push("The session ended. You can move this checkpoint for one day after preparation.");
+        else if (!h.lead?.here) lines.push("The session may still be working.");
         const hosts = choices(c, h);
         for (const a of hosts) if (a.card.checkpoint !== true) lines.push(old(a.name));
         const options = hosts
@@ -408,6 +475,7 @@ export function blocks(c: Ctx, card: string) {
   }
   const index = Math.min(page, pages.length - 1);
   const current = pages[index]!;
+  if (!current.body.length) return [section("No open handoffs.")];
   out.push(...current.body);
   if (current.ready.length)
     out.push(actions(button("Move all with a chosen host", "move-all", current.ready.join(" "))));
@@ -436,11 +504,12 @@ export function press(c: Ctx, owner: string, action: string, value: string, stat
     }
     return;
   }
-  if (action === "finish" || action === "back") {
+  if (action === "finish" || action === "back" || action === "close") {
     back(c, owner, value, action);
     return;
   }
   if (action !== "move" && action !== "move-all") return;
+  expire(c, owner);
   const selected = new Map(Object.values(state?.values ?? {}).flatMap((block) => Object.entries(block)));
   for (const version of value.split(" ")) {
     const [id, revision] = version.split(".");

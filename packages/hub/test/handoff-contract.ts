@@ -14,7 +14,8 @@ const top = section(
 const lead = "H-1 · alpha · acme/app\nStorage\nA-1 with beta";
 const at = "2027-01-15T08:00:00.000Z";
 export const commit = "a".repeat(40);
-const ready = lead + "\nCan go. save/storage at " + commit + "\nStays here: the sign-in";
+const prepared = lead + "\nPrepared " + at + ".";
+const ready = prepared + "\nCan go. save/storage at " + commit + "\nStays here: the sign-in";
 const move = (version: string) => [
   actions(
     {
@@ -31,7 +32,7 @@ const moved = ready + "\nT-1 on desk holds this work since " + at + ".";
 const ended = moved + "\nT-1 completed. Index built. Branch: hypha/t-1.";
 export const cards = {
   waiting: [top, section(lead + "\nNo answer since " + at + ". Checkpoint and what stays are unknown.")],
-  stays: [top, section(lead + "\nStays here. Needs the device.\nCheckpoint and what stays are unknown.")],
+  stays: [top, section(prepared + "\nStays here. Needs the device.\nCheckpoint and what stays are unknown.")],
   nowhere: [top, section(ready + "\nNone of your hosts here can take this project.")],
   ready: [top, section(ready + "\nChoose a host and press Move to offer it this work."), ...move("H-1.1")],
   offered: [
@@ -53,11 +54,21 @@ export const cards = {
   finishing: [top, section(moved + "\nAsked to update its branch and finish. Nothing returns automatically.")],
   ended: [
     top,
-    section(ended + "\nGive the work and its open commitments back to alpha."),
-    actions(button("Take back", "back", "H-1")),
+    section(
+      ended +
+        "\nGive the work and its open commitments back to alpha.\nClose without giving anything back. Open agreements stay with the ended task T-1.",
+    ),
+    actions(button("Take back", "back", "H-1"), button("Close", "close", "H-1")),
   ],
-  gone: [top, section(ended + "\nThe previous session ended. Resume it before taking this back.")],
-  returned: [top, section(ended.replace(moved, ready) + "\nBack with alpha.")],
+  gone: [
+    top,
+    section(
+      ended +
+        "\nThe previous session ended. Resume it before taking this back.\nClose without giving anything back. Open agreements stay with the ended task T-1.",
+    ),
+    actions(button("Close", "close", "H-1")),
+  ],
+  returned: [section("No open handoffs.")],
 };
 export const request =
   "Your person asks you to prepare a handoff with the handoff tool. Include your workers. Say what can travel and what stays here, or why you cannot go. Nothing moves until your person chooses a host and it takes the work.";

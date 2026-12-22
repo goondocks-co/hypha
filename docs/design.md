@@ -244,8 +244,10 @@ agreements with the terms in full and who still needs to answer.
 ### Moving a lead's work
 
 `/hypha away` asks the owner's reachable sessions here to prepare a handoff (`H-1` and so on). A project
-after the command narrows the request. The last answer from that session stands until the work moves.
-The owner's direct message shows one card. A button names the preparation the owner saw. Pressing it
+after the command narrows the request. Asking again skips unread requests, answers less than ten
+minutes old and work already moved. The previous answer stays usable with its time until replaced.
+After ten minutes between requests a new card replaces the old one in the owner's direct messages.
+A button names the preparation the owner saw. Pressing it
 opens one personal task on the chosen host. A revised checkpoint needs another press.
 
 A host advertising `checkpoint` fetches the named branch from the project's remote. The commit must
@@ -256,8 +258,10 @@ their speakers. A decline or an untaken offer leaves the places where they were.
 
 The original session hears at the start, after compaction, at a prompt and in news during a turn that
 the work moved. Losing contact alone changes nothing. While the task runs, `/hypha back H-1` asks it
-to finish. After it ends the owner must ask again or press Take back. An open handoff keeps its task
-and the conversations it holds until the places return to the same session.
+to finish. After it ends the owner can ask again or press Take back to return the places to the
+same session. Close leaves them with the ended task. Its agreements stand. A handoff left open
+closes when the hub forgets the finished task. If the original session ends before the move, only
+a checkpoint prepared within the last day can still go.
 
 ### The event log
 

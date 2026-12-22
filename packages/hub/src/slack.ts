@@ -496,6 +496,18 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, t?: Task)
   const handoff = context.startsWith("H-")
     ? { channel: String(th.channel), text: "Your handoffs", blocks: handoffs.blocks(c, context) }
     : undefined;
+  // Retire the old controls before posting another card. Slack retries this thread in order.
+  // If the post was interrupted, the saved timestamp tells us which step remains.
+  if (handoff && th.thread_ts && e.type === "handoffs_asked" && e.data.previous === th.thread_ts) {
+    const text = "A newer card took the place of this one. See your latest handoffs below.";
+    try {
+      await call(send, "chat.update", { channel: th.channel, ts: th.thread_ts, text, blocks: [] });
+    } catch (error) {
+      if (!(error instanceof Refused && error.code === "message_not_found")) throw error;
+    }
+    c.sql.exec("UPDATE slack_threads SET thread_ts=NULL WHERE context_id=?", context);
+    th.thread_ts = null;
+  }
   if (handoff && th.thread_ts) {
     await call(send, "chat.update", { ...handoff, ts: th.thread_ts });
     return;

@@ -116,6 +116,7 @@ export function enter(
   // A name asked for may be one of this person's that is not a session: a host's, say. It stays that.
   if (was && was.owner === who.person && was.kind !== "session" && was.kind !== "worker")
     return no("not_yours", `The name ${name} is your ${was.kind}'s. Ask for another for this session.`);
+  if (was?.card.ended) handoffs.expire(c, who.person);
   const r = people.declare(c, who.person, {
     name,
     ...(s.kind && { kind: s.kind }),
@@ -126,9 +127,10 @@ export function enter(
   people.bind(c, who.person, name, s.session);
   // Ending or resuming the session changes whether its owner can take work back.
   if (!was || was.card.ended !== s.card?.ended || !was.here) {
+    if (s.card?.ended) handoffs.expire(c, who.person);
     const card = first(
       c,
-      "SELECT card FROM handoffs WHERE address=? AND returned IS NULL",
+      "SELECT card FROM handoffs WHERE address=? AND closed IS NULL",
       directory.address(c, name)!,
     )?.card;
     if (card) tasks.record(c, null, "handoff", "hub", {}, String(card));
@@ -216,6 +218,7 @@ export async function call(
         ...(d.working_on !== undefined && { working_on: d.working_on }),
         ...(d.available !== undefined && { available: d.available }),
       });
+      if (said.ok && !who.taskId && d.card?.ended && !said.agent.available) handoffs.expire(c, who.person);
       if (!said.ok || who.taskId || !d.working_on) return said;
       // The line is written before anything is waited for, so of two who speak at once one reads the other's.
       await directory.learn(c, read, directory.projectOf(said.agent));

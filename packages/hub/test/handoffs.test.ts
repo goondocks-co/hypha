@@ -42,21 +42,25 @@ async function setup(w: World) {
     });
   const count = () => rows(c, "SELECT id FROM tasks").length;
   const inbox = async (agent: string) => (await call("inbox", { agent })).items.map((i: any) => i.body.text);
-  let shown: unknown,
-    posts = 0;
-  const card = async () => {
+  const cards = new Map<string, unknown>();
+  const dm = async (interrupt = false) => {
     await slack.project(c, async (method, body) => {
-      if (body.text === "Your handoffs") {
-        if (method === "chat.postMessage") {
-          posts++;
-          expect(body.channel).toBe("U1");
-        }
-        shown = body.blocks;
+      if (body.text === "Your handoffs" || cards.has(String(body.ts))) {
+        const ts = method === "chat.postMessage" ? `${cards.size + 10}.1` : String(body.ts);
+        if (method === "chat.postMessage") expect(["U1", "D1"]).toContain(body.channel);
+        else expect(cards.has(ts)).toBe(true);
+        if (interrupt && method === "chat.postMessage") return { ok: false, error: "ratelimited" };
+        cards.set(ts, Array.isArray(body.blocks) && body.blocks.length ? body.blocks : body.text);
+        return { ok: true, ts, channel: "D1" };
       }
-      return { ok: true, ts: "10.1", channel: "D1" };
+      return { ok: true, ts: "1.1", channel: "D1" };
     });
-    expect(posts).toBe(1);
-    return shown;
+    return [...cards.values()];
+  };
+  const card = async () => {
+    const all = await dm();
+    expect(all).toHaveLength(1);
+    return all[0];
   };
   const news = async (name = "alpha", seen?: string, turn = false) => {
     const r = await peers(c, who, name, name + "-session", seen, 1, async () => ({ ok: true }), turn);
@@ -67,7 +71,7 @@ async function setup(w: World) {
   const take = () => call("claim", { ...offer, checkpoint: commit });
   const end = () => call("complete", { ...offer, epoch: 1, state: "completed", result: "Index built." });
   const page = (viewer = "U1") => render(board(c, viewer, "T0"), new URLSearchParams("view=leads"));
-  return { enter, call, away, press, count, inbox, card, news, host, take, end, page };
+  return { enter, call, away, press, count, inbox, card, dm, news, host, take, end, page };
 }
 it("records one card from the first question through an explicit return, with the original voices intact", () =>
   world(async (w) => {
@@ -317,15 +321,212 @@ it("keeps the result until the owner takes it back and then retires the card wit
     await take();
     await end();
     await card();
-    const later = () => {
+    const later = (days = 2) => {
       nextDue(w.c);
-      w.clock.at += 2 * DAY_MS;
+      w.clock.at += days * DAY_MS;
       sweep(w.c, DAY_MS, null);
     };
-    later();
+    later(0.5);
     expect(w.cmd("U1", "D1", "back H-1")).toContain("Index built.");
     expect(await card()).toEqual(cards.returned);
     later();
     expect(first(w.c, "SELECT 1 FROM slack_threads WHERE context_id='H-1'")).toBeUndefined();
     expect(first(w.c, "SELECT 1 FROM handoffs WHERE number=1")).toBeUndefined();
+  }));
+
+const tenMinutes = 10 * 60_000;
+
+it("asks again on Tuesday and offers Monday's checkpoint with its age until the lead answers", () =>
+  world(async (w) => {
+    const { enter, away, call, inbox, dm, host, press, take } = await setup(w);
+    host();
+    await call("handoff", ready);
+    const monday = new Date(w.clock.at).toISOString();
+    await dm();
+    w.clock.at += tenMinutes - 1;
+    enter("alpha");
+    away();
+    expect(await inbox("alpha")).not.toContain(request);
+    w.clock.at += DAY_MS;
+    enter("alpha");
+    host();
+    away();
+    expect(await inbox("alpha")).toContain(request);
+    away();
+    expect((await inbox("alpha")).filter((s: string) => s === request)).toHaveLength(1);
+    expect(JSON.stringify((await dm()).at(-1))).toContain("Previous answer from " + monday);
+    await call("handoff", ready);
+    expect(await inbox("alpha")).not.toContain(request);
+    const current = JSON.stringify((await dm()).at(-1));
+    expect(current).toContain("Prepared " + new Date(w.clock.at).toISOString());
+    expect(current).not.toContain("Previous answer");
+    press();
+    expect((await take()).ok).toBe(true);
+  }));
+
+it("retires the old buttons before retrying a post and still takes a press already on its way", () =>
+  world(async (w) => {
+    const { enter, away, call, dm, host, press, count, take, inbox } = await setup(w);
+    host();
+    await call("handoff", ready);
+    await dm();
+    w.clock.at += tenMinutes;
+    enter("alpha");
+    host();
+    away();
+    expect(await dm(true)).toEqual([expect.stringContaining("A newer card")]);
+    press();
+    expect(count()).toBe(1);
+    expect((await take()).ok).toBe(true);
+    expect(await inbox("alpha")).not.toContain(request);
+    w.clock.at += 60_000;
+    const all = await dm();
+    expect(all).toHaveLength(2);
+    expect(JSON.stringify(all[1])).toContain("T-1 on desk holds this work");
+    expect(JSON.stringify(all[1])).not.toContain("Waiting for a new answer");
+  }));
+
+it("replaces yesterday's card once, and an old press in flight reaches the same handoff", () =>
+  world(async (w) => {
+    const { enter, away, call, dm, host, press, count, inbox } = await setup(w);
+    host();
+    await call("handoff", ready);
+    expect(await dm()).toHaveLength(1);
+    w.clock.at += DAY_MS;
+    enter("alpha");
+    host();
+    away();
+    const all = await dm();
+    expect(all).toHaveLength(2);
+    expect(JSON.stringify(all[0])).toContain("A newer card");
+    expect(JSON.stringify(all[0])).not.toContain("button");
+    expect(JSON.stringify(all[1])).toContain("H-1.1");
+    w.clock.at += tenMinutes - 1;
+    enter("alpha");
+    host();
+    away();
+    w.clock.at += 1;
+    away();
+    expect(await dm()).toHaveLength(2);
+    expect((await inbox("alpha")).filter((s: string) => s === request)).toHaveLength(1);
+    press();
+    press();
+    expect(count()).toBe(1);
+    expect(JSON.stringify((await dm())[1])).toContain("Already opened T-1");
+  }));
+
+it("closes an ended session's unanswered request immediately and gives a checkpoint one day", () =>
+  world(async (w) => {
+    const { enter, call, away, dm, host, press, count } = await setup(w);
+    enter("gamma");
+    away();
+    await call("handoff", ready);
+    enter("gamma", true);
+    enter("alpha", true);
+    const shown = JSON.stringify(await dm());
+    expect(shown).not.toContain("H-2");
+    expect(shown).toContain("H-1");
+    w.clock.at += DAY_MS + 1;
+    host();
+    press();
+    expect(count()).toBe(0);
+    expect(JSON.stringify(await dm())).not.toContain("H-1");
+  }));
+
+it("can move an ended session's checkpoint at one day, but a later claim cannot take it", () =>
+  world(async (w) => {
+    const { enter, call, away, host, press, take, count } = await setup(w);
+    enter("gamma");
+    away();
+    for (const agent of ["alpha", "gamma"]) {
+      await call("handoff", { ...ready, agent });
+      enter(agent, true);
+    }
+    w.clock.at += DAY_MS;
+    host();
+    press();
+    press("move", "H-2.1");
+    expect(count()).toBe(2);
+    expect((await take()).ok).toBe(true);
+    w.clock.at++;
+    expect((await call("claim", { ...offer, task_id: "T-2", checkpoint: commit })).ok).toBe(false);
+    expect(w.get("T-2").state).toBe("canceled");
+  }));
+
+it("lets only the owner close ended work, leaving its agreements open with an ended party", () =>
+  world(async (w) => {
+    const { call, enter, host, press, take, end, news, page, card, away, inbox } = await setup(w);
+    host();
+    await call("handoff", ready);
+    press();
+    await take();
+    press("close", "H-1");
+    expect((await news()).body).toContain(left);
+    await end();
+    press("close", "H-1", "desk", "U2");
+    expect(page()).toContain("H-1 moved");
+    press("close", "H-1");
+    expect(page()).not.toContain("H-1 moved");
+    expect(JSON.stringify(await card())).not.toContain("H-1");
+    expect((await news()).body).not.toContain(left);
+    expect(w.cmd("U1", "D1", "back H-1")).toContain("No such");
+    const read = () => call("agreement", { agent: "beta", id: "A-1" });
+    expect((await read()).agreement).toMatchObject({
+      status: "agreed",
+      parties: [{ name: "T-1", state: "ended" }, { name: "beta" }],
+    });
+    away();
+    expect(await inbox("alpha")).toContain(request);
+    expect((await call("handoff", ready)).handoff).toBe("H-2");
+    nextDue(w.c);
+    w.clock.at += 2 * DAY_MS;
+    enter("beta", false, undefined, "acme/site");
+    sweep(w.c, DAY_MS, null);
+    expect((await read()).agreement.parties[0]).toMatchObject({ name: "T-1", state: "ended" });
+  }));
+
+it("names work finished elsewhere and offers only Close if the original session ended", () =>
+  world(async (w) => {
+    const { enter, call, away, press, take, end, host, card } = await setup(w);
+    host();
+    await call("handoff", ready);
+    press();
+    await take();
+    await end();
+    expect(away()).toContain("alpha finished on desk");
+    expect(JSON.stringify(await card())).toContain("Close");
+    enter("alpha", true);
+    const shown = JSON.stringify(await card());
+    expect(shown).toContain("Close");
+    expect(shown).not.toContain("Take back");
+    press("close", "H-1");
+    expect(JSON.stringify(await card())).not.toContain("H-1");
+  }));
+
+it("retires a week of ended sessions and forgotten results, keeping only the open commute", () =>
+  world(async (w) => {
+    const { enter, call, away, press, take, end, host, dm, page } = await setup(w);
+    nextDue(w.c);
+    host();
+    await call("handoff", ready);
+    press();
+    await take();
+    await end();
+    enter("alpha", true);
+    for (let day = 1; day <= 7; day++) {
+      w.clock.at += DAY_MS + 1;
+      enter("lead-" + day);
+      away();
+      if (day < 7) enter("lead-" + day, true);
+      await dm();
+      sweep(w.c, DAY_MS, null);
+    }
+    const latest = JSON.stringify((await dm()).at(-1));
+    expect(latest).toContain("lead-7");
+    expect(latest).not.toContain("lead-6");
+    expect(latest).not.toContain("H-1");
+    expect(page()).not.toContain("H-1 from");
+    expect(rows(w.c, "SELECT name FROM handoffs")).toEqual([{ name: "lead-7" }]);
+    expect(rows(w.c, "SELECT id FROM tasks")).toEqual([]);
+    expect(rows(w.c, "SELECT context_id FROM slack_threads WHERE context_id GLOB 'H-*'")).toHaveLength(1);
   }));

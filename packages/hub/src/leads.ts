@@ -48,7 +48,7 @@ export function roster(
     c,
     `SELECT h.*,d.name AS current,s.channel,s.thread_ts,t.assignee,t.state
     FROM handoffs h LEFT JOIN directory d ON d.address=h.address LEFT JOIN tasks t ON t.id=h.task
-    LEFT JOIN slack_threads s ON s.context_id=h.card WHERE h.owner=? AND h.returned IS NULL`,
+    LEFT JOIN slack_threads s ON s.context_id=h.card WHERE h.owner=? AND h.closed IS NULL`,
     viewer,
   );
   for (const a of leads) {

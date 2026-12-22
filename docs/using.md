@@ -91,6 +91,10 @@ At home, open the laptop. Its session hears to leave the work to the desktop and
 since the checkpoint. Type `/hypha back H-1` to ask the desktop to finish. Read its result on the card
 and press **Take back**. Your session gets the branch to take up. Check your local changes first.
 
+On your next trip, ask again. Check the time beside an earlier answer before you use it.
+For work that finished elsewhere, **Close** leaves its open agreements with the ended task
+and gives nothing back. You can ask the laptop lead again.
+
 Lost contact on the way out? Look in **Leads** for the age of a prepared handoff and open its Slack
 card there. Without a checkpoint, reconnect and ask again. Even away, a session can still write and push.
 

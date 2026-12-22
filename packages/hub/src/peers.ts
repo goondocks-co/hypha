@@ -136,7 +136,7 @@ export async function peers(
   const handoff = first(
     c,
     `SELECT h.number,h.moved,t.id,t.assignee FROM handoffs h JOIN tasks t ON t.id=h.task
-  WHERE address=? AND moved IS NOT NULL AND returned IS NULL`,
+  WHERE address=? AND moved IS NOT NULL AND closed IS NULL`,
     address,
   );
   const moved = Number(handoff?.number);

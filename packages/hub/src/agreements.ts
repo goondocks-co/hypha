@@ -431,7 +431,7 @@ function write(
   if (closed || s.say === "propose") {
     for (const r of rows(
       c,
-      `SELECT DISTINCT card FROM handoffs WHERE returned IS NULL AND
+      `SELECT DISTINCT card FROM handoffs WHERE closed IS NULL AND
       COALESCE(CASE WHEN moved IS NOT NULL THEN task END,address) IN (SELECT value FROM json_each(?))`,
       JSON.stringify(parties.map((p) => p.address)),
     ))

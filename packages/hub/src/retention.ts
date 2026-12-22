@@ -1,6 +1,7 @@
 // Workspace housekeeping. Each statement touches at most one batch, even if one task has years of history.
 import { BUDGET_WINDOW_MS, TERMINAL_STATES } from "@hypha/protocol";
 import { MEMBERS_FRESH_MS, PERSON_FRESH_MS } from "./channels";
+import { expire } from "./handoffs";
 import { first, rows, type Ctx } from "./db";
 
 export const DAY_MS = 86_400_000;
@@ -22,6 +23,7 @@ export function sweep(c: Ctx, retainMs: number, projectingThread: string | null)
   const now = c.now();
   if (now < nextDue(c)) return;
   const cutoff = now - retainMs;
+  const expired = expire(c, null, cutoff, BATCH);
   const handoffs = dropHandoffs(c, cutoff, projectingThread);
   const old = dropTasks(c, cutoff, projectingThread);
   const conversations = dropConversations(c, cutoff, projectingThread);
@@ -29,16 +31,18 @@ export function sweep(c: Ctx, retainMs: number, projectingThread: string | null)
   const transient = dropTransient(c, now, cutoff);
   c.sql.exec(
     "UPDATE meta SET v = ? WHERE k = 'retention_due'",
-    String(now + (handoffs || old || conversations || accounting || transient ? CONTINUE_MS : SWEEP_INTERVAL_MS)),
+    String(
+      now + (expired || handoffs || old || conversations || accounting || transient ? CONTINUE_MS : SWEEP_INTERVAL_MS),
+    ),
   );
 }
 
-// Several leads share one card. Keep the thread and its place on the page until the last one returns.
+// Several leads share one card. Keep the thread and its place on the page until the last handoff closes.
 function dropHandoffs(c: Ctx, cutoff: number, projectingThread: string | null): boolean {
   const expired = rows(
     c,
     `DELETE FROM handoffs WHERE number IN (SELECT number FROM handoffs
-    WHERE returned < ? AND card IS NOT ? AND NOT EXISTS
+    WHERE closed < ? AND card IS NOT ? AND NOT EXISTS
     (SELECT 1 FROM slack_outbox WHERE context_id=handoffs.card) LIMIT ${BATCH}) RETURNING card`,
     cutoff,
     projectingThread,
@@ -56,7 +60,7 @@ function dropTasks(c: Ctx, cutoff: number, projectingThread: string | null): boo
   const candidates = rows(
     c,
     `SELECT id FROM tasks WHERE state IN (${TERMINAL}) AND updated_at < ?
-    AND NOT EXISTS (SELECT 1 FROM handoffs WHERE task=tasks.id)
+    AND NOT EXISTS (SELECT 1 FROM handoffs WHERE task=tasks.id AND moved IS NOT NULL AND closed IS NULL)
     AND context_id IS NOT ? ORDER BY updated_at, id LIMIT ${BATCH}`,
     cutoff,
     projectingThread,
@@ -117,7 +121,7 @@ function dropConversations(c: Ctx, cutoff: number, projectingThread: string | nu
   const old = rows(
     c,
     `SELECT id FROM conversations WHERE last_at < ? AND NOT EXISTS
-    (SELECT 1 FROM participants WHERE conversation=conversations.id AND address LIKE 'T-%') AND (closing=1 OR NOT EXISTS (
+    (SELECT 1 FROM participants p JOIN handoffs h ON h.task=p.address WHERE p.conversation=conversations.id AND h.closed IS NULL) AND (closing=1 OR NOT EXISTS (
     SELECT 1 FROM agreements a JOIN json_each(a.members) m JOIN participants p ON p.member=m.value
     JOIN directory d ON d.address=p.address WHERE a.conversation=conversations.id AND a.closed=0
     AND (d.available OR json_type(d.card,'$.ended') IS NOT 'true'))) ORDER BY last_at LIMIT ${BATCH}`,
