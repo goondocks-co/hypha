@@ -255,7 +255,7 @@ export function run(s: Settings, taskId: string, waited?: Waiting): Run {
   // unread and the wait stays kept, so the host tries again.
   const owed = new Map<number, InboxItem>();
   try {
-    const kept = mail.read(s, taskId, (f) =>
+    const kept = mail.read(s.tasksDir, taskId, (f) =>
       s.log(`${taskId} what had arrived for it makes no sense, and is kept in ${f}`),
     );
     for (const x of [...(waited?.arrived ?? []), ...kept]) if (written(x)) owed.set(x.id, x);
@@ -279,7 +279,7 @@ export function run(s: Settings, taskId: string, waited?: Waiting): Run {
   const deliver = (item: InboxItem) => {
     if (had.has(item.id)) return;
     // Written down before anything else: when that fails, the item stays unread and comes again.
-    if (written(item)) mail.keep(s, taskId, [...owed.values(), item]);
+    if (written(item)) mail.keep(s.tasksDir, taskId, [...owed.values(), item]);
     had.add(item.id);
     if (written(item)) owed.set(item.id, item);
     inbox.push(item);
@@ -342,7 +342,7 @@ async function go(
   /** Write down where that stands. When it cannot be, the next run is told again what this one has dealt with. */
   const note = () => {
     try {
-      mail.keep(s, taskId, [...owed.values()]);
+      mail.keep(s.tasksDir, taskId, [...owed.values()]);
     } catch (e) {
       log(`could not write down what it has read: ${String(e).slice(0, 160)}`);
     }
@@ -391,7 +391,7 @@ async function go(
     // and before anything is done with the wait.
     if (r.ok && waited.arrived.length)
       try {
-        mail.keep(s, taskId, [...owed.values()]);
+        mail.keep(s.tasksDir, taskId, [...owed.values()]);
       } catch (e) {
         acknowledge(false);
         return {
@@ -649,7 +649,7 @@ async function go(
       return { task: taskId, ended: "lost", detail: r.message };
     }
     try {
-      mail.drop(s, taskId); // the task has ended, so what it had not read is for nobody
+      mail.drop(s.tasksDir, taskId); // the task has ended, so what it had not read is for nobody
     } catch (e) {
       // The hub has the result all the same. The hourly look takes the file away.
       log(`could not take away what had arrived for it: ${String(e).slice(0, 160)}`);

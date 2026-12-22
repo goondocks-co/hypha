@@ -9,6 +9,8 @@ release they lead to.
 
 - A message or an answer that reaches a task while its agent is in the middle of a turn is no longer lost if the
   host stops before the agent has dealt with it. The agent is given it when the host goes on.
+- A machine that is linked to another hub no longer mixes up the two hubs' tasks of the same number. Each hub's
+  tasks are kept in a folder of their own, and unfinished ones are found again when the machine is linked back.
 
 ## v0.20.0 — 2026-12-22
 

@@ -10,7 +10,7 @@ import { fitness } from "./fit";
 import { accounts as findAccounts, keyOf, shown as folderShown, ticked } from "./accounts";
 import { found, projects, pushable, runs, sweep } from "./git";
 import { waits } from "./waiting";
-import { folders, host, serve } from "./host";
+import { host, serve } from "./host";
 import { connect, hubSaid, releaseOf } from "./hub";
 import { ghSignedIn, remotes } from "./remotes";
 import { clear as clearMail } from "./mail";
@@ -20,6 +20,7 @@ import { pick } from "./sandbox";
 import { shown as keptSecrets } from "./secrets";
 import { relay } from "./sandbox/relay";
 import { acpTurn } from "./acp-turn";
+import { leftElsewhere, tasksDirOf } from "./tasks-dir";
 import { tether } from "./tether";
 import { STORED_PATHS, storedFolders, withFolders } from "./tree";
 import { STOP, kept, startsSoon, stepFailure, unit } from "./service";
@@ -461,8 +462,15 @@ if (cmd === "run") {
           ? "This machine's sign-in is no longer good. Run: hypha-host link"
           : `The hub refused this machine: ${who.message}`,
       );
-  const at = folders(state(), home());
-  mkdirSync(at.tasksDir, { recursive: true, mode: 0o700 });
+  let tasksDir: string;
+  try {
+    tasksDir = tasksDirOf(state(), { hub: cfg.hub!, workspace: signedIn!.workspace });
+  } catch (e) {
+    tasksDir = await giveUp(`Which hub the tasks kept here are of could not be read: ${String(e).slice(0, 200)}`);
+  }
+  const at = { tasksDir, secretsDir: join(home(), "secrets") };
+  for (const dir of leftElsewhere(state(), tasksDir))
+    log(`unfinished tasks of a hub this machine was linked to before are kept in ${dir}, for when it is linked back`);
   const sandbox = pick(state()),
     cannotConfine = await sandbox.missing();
   if (cannotConfine) log(`This machine cannot sandbox tasks: ${cannotConfine}`);
@@ -702,9 +710,7 @@ if (cmd === "run") {
       here: (task: string) => h.running().includes(task) || h.waiting().includes(task) || waits(at.tasksDir, task),
       log,
     };
-    await clearMail({ tasksDir: at.tasksDir, hubUrl, workspace: signedIn!.workspace }, { ...look, ended }).catch((e) =>
-      log(`clearing up: ${String(e).slice(0, 160)}`),
-    );
+    await clearMail(at.tasksDir, { ...look, ended }).catch((e) => log(`clearing up: ${String(e).slice(0, 160)}`));
     await clearLeft(at.tasksDir, {
       ...look,
       said: async (task, run, text) =>
