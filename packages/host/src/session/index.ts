@@ -382,14 +382,15 @@ function watch(k: string): () => boolean {
 type Listed = place.Entry & { off?: never };
 
 function due(e: Listed) {
-  return !!e.seen && Date.now() - (e.newsAt ?? 0) >= 120_000;
+  // Without a mark nothing was heard yet: the first asking failed, and a long first turn asks again.
+  return e.seen !== false && Date.now() >= (e.askAfter ?? 0) && Date.now() - (e.newsAt ?? 0) >= 120_000;
 }
 
 /** Only the hook that gives the words to the model may advance the mark. A late
  * answer cannot undo a more recent one or bring back a session that has gone. */
 async function peers(k: string, e: Listed, at: At, turn = false, stop?: AbortSignal) {
   if (e.kind !== "session" || e.mode !== "reachable" || e.seen === false || (turn && !due(e))) return;
-  if (Date.now() < (e.askAfter ?? 0)) return;
+  if (!turn && Date.now() < (e.askAfter ?? 0)) return;
   const a = await ask(
     at,
     e.harness ?? "",

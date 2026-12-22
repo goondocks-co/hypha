@@ -156,6 +156,17 @@ export const addressed = (c: Ctx, agent: string, contextId: string): boolean =>
     contextId,
   );
 
+/** Whether one agent has written to another in this thread. */
+export const wrote = (c: Ctx, from: string, to: string, contextId: string): boolean =>
+  !!first(
+    c,
+    `SELECT 1 FROM events e JOIN tasks t ON t.id = e.task_id WHERE t.context_id = ? AND e.type = 'message'
+    AND e.actor = ? AND lower(json_extract(e.data, '$.to')) = ? LIMIT 1`,
+    contextId,
+    `agent:${from}`,
+    to,
+  );
+
 /** What is waiting for an agent. Items come back on every read until their ids are passed in `ack`. */
 export function inbox(c: Ctx, agent: string, ack: number[] = [], root?: string): InboxItem[] {
   const subtree =

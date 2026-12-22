@@ -22,17 +22,30 @@ function attached(c: Ctx) {
 /** Slack is asked about this many channels at once, and waited for no longer than this in all. */
 const AT_ONCE = 6;
 const LEARN_MS = 5_000;
+/** When each channel was last asked about, in this object's life. Those that never answer must not keep the rest waiting. */
+const tried = new WeakMap<Ctx, Map<string, number>>();
 
 /** Learn who is in the channels that matter. One that Slack has not answered for by then stays unconfirmed, which
  * hides what is shared through it: a slow Slack must not hold up a person's own list or page. */
 export async function learn(c: Ctx, read?: channels.Read, project?: string, ms = LEARN_MS) {
   if (!read) return;
   const needed = attached(c).filter((a) => !project || a.project === project.toLowerCase());
-  const waiting = [...new Set(needed.map((a) => a.channel))];
+  await learnChannels(c, read, [...new Set(needed.map((a) => a.channel))], ms);
+}
+
+export async function learnChannels(c: Ctx, read: channels.Read, wanted: string[], ms = LEARN_MS) {
+  const turns = tried.get(c) ?? new Map<string, number>();
+  tried.set(c, turns);
+  const waiting = wanted.sort((a, b) => (turns.get(a) ?? 0) - (turns.get(b) ?? 0));
+  let turn = Math.max(0, ...turns.values());
   let late = false,
     timer: ReturnType<typeof setTimeout> | undefined;
   const reading = Array.from({ length: Math.min(AT_ONCE, waiting.length) }, async () => {
-    while (!late && waiting.length) await channels.learnMembers(c, read, waiting.shift()!);
+    while (!late && waiting.length) {
+      const channel = waiting.shift()!;
+      turns.set(channel, ++turn);
+      await channels.learnMembers(c, read, channel);
+    }
   });
   const end = new Promise<void>((done) => {
     timer = setTimeout(done, ms);

@@ -218,7 +218,8 @@ Talk between people in a task's thread stays there. A reply in a conversation go
 ### Leads and conversations
 
 A session leading its own work can say what it is doing with `declare` and `working_on`. The hub keeps that
-line and when it was said apart from the agent card. A hook can ask `GET /hook/peers` for the other leads in
+line and when it was said apart from the agent card, until the session says another, moves to another project,
+ends, or has been silent so long that its name went to someone else. A hook can ask `GET /hook/peers` for the other leads in
 the project, the tasks under way and the session's conversations. Giving back the `x-hypha-seen` mark as
 `seen` asks for leads that came, ended or changed what they are doing. With `turn=1` only new or changed
 lines of work come through. The mark leaves other news for the next call between turns. That call also

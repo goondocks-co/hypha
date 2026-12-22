@@ -287,6 +287,30 @@ it("asks Slack about several channels at once, only those of a named project, an
     expect(directory.knows(w.c, "U1", "U2", "acme/repo-3")).toBe(false);
   }));
 
+it("comes to every channel in time though the first ones never answer", () =>
+  world(async (w) => {
+    for (let i = 0; i < 9; i++) w.cmd("U1", "C" + i, "project add acme/repo-" + i);
+    const read = async (_method: string, p: Record<string, string>) =>
+      Number(p.channel!.slice(1)) < 6 ? new Promise<never>(() => {}) : { ok: true, members: ["U1", "U2"] };
+    const known = () => directory.knows(w.c, "U1", "U2", "acme/repo-8");
+    await directory.learn(w.c, read, undefined, 20);
+    expect(known()).toBe(false);
+    await directory.learn(w.c, read, undefined, 20);
+    expect(known()).toBe(true);
+  }));
+
+it("does not let a late answer of Slack bring back someone a newer one had left out", () =>
+  world(async (w) => {
+    w.cmd("U1", "C1", "project add acme/app");
+    let late = (_: Record<string, unknown>) => {};
+    const first = directory.learn(w.c, () => new Promise((done) => (late = done)));
+    w.clock.at += 1;
+    await directory.learn(w.c, async () => ({ ok: true, members: ["U1"] }));
+    late({ ok: true, members: ["U1", "U2"] });
+    await first;
+    expect(directory.knows(w.c, "U1", "U2", "acme/app")).toBe(false);
+  }));
+
 it("keeps a few marks for each reader, however often the others change", () =>
   world(async (w) => {
     const { ann, poll } = await reader(w);
