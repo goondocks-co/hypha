@@ -9,6 +9,7 @@ import type { Folder } from "./git";
 import type { TaskPreview } from "./host";
 import type { models } from "./models";
 import { PRESETS, problem, put, remove, shown, type Secret } from "./secrets";
+import type { Plugin } from "./claude-plugin";
 import { isChannel } from "./update";
 
 export interface PageDeps {
@@ -62,6 +63,8 @@ export interface PageDeps {
     updates: string;
     /** What the last update said, when it could not be made. */
     updateFailed: string | null;
+    /** Hypha's plugin in Claude Code as the updater last found it (claude-plugin.ts). Null: nothing to say. */
+    plugin: Plugin | null;
     /** What to say while a newer program is in place and this host is still the old one. */
     newer: string | null;
     /** The release the hub said it is, and what to say when that is older than this program works with. */
@@ -575,6 +578,17 @@ function overview() {
     ...(state.displayName ? [fact("Signed in as", state.displayName)] : []),
     fact(state.displayName ? "Hub" : "Signed in to the hub", c.hub, state.hub ? "Hypha " + state.hub : ""),
     fact("This program", "hypha-host " + state.version, state.updates),
+    ...(state.plugin
+      ? [
+          fact(
+            "Claude Code plugin",
+            { current: "Current", updated: "Updated", left: "Left as it is", failed: "Not updated", ahead: "Ahead" }[
+              state.plugin.state
+            ],
+            state.plugin.line.replace("Claude Code plugin: ", ""),
+          ),
+        ]
+      : []),
   );
   const tasks = new Map([...state.tasks, ...state.waitingTasks].map((t) => [t.task, t]));
   const rows = [];
@@ -666,6 +680,8 @@ function overview() {
   issue("Host not listed", state.unlisted);
   issue("Hub needs an update", state.hubOld);
   issue("Update failed", state.updateFailed);
+  issue("Claude Code plugin was not updated", state.plugin?.state === "failed" ? state.plugin.line : null);
+  issue("Claude Code plugin is ahead of this program", state.plugin?.state === "ahead" ? state.plugin.line : null);
   issue("A newer program is waiting", state.newer);
   issue(
     "This machine cannot sandbox tasks",

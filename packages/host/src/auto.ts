@@ -3,15 +3,18 @@
 // the network nothing itself. The updater is this program, started apart from what started it; it takes a
 // lock, moves to the newest release on the person's channel the way `hypha-host update` does (update.ts),
 // and writes down what it did, which is what the host's page, `hypha-host update --check` and a session's
-// status then say. A host that is running moves onto a new file once nothing is running on it (see `mover`).
+// status then say. Once the program is the newest, the same run brings Hypha's plugin in Claude Code up to
+// it (claude-plugin.ts). A host that is running moves onto a new file once nothing is running on it (see `mover`).
 //
 // Never from a checkout, never back to an older release, never inside a task, and not at all once the person
 // has turned it off. Everything it writes is in the state folder, beside the host's log.
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { claudePlugin, clearFolders, type Look, type Plugin } from "./claude-plugin";
 import { home, state } from "./config";
 import { exists as alive } from "./session/alive";
-import { clearStaged, isChannel, update, type Channel, type Outcome, type Want } from "./update";
+import { endFamily } from "./tree";
+import { clearStaged, isChannel, isRelease, newer, update, type Channel, type Outcome, type Want } from "./update";
 
 const DAY = 24 * 60 * 60 * 1000;
 /** How long after an update that could not be made the next one is started. */
@@ -154,6 +157,8 @@ export interface Last {
   channel: Channel;
   /** The version of the program that looked. */
   was: string;
+  /** How Hypha's plugin in Claude Code stood when it was last looked at. */
+  plugin?: Plugin;
 }
 
 export function last(dir: string = state()): Last | null {
@@ -170,13 +175,17 @@ export interface Run extends Pick<Want, "current" | "self" | "built" | "force"> 
   dir?: string;
   /** The update itself. A test gives one that asks no network. */
   run?: (w: Want) => Promise<Outcome>;
+  /** Where Claude Code is looked for, to bring its Hypha plugin up to the program. Left out: it is not looked at. */
+  claude?: Pick<Look, "env" | "limits">;
 }
 
 /**
  * One update at a time on a machine, and what it did written down: `hypha-host update` and the updater a
  * command started both go through here. Returns null when another update holds the lock, and nothing was done.
+ * The plugin is looked at while the lock is still held, and only once the program is the newest; whatever
+ * becomes of that, the program's own update stands as it was.
  */
-export async function locked(o: Run): Promise<Outcome | null> {
+export async function locked(o: Run): Promise<(Outcome & { plugin?: Plugin }) | null> {
   const dir = o.dir ?? state(),
     at = files(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -209,7 +218,10 @@ export async function locked(o: Run): Promise<Outcome | null> {
         // Then it is tried again in a day.
       }
     }
-    if (held.owned()) {
+    // What the last look at the plugin found still holds when this run does not look.
+    const before = last(dir)?.plugin;
+    const keep = (plugin: Plugin | undefined) => {
+      if (!held.owned()) return;
       const kept: Last = {
         at: new Date().toISOString(),
         ok: r.ok,
@@ -218,6 +230,7 @@ export async function locked(o: Run): Promise<Outcome | null> {
         latest: r.latest ?? null,
         channel: o.channel,
         was: o.current,
+        ...(plugin && { plugin }),
       };
       // Whole or not at all: the page and a session's status read it while it is written. What was done
       // is done whether or not it could be written down.
@@ -228,15 +241,23 @@ export async function locked(o: Run): Promise<Outcome | null> {
       } catch {
         rmSync(tmp, { force: true });
       }
-    }
-    return r;
+    };
+    // The program's own update is written down first: a run that is ended while at the plugin leaves it.
+    keep(before);
+    const version = r.updated ? r.latest : o.current;
+    const newest = r.ok && !!version && isRelease(version) && !(r.latest && newer(r.latest, version));
+    if (!o.claude || !o.built || !newest || !held.owned()) return r;
+    const plugin =
+      (await claudePlugin({ ...o.claude, program: version!, ...(r.release && { release: r.release }) })) ?? undefined;
+    keep(plugin);
+    return { ...r, ...(plugin && { plugin }) };
   } finally {
     held.release();
   }
 }
 
 /** The updater a command started (`hypha-host update --background`). It says nothing: what it did is in its file. */
-export async function background(o: Omit<Run, "channel" | "force"> & { homeDir?: string }): Promise<Outcome | null> {
+export async function background(o: Omit<Run, "channel" | "force"> & { homeDir?: string }): ReturnType<typeof locked> {
   const w = wish(o.homeDir);
   // Turned off, or a checkout, since it was started: then there is nothing to do, and nothing to write down.
   if (!o.built || !w.on) return null;
@@ -244,8 +265,9 @@ export async function background(o: Omit<Run, "channel" | "force"> & { homeDir?:
 }
 
 /**
- * End an updater that is running and clear what it had downloaded: `hypha-host uninstall` leaves nothing of
- * Hypha running. Returns whether one was ended. `is` says whether a process is this program.
+ * End an updater that is running, with what it started (Claude Code, and the git that runs), and clear what it
+ * had downloaded: `hypha-host uninstall` leaves nothing of Hypha running. Returns whether one was ended. `is`
+ * says whether a process is this program.
  */
 export function end(o: { dir?: string; self?: string; is: (pid: number) => boolean }): boolean {
   const at = files(o.dir ?? state()),
@@ -253,7 +275,7 @@ export function end(o: { dir?: string; self?: string; is: (pid: number) => boole
   let ended = false;
   if (pid && pid !== process.pid && o.is(pid)) {
     try {
-      process.kill(pid, "SIGKILL");
+      endFamily(pid);
       ended = true;
       // Until it has gone, Windows will not remove the download it holds open.
       for (let n = 0; n < 30 && alive(pid); n++) Bun.sleepSync(100);
@@ -261,6 +283,7 @@ export function end(o: { dir?: string; self?: string; is: (pid: number) => boole
       // gone by itself
     }
   }
+  if (ended) clearFolders(pid!);
   if (!holder(at.lock) || ended) rmSync(at.lock, { force: true });
   // Whatever its number, a download whose run was this updater is nobody's now.
   if (o.self) clearStaged(o.self, (p) => p !== pid && alive(p));
@@ -284,6 +307,8 @@ export interface Standing {
   failed: string | null;
   /** One line for a person, starting "Updates:". */
   line: string;
+  /** Hypha's plugin in Claude Code, as the updater last found it. Null: nothing to say, or updates are off. */
+  plugin: Plugin | null;
 }
 
 /**
@@ -297,7 +322,7 @@ export function standing(o: { built: boolean; dir?: string; homeDir?: string; no
     w = wish(homeDir),
     l = last(dir),
     on = o.built && w.on,
-    base = { on, channel: w.channel, last: l };
+    base = { on, channel: w.channel, last: l, plugin: (on && l?.plugin) || null };
   if (!o.built)
     return {
       ...base,
@@ -345,6 +370,8 @@ export function mover(o: {
   same: () => boolean;
   /** Nothing running, waiting or being decided. */
   idle: () => boolean;
+  /** Is an update still at work here? Where the system ends what a host started, stopping now would end it. */
+  updating?: () => boolean;
   /** Is this host started again when it stops? */
   kept: boolean;
   /** Is this a moment to stop at? Where what starts it again does so only at set times (Windows). */
@@ -368,6 +395,8 @@ export function mover(o: {
         );
       if (!o.idle())
         return say("a newer hypha-host is in place; this host moves to it once no task is running or waiting here");
+      if (o.updating?.())
+        return say("a newer hypha-host is in place; this host moves to it once the update at work here is done");
       if (o.when && !o.when())
         return say("a newer hypha-host is in place; this host moves to it just before it is next started");
       gone = true;

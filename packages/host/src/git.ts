@@ -209,27 +209,35 @@ async function spawned(
 const OWN = "^(core\\.sshcommand|http\\.(.+\\.)?lowspeed(limit|time))$";
 let chosen: { at: number; value: Promise<{ ssh: string; paced: boolean }> } | undefined;
 function ownChoices(): Promise<{ ssh: string; paced: boolean }> {
-  if (!chosen || Date.now() - chosen.at > 60_000)
-    chosen = {
-      at: Date.now(),
-      // Ends with 1 when nothing matches, which is the usual answer.
-      value: spawned(null, ["config", "--get-regexp", OWN], 10_000, process.env).then(
-        (r) => {
-          const lines = r.code === 0 ? r.out.split("\n") : [];
-          return {
-            // The last one said is the one git uses.
-            ssh:
-              lines
-                .findLast((l) => /^core\.sshcommand /i.test(l))
-                ?.replace(/^\S+ /, "")
-                .trim() ?? "",
-            paced: lines.some((l) => /^http\..*lowspeed(limit|time) /i.test(l)),
-          };
-        },
-        () => ({ ssh: "", paced: false }),
-      ),
-    };
+  if (!chosen || Date.now() - chosen.at > 60_000) chosen = { at: Date.now(), value: choicesIn(null, process.env) };
   return chosen.value;
+}
+
+const choicesIn = (cwd: string | null, env: Record<string, string | undefined>) =>
+  // Ends with 1 when nothing matches, which is the usual answer.
+  spawned(cwd, ["config", "--get-regexp", OWN], 10_000, env).then(
+    (r) => {
+      const lines = r.code === 0 ? r.out.split("\n") : [];
+      return {
+        // The last one said is the one git uses.
+        ssh:
+          lines
+            .findLast((l) => /^core\.sshcommand /i.test(l))
+            ?.replace(/^\S+ /, "")
+            .trim() ?? "",
+        paced: lines.some((l) => /^http\..*lowspeed(limit|time) /i.test(l)),
+      };
+    },
+    () => ({ ssh: "", paced: false }),
+  );
+
+/** `unattended` for another program that runs git, from a folder: with the choices git finds from there. */
+export async function unattendedIn(
+  cwd: string,
+  env: Record<string, string | undefined>,
+): Promise<Record<string, string | undefined>> {
+  const own = await choicesIn(cwd, env);
+  return unattended(env, own.ssh, true, own.paced);
 }
 
 const run = async (cwd: string | null, args: string[], ms: number): Promise<Ran> => {

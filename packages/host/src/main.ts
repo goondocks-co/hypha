@@ -25,6 +25,7 @@ import { STOP, kept, startsSoon, stepFailure, unit } from "./service";
 import { leave, session } from "./session";
 import { program } from "./session/alive";
 import { holder, other, ours } from "./single";
+import { lineFor, resultFor } from "./claude-plugin";
 import { background, begin, end, files, holder as updating, locked, mover, standing, wish } from "./auto";
 import { clearOld, isChannel, update } from "./update";
 import { BUILT, VERSION } from "./version";
@@ -109,7 +110,7 @@ if (cmd === "hub") process.exit(await (await import("./hubtool")).main(rest));
 // current, which may be what mends it. Nobody reads what it says: what it did is written down, and shown by
 // `update --check`, the host's page and a session's status.
 if (cmd === "update" && rest.length === 1 && rest[0] === "--background") {
-  await background({ current: VERSION, self: process.execPath, built: BUILT });
+  await background({ current: VERSION, self: process.execPath, built: BUILT, claude: { env: process.env } });
   process.exit(0);
 }
 try {
@@ -313,7 +314,8 @@ if (cmd === "update") {
     want = { channel, force: rest.includes("--force"), current: VERSION, self: process.execPath, built: BUILT };
   // Looking changes nothing, so it needs no lock. A move is one at a time on a machine, with the updater
   // the program starts by itself, and is written down as that one's are.
-  const r = check || !BUILT ? await update({ ...want, check }) : await locked(want);
+  const r: Awaited<ReturnType<typeof locked>> =
+    check || !BUILT ? await update({ ...want, check }) : await locked({ ...want, claude: { env: process.env } });
   if (!r) {
     console.error(
       `Another update is at work on this machine (process ${updating(files().lock) ?? "unknown"}). Nothing was done; try again in a few minutes.`,
@@ -321,8 +323,14 @@ if (cmd === "update") {
     process.exit(1);
   }
   (r.ok ? console.log : console.error)(r.note);
+  const told = resultFor(r.plugin, process.env);
+  if (told) console.log(told);
   // And what the program does by itself here, and how its last try went.
-  if (check) console.log(standing({ built: BUILT }).line);
+  if (check) {
+    const s = standing({ built: BUILT }),
+      plugin = lineFor(s.plugin, process.env);
+    console.log(plugin ? `${s.line}\n${plugin}` : s.line);
+  }
   process.exit(r.ok ? 0 : 1);
 }
 
@@ -571,6 +579,7 @@ if (cmd === "run") {
   const move = mover({
     same: BUILT ? program(process.execPath) : () => true,
     idle: () => h.quiet(),
+    updating: () => updating(files().lock) !== null,
     kept: !!process.env.HYPHA_SERVICE,
     ...(windows && { when: startsSoon }),
     go: stopping,
@@ -606,6 +615,7 @@ if (cmd === "run") {
             version: VERSION,
             updates: updates.line,
             updateFailed: updates.failed,
+            plugin: updates.plugin,
             newer: move.waiting(),
             hub: await hubIs.release(),
             hubOld: hubIs.old(),

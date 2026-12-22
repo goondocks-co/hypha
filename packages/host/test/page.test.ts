@@ -67,6 +67,7 @@ const facts = {
   version: "0.1.0",
   updates: "Updates: automatic, on the stable channel, looked for at most once a day. Not looked for yet.",
   updateFailed: null,
+  plugin: null,
   newer: null,
   hub: "0.5.0",
   hubOld: null,
