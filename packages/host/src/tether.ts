@@ -27,6 +27,19 @@ export function tether([cwd, , ...command]: string[]): void {
     console.error("hypha: tether <folder> -- <command...>");
     process.exit(125);
   }
+  // Signals are listened for before the lead is started: one that came between the two would end this alone and
+  // leave the lead running with nothing holding it. They are answered once this function has returned, when the
+  // lead is there.
+  //
+  // The host asks a turn to end by interrupting it, which the harness itself answers: passed to the lead alone,
+  // as the host sent it before there was anything between them.
+  process.on("SIGINT", () => void (ended || child.kill("SIGINT")));
+  // And it ends a lead outright by ending this: the lead and all it started go first.
+  for (const signal of ["SIGTERM", "SIGHUP"] as const)
+    process.on(signal, () => {
+      all("SIGKILL");
+      process.exit(137);
+    });
   // On macOS and Linux the lead leads a group of its own, so that it and what it started can be ended as one.
   // Windows ends a tree by its first process (`taskkill /T`), and there a group of its own would be a window.
   const child = spawn(command[0]!, command.slice(1), {
@@ -68,15 +81,6 @@ export function tether([cwd, , ...command]: string[]): void {
     ended = true;
     process.exit(code ?? (signal === "SIGINT" ? 130 : 137));
   });
-  // The host asks a turn to end by interrupting it, which the harness itself answers: passed to the lead alone,
-  // as the host sent it before there was anything between them.
-  process.on("SIGINT", () => void (ended || child.kill("SIGINT")));
-  // And it ends a lead outright by ending this: the lead and all it started go first.
-  for (const signal of ["SIGTERM", "SIGHUP"] as const)
-    process.on(signal, () => {
-      all("SIGKILL");
-      process.exit(137);
-    });
   // The pipe from the host. Nothing is ever written to it: its end is the host's end.
   void (async () => {
     try {
