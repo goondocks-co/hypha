@@ -10,6 +10,7 @@
 // Beside `waiting.json` (waiting.ts), which is for a run that has nothing running and still holds its claim.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { InboxItem } from "@hypha/protocol";
 import type { Work } from "./git";
 
 export interface Going {
@@ -36,6 +37,11 @@ export interface Going {
    * are totals for the session: a run that goes on in it reports what was used since, not all of it again.
    */
   counted?: { session: string; input: number; cached: number; written: number; output: number; costUsd?: number };
+  /**
+   * What arrived for the lead and no whole turn has dealt with yet. The hub was told that it was read, so it is
+   * nowhere else. It may have been part of the turn that was cut off: twice is better than not at all.
+   */
+  arrived?: InboxItem[];
 }
 
 const NAME = "going.json";

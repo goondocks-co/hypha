@@ -2213,6 +2213,74 @@ describe("a task that was cut off at work", () => {
     expect([existsSync(going.fileOf(w.settings.tasksDir, "T-1")), existsSync(dir)]).toEqual([false, false]);
   }, 30_000);
 
+  it("is given what had arrived for it and no whole turn had dealt with, and nothing it had dealt with", async () => {
+    // The first message is a turn of its own, which ends. The second is in the turn that is cut off, and the
+    // third comes during that turn, so no turn was ever given it.
+    const say2 = "echo two; until [ -e go ]; do sleep 0.05; done; " + say("VERDICT: done");
+    const d = harness(
+      [
+        atWork.replace("exec sleep 30", "sleep 1; " + say("VERDICT: done")),
+        say2,
+        "echo three; exec sleep 30",
+        say("VERDICT: done"),
+        say("VERDICT: done"),
+      ],
+      (line) => {
+        if (line === "ready") expect(r.deliver(item("message", { from: "pat", text: "First." }, 1))).toBe(true);
+        if (line === "two") {
+          expect(r.deliver(item("message", { from: "pat", text: "Second." }, 2))).toBe(true);
+          writeFileSync(join(w.settings.tasksDir, "T-1", "work", "go"), "");
+        }
+        if (line === "three") expect(r.deliver(item("answer", { by: "person:U1", text: "Third." }, 3))).toBe(true);
+      },
+    );
+    const w = world(d, hub(claimed(1, null)).h),
+      r = run(w.settings, "T-1");
+    // Before there is a folder to write it in it stays unread at the hub, which gives it again.
+    expect(r.deliver(item("message", { from: "pat", text: "Early." }, 9))).toBe(false);
+    const kept = () => (going.one(w.settings.tasksDir, "T-1")?.arrived ?? []).map((x) => x.id);
+    await until(() => kept().includes(3));
+    // On the disk while the turn runs: a host that is killed outright leaves exactly this.
+    expect(kept()).toEqual([2, 3]);
+    r.abandon("this host was stopped");
+    await r.done;
+    const again = run({ ...w.settings, hub: hub(claimed(2, here)).h }, "T-1");
+    expect((await again.done).ended).toBe("completed");
+    expect(d.prompts).toHaveLength(5);
+    expect(d.prompts[3]).toStartWith("The host this task runs on stopped");
+    expect(d.prompts[4]).toContain("Second.");
+    expect(d.prompts[4]).toContain("Third.");
+    expect(d.prompts[4]).not.toContain("First.");
+  }, 30_000);
+
+  it("is given a person's answer again when the turn that began with it was cut off", async () => {
+    // Read as the turn begins: from then on what was written down of the wait is gone.
+    let begun: unknown[] | undefined;
+    const d = harness(
+      [
+        say("VERDICT: blocked\\nQUESTION: Tabs or spaces?"),
+        "echo begun; sleep 0.2; " + atWork,
+        say("VERDICT: done"),
+        say("VERDICT: done"),
+      ],
+      (line) => {
+        if (line === "begun") begun = going.one(w.settings.tasksDir, "T-1")?.arrived;
+      },
+    );
+    const first = hub({ ...claimed(1, null), ask_human: () => ({ ok: true }) }),
+      w = world(d, first.h),
+      r = run(w.settings, "T-1");
+    await until(() => existsSync(join(w.settings.tasksDir, "T-1", "waiting.json")));
+    expect(r.deliver(item("answer", { by: "person:U1", text: "Spaces." }))).toBe(true);
+    await until(() => going.one(w.settings.tasksDir, "T-1")?.session === "s-7");
+    expect(existsSync(join(w.settings.tasksDir, "T-1", "waiting.json"))).toBe(false);
+    expect(begun).toMatchObject([{ kind: "answer" }]);
+    r.abandon("this host was stopped");
+    await r.done;
+    expect((await run({ ...w.settings, hub: hub(claimed(2, here)).h }, "T-1").done).ended).toBe("completed");
+    expect(d.prompts.at(-1)).toContain("Spaces.");
+  }, 30_000);
+
   it("is claimed again by the epoch its run held it by when its host asks for it, and goes on by the new one", async () => {
     const d = harness([atWork, commitAndSay("Finished it.\\nVERDICT: done")]);
     const { w, dir } = await cutOff(d);

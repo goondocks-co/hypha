@@ -920,6 +920,11 @@ the session, or its account is unticked or signed out, a new session begins in t
 ask, the commits, the decisions posted, and that its own changes are there. The task is one claim further
 on at the hub (a new epoch); it is the same piece of work to its lead.
 
+What arrives for the lead during a turn (a message, an answer) waits for the end of that turn. It is written
+into the same file before the hub is told that it was read, and goes from there once a turn that was given it
+has ended. While there is no folder to write it in, it stays unread at the hub. So a lead that was cut off may
+be given the same words twice, and never misses any.
+
 **A host that starts does not wait to be offered what it still holds.** `going.json` also keeps the epoch
 the run held the task by. A host that starts and finds one for a task the hub still has as this host's by
 that epoch (it was killed, or stopped for an update, and is back inside the two minutes) claims it again by

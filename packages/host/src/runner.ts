@@ -205,8 +205,8 @@ export interface Run {
   task: string;
   /** Whether the hub settled the claim and can drop the inbox offer. */
   acknowledged: Promise<boolean>;
-  /** Something from the inbox that is about this task. */
-  deliver(item: InboxItem): void;
+  /** Something from the inbox that is about this task. False: it would be lost if this host stopped now, so it stays unread. */
+  deliver(item: InboxItem): boolean;
   /**
    * What leads it and where: enough for its owner to take the session up by hand. The id once a turn has said
    * it; the account when the task runs on one of its owner's.
@@ -251,14 +251,15 @@ export function run(s: Settings, taskId: string, waited?: Waiting): Run {
   // What had arrived for it while it waited comes first. The hub gives again what it was not told was read.
   const inbox: InboxItem[] = [...(waited?.arrived ?? [])],
     had = new Set(inbox.map((x) => x.id)),
-    hooks: Hooks = {};
+    hooks: Hooks = { had };
   const claim = Promise.withResolvers<boolean>();
   const deliver = (item: InboxItem) => {
-    if (had.has(item.id)) return;
-    hooks.arrived?.(item);
+    if (had.has(item.id)) return hooks.arrived?.() ?? true;
     had.add(item.id);
     inbox.push(item);
+    const kept = hooks.arrived?.(item) ?? true;
     hooks.wake?.();
+    return kept || item.kind === "stop";
   };
   const done = go(s, taskId, inbox, hooks, claim.resolve, waited).catch((e) => {
     claim.resolve(false);
@@ -288,8 +289,10 @@ interface Hooks {
   leaving?: string;
   wake?: () => void;
   abandon?: (why: string) => void;
-  /** Something is about to be given to the run: a run that waits writes it down first. */
-  arrived?: (item: InboxItem) => void;
+  /** What has been given to the run. */
+  had: Set<number>;
+  /** Write down what has been given to the run, with this. False: it cannot be yet. */
+  arrived?: (item?: InboxItem) => boolean;
   info?: () => ReturnType<Run["info"]>;
 }
 
@@ -307,13 +310,18 @@ async function go(
 
   const now = s.leaseNow ?? leaseNow,
     leaseMs = s.leaseMs ?? LEASE_MS;
-  // The wait that is written down for this run now: while there is one, what arrives is added to it before
-  // the hub is told it was read, so that a host that stops between the two has lost nothing.
-  let standing = waited;
+  // What arrives is written down before the hub is told it was read, and stays so until a turn that was given it
+  // has ended: a host that stops anywhere between has lost nothing. It is kept with the wait that is written down
+  // for this run while there is one, and else with where the work is (`mark`).
+  let standing = waited,
+    owed: InboxItem[] = [...(waited?.arrived ?? [])],
+    given: InboxItem[] = [],
+    mark = () => false; // until there is a folder to write it in
   hooks.arrived = (item) => {
-    if (!standing || item.kind === "stop") return;
-    standing.arrived.push(item);
-    waiting.keep(s.tasksDir, standing);
+    if (item && item.kind !== "stop") owed.push(item);
+    if (!standing) return mark();
+    waiting.keep(s.tasksDir, { ...standing, arrived: owed });
+    return true;
   };
   // A handoff changes hands at claim. Make the copy first so a missing checkpoint is a decline.
   const root = join(s.tasksDir, taskId);
@@ -504,10 +512,18 @@ async function go(
   let sessionId: string | undefined =
       waited?.session ?? (inPlace?.harness === s.driver.name ? inPlace.session : undefined),
     counted: Going["counted"] = inPlace?.counted;
+  // Of a run that was cut off before its lead had a session nobody else has read this either.
+  if (left?.arrived && (inPlace || !task.session))
+    for (const item of left.arrived)
+      if (!hooks.had.has(item.id)) {
+        hooks.had.add(item.id);
+        inbox.push(item);
+        owed.push(item);
+      }
   let marked: Pick<TaskLead, "account"> | undefined;
   /** Write down where the work is and what it goes on in, so that a run cut off here can be gone on with. */
-  const mark = () => {
-    if (!work || !marked) return;
+  mark = () => {
+    if (!work || !marked) return false;
     try {
       going.keep(s.tasksDir, {
         v: 1,
@@ -518,9 +534,12 @@ async function go(
         ...(marked.account && { account: marked.account }),
         work,
         ...(counted && { counted }),
+        ...(owed.length && { arrived: owed }),
       });
+      return true;
     } catch (e) {
       log(`could not write down where the work is: ${String(e).slice(0, 160)}`);
+      return false;
     }
   };
   let branchChecked = true,
@@ -898,14 +917,21 @@ async function go(
           work: kept,
           ...w,
           usage: totals(),
-          arrived: standing?.arrived ?? [],
+          arrived: owed,
         };
         waiting.keep(s.tasksDir, standing);
       },
       going() {
+        given = owed.filter((x) => !inbox.includes(x));
         if (!standing) return;
+        mark();
         standing = undefined;
         waiting.drop(s.tasksDir, taskId);
+      },
+      turned() {
+        if (!given.length) return;
+        owed = owed.filter((x) => !given.includes(x));
+        mark();
       },
       afresh: async (next, before) =>
         before.cut
@@ -963,6 +989,8 @@ async function go(
     usage?.stop();
     delete hooks.wake;
     delete hooks.abandon;
+    // Nobody is left to tell of it here. Of a task that is only lost to this run, the next one is told.
+    hooks.arrived = () => over?.how !== "lost";
     const underWay = stopSharing?.();
     await running?.end();
     await running?.closeProxy();
@@ -1374,6 +1402,8 @@ interface Turns {
   park(w: Pick<Waiting, "for" | "question" | "summary" | "told">): void;
   /** It goes on: the wait is over, and what was written down of it goes. */
   going(): void;
+  /** A turn has ended whole: what it was given is dealt with. */
+  turned(): void;
   /** All a new session needs to go on with `prompt`, when the session that waited cannot be continued. */
   afresh(prompt: string, before: Before): Promise<string>;
   /** The wait this run is taken up in, by a host that stopped while it waited. */
@@ -1571,6 +1601,7 @@ async function runTurns(
     await keep();
     await used(last);
     if (stopped()) break;
+    t.turned();
     if (last.status === "error")
       return {
         outcome: await finish(

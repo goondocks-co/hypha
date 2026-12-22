@@ -7,6 +7,9 @@ release they lead to.
 
 ## Unreleased
 
+- A message or an answer that reaches a task while its agent is in the middle of a turn is no longer lost if the
+  host stops before the agent has dealt with it. The agent is given it when the host goes on.
+
 ## v0.20.0 — 2026-12-22
 
 [Full notes](docs/releases/v0.20.0.md)
