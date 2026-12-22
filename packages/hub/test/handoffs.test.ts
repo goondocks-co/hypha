@@ -799,7 +799,7 @@ it("puts questions, choices and finished work before the rest of the leads", () 
     ]);
     const four = (await card()) as any[];
     expect(four.filter((b) => b.type === "divider")).toHaveLength(4);
-    expect(four.filter((b) => b.text?.text?.startsWith("Move offers"))).toHaveLength(1);
+    expect(four.filter((b) => b.text?.text?.startsWith("Move tells"))).toHaveLength(1);
     expect(JSON.stringify(four)).toContain("Build the search index");
     enter("docs");
     away();
@@ -846,6 +846,8 @@ it("tells the lead in its own person's name what they asked for, and quotes what
     const own = back.split(/[\n\r]/).filter((l: string) => l.includes(label) && !l.startsWith(">"));
     expect(own).toHaveLength(1);
     expect(own[0]).toMatch(/^Your own person \(verified by Slack\) gave H-1 back to you\./);
+    // The first lead may have been told to wait. Without this it cannot tell whether the work done was wanted.
+    expect(own[0]).toContain("Moving it approved the next steps you named, and nothing beyond them.");
   }));
 
 it("retires an unmoved offer when the same lead is asked in a different project", () =>

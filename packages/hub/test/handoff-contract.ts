@@ -10,7 +10,7 @@ const button = (text: string, action_id: string, value: string) => ({
 });
 const actions = (...elements: object[]) => ({ type: "actions", elements });
 const top = section(
-  "Move offers the work to the host you choose without stopping the original session or granting permission to merge, release or use an account.",
+  "Move tells the host you choose to go on with the next steps, even if you had asked the session to wait. It stops nothing here and gives no permission to merge, release or use an account.",
 );
 const divider = { type: "divider" };
 const at = "2027-01-15T08:00:00.000Z";

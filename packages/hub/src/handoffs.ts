@@ -467,7 +467,7 @@ export function back(c: Ctx, owner: string, id: string, action?: string) {
   }
   const returned = change(c, h, true);
   const current = open(c, h, h.address).filter((a) => returned.has(a.id));
-  const text = `Your own person (verified by Slack) gave ${h.id} back to you. Branch: ${where(h)}. Check your local changes before continuing.${reportAdvice(current)} ${t.id} ended as ${t.state}:\n${quote(t.result || "No result given.")}`;
+  const text = `Your own person (verified by Slack) gave ${h.id} back to you. Moving it approved the next steps you named, and nothing beyond them. Branch: ${where(h)}. Check your local changes before continuing.${reportAdvice(current)} ${t.id} ended as ${t.state}:\n${quote(t.result || "No result given.")}`;
   notify(c, h, h.name, h.address, [text, ...current.map(agreements.introduction)].join("\n"));
   return escape(
     `${h.id} is back with ${h.name}. Branch: ${where(h)}. ${t.id} ${t.state}: ${t.result || "No result given."}`,
@@ -620,7 +620,7 @@ export function blocks(c: Ctx, card: string, when: When, thread: Thread) {
   if (ready.length) {
     body.unshift(
       section(
-        "Move offers the work to the host you choose without stopping the original session or granting permission to merge, release or use an account.",
+        "Move tells the host you choose to go on with the next steps, even if you had asked the session to wait. It stops nothing here and gives no permission to merge, release or use an account.",
       ),
     );
     body.push(actions(button("Move all with a chosen host", "move-all", ready.join(" "))));
