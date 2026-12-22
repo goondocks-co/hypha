@@ -67,6 +67,12 @@ export function read(p: Place, task: string, odd: (file: string) => void = () =>
   return [];
 }
 
+/** Write down one more, for a task that has no run here now. */
+export function add(p: Place, task: string, item: InboxItem): void {
+  const kept = read(p, task);
+  if (!kept.some((x) => x.id === item.id)) keep(p, task, [...kept, item]);
+}
+
 /**
  * Take away what is kept for tasks of this hub that have ended since: it is for nobody now. That of a task the hub
  * does not know goes when nothing was written to it for a month.

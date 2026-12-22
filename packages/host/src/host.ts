@@ -14,6 +14,7 @@ import type { Outcome, Place, Run, Settings } from "./runner";
 import type { Sandbox } from "./sandbox";
 import { forgetOld } from "./logs";
 import * as going from "./going";
+import * as mail from "./mail";
 import type { Going } from "./going";
 import * as waiting from "./waiting";
 import { VERSION } from "./version";
@@ -697,11 +698,12 @@ export function host(d: Deps): Host {
                   void restore();
                   continue;
                 }
-                // An offer held for room, or a run yet to be recovered, can still read what was written to it. A
-                // stop is for a run alone, and one that is recovered hears of it from the hub. The end of a task
-                // it opened is not held back either: the lead asks how those stand, and the hub offers no task
-                // again while such an end is unread.
-                if (!r && (item.kind === "message" || item.kind === "answer")) {
+                // An answer to a task with no run here, as one that was cut off and is yet to go on, is written
+                // down for its next run. It is not left at the hub: while an answer is unread there, or the end
+                // of a task a lead opened, the hub offers the task to nobody. That end the lead asks for itself.
+                if (!r && item.kind === "answer") mail.add(d, about, item);
+                // An offer held for room, or a run yet to be recovered, can still read this mail.
+                if (!r && item.kind === "message") {
                   const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: about });
                   if (
                     !got.ok ? got.error !== "not_found" : !isTerminal(got.task.state) && got.task.assignee === cfg.name

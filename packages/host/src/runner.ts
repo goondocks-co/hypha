@@ -251,17 +251,16 @@ export const masked = (text: string) => text.replace(/[A-Za-z0-9_-]{2,16}\*{6,}[
 export function run(s: Settings, taskId: string, waited?: Waiting): Run {
   // What had arrived for it here before and was not dealt with comes first. A program before mail.ts kept that
   // of a wait with the wait. The hub gives again what it was not told was read.
-  // With a file that cannot be read or written now nothing is begun, and all is left as it is: the offer stays
+  // With a file that cannot be read now nothing is begun, and all is left as it is: the offer stays
   // unread and the wait stays kept, so the host tries again.
   const owed = new Map<number, InboxItem>();
   try {
     const kept = mail.read(s, taskId, (f) =>
       s.log(`${taskId} what had arrived for it makes no sense, and is kept in ${f}`),
     );
-    for (const x of [...(waited?.arrived ?? []), ...kept]) owed.set(x.id, x);
-    if (waited?.arrived.length) mail.keep(s, taskId, [...owed.values()]);
+    for (const x of [...(waited?.arrived ?? []), ...kept]) if (written(x)) owed.set(x.id, x);
   } catch (e) {
-    const detail = `what had arrived for it could not be read or written here: ${String(e).slice(0, 160)}`;
+    const detail = `what had arrived for it could not be read here: ${String(e).slice(0, 160)}`;
     return {
       task: taskId,
       acknowledged: Promise.resolve(false),
@@ -280,9 +279,9 @@ export function run(s: Settings, taskId: string, waited?: Waiting): Run {
   const deliver = (item: InboxItem) => {
     if (had.has(item.id)) return;
     // Written down before anything else: when that fails, the item stays unread and comes again.
-    if (item.kind !== "stop") mail.keep(s, taskId, [...owed.values(), item]);
+    if (written(item)) mail.keep(s, taskId, [...owed.values(), item]);
     had.add(item.id);
-    if (item.kind !== "stop") owed.set(item.id, item);
+    if (written(item)) owed.set(item.id, item);
     inbox.push(item);
     hooks.wake?.();
   };
@@ -308,6 +307,9 @@ export function run(s: Settings, taskId: string, waited?: Waiting): Run {
     done,
   };
 }
+
+/** Is it kept until a turn has dealt with it? The others only wake the run: what they say it asks the hub. */
+const written = (item: InboxItem) => item.kind === "message" || item.kind === "answer";
 
 /** What a run in progress lets its owner do to it. */
 interface Hooks {
@@ -337,6 +339,14 @@ async function go(
   let standing = waited;
   // What the turn that is under way, or the last one, was given.
   let given: number[] = [];
+  /** Write down where that stands. When it cannot be, the next run is told again what this one has dealt with. */
+  const note = () => {
+    try {
+      mail.keep(s, taskId, [...owed.values()]);
+    } catch (e) {
+      log(`could not write down what it has read: ${String(e).slice(0, 160)}`);
+    }
+  };
   // A handoff changes hands at claim. Make the copy first so a missing checkpoint is a decline.
   const root = join(s.tasksDir, taskId);
   let prepared: Work | undefined;
@@ -377,6 +387,19 @@ async function go(
         detail: `the hub could not be reached (${String(e).slice(0, 120)}); the task still waits here`,
       };
     }
+    // What a program before mail.ts kept with the wait: moved once the hub has said that the task is this host's,
+    // and before anything is done with the wait.
+    if (r.ok && waited.arrived.length)
+      try {
+        mail.keep(s, taskId, [...owed.values()]);
+      } catch (e) {
+        acknowledge(false);
+        return {
+          task: taskId,
+          ended: "lost",
+          detail: `what had arrived for it could not be written here (${String(e).slice(0, 120)}); the task still waits here`,
+        };
+      }
     acknowledge(true);
     if (!r.ok) {
       if (r.error === "stopped") halted = r.message;
@@ -933,17 +956,21 @@ async function go(
       going() {
         given = [...owed.values()].filter((x) => !inbox.includes(x)).map((x) => x.id);
         if (!standing) return;
+        // The question goes with the wait, and a run after this one may have to be told what was answered.
+        const { question } = standing;
+        if (question && given.length) {
+          for (const id of given) {
+            const x = owed.get(id)!;
+            if (x.kind === "answer" || x.body.finishHandoff) owed.set(id, { ...x, body: { ...x.body, question } });
+          }
+          note();
+        }
         standing = undefined;
         waiting.drop(s.tasksDir, taskId);
       },
       turned() {
         for (const id of given.splice(0)) owed.delete(id);
-        try {
-          mail.keep(s, taskId, [...owed.values()]);
-        } catch (e) {
-          // Then a run after this one is told again what this one has dealt with.
-          log(`could not write down what it has read: ${String(e).slice(0, 160)}`);
-        }
+        note();
       },
       afresh: async (next, before) =>
         before.cut
@@ -1456,12 +1483,14 @@ async function runTurns(
     });
     while (!placed && !stopped()) await wait();
   };
-  const note = (m: InboxItem) =>
-    m.kind === "answer"
-      ? `The answer to your question, from ${String(m.body.by).replace(/^person:/, "a person, ")}:\n${quote(String(m.body.text))}`
-      : m.body.finishHandoff
-        ? `Your own person (verified by Slack) asks you to finish:\n${quote(String(m.body.text))}`
-        : messageWords(m);
+  /** `question`: the one still open that it bears on, as it was written down for a run that was cut off since. */
+  const note = (m: InboxItem, question = m.body.question) => {
+    const asked = m.body.question ? `You had asked:\n${quote(String(m.body.question))}\n` : "";
+    if (m.kind === "answer")
+      return `${asked}The answer to your question, from ${String(m.body.by).replace(/^person:/, "a person, ")}:\n${quote(String(m.body.text))}`;
+    if (!m.body.finishHandoff) return messageWords(m);
+    return `${asked}Your own person (verified by Slack) asks you to finish:\n${quote(String(m.body.text))}${question ? "\nYour question is still unanswered. This request gives no approval. Finish with what you can do without that answer." : ""}`;
+  };
   /** The tasks opened under this one, as the hub has them now. Null from a hub that does not say (before 0.7.0). */
   const opened = async (): Promise<ThreadTask[] | null> => {
     const r = await s.hub.call<"get_task", { thread?: ThreadTask[] }>("get_task", { task_id: held.task_id });
@@ -1485,7 +1514,7 @@ async function runTurns(
     await back();
     if (answer.kind === "message")
       return {
-        prompt: `${note(answer)}\nYour question is still unanswered. This request gives no approval. Finish with what you can do without that answer.`,
+        prompt: note(answer, true),
         after: b,
       };
     return {

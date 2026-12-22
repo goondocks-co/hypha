@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -2284,8 +2294,41 @@ describe("a task that was cut off at work", () => {
     r.abandon("this host was stopped");
     await r.done;
     expect((await run({ ...w.settings, hub: hub(claimed(2, here)).h }, "T-1").done).ended).toBe("completed");
+    // With what it had asked: the session that knew may be gone.
+    expect(d.prompts.at(-1)).toContain("Tabs or spaces?");
     expect(d.prompts.at(-1)).toContain("Spaces.");
+    expect(d.prompts.at(-1)).not.toContain("still unanswered");
   }, 30_000);
+
+  it("is told again that its question is open when the turn that was to finish without an answer was cut off", async () => {
+    const d = harness([say("VERDICT: blocked\\nQUESTION: Tabs or spaces?"), atWork, "exit 3", say("VERDICT: partial")]);
+    const w = world(d, hub({ ...claimed(1, null), ask_human: () => ({ ok: true }) }).h),
+      r = run(w.settings, "T-1");
+    await until(() => existsSync(join(w.settings.tasksDir, "T-1", "waiting.json")));
+    r.deliver(item("message", { from: "Your person", text: "Finish.", finishHandoff: true }, 4));
+    await until(() => going.one(w.settings.tasksDir, "T-1")?.session === "s-7");
+    r.abandon("this host was stopped");
+    await r.done;
+    expect((await run({ ...w.settings, hub: hub(claimed(2, here)).h }, "T-1").done).ended).toBe("completed");
+    expect(d.prompts).toHaveLength(4);
+    const words = "Your question is still unanswered. This request gives no approval.";
+    for (const prompt of d.prompts.slice(1)) expect(prompt).toContain(words);
+    for (const prompt of d.prompts.slice(2)) expect(prompt).toContain("Tabs or spaces?");
+  }, 30_000);
+
+  it("is woken by the end of a task it opened, and keeps nothing of it", async () => {
+    const d = harness(["echo ready; sleep 0.3; " + say("VERDICT: done")], (line) => {
+      if (line !== "ready") return;
+      const inTheWay = mail.fileOf(w.settings, "T-1") + ".tmp";
+      mkdirSync(inTheWay);
+      r.deliver(item("result", { parent: "T-1", state: "completed" }, 5)); // so a disk that is full holds nobody up
+      rmSync(inTheWay, { recursive: true });
+    });
+    const w = world(d, hub(claimed(1, null)).h),
+      r = run(w.settings, "T-1");
+    expect((await r.done).ended).toBe("completed");
+    expect(kept(w)).toEqual([]);
+  });
 
   it.each([
     ["had no session yet", null],
@@ -2393,7 +2436,18 @@ describe("a task that was cut off at work", () => {
     expect([await held.acknowledged, (await held.done).ended, existsSync(wait)]).toEqual([false, "lost", true]);
     expect(() => held.deliver(item("message", { from: "pat", text: "Hello." }, 5))).toThrow();
     rmSync(inTheWay, { recursive: true });
+    // It may be of another hub, one this machine was linked to before: it is nobody's here until the hub has said
+    // that the task is this host's.
+    const refuses = hub({ renew: () => ({ ok: false, error: "conflict", message: "Not yours." }) });
+    const dir = join(w.settings.tasksDir, "T-1"),
+      aside = `${dir}-kept`;
+    cpSync(dir, aside, { recursive: true });
+    expect((await run({ ...w.settings, hub: refuses.h }, "T-1", old).done).ended).toBe("lost");
+    expect(kept(w)).toEqual([]);
+    rmSync(dir, { recursive: true, force: true });
+    renameSync(aside, dir);
     const again = run(w.settings, "T-1", old);
+    expect(await again.acknowledged).toBe(true);
     expect(kept(w)).toEqual([4]);
     expect((await again.done).ended).toBe("completed");
     expect(begun).toEqual([4]);

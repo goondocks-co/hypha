@@ -923,7 +923,7 @@ on at the hub (a new epoch); it is the same piece of work to its lead.
 What arrives for the lead during a turn (a message, an answer) waits for the end of that turn. It is written
 down before the hub is told that it was read, in a file beside the task's folder named for the task and for the
 hub and workspace it is of (`mail.ts`), and goes from there once a turn that was given it has ended well, or the
-hub has taken the task's result. The next run has it in its first turn. So a lead that was cut off may be given the same words twice, and never misses
+hub has taken the task's result. The next run has it in its first turn, with the question it bears on. An answer to a task that has no run here at that moment is written down the same way, not left at the hub: the hub offers a task to nobody while an answer to it is unread. So a lead that was cut off may be given the same words twice, and never misses
 any on this host. What cannot be written down stays unread at the hub, and a run whose file cannot be read is
 not begun until it can.
 
