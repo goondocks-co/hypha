@@ -170,7 +170,8 @@ export class Hub extends DurableObject<Env> {
     return (this.showing = (async () => {
       let failed = false;
       try {
-        const operators = people.operators(this.env.OPERATORS, this.ctx.id.name ?? "");
+        const workspace = this.ctx.id.name ?? "";
+        const operators = people.operators(this.env.OPERATORS, workspace);
         do {
           this.more = false;
           await slack.project(
@@ -180,6 +181,7 @@ export class Hub extends DurableObject<Env> {
               this.projectingThread = context;
             },
             operators,
+            workspace,
           );
         } while (this.more);
       } catch (e) {
@@ -290,6 +292,8 @@ export class Hub extends DurableObject<Env> {
         : null;
     const gone = renamed(who.person);
     if (gone) return gone;
+    // Only the receiving hook knows which of the two concurrent reads made it
+    // to the model. Keep the inbox warning until it acknowledges that item.
     let r = await api.call(this.c, who, tool, args, version, this.read);
     // The two tools that wait: for something in an inbox, or for a task to end or need a person.
     const ms = Math.min(MAX_WAIT_MS, Math.max(0, (a.wait_s ?? 0) * 1000));
@@ -432,13 +436,16 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** `workspace` is this object's own name. */
-  async slackCommand(user: string, text: string, channel = "", workspace = "") {
+  async slackCommand(user: string, text: string, channel = "", workspace = "", delivery?: string) {
     await this.begin();
     // Commands return a result in the original response. Leave time for the trip back to Slack.
     const signal = AbortSignal.timeout(1250);
     await slack.beforeCommand(this.c, (method, params) => this.readSlack(method, params, signal), user, text);
     const operators = people.operators(this.env.OPERATORS, workspace);
-    return this.finish(slack.onCommand(this.c, user, text, channel, operators));
+    const result = this.ctx.storage.transactionSync(() =>
+      slack.onCommand(this.c, user, text, channel, operators, delivery),
+    );
+    return this.finish(result);
   }
 
   private async acceptSlack(id: string, input: SlackInput): Promise<void> {

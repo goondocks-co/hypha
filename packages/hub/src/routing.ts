@@ -31,6 +31,8 @@ const fail = (error: ErrorCode, message: string) => ({ ok: false as const, error
 export interface Asker {
   person: string | null;
   channel: string | null;
+  /** It is part of work that was moved: only a host that knows of handoffs keeps to what was approved for it. */
+  moved?: boolean;
 }
 
 const personOf = (c: Ctx, a: Actor): string | null =>
@@ -40,7 +42,11 @@ const rootOf = (c: Ctx, t: Task): Task => (t.contextId === t.id ? t : (tasks.get
 /** Work opened under other work belongs to whoever opened the first of it, where they opened it. */
 export function asker(c: Ctx, t: Task): Asker {
   const root = rootOf(c, t);
-  return { person: personOf(c, root.createdBy), channel: root.createdBy.startsWith("person:") ? root.channel : null };
+  return {
+    person: personOf(c, root.createdBy),
+    channel: root.createdBy.startsWith("person:") ? root.channel : null,
+    moved: !!t.handoff,
+  };
 }
 
 /** The hosts whose owners have said yes to this work: to the task itself, or to the work it is part of. */
@@ -62,6 +68,11 @@ type Terms =
 
 /** May this host take this person's work, and on what terms? */
 function terms(c: Ctx, host: people.Agent, who: Asker, approved: string[] = []): Terms {
+  if (who.moved && host.card.checkpoint !== true)
+    return fail(
+      "no_host",
+      `\`${host.name}\` cannot take part of work that was moved: its program is older than that. Run \`hypha-host update\` on that machine.`,
+    );
   const mine = !!who.person && host.owner === who.person,
     pool = pools.of(c, host.name);
   if (pool) {
@@ -113,7 +124,13 @@ const eligible = (h: people.Agent, project: string | null) =>
  * The hosts that may take this work and are here, best first: the opener's own, then a pool, then another
  * person's offered host; within each, one with room before one that would queue it, then the shorter queue.
  */
-function candidates(c: Ctx, who: Asker, project: string | null, approved: string[], except: string[] = []): Choice[] {
+export function candidates(
+  c: Ctx,
+  who: Asker,
+  project: string | null,
+  approved: string[],
+  except: string[] = [],
+): Choice[] {
   return people
     .agents(c)
     .filter((h) => eligible(h, project) && !except.includes(h.name))

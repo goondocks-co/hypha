@@ -1,6 +1,6 @@
 // Agents talking to each other without handing over work, and the breaker that stops two of them going
 // round in circles: past a limit, a thread takes no more agent traffic until a person says go on.
-import { BREAKER_COUNT, BREAKER_WINDOW_MS, type Actor, type Result } from "@hypha/protocol";
+import { BREAKER_COUNT, BREAKER_WINDOW_MS, isTerminal, type Actor, type Result } from "@hypha/protocol";
 import { first, type Ctx } from "./db";
 import { deliver, get, record } from "./tasks";
 
@@ -73,6 +73,13 @@ export function reset(c: Ctx, contextId: string, by: Actor): Result {
 export function message(c: Ctx, from: string, to: string, text: string, taskId: string): Result {
   const t = get(c, taskId);
   if (!t) return { ok: false, error: "not_found", message: `There is no task ${taskId}.` };
+  // The lead whose work was moved is told to send what it did since. Once that task has ended nobody reads it.
+  if (t.checkpoint && isTerminal(t.state) && to === t.assignee)
+    return {
+      ok: false,
+      error: "wrong_state",
+      message: `${t.id} has ended, so nobody there would read this. Keep it, and tell your person: they decide who goes on with the work.`,
+    };
   const why = tripped(c, t.contextId);
   if (why) return { ok: false, error: "too_busy", message: why };
   record(c, t, "message", `agent:${from}`, { to, text });

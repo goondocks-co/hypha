@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { Subprocess } from "bun";
-import { branchOf, isTerminal, type TaskState } from "@hypha/protocol";
+import { branchOf, isTerminal, type Task } from "@hypha/protocol";
 import { endTree } from "./tree";
 
 export interface Project {
@@ -41,6 +41,8 @@ export interface Work {
   base: string;
   /** The commit the work started from: the base's, or the tip of the first branch in `from`. */
   baseAt: string;
+  /** The work was moved here from another machine. */
+  moved?: boolean;
   /** Other tasks' branches this one starts from: its own began at the first, the rest are there to merge. Empty for most. */
   from: string[];
   /** True when the branch was already on the remote: someone began this task. */
@@ -549,6 +551,7 @@ export async function prepare(
   from: string[] = [],
   base?: string,
   again?: (why: string) => void,
+  checkpoint?: Task["checkpoint"],
 ): Promise<Work> {
   // A copy left here by an earlier run of this task may hold commits that reached nowhere else. It is set
   // aside, what it has is brought into the new copy, and it is removed only when the new copy is whole.
@@ -560,7 +563,7 @@ export async function prepare(
   mkdirSync(root, { recursive: true, mode: 0o700 });
   let work: Work;
   try {
-    work = await copy(p, task, root, before, from, base, again);
+    work = await copy(p, task, root, before, from, base, again, checkpoint);
   } catch (e) {
     // A copy that could not be made holds nothing of the task's own that the one set aside does not. It goes,
     // so a task that failed here leaves nothing, and the one set aside is put back as it was, to be brought
@@ -588,6 +591,7 @@ async function copy(
   from: string[],
   base: string | undefined,
   again: ((why: string) => void) | undefined,
+  checkpoint?: Task["checkpoint"],
 ): Promise<Work> {
   const hostGit = join(root, "host.git"),
     dir = join(root, "work"),
@@ -608,6 +612,22 @@ async function copy(
       return await during(p.remote, git(hostGit, args, ms));
     }
   };
+  // Fetch into a private ref. Neither a local branch nor the mere presence of the object
+  // proves that this commit is on the branch the lead put on the remote.
+  const verify = async () => {
+    if (!checkpoint) return;
+    const { branch, commit } = checkpoint;
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new GitError("The checkpoint needs a full commit id.");
+    await git(hostGit, ["check-ref-format", "refs/heads/" + branch]);
+    try {
+      await far(fetching([`+refs/heads/${branch}:refs/hypha/checkpoint`]), MOVING_MS);
+      if ((await git(hostGit, ["rev-parse", commit + "^{commit}"])) !== commit) throw new GitError("Not a commit.");
+      await git(hostGit, ["merge-base", "--is-ancestor", commit, "refs/hypha/checkpoint"]);
+    } catch (e) {
+      throw new GitError(`Could not verify ${commit} on remote branch ${branch}: ${(e as Error).message}`);
+    }
+  };
+  if (!checkpoint?.taken) await verify();
   if (!base)
     base = (await far(["ls-remote", "--symref", "origin", "HEAD"])).match(/^ref: refs\/heads\/(\S+)\s+HEAD/m)?.[1];
   if (!base) throw new GitError(`could not tell which branch ${p.name} starts from`);
@@ -646,6 +666,39 @@ async function copy(
   const has = async (b: string) =>
     (await tryGit(hostGit, ["rev-parse", "--verify", "--quiet", `refs/heads/${b}^{commit}`])) !== "";
   const begun = await has(branch);
+  let started = checkpoint?.commit;
+  if (checkpoint) {
+    if (begun) {
+      if (!checkpoint.taken) {
+        // A claim can be lost on the way to the hub. Only our unchanged, unpublished copy can be tried again.
+        if (
+          !before ||
+          shared[branch] ||
+          (await git(hostGit, ["rev-parse", "refs/heads/" + branch])) !== checkpoint.commit
+        )
+          throw new GitError(`The task branch ${branch} already exists. Check it before moving this work.`);
+        resumed = false;
+      } else {
+        // The task goes on from its own branch, which may have been rewritten since and no longer hold the
+        // checkpoint. That commit is only what its progress is counted from: look for it where it was.
+        const here = async () =>
+          (await tryGit(hostGit, ["rev-parse", "--verify", "--quiet", checkpoint.commit + "^{commit}"])) !== "";
+        if (before && !(await here()))
+          await tryGit(hostGit, [
+            "-c",
+            "protocol.file.allow=always",
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            `file://${join(before, "host.git")}`,
+            "+refs/hypha/checkpoint:refs/hypha/checkpoint",
+          ]);
+        if (!(await here())) await verify().catch(() => {});
+        // Gone everywhere: the progress is then counted from the default branch.
+        if (!(await here())) started = undefined;
+      }
+    } else if (checkpoint.taken) await verify();
+  }
   if (from.length) {
     // As the remote has them, when it does: the machine that ran each task put its branch there if it shares.
     const there = (await far(["ls-remote", "--heads", "origin", ...from.map((b) => `refs/heads/${b}`)]))
@@ -667,8 +720,8 @@ async function copy(
   }
   // A task that was begun is not started again; a new one starts from the first branch it was given, or the base.
   const start = from[0] ?? base;
-  if (!begun) await git(hostGit, ["branch", branch, start]);
-  const baseAt = await git(hostGit, ["rev-parse", `refs/heads/${start}`]);
+  if (!begun) await git(hostGit, ["branch", branch, checkpoint?.commit ?? start]);
+  const baseAt = started ?? (await git(hostGit, ["rev-parse", `refs/heads/${start}`]));
 
   // The last setting for each key wins. A name can itself contain a newline, so ask git to end each
   // setting with a zero byte. No signing key is inside a task.
@@ -714,7 +767,7 @@ async function copy(
   }
   if (display) await git(dir, ["remote", "set-url", "origin", display]);
   else await git(dir, ["remote", "remove", "origin"]);
-  return { task, root, dir, hostGit, branch, base, baseAt, from, resumed, shared };
+  return { task, root, dir, hostGit, branch, base, baseAt, from, resumed, shared, ...(checkpoint && { moved: true }) };
 }
 
 export interface Progress {
@@ -893,15 +946,16 @@ export interface Swept {
 
 /**
  * Take off the remotes what this host put there and nobody needs any more:
- * a completed task's branches once everything on its branch is in the project's default branch (merged any way,
- * a squash included: merging it again would change nothing), and a failed or cancelled task's after `keepMs`.
+ * a completed task's branches once everything on every branch is in the project's default branch (merged any way,
+ * a squash included: merging it again would change nothing), and a failed or cancelled task's after `keepMs`, as is
+ * work on a helper's branch that the lead never took.
  * A host clears only what it put there itself, and only while the remote still has exactly that: a branch
  * another machine moved on, or one of the same name from somewhere else, is never touched.
  */
 export async function sweep(
   ledger: string,
   o: {
-    stateOf(task: string): Promise<{ state: TaskState; updatedAt: number } | null>;
+    stateOf(task: string): Promise<Pick<Task, "state" | "updatedAt" | "handoff"> | null>;
     running(task: string): boolean;
     keepMs: number;
     scratch: string;
@@ -919,6 +973,10 @@ export async function sweep(
       if (o.running(rec.task)) continue;
       const t = await o.stateOf(rec.task);
       if (!t || !isTerminal(t.state)) continue;
+      // The handback card still points to these branches even after a run ends or fails.
+      // The hub counts the task from there again.
+      if (t.handoff === "open") continue;
+      const old = (o.now ?? Date.now()) - t.updatedAt > o.keepMs;
       const there = new Map(
         (await git(null, ["ls-remote", "--heads", rec.remote, ...Object.keys(rec.branches)], 60_000))
           .split("\n")
@@ -936,14 +994,19 @@ export async function sweep(
 
       let go: [string, string][] = [],
         why: Swept["why"] = "merged";
-      if (t.state !== "completed") {
-        if ((o.now ?? Date.now()) - t.updatedAt > o.keepMs) {
+      if (t.state === "completed") {
+        const stands = there.has(main);
+        if (stands && rec.branches[main] !== there.get(main)) continue;
+        if (await merged(o.scratch, rec, still)) go = still;
+        // What a lead left on a helper's branch is not rubbish at once, nor kept for ever once its own is done with.
+        else if (old && (!stands || (await merged(o.scratch, rec, [[main, rec.branches[main]!]])))) {
           go = still;
           why = "expired";
         }
-      } else if (!there.has(main))
-        go = still; // its workers' branches: the lead took from them what it wanted
-      else if (rec.branches[main] === there.get(main) && (await merged(o.scratch, rec, main))) go = still;
+      } else if (old) {
+        go = still;
+        why = "expired";
+      }
       if (!go.length) continue;
 
       // From a repository of the host's own: git pushes only from inside one, wherever the host was started.
@@ -981,17 +1044,28 @@ async function scratchFor(scratch: string, rec: Shared): Promise<string> {
   return repo;
 }
 
-/** Would merging the branch into the project's default branch change nothing? */
-async function merged(scratch: string, rec: Shared, branch: string): Promise<boolean> {
+/** A helper may have the only copy of work the lead never merged, even if the lead's branch is gone. */
+async function merged(scratch: string, rec: Shared, branches: [string, string][]): Promise<boolean> {
   const repo = await scratchFor(scratch, rec);
+  const tips = [...new Map(branches.map(([branch, sha]) => [sha, branch]))];
   await git(
     repo,
-    ["fetch", "--quiet", "--no-tags", rec.remote, "+HEAD:refs/sweep/base", `+refs/heads/${branch}:refs/sweep/it`],
+    [
+      "fetch",
+      "--quiet",
+      "--no-tags",
+      rec.remote,
+      "+HEAD:refs/sweep/base",
+      ...tips.map(([, branch], i) => `+refs/heads/${branch}:refs/sweep/it-${i}`),
+    ],
     600_000,
   );
-  if ((await git(repo, ["rev-parse", "refs/sweep/it"])) !== rec.branches[branch]) return false;
-  const result = (await tryGit(repo, ["merge-tree", "--write-tree", "refs/sweep/base", "refs/sweep/it"])).split(
-    "\n",
-  )[0];
-  return !!result && result === (await git(repo, ["rev-parse", "refs/sweep/base^{tree}"]));
+  const base = await git(repo, ["rev-parse", "refs/sweep/base^{tree}"]);
+  for (const [i, [sha]] of tips.entries()) {
+    const ref = `refs/sweep/it-${i}`;
+    if ((await git(repo, ["rev-parse", ref])) !== sha) return false;
+    const result = await tryGit(repo, ["merge-tree", "--write-tree", "refs/sweep/base", ref]);
+    if (result.split("\n")[0] !== base) return false;
+  }
+  return true;
 }

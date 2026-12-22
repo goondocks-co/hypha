@@ -5,6 +5,8 @@
 import { hex, isTerminal, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
+import { richText, escape } from "./slack-text";
+import * as handoffs from "./handoffs";
 import * as conversations from "./conversations";
 import * as directory from "./directory";
 import * as messages from "./messages";
@@ -82,9 +84,18 @@ const runs = (a: people.Agent): string => {
   return release && ` ${release}`;
 };
 
+function preview(t: Task, length: number) {
+  const text = t.ask.slice(0, length);
+  return t.checkpoint ? escape(text) : text;
+}
+
 function card(c: Ctx, t: Task): Record<string, unknown>[] {
+  // Reserve one of the fifty blocks for the context. The task itself always keeps the full ask.
+  const body = t.checkpoint
+    ? richText([`${t.id} · ${stateWords(c, t)}`, t.ask]).slice(0, 49)
+    : [{ type: "section", text: { type: "mrkdwn", text: `*${t.id}* · ${stateWords(c, t)}\n${t.ask.slice(0, 2800)}` } }];
   return [
-    { type: "section", text: { type: "mrkdwn", text: `*${t.id}* · ${stateWords(c, t)}\n${t.ask.slice(0, 2800)}` } },
+    ...body,
     {
       type: "context",
       elements: [
@@ -102,14 +113,19 @@ function card(c: Ctx, t: Task): Record<string, unknown>[] {
  * (`**bold**` would show its stars), so the text goes in a markdown block and Slack shows it as written.
  * All such blocks of one message may hold 12,000 characters together.
  */
-function said(lead: string, body: string, max = 2900): { text: string; blocks?: Record<string, unknown>[] } {
+function said(
+  lead: string,
+  body: string,
+  max = 2900,
+  literal = false,
+): { text: string; blocks?: Record<string, unknown>[] } {
   const text = body.slice(0, max);
   return text.trim()
     ? {
-        text: `${lead} ${text}`,
+        text: `${lead} ${literal ? escape(text) : text}`,
         blocks: [
           { type: "section", text: { type: "mrkdwn", text: lead } },
-          { type: "markdown", text },
+          ...(literal ? richText([text]) : [{ type: "markdown", text }]),
         ],
       }
     : { text: lead };
@@ -128,12 +144,13 @@ function line(e: TaskEvent, t: Task): { text: string; blocks?: Record<string, un
     value: `${t.id} ${e.id}`,
     style,
   });
+  const buttons = {
+    type: "actions",
+    elements: [button("Approve", "approve", "primary"), button("Decline", "decline", "danger")],
+  };
   const yesNo = (text: string) => ({
     text,
-    blocks: [
-      { type: "section", text: { type: "mrkdwn", text } },
-      { type: "actions", elements: [button("Approve", "approve", "primary"), button("Decline", "decline", "danger")] },
-    ],
+    blocks: [{ type: "section", text: { type: "mrkdwn", text } }, buttons],
   });
   switch (e.type) {
     // A first task has its card. One opened under it gets a line, which says what it is held back for, if anything.
@@ -154,10 +171,20 @@ function line(e: TaskEvent, t: Task): { text: string; blocks?: Record<string, un
     case "claimed":
       return { text: `${sub}${who(e.actor)} ${d.resume ? "picked this up where it was left" : "took this"}.` };
     case "post":
-      return d.kind === "usage" ? null : said(`${sub}${who(e.actor)}:`, String(d.text));
+      return d.kind === "usage" ? null : said(`${sub}${who(e.actor)}:`, String(d.text), 2900, !!t.checkpoint);
     case "message":
-      return said(`${sub}${who(e.actor)} to \`${d.to}\`:`, String(d.text));
+      return said(`${sub}${who(e.actor)} to \`${d.to}\`:`, String(d.text), 2900, !!t.checkpoint);
     case "asked": {
+      if (t.checkpoint) {
+        const question = said(
+          `${who(e.actor)} ${d.approval ? "needs a yes or no" : "asks"}:`,
+          d.question + (d.approval ? "" : "\nReply in this thread to answer."),
+          12000,
+          true,
+        );
+        if (d.approval) (question.blocks ??= []).push(buttons);
+        return question;
+      }
       const text = `${sub}${who(e.actor)} ${d.approval ? "needs a yes or no" : "asks"}: ${d.question}`;
       return d.approval ? yesNo(text) : { text: `${text}\nReply in this thread to answer.` };
     }
@@ -205,7 +232,12 @@ function line(e: TaskEvent, t: Task): { text: string; blocks?: Record<string, un
       // The hub's own reasons are short and name people the way Slack does. A result is an agent's, and may be long.
       return e.actor === "hub"
         ? { text: `${sub}${STATE_WORDS[e.type]}: ${String(d.result ?? "").slice(0, 2900)}` }
-        : said(`${sub}${STATE_WORDS[e.type]} (${who(e.actor)}):`, String(d.result ?? ""), 11_000);
+        : said(
+            `${sub}${STATE_WORDS[e.type]} (${who(e.actor)}):`,
+            String(d.result ?? ""),
+            t.checkpoint ? 12000 : 11_000,
+            !!t.checkpoint,
+          );
     default:
       return null;
   }
@@ -286,6 +318,7 @@ export async function project(
   send: Send,
   activeThread?: (context: string | null) => void,
   operators: string[] = [],
+  workspace = "",
 ): Promise<void> {
   const from = cursor(c);
   const to = Number(first(c, "SELECT MAX(id) AS id FROM events WHERE id > ?", from)?.id ?? from);
@@ -336,7 +369,7 @@ export async function project(
     if (context) {
       activeThread?.(context);
       try {
-        await show(c, send, e, context, t);
+        await show(c, send, e, context, workspace, t);
       } catch (err) {
         holdThread(c, context, err);
         const state = first(
@@ -470,7 +503,7 @@ function rememberDM(c: Ctx, person: string, channel: string): void {
   }
 }
 
-async function show(c: Ctx, send: Send, e: TaskEvent, context: string, t?: Task): Promise<void> {
+async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace: string, t?: Task): Promise<void> {
   const front = t && (tasks.get(c, context) ?? t);
   let th = first(c, "SELECT * FROM slack_threads WHERE context_id = ?", context);
   if (!th) {
@@ -486,21 +519,37 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, t?: Task)
     th = first(c, "SELECT * FROM slack_threads WHERE context_id = ?", context)!;
   }
   const meta = t ? { task_id: t.id, event: e.type } : { conversation: context, event: e.type };
+  const blocks = context.startsWith("H-") && handoffs.blocks(c, context, when, pipeline.threadLink(workspace));
+  const handoff = blocks ? { channel: String(th.channel), text: handoffs.spoken(blocks), blocks } : undefined;
+  // Retire the old controls before posting another card. Slack retries this thread in order.
+  // If the post was interrupted, the saved timestamp tells us which step remains.
+  if (handoff && th.thread_ts && e.type === "handoffs_asked" && e.data.previous === th.thread_ts) {
+    const text = "A newer card took the place of this one. See your latest handoffs below.";
+    try {
+      await call(send, "chat.update", { channel: th.channel, ts: th.thread_ts, text, blocks: [] });
+    } catch (error) {
+      if (!(error instanceof Refused && error.code === "message_not_found")) throw error;
+    }
+    c.sql.exec("UPDATE slack_threads SET thread_ts=NULL WHERE context_id=?", context);
+    th.thread_ts = null;
+  }
+  if (handoff && th.thread_ts) {
+    await call(send, "chat.update", { ...handoff, ts: th.thread_ts });
+    return;
+  }
   if (!th.thread_ts) {
     // The card opens the thread. It always shows the task as it is now.
     const made = await post(
       c,
       send,
       `root:${context}`,
-      front
-        ? { channel: th.channel as string, text: `${front.id}: ${front.ask.slice(0, 200)}`, blocks: card(c, front) }
-        : {
-            channel: String(th.channel),
-            text: String(e.data.introduction ?? context)
-              .replaceAll("&", "&amp;")
-              .replaceAll("<", "&lt;")
-              .replaceAll(">", "&gt;"),
-          },
+      handoff ??
+        (front
+          ? { channel: th.channel as string, text: `${front.id}: ${preview(front, 200)}`, blocks: card(c, front) }
+          : {
+              channel: String(th.channel),
+              text: escape(String(e.data.introduction ?? context)),
+            }),
       meta,
     );
     // A message sent to a person lands in a conversation with its own id, and replies there name that id.
@@ -518,12 +567,15 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, t?: Task)
       e.id,
     );
     th = { ...th, thread_ts: made.ts, channel: made.channel };
+    // A delayed first post may have left the handoff showing a question without a link.
+    if (t?.checkpoint && tasks.get(c, t.id)?.question) tasks.refreshFor(c, [t.id]);
   }
+  if (handoff) return;
   const l = t
     ? line(e, t)
     : e.type === "breaker_tripped"
       ? { text: "This conversation is paused. Reply here to let the agents continue." }
-      : said(who(e.actor), String(e.data.text));
+      : said(who(e.actor), String(e.data.text), 2900, e.actor.startsWith("agent:T-"));
   if (l)
     await post(
       c,
@@ -537,7 +589,7 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, t?: Task)
     await call(send, "chat.update", {
       channel: th.channel,
       ts: th.thread_ts,
-      text: `${t.id}: ${t.ask.slice(0, 200)}`,
+      text: `${t.id}: ${preview(t, 200)}`,
       blocks: card(c, t),
     }).catch((err) => {
       holdThread(c, context, err);
@@ -620,9 +672,12 @@ export function homeView(
   const blocks: Record<string, any>[] = [header("Waiting on you")];
   if (!waiting.length) blocks.push(section("_Nothing is waiting on you._"));
   for (const t of waiting.slice(0, HOME_LIST)) {
-    blocks.push(
-      section(`*${t.id}* · ${STATE_WORDS[t.state]}\n>${(t.question ?? "").slice(0, 1500).replace(/\n/g, "\n>")}`),
-    );
+    if (t.checkpoint)
+      blocks.push(...richText([`${t.id} · ${STATE_WORDS[t.state]}`, (t.question ?? "").slice(0, 1500)]));
+    else
+      blocks.push(
+        section(`*${t.id}* · ${STATE_WORDS[t.state]}\n>${(t.question ?? "").slice(0, 1500).replace(/\n/g, "\n>")}`),
+      );
     blocks.push(
       t.state === "auth-required"
         ? {
@@ -649,7 +704,7 @@ export function homeView(
       listed(
         work.map(
           (t) =>
-            `• *${t.id}* · ${stateWords(c, t)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""} · ${t.ask.slice(0, 120).replace(/\s+/g, " ")}`,
+            `• *${t.id}* · ${stateWords(c, t)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""} · ${preview(t, 120).replace(/\s+/g, " ")}`,
         ),
         "_Nothing open._",
       ),
@@ -929,11 +984,12 @@ const asking = (c: Ctx, taskId: string): number =>
 /** A button on something Hypha posted. True when the press settled the question, so its buttons can be taken away. */
 export function onAction(
   c: Ctx,
-  p: { user?: { id?: string }; actions?: { action_id?: string; value?: string }[] },
+  p: { state?: handoffs.Selections; user?: { id?: string }; actions?: { action_id?: string; value?: string }[] },
 ): boolean {
   const a = p.actions?.[0],
     user = p.user?.id,
     [id = "", asked = ""] = (a?.value ?? "").split(" ");
+  if (user && a?.value && a.action_id) handoffs.press(c, user, a.action_id, a.value, p.state);
   if (!a || !id || !user || (a.action_id !== "approve" && a.action_id !== "decline")) return false;
   // Buttons stay in the thread after they are used. Only those under the question now waiting count.
   if (asking(c, id) !== Number(asked)) return false;
@@ -948,6 +1004,7 @@ export const renamed = (text: string, command?: string): string =>
 
 const HELP = [
   "`/hypha` who is here · `/hypha link <code>` sign a machine in as you · `/hypha unlink <label>` take a sign-in back (with no label: every sign-in of yours) · `/hypha forget <agent>` take an agent of yours off the list · `/hypha cancel T-n` stop a task · `/hypha go T-n` or `/hypha go C-n` let a paused thread continue",
+  "`/hypha away [owner/name]` prepare handoffs · `/hypha back H-n` ask to finish or take work back",
   "`/hypha pipeline` the page that shows what Hypha is doing · `/hypha pool` shared hosts · `/hypha usage` who used what · `/hypha price` the price list",
   "In a channel: `/hypha here` what is attached · `/hypha project add|remove owner/name` · `/hypha offer|withdraw <host>` let the people here ask your host · `/hypha pool attach|detach <name>` let the people here use a pool",
 ].join("\n");
@@ -1006,13 +1063,21 @@ export function onCommand(
   typed: string,
   channel = "",
   operators: string[] = [],
+  delivery?: string,
 ): { text: string; link?: string; pipeline?: boolean } {
   people.sawPerson(c, user);
   stale(c, user); // a command may change what their Home shows (a sign-in taken back)
   const text = plain(typed).trim(),
     [verb = "", arg = ""] = text.split(/\s+/, 2);
   let rest = text.slice(verb.length).trim();
+  // A retry of a request to finish may arrive after the task ends. Only a fresh command gives the work back.
+  if (delivery && /^(away|back)$/i.test(verb) && seen(c, "slash:" + delivery))
+    return { text: "Already received. See your handoffs in your direct messages." };
   switch (verb.toLowerCase()) {
+    case "away":
+      return { text: handoffs.ask(c, user, rest) };
+    case "back":
+      return { text: handoffs.back(c, user, rest.toUpperCase()) };
     case "": {
       const here = directory.visible(c, user).filter((a) => a.here || a.woken); // an agent started by a call can be reached though it is not running
       const failed = first(c, "SELECT v FROM meta WHERE k = 'slack_error'"),

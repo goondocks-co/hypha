@@ -15,7 +15,8 @@ import {
   isConversation,
 } from "@hypha/protocol";
 import type { Read } from "./channels";
-import type { Ctx } from "./db";
+import * as handoffs from "./handoffs";
+import { first, type Ctx } from "./db";
 import * as agreements from "./agreements";
 import * as conversations from "./conversations";
 import * as directory from "./directory";
@@ -37,12 +38,16 @@ function actAs(c: Ctx, who: people.Who, name: string, heard = true): Result<{ ag
   name = name.toLowerCase();
   if (who.taskId)
     return who.agent === name ? { ok: true, agent: name } : no("not_yours", `This token acts only as ${who.agent}.`);
-  if (!people.agent(c, name)) {
+  const before = people.agent(c, name);
+  if (!before) {
     const made = people.declare(c, who.person, { name });
     if (!made.ok) return made;
   } else if (!people.mayActAs(c, who, name))
     return no("not_yours", `The name ${name} belongs to someone else's agent.`);
-  if (heard) people.touch(c, name);
+  if (heard) {
+    people.touch(c, name);
+    if (before && !before.here) handoffs.presence(c, before, people.agent(c, name)!);
+  }
   return { ok: true, agent: name };
 }
 
@@ -116,6 +121,7 @@ export function enter(
   // A name asked for may be one of this person's that is not a session: a host's, say. It stays that.
   if (was && was.owner === who.person && was.kind !== "session" && was.kind !== "worker")
     return no("not_yours", `The name ${name} is your ${was.kind}'s. Ask for another for this session.`);
+  if (was?.card.ended) handoffs.expire(c, who.person);
   if (was && was.owner === who.person) people.remember(c, name, s.session);
   const r = people.declare(c, who.person, {
     name,
@@ -127,7 +133,9 @@ export function enter(
   people.bind(c, who.person, name, s.session);
   // Its line of work ends with it. One that is resumed says anew what it is doing.
   if (s.card?.ended === true) people.declare(c, who.person, { name, working_on: "" });
-  return { ok: true, agent: people.agent(c, name)! };
+  const agent = people.agent(c, name)!;
+  handoffs.presence(c, was, agent);
+  return { ok: true, agent };
 }
 
 const old = (version: number) =>
@@ -163,14 +171,18 @@ export async function call(
   }
 
   const exchange = tool === "conversation" || tool === "agreement";
-  if (who.taskId && (exchange || (tool === "message" && !("task_id" in a && a.task_id !== undefined))))
+  const talking = exchange || (tool === "message" && !("task_id" in a && a.task_id !== undefined));
+  if (
+    who.taskId &&
+    (tool === "handoff" || (talking && !first(c, "SELECT 1 FROM participants WHERE address=?", who.taskId)))
+  )
     return no("not_yours", "A task's own token may only talk in its task thread.");
   let me = "";
   if ("agent" in a && typeof a.agent === "string") {
     if (exchange && !people.mayActAs(c, who, a.agent.toLowerCase()))
       return no("not_yours", "Use one of your own agents.");
     const writing = tool === "agreement" && ("say" in a || "terms" in a);
-    const as = actAs(c, who, a.agent, heard && (!exchange || writing));
+    const as = actAs(c, who, a.agent, heard && tool !== "declare" && (!exchange || writing));
     if (!as.ok) return as;
     me = as.agent;
   }
@@ -183,6 +195,13 @@ export async function call(
           ? `This token changes only ${who.taskId} and what was opened under it. It may read the other tasks of its thread (get_task, wait_task) and message whoever holds one.`
           : `This token is for ${who.taskId} only.`,
       );
+  }
+  if (who.taskId && talking) {
+    // The task, not the name shared by all the leads of a host, holds the place.
+    me = who.taskId;
+    await directory.learn(c, read);
+    if (!people.current(c, who)) return no("signed_out", "The task no longer holds its lease.");
+    read = undefined;
   }
   let seen: Task | undefined;
   if (ABOUT_A_TASK.has(tool) && "task_id" in a && typeof a.task_id === "string") {
@@ -205,6 +224,8 @@ export async function call(
       };
     case "declare": {
       const d = a as ToolArgs<"declare">;
+      const before = people.agent(c, me);
+      if (!who.taskId && before?.card.ended) handoffs.expire(c, who.person);
       const said = people.declare(c, who.person, {
         name: me,
         ...(d.kind && { kind: who.taskId ? "lead" : d.kind }),
@@ -212,6 +233,7 @@ export async function call(
         ...(d.working_on !== undefined && { working_on: d.working_on }),
         ...(d.available !== undefined && { available: d.available }),
       });
+      if (said.ok && !who.taskId) handoffs.presence(c, before, said.agent);
       if (!said.ok || who.taskId || !d.working_on) return said;
       // The line is written before anything is waited for, so of two who speak at once one reads the other's.
       await directory.learn(c, read, directory.projectOf(said.agent));
@@ -229,6 +251,8 @@ export async function call(
       await directory.learn(c, read, (a as ToolArgs<"agents">).project);
       if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
       return { ok: true, agents: directory.visible(c, who.person, (a as ToolArgs<"agents">).project) };
+    case "handoff":
+      return handoffs.prepare(c, who.person, me, a as ToolArgs<"handoff">);
     case "agreement":
       return agreements.call(c, who.person, me, a as ToolArgs<"agreement">, read);
     case "conversation":
@@ -294,7 +318,7 @@ export async function call(
     }
     case "claim":
       if (who.taskId) return no("not_yours", "A task's own token cannot claim.");
-      return routing.claim(c, (a as ToolArgs<"claim">).task_id, me, (a as ToolArgs<"claim">).epoch);
+      return handoffs.claim(c, who.person, me, a as ToolArgs<"claim">);
     case "renew": {
       const d = a as ToolArgs<"renew">;
       return tasks.renew(c, d.task_id, me, d.epoch);
@@ -329,7 +353,16 @@ export async function call(
     }
     case "complete": {
       const d = a as ToolArgs<"complete">;
-      return tasks.complete(c, d.task_id, me, d.epoch, d.state ?? "completed", d.result);
+      return tasks.complete(
+        c,
+        d.task_id,
+        me,
+        d.epoch,
+        d.state ?? "completed",
+        d.result,
+        d.handoff_branch,
+        d.handoff_helpers,
+      );
     }
     case "decline": {
       const d = a as ToolArgs<"decline">;
@@ -340,7 +373,8 @@ export async function call(
       if (d.task_id === undefined) return conversations.send(c, who.person, me, d, read);
       if (d.conversation !== undefined) return no("invalid", "Give task_id or conversation, never both.");
       if (d.to === undefined) return no("invalid", "Give to with task_id.");
-      const to = d.to.toLowerCase();
+      const to = conversations.recipient(d.to);
+      if (to.startsWith("T-")) return no("invalid", "In a task thread, give the agent name in to.");
       await directory.learnFor(c, read, who.person, to);
       // A thread is written in by those with a part in it: who may see the task, and an agent already written to there.
       const t = tasks.get(c, d.task_id);

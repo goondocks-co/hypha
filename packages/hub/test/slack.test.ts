@@ -960,6 +960,82 @@ describe("the Worker's Slack routes", () => {
     }
   });
 
+  it("opens one handoff task for a retried Slack delivery and two simultaneous presses", async () => {
+    const team = "T0AWAY",
+      stub = await used(env.HUB.getByName(team));
+    const token = await stub.issue("U1", "laptop");
+    const session = "alpha-session";
+    await stub.enter(token, {
+      session,
+      wish: "alpha",
+      kind: "session",
+      card: { project: "acme/app" },
+      available: true,
+    });
+    await stub.call(token, "declare", {
+      agent: "desk",
+      kind: "host",
+      card: { projects: ["acme/app"], checkpoint: true },
+      available: true,
+    });
+    await stub.slackCommand("U1", "away", "D1");
+    expect(
+      (
+        await stub.call(token, "handoff", {
+          agent: "alpha",
+          can_go: true,
+          next: "Build the index.",
+          branch: "save/index",
+          commit: "a".repeat(40),
+          brief: "Build the index.",
+          stays: "Nothing.",
+        })
+      ).ok,
+    ).toBe(true);
+    const press = (trigger_id: string) =>
+      signed(
+        "/slack/interactive",
+        new URLSearchParams({
+          payload: JSON.stringify({
+            type: "block_actions",
+            team: { id: team },
+            user: { id: "U1" },
+            trigger_id,
+            actions: [{ action_id: "move", value: "H-1.1" }],
+            state: { values: { one: { "host-H-1.1": { selected_option: { value: "desk" } } } } },
+          }),
+        }).toString(),
+        "application/x-www-form-urlencoded",
+      );
+    const replies = await Promise.all([press("first"), press("first"), press("second")]);
+    expect(replies.map((r) => r.status)).toEqual([200, 200, 200]);
+    await expect
+      .poll(() =>
+        runInDurableObject(
+          stub,
+          (_, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM slack_inbox WHERE input IS NULL").one().n,
+        ),
+      )
+      .toBe(2);
+    expect(
+      await runInDurableObject(stub, (_, state) => state.storage.sql.exec("SELECT id,assignee FROM tasks").toArray()),
+    ).toEqual([{ id: "T-1", assignee: "desk" }]);
+    expect((await stub.call(token, "claim", { agent: "desk", task_id: "T-1", checkpoint: "a".repeat(40) })).ok).toBe(
+      true,
+    );
+    const mail = () => stub.call(token, "inbox", { agent: "alpha" }, undefined, session);
+    const warning = await mail();
+    expect(warning).toMatchObject({ items: [{ body: { takeover: true } }] });
+    expect(await stub.peers(token, "alpha", session, undefined, 1, false)).toMatchObject({
+      body: expect.stringContaining("Do not go on with it."),
+    });
+    // A response can be lost before the hook shows it. Only acknowledgement proves delivery.
+    expect(await mail()).toEqual(warning);
+    const { items } = warning as unknown as { items: { id: number }[] };
+    await stub.call(token, "inbox", { agent: "alpha", ack: [items[0]!.id] }, undefined, session);
+    expect(await mail()).toMatchObject({ items: [] });
+  });
+
   it("acts on one button delivery and runs repeated commands inline", async () => {
     const team = "T0REPEAT",
       hub = await used(env.HUB.getByName(team));

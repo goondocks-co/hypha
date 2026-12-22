@@ -2,6 +2,7 @@
 import { z } from "zod";
 
 export * from "./hook";
+export * from "./quote";
 
 /** Sent on every call from a host or plugin. The hub refuses a caller older than it can serve. */
 export const PROTOCOL_VERSION = 1;
@@ -50,7 +51,24 @@ export interface Lease {
   expires: number;
 }
 
+const handoffHelper = z.strictObject({
+  branch: z.string().regex(/^hypha\/t-[1-9]\d*\.[^\x00-\x20\x7f]+$/),
+  location: z.enum(["remote", "host"]),
+});
 export interface Task {
+  /** A lead's work must start at this commit, even when the remote branch has advanced. */
+  checkpoint?: {
+    branch: string;
+    commit: string;
+    taken: boolean;
+    location?: "remote" | "host";
+    helpers?: z.infer<typeof handoffHelper>[];
+  };
+  /**
+   * The task is moved work, or was opened under it. `open` until the work is given back or closed: its person
+   * approved certain steps only, and its results and branches are kept for whoever takes the work back.
+   */
+  handoff?: "open" | "over";
   id: string;
   /** A2A's contextId: the root task of the thread this task belongs to. */
   contextId: string;
@@ -403,6 +421,10 @@ export const TOOLS = {
     input: z.strictObject({
       agent,
       task_id,
+      checkpoint: z
+        .string()
+        .optional()
+        .describe("For a handoff, the full commit you fetched from the named remote branch."),
       epoch: z
         .number()
         .int()
@@ -445,6 +467,11 @@ export const TOOLS = {
       epoch,
       state: z.enum(["completed", "failed", "canceled"]).optional(),
       result: z.string(),
+      handoff_helpers: z.array(handoffHelper).optional(),
+      handoff_branch: z
+        .enum(["remote", "host"])
+        .optional()
+        .describe("For a handoff only, where the host found the final branch."),
     }),
   },
   decline: {
@@ -469,6 +496,54 @@ export const TOOLS = {
     description:
       "For a host: a token good only for one task you hold, for the lead you are about to start. It stops working when the lease ends.",
     input: z.strictObject({ agent, task_id, epoch, lead: z.string().describe("The name the lead will use") }),
+  },
+  handoff: {
+    title: "Prepare a Handoff",
+    description:
+      "When your person asks, say whether your work can continue on another machine. Commit unfinished work on a branch of your own and push that branch to the project's remote. Never push to the main branch for this. If the project forbids pushing, say why you cannot go. Give branch, full commit, next, brief and stays with can_go true, or can_go false and why. In next, give the steps your person reads before deciding whether to move the work (600 characters at most). Move approves only those steps. Include your workers. Hypha adds your agreements and conversations. You can revise this until the work moves. Only your person can move it. Nothing here stops a process or grants permission to merge, release or use an account.",
+    input: z.strictObject({
+      agent,
+      can_go: z.boolean(),
+      why: z.string().trim().min(1).max(500).optional(),
+      next: z
+        .string()
+        .trim()
+        .min(1)
+        .max(600)
+        .optional()
+        .describe(
+          "Required when can_go is true. What the successor should do now, for your person to approve. Say so if that includes opening a pull request.",
+        ),
+      brief: z
+        .string()
+        .trim()
+        .min(1)
+        .max(6000)
+        .optional()
+        .describe(
+          "What the work is, decisions and why, what you tried and dropped, and what you verified and how. Include what remains. This is background for the successor.",
+        ),
+      branch: z
+        .string()
+        .max(255)
+        .regex(
+          /^(?!-|\/|main$|HEAD$|.*\.\.|.*@\{|.*\/\.|.*\.lock(?:\/|$)|.*\/\/|.*[./]$|\.)[^\x00-\x20\x7f~^:?*\[\\]+$/,
+        )
+        .optional(),
+      commit: z
+        .string()
+        .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i)
+        .optional(),
+      stays: z
+        .string()
+        .trim()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe(
+          "What only this machine has, including uncommitted files, running processes, sign-ins or devices. Say none if nothing stays.",
+        ),
+    }),
   },
   agreement: {
     title: "Record or Read an Agreement",

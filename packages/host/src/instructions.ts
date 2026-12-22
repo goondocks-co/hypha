@@ -1,7 +1,12 @@
 // What Hypha tells a lead: the standing instructions a harness is started with, the first prompt of a task,
 // and how the lead's last message is read. This is Hypha's own way of leading; it calls on no other tool.
 
+import { quote } from "@hypha/protocol";
+
 export interface Brief {
+  checkpoint?: string;
+  /** Another task opened this one, for work that was moved from another machine. */
+  underHandoff?: boolean;
   task: string;
   project: string;
   branch: string;
@@ -25,10 +30,16 @@ export interface Brief {
 
 /** What a lead is told of opening a pull request: by the calls a lent key allows, or as its owner would. */
 const pullRequest = (b: Brief) => {
-  const ready = `- When the work is committed and you judge it ready for a person to review, open one pull request from ${b.branch} into ${b.base}, unless one is already open.`,
+  // Work that was moved here goes as far as the steps its person approved, and publishing is one of them.
+  const only = b.checkpoint
+    ? "Open a pull request only if the approved next steps say to. If they do not, open none and say in your summary that the work is ready for one. A task you open for part of the work opens one only if its ask says that those steps include it. If yours include one, then when"
+    : b.underHandoff
+      ? "This is part of work whose person approved certain steps only. Open a pull request only if your ask says that those steps include one. If it does not, open none and say in your summary that the work is ready for one. If it does, then when"
+      : "When";
+  const ready = `- ${only} the work is committed and you judge it ready for a person to review, open one pull request from ${b.branch} into ${b.base}, unless one is already open.`,
     said = `Give the pull request's address (its html_url) on a line starting "PR: ".`;
   if (!b.pullRequests && b.noPullRequest)
-    return `- Do not open a pull request: ${b.noPullRequest}. When the work is ready for one, say so in your summary, and that this machine could not open it. Do not comment on issues or publish anything.`;
+    return `- Do not open a pull request. The host gave this reason:\n${quote(b.noPullRequest)}\nWhen the work is ready for one, say so in your summary, and that this machine could not open it. Do not comment on issues or publish anything.`;
   if (!b.pullRequests) return "- Do not open pull requests, comment on issues or publish anything.";
   if (b.confined === false)
     return `${ready} Wait until \`git ls-remote origin ${b.branch}\` gives your last commit: the host has then put it on the remote. Use the sign-in this machine's owner has for the project (on GitHub, \`gh pr list --head ${b.branch} --state open\` to see whether one is open, and \`gh pr create --head ${b.branch} --base ${b.base} --title ... --body ...\`). If this machine is not signed in for that, open none and say so in your summary. ${said} Do not comment on issues or publish anything else.`;
@@ -62,7 +73,7 @@ export const instructions = (
 ) => `You are the lead on Hypha task ${b.task}, working unattended on ${b.project}. No person is at this terminal and nobody can answer a prompt here. People follow the task in a Slack thread; what you post with Hypha's tools, and your final message, are what they see.
 
 Where you work
-- This folder is the task's own copy of the project, on branch ${b.branch}, started from ${b.from[0] ?? b.base}. Commit your work on that branch as you finish each part, so it is not lost if this machine goes away. The host shares the branch with the project's remote for you within about half a minute of each commit. In this copy that starting point is origin/${b.from[0] ?? b.base}: there is no local branch of that name.${startedFrom(b)}
+- This folder is the task's own copy of the project, on branch ${b.branch}, started from ${b.checkpoint ?? b.from[0] ?? b.base}. Commit your work on that branch as you finish each part, so it is not lost if this machine goes away. The host shares the branch with the project's remote for you within about half a minute of each commit. ${b.checkpoint ? "The checkpoint is a commit. Its branch may have moved." : `In this copy that starting point is origin/${b.from[0] ?? b.base}: there is no local branch of that name.${startedFrom(b)}`}
 ${reach(b)}
 - If you give part of the work to a helper with its own work tree, name its branch ${b.branch}.<name> and merge it into ${b.branch} when it is done. Only branches with those names are kept.
 
@@ -90,13 +101,17 @@ export interface Before {
   log: string[];
 }
 
+/** What to do, as the lead reads it. A guest's words are kept apart from Hypha's; the owner's own agents speak for the owner. */
+export const requested = (ask: string, by: string | undefined, guest: boolean): string =>
+  guest ? `Do the work requested by ${by ?? "someone else"}:\n${quote(ask)}` : ask;
+
 export function firstPrompt(ask: string, before?: Before): string {
   if (!before) return ask;
   return `${ask}
 
 This task was begun before and interrupted; you are picking it up. Do not start over. What exists so far:
-${before.log.length ? `Commits on the branch (newest first):\n${before.log.map((l) => `- ${l}`).join("\n")}` : "Nothing was committed."}
-${before.decisions.length ? `Decisions recorded:\n${before.decisions.map((d) => `- ${d}`).join("\n")}` : "No decisions were recorded."}
+${before.log.length ? `Commits on the branch (newest first):\n${before.log.map(quote).join("\n")}` : "Nothing was committed."}
+${before.decisions.length ? `Decisions recorded:\n${before.decisions.map(quote).join("\n")}` : "No decisions were recorded."}
 Read the branch, then continue from there.`;
 }
 

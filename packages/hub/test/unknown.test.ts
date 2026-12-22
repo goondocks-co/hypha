@@ -201,6 +201,9 @@ describe("a workspace that is in use", () => {
     expect((await command(team, "U1", "")).status).toBe(200);
     const columns = () =>
       runInDurableObject(env.HUB.getByName(team), (_obj, state) => ({
+        checkpoint: state.storage.sql
+          .exec("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'checkpoint'")
+          .toArray().length,
         agreements: state.storage.sql
           .exec("SELECT 1 FROM pragma_table_info('agreements') WHERE name = 'members'")
           .toArray().length,
@@ -211,11 +214,15 @@ describe("a workspace that is in use", () => {
         done: Number(state.storage.sql.exec("SELECT MAX(version) AS v FROM _migrations").one().v),
       }));
     const now = await columns();
-    expect(now).toMatchObject({ agreements: 1, session: 1, work: 1 });
+    expect(now).toMatchObject({ checkpoint: 1, agreements: 1, session: 1, work: 1 });
 
-    // As a release before the last six changes to the tables left it: without that change, and with no alarm.
+    // As a release before the last seven changes to the tables left it: without that change, and with no alarm.
     await runInDurableObject(env.HUB.getByName(team), async (_obj, state) => {
       state.storage.sql.exec(`
+        DROP TABLE handoff_news;
+        DROP TABLE handoffs;
+        ALTER TABLE tasks DROP COLUMN checkpoint;
+        ALTER TABLE tasks DROP COLUMN handoff;
         DROP INDEX agreement_events;
         DROP TABLE agreements;
         DROP VIEW directory;
@@ -231,10 +238,10 @@ describe("a workspace that is in use", () => {
         ALTER TABLE agents DROP COLUMN said_at;
         ALTER TABLE tasks DROP COLUMN session;
       `);
-      state.storage.sql.exec("DELETE FROM _migrations WHERE version >= ?", now.done - 5);
+      state.storage.sql.exec("DELETE FROM _migrations WHERE version >= ?", now.done - 6);
       await state.storage.deleteAlarm();
     });
-    expect(await columns()).toEqual({ agreements: 0, session: 0, work: 0, done: now.done - 6 });
+    expect(await columns()).toEqual({ checkpoint: 0, agreements: 0, session: 0, work: 0, done: now.done - 7 });
     await expect(
       runInDurableObject(env.HUB.getByName(team), (_obj, state) => state.abort("a new release")),
     ).rejects.toThrow();

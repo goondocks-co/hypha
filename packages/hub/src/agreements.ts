@@ -1,14 +1,13 @@
 // Read the same statements for the tool, the introduction and the page. A proposed revision
 // has its own votes. It cannot disturb the last agreement until the final vote comes in.
-import { quote } from "./quote";
-import type { Result, ToolArgs } from "@hypha/protocol";
+import { quote, type Result, type ToolArgs } from "@hypha/protocol";
 import { isChannel, MEMBERS_FRESH_MS, type Read } from "./channels";
 import * as conversations from "./conversations";
 import { first, rows, type Ctx, type Row } from "./db";
 import * as directory from "./directory";
 import { tripped } from "./messages";
 import { whose } from "./people";
-import { deliver, record } from "./tasks";
+import { deliver, record, refreshFor } from "./tasks";
 
 type Input = ToolArgs<"agreement">;
 type Party = ReturnType<typeof conversations.participants>[number];
@@ -18,6 +17,7 @@ type Statement = {
   party: number;
   member: number;
   speaker: string;
+  task?: string;
   say: NonNullable<Input["say"]> | "propose";
   version: number;
   // A change can take v1 straight to v3 if v2 was declined.
@@ -118,11 +118,11 @@ function describe(c: Ctx, viewer: string, id: string, conversation: string, part
       .map((p) => p.name)
       .join(", ");
   // Terms often say "I". Use the same name for the author as the reader sees in the roster.
-  const author = (v: Version) => {
-    const s = log.find((s) => s.version === v.version && s.terms)!;
+  const speaker = (s: Statement) => {
     const seat = parties[s.party]!;
-    return seat.member === s.member ? roster[s.party]!.name : s.speaker;
+    return seat.member === s.member && !s.task && !seat.address.startsWith("T-") ? roster[s.party]!.name : s.speaker;
   };
+  const author = (v: Version) => speaker(log.find((s) => s.version === v.version && s.terms)!);
   const others = (seats: number[]) => names(parties.map((_, i) => i).filter((i) => !seats.includes(i)));
   const last = log.at(-1)!;
   const wait = ended
@@ -137,7 +137,7 @@ function describe(c: Ctx, viewer: string, id: string, conversation: string, part
         agreed &&
           !pending &&
           (done
-            ? `${names([done.party])} reported v${agreed.version} done (report ${done.report}). Waiting for confirmation from ${others([done.party, ...confirmed])}.`
+            ? `${speaker(done)} reported v${agreed.version} done (report ${done.report}). Waiting for confirmation from ${others([done.party, ...confirmed])}.`
             : "Nobody has reported it done yet."),
       ]
         .filter(Boolean)
@@ -217,7 +217,7 @@ export function catalog(c: Ctx, viewer: string, leads: string[]) {
   const audience = [viewer, JSON.stringify(shared)];
   // A lead link belongs to today's holder of an address, never to the next holder of a name.
   const seats = `JOIN json_each(a.members) m JOIN participants p ON p.member=m.value
-    JOIN directory d ON d.address=p.address AND d.name IN (SELECT value FROM json_each(?))`;
+    LEFT JOIN directory d ON d.address=p.address JOIN json_each(?) lead ON lead.value=COALESCE(d.name,p.address)`;
   return {
     projects(includeClosed: boolean) {
       return rows(
@@ -231,8 +231,8 @@ export function catalog(c: Ctx, viewer: string, leads: string[]) {
       return new Map(
         rows(
           c,
-          `SELECT d.name,count(*) AS n ${source} ${seats}
-        WHERE a.closed=0 AND ${visible} GROUP BY d.name`,
+          `SELECT lead.value AS name,count(*) AS n ${source} ${seats}
+        WHERE a.closed=0 AND ${visible} GROUP BY lead.value`,
           JSON.stringify(leads),
           ...audience,
         ).map((r) => [String(r.name), Number(r.n)]),
@@ -240,7 +240,7 @@ export function catalog(c: Ctx, viewer: string, leads: string[]) {
     },
     list(project: string, lead: string) {
       const where = `${source} ${lead ? seats : ""} WHERE ${visible}
-        ${project ? "AND lower(c.project)=lower(?)" : ""} ${lead ? "AND a.closed=0 AND d.name=?" : ""}`;
+        ${project ? "AND lower(c.project)=lower(?)" : ""} ${lead ? "AND a.closed=0 AND lead.value=?" : ""}`;
       const args = [
         ...(lead ? [JSON.stringify(leads)] : []),
         ...audience,
@@ -324,9 +324,9 @@ function propose(
   const self = all.find((p) => p.address === address);
   if (!self || self.info.ended)
     return invalid("Propose in a conversation you take part in. Call conversation to list yours.");
-  const wanted = others?.map((name) => name.toLowerCase());
+  const wanted = others?.map(conversations.recipient);
   // A name in this conversation still belongs to its participant even if a host has since taken it.
-  const names = wanted ? all.map((p) => conversations.described(c, viewer, p).name) : [];
+  const names = wanted ? all.map((p) => conversations.recipient(conversations.described(c, viewer, p).name)) : [];
   const parties = all.filter((p, i) => !wanted || p === self || wanted.includes(names[i]!));
   if (
     parties.some((p) => p.tasksOnly) ||
@@ -386,10 +386,17 @@ function propose(
 // Compare the request with what this member said, even if the agreement has since moved on.
 // Once a report is disputed the same words can report completion again. Likewise a rejected
 // change can be proposed anew when the version it answered is back on the table.
-function retry(log: Statement[], member: number, d: Input, current: ReturnType<typeof state>) {
+function retry(
+  log: Statement[],
+  member: number,
+  task: string | undefined,
+  d: Input,
+  current: ReturnType<typeof state>,
+) {
   const prior = log.findLast(
     (s) =>
       s.member === member &&
+      s.task === task &&
       s.say === d.say &&
       (s.fromVersion ?? s.version) === d.version &&
       s.terms === d.terms &&
@@ -411,10 +418,10 @@ export async function call(
   d: Input,
   read?: Read,
 ): Promise<Result<Record<string, unknown>>> {
-  const address = directory.address(c, me);
+  const address = conversations.identity(c, me);
   if (!address) return missing;
-  await directory.learn(c, read);
-  if (directory.address(c, me) !== address) return missing;
+  if (read) await directory.learn(c, read);
+  if (conversations.identity(c, me) !== address) return missing;
   const { id, say, version, terms, note, report } = d;
   if ((say === "confirm" || say === "not_done") !== !!report)
     return invalid("Give the report number with confirm or not_done only. Read the agreement with id alone first.");
@@ -423,6 +430,9 @@ export async function call(
     if (!d.conversation && !terms && !d.with)
       return { ok: true, agreements: Array.from(entries(c, viewer, address), (e) => e.agreement) };
     if (!d.conversation || !terms) return invalid("Give conversation and terms to propose an agreement.");
+    if (me.startsWith("T-")) return missing;
+    const moved = conversations.moved(c, address, d.conversation);
+    if (moved) return invalid(moved);
     return propose(c, viewer, me, address, d.conversation, terms, d.with);
   }
   if (d.conversation || d.with || (say === "change") !== !!terms || (!say && (note || version)))
@@ -431,13 +441,21 @@ export async function call(
   const row = first(c, "SELECT * FROM agreements WHERE number=?", id.slice(2));
   if (!row) return missing;
   const conversation = String(row.conversation);
+  const moved = say && conversations.moved(c, address, conversation);
+  if (moved) return invalid(moved);
   const all = say
     ? conversations.participants(c, conversation)
     : await conversations.readable(c, viewer, me, conversation, address, read);
-  if (!all.length || directory.address(c, me) !== address) return missing;
+  if (!all.length || conversations.identity(c, me) !== address) return missing;
   const parties = seated(all, row.members);
   const party = parties.findIndex((p) => p.address === address);
-  if (say && party < 0) return missing;
+  if (
+    me.startsWith("T-") &&
+    row.closed &&
+    !first(c, "SELECT 1 FROM json_each((SELECT agreements FROM handoffs WHERE task=?)) WHERE value=?", me, id)
+  )
+    return missing;
+  if ((say || me.startsWith("T-")) && party < 0) return missing;
   const log = history(c, id);
   if (!log.length) return missing;
   const result = () => ({ ok: true as const, agreement: describe(c, viewer, id, conversation, parties, log) });
@@ -446,9 +464,11 @@ export async function call(
   const self = parties[party]!;
   if (self.tasksOnly) return invalid(conversations.useTask);
   if (self.info.ended) return invalid("Resume this session before answering.");
-  const member = self.member;
+  // A task has a voice of its own even though the party and its earlier votes stand.
+  const member = self.member,
+    task = me.startsWith("T-") ? me : undefined;
   const s = state(log, parties.length);
-  if (retry(log, member, d, s)) return result();
+  if (retry(log, member, task, d, s)) return result();
   if (report && s.done && report !== s.done.report)
     return invalid(
       `Read ${id} again. Check report ${s.done.report} for v${s.agreed!.version}:\n${quote(s.agreed!.terms)}`,
@@ -477,7 +497,12 @@ export async function call(
     case "not_done":
       if (s.pending) return invalid("Resolve the proposed terms with accept or decline first.");
       if (say === "done") {
-        if (s.done) return invalid("Already reported done. Check the terms and say confirm or not_done with a note.");
+        if (s.done)
+          return invalid(
+            s.done.party === party
+              ? `Already reported done (report ${s.done.report}). Only another party can check it.`
+              : `Already reported done. Check the terms and give report ${s.done.report} with confirm or not_done with a note.`,
+          );
       } else {
         if (!s.done || s.done.party === party)
           return invalid("Only another party can check a done report. Read the agreement again.");
@@ -489,6 +514,7 @@ export async function call(
   return write(c, viewer, id, conversation, parties, log, {
     party,
     member,
+    ...(task && { task }),
     speaker: conversations.speaker(c, conversation, self),
     say,
     version: say === "change" ? s.latest + 1 : version,
@@ -535,6 +561,20 @@ function write(
     agreement.since,
     id.slice(2),
   );
+  // A task must still be able to read and retry its own answer after it closes a new agreement.
+  if (s.say === "propose")
+    for (const p of parties)
+      if (p.address.startsWith("T-"))
+        c.sql.exec(
+          "UPDATE handoffs SET agreements=json_insert(agreements,'$[#]',?) WHERE task=? AND closed IS NULL",
+          id,
+          p.address,
+        );
+  if (closed || s.say === "propose")
+    refreshFor(
+      c,
+      parties.map((p) => p.address),
+    );
   const proposal = log.find((x) => x.version === s.version && x.terms)!;
   for (const [seat, p] of parties.entries()) {
     if (seat === s.party || p.tasksOnly) continue;

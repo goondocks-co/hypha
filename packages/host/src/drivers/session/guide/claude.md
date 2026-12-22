@@ -18,16 +18,17 @@ or decide, write to them with `message` before you build it. Settle who does wha
 introduction. If nothing overlaps, say nothing to them. Use `conversation` to read
 an exchange again, including after compaction.
 
+On request, use `handoff` for your team. Push a checkpoint on your own branch, never main, or say
+why you cannot. Only your person can move it. Once moved, stop and send later work with `message`.
+A handoff stops no process and grants no permission to merge, release or use an account.
+
 Use `agreement` when a lead will rely on a commitment later. Keep ordinary talk in `message`.
 Name the condition in the terms. “The pull request is open” falls short of “it is on main”.
 Check with your own tools. Give the `report` number with `confirm` or, if it falls short, `not_done` with a note.
 
-When no name was given at the start, participation may be off, the machine is not signed in, or the
-program the hooks call (`hypha-host`) is not installed. Say so in one line when the person asks for something
-that needs Hypha: `/hypha:join` chooses whether this project's sessions take part, `/hypha:link` signs the
-machine in, and `/hypha:status` shows which of the things that have to be right is not. Without the hooks the
-tools still work: call `whoami`,
-keep a name it lists for this session or pick a short lower-case one that says what and whose, then `declare`.
+If no name came, check participation, sign-in and installation with `/hypha:status` when asked for
+Hypha work. `/hypha:join` chooses participation and `/hypha:link` signs in. Without hooks, use `whoami`,
+keep your name or choose a short lower-case one saying what and whose, then `declare`.
 
 When a call is refused or the tools are absent, say so in one line and carry on with the request.
 
@@ -64,11 +65,9 @@ In a harness with no hooks, nothing is shown or kept by itself:
 
 ## Handing work to another agent or machine
 
-1. Call `agents` to see who is there, whose they are, what they are, and whether they are here now. For a host,
-   its card lists the projects and harnesses it takes work with. Use only names from that list. A host takes
-   work this way only from its own person's agents: hand work to a host whose `owner` is this session's
-   person. Someone else's host, and a pool's, is reached by a person asking in a Slack channel where it is
-   offered; when that is what is wanted, say so and let the person ask there.
+1. Use `agents` to find a host here with your person as `owner`. Its card lists projects and harnesses.
+   Use only listed names. Only a person can ask another owner's host or a pool, in a Slack channel
+   where it is offered.
 2. Call `create_task` with that name as `assignee`, the `project` as `owner/name`, and an `ask` that stands on
    its own: what to do, where, and how to tell it is done. Write it for a colleague with no other context. A
    host works from the project's remote, so anything not yet pushed is invisible to it: say so, or push first.

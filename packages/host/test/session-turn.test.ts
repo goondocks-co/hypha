@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { GIVEN_NAME, TO_ACK, HOOK, HOOK_EXCHANGES } from "@hypha/protocol";
+import { PEERS_SEEN, GIVEN_NAME, TO_ACK, HOOK, HOOK_EXCHANGES } from "@hypha/protocol";
 import { machine, SHELLS } from "./standin";
 import claude from "../../plugin/hooks/hooks.json";
 import codex from "../../codex/hooks/hooks.json";
@@ -36,11 +36,12 @@ function mailbox() {
         const answer = HOOK_EXCHANGES.find((x) => x.route === "declare" && x.given === "signed in")!;
         return new Response(answer.body, { headers: { [GIVEN_NAME]: answer.headers![GIVEN_NAME]! } });
       }
+      if (path === HOOK.peers.path && box.news) return new Response(box.news, { headers: { [PEERS_SEEN]: "mark" } });
       return new Response("later", { status: path === HOOK.peers.path ? box.peers : 404 });
     },
   });
   writeFileSync(join(m.top, "home", "url"), server.url.origin);
-  const box = { peers: 404 };
+  const box = { peers: 404, news: "" };
   return Object.assign(box, { calls, read, pending, stop: () => server.stop(true) });
 }
 beforeEach(() => {
@@ -193,6 +194,20 @@ const kept = (end: string) => {
     .filter((f) => f.endsWith(end))
     .map((f) => readFileSync(join(dir, f), "utf8"));
 };
+
+it("shows the takeover once when peers and the inbox both bring it", async () => {
+  const warning = "This work moved to T-1 on desk at noon. Do not go on with it.";
+  inbox.news = "Some news.";
+  await m.run(shell, declare);
+  inbox.news = warning + "\nMore news.";
+  inbox.pending.set("1", warning);
+  inbox.pending.set("2", message(2));
+  const { out } = await m.run(shell, prompt);
+  expect(out.split(warning)).toHaveLength(2);
+  expect(out).toContain("More news.");
+  expect(out).toContain("Question 2");
+  expect(inbox.read).toEqual(["1,2"]);
+});
 
 it("asks again for peers after a refusal that passes, and never a hub without that route", async () => {
   for (const status of [403, 409, 429]) {

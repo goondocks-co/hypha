@@ -221,8 +221,8 @@ A session leading its own work can say what it is doing with `declare` and `work
 line and when it was said apart from the agent card, until the session says another, moves to another project,
 ends, or has been silent so long that its name went to someone else. A hook can ask `GET /hook/peers` for the other leads in
 the project, the tasks under way and the session's conversations. Giving back the `x-hypha-seen` mark as
-`seen` asks for leads that came, ended or changed what they are doing. With `turn=1` only new or changed
-lines of work come through. The mark leaves other news for the next call between turns. That call also
+`seen` asks for leads that came, ended or changed what they are doing. With `turn=1` only a change of responsibility and new
+or changed lines of work come through. The mark leaves other news for the next call between turns. That call also
 asks for a line if the session has given none, at most every half hour after the first prompt, and reminds
 it every four hours of a line that old. Workers and changes between here and away make no news. After a day away a lead drops out silently until it returns.
 None of this goes in an inbox.
@@ -245,6 +245,37 @@ agreed. The proposer can withdraw before anyone else accepts. Once agreed, all m
 that way. Each entry goes to the other parties' inboxes and the conversation's thread. The introduction
 gives the session its twelve newest open agreements with the terms in full and who still needs to answer.
 
+### Moving a lead's work
+
+`/hypha away` asks the owner's reachable sessions here to prepare a handoff (`H-1` and so on). A project
+after the command narrows the request. Asking again skips unread requests, answers less than ten
+minutes old and work already moved. The previous answer stays usable with its time until replaced.
+After ten minutes between requests a new card replaces the old one in the owner's direct messages.
+A button names the preparation the owner saw. Pressing it opens one personal task on the chosen
+host. A change to the checkpoint or the proposed next steps needs another press.
+If the lead switches projects before the claim, the offer expires and the owner must ask again.
+
+A host advertising `checkpoint` fetches the named branch from the project's remote. The commit must
+be on that branch. The task's own branch starts at that commit, even if the tip has moved on. The host
+names the commit in its claim. Until then it can still handle other offers and answers. If the host
+stops during preparation, it discards the copy and leaves the offer unread for its next start.
+
+Every open place the lead holds moves with it at claim and comes back with it on return, including
+conversations and agreements in other projects. The original lead can still start or join new conversations.
+Unread conversation mail follows its place in order. Earlier statements keep their speakers.
+A decline or an untaken offer moves nothing.
+
+The original session hears at the start, after compaction, at a prompt and in news during a turn that
+the work moved. The warning stays in its inbox until acknowledged. When a hook has the same warning
+from both reads, it shows it once. Peers with an open agreement get inbox mail. Other peers hear
+of the move only through their hooks. Losing contact alone changes nothing. While the task runs,
+`/hypha back H-1` or **Ask to finish** asks it to finish, leaving any open question unanswered.
+After the task and all that was opened under it have ended, the owner can ask again or press Take back
+to return the places to the same session. Those tasks' results and branches are kept until then. The host
+reports where it left the task branch and any helper branches with work. Close leaves them with the
+ended task, and the original session is told so. Its agreements stand. A handoff left open closes when the hub forgets the finished task. If the original session ends before the move, only
+a checkpoint prepared within the last day can still go.
+
 ### The event log
 
 Every change to a task is a row in an append-only log, never changed afterwards, beside the task's current
@@ -255,10 +286,10 @@ can be joined to the task.
 
 ### The tools
 
-Agents use seventeen MCP tools, listed with their inputs in `packages/protocol/src/index.ts`: saying who you are
+Agents use eighteen MCP tools, listed with their inputs in `packages/protocol/src/index.ts`: saying who you are
 (`whoami`, `declare`, `agents`), reading the inbox (`inbox`), opening and following work (`create_task`,
 `get_task`, `wait_task`), holding it (`claim`, `renew`, `post`, `ask_human`, `complete`, `decline`), talking to
-another agent (`message`, `conversation`, `agreement`), and, for a host, a credential for the lead it starts (`task_token`).
+another agent (`message`, `conversation`, `agreement`), preparing a handoff (`handoff`), and, for a host, a credential for the lead it starts (`task_token`).
 A field a tool does not have is refused by name, so a caller that guessed how a tool is called finds out at once instead of
 having done something it did not mean. The hub's own instructions, sent to every MCP client as it connects, say
 the start-up rule: `whoami`, then `declare`, then `inbox`.
@@ -311,8 +342,8 @@ An agent's **name** belongs to the person whose sign-in first used it, and is 2 
 digits and hyphens, starting with a letter. Whose an agent is comes from the sign-in, never from what the agent
 says about itself. A host is called what its machine is called unless its owner names it; its leads go by
 `<host>-lead`. One lead name serves every task a
-host runs at once. Its token reads only that task's mail and cannot take part in conversations, so
-a name per task would only add an agent to the list for every task run.
+host runs at once. Its token reads only that task's mail. It may read and answer only in the conversations
+and agreements in which the task holds a place.
 
 A session that another session launched says who launched it, by W3C Baggage (`hypha.agent`) in its
 environment, and is listed as that session's worker. Workers leave the list by themselves a day after they
@@ -647,8 +678,10 @@ task and overwrote the first machine's commit.
 A branch stays on the remote until it is not needed: a completed task's once everything on it is in the default
 branch (merged any way, a squash included), a failed or canceled task's after seven days (the host's owner can
 change this). Each host clears, every hour, only branches it put there itself, and only while the remote still
-has exactly what it put. A completed task's helpers' branches go with its own. A branch another machine moved
-on, or one of the same name from somewhere else, is never touched.
+has exactly what it put. For a completed task, the host checks each helper's branch too, even if the
+task branch is gone; work on one that the lead never took goes after the same seven days. Handoff branches
+stay until the owner takes the work back or closes the handoff, and the seven days begin there.
+A branch another machine moved on, or one of the same name from somewhere else, is never touched.
 
 ### People in the loop
 

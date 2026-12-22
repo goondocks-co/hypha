@@ -252,6 +252,20 @@ const MIGRATIONS: string[] = [
   ALTER TABLE agreements ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
   CREATE INDEX open_agreements ON agreements(closed,conversation);
   `,
+  // The address follows a session across changes of name. A card groups one person's requests.
+  `
+  ALTER TABLE tasks ADD COLUMN checkpoint TEXT;
+  ALTER TABLE tasks ADD COLUMN handoff TEXT;
+  CREATE TABLE handoffs (
+    number INTEGER PRIMARY KEY AUTOINCREMENT, card TEXT, owner TEXT NOT NULL, address TEXT NOT NULL,
+    name TEXT NOT NULL, project TEXT NOT NULL, work TEXT, asked INTEGER NOT NULL, prepared INTEGER, answer TEXT,
+    revision INTEGER NOT NULL DEFAULT 0, task TEXT UNIQUE, agreements TEXT, moved INTEGER, finishing INTEGER, closed INTEGER, notice TEXT
+  );
+  CREATE UNIQUE INDEX outstanding ON handoffs(address) WHERE closed IS NULL;
+  CREATE INDEX by_card ON handoffs(card);
+  CREATE TABLE handoff_news (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE INDEX news_for ON handoff_news(address,id);
+  `,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

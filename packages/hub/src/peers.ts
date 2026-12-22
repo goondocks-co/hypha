@@ -1,5 +1,5 @@
 // Peer news is asked for at a turn. Nothing here delivers an item or asks an idle session to run.
-import { PROTOCOL_VERSION, type Result } from "@hypha/protocol";
+import { firstLine, quote, PROTOCOL_VERSION, type Result } from "@hypha/protocol";
 import * as agreements from "./agreements";
 import type { Read } from "./channels";
 import { described, mine } from "./conversations";
@@ -7,11 +7,11 @@ import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
-import { firstLine, quote } from "./quote";
+import { warning } from "./handoffs";
 import * as tasks from "./tasks";
 
 type Lead = { name: string; owner: string; address: string; work?: string; returned: number };
-type Mark = { leads: Lead[]; initial: boolean; ended?: string[]; asked?: number };
+type Mark = { moved?: number; leads: Lead[]; initial: boolean; ended?: string[]; asked?: number };
 const LIMIT = 12;
 /** A reader comes back with its newest mark, or with one a little older when an answer was lost on the way. One
  * whose mark is gone is only told the whole list again. */
@@ -79,7 +79,8 @@ export async function peers(
   if (who.taskId || !address) return { ok: false, error: "not_yours", message: "Ask under your own session's name." };
   const project = directory.projectOf(people.agent(c, me)!);
   const reader = JSON.stringify([address, project.toLowerCase()]);
-  const prior = seen && first(c, "SELECT roster FROM peer_marks WHERE reader=? AND id=?", reader, seen);
+  const [, roster, newsId] = /^(\d+)(?:\.(\d+))?$/.exec(seen ?? "") ?? [];
+  const prior = roster && first(c, "SELECT roster FROM peer_marks WHERE reader=? AND id=?", reader, roster);
   const saved: Mark | Lead[] | undefined = prior ? JSON.parse(String(prior.roster)) : undefined;
   const previous = Array.isArray(saved) ? saved : saved?.leads;
   const initial = !previous || (!Array.isArray(saved) && !!saved?.initial);
@@ -137,6 +138,52 @@ export async function peers(
     );
   }
   const lines: string[] = [];
+  const last = Array.isArray(saved) ? undefined : saved;
+  const handoff = first(
+    c,
+    `SELECT h.number,h.moved,t.id,t.assignee FROM handoffs h JOIN tasks t ON t.id=h.task
+  WHERE address=? AND moved IS NOT NULL AND closed IS NULL`,
+    address,
+  );
+  const moved = Number(handoff?.number);
+  if (handoff && (!turn || moved !== last?.moved)) {
+    lines.push(warning("H-" + moved, String(handoff.id), String(handoff.assignee), Number(handoff.moved)));
+  }
+  // The hook echoes a mark only after showing its words. Keep the receipt with the news,
+  // which follows the session even when a change of project or a week away clears its roster.
+  if (newsId)
+    c.sql.exec(
+      "UPDATE handoff_news SET text=json_set(text,'$.read',1) WHERE address=? AND id=? AND json_extract(text,'$.read') IS NULL",
+      address,
+      newsId,
+    );
+  const through = prior
+    ? Number(newsId ?? 0)
+    : Number(
+        first(c, "SELECT max(id) AS id FROM handoff_news WHERE address=? AND json_extract(text,'$.read')=1", address)
+          ?.id,
+      );
+  let heard = through,
+    shown = 0;
+  if (!turn)
+    for (const item of rows(
+      c,
+      "SELECT id,text FROM handoff_news WHERE address=? AND id>? ORDER BY id LIMIT ?",
+      address,
+      heard,
+      LIMIT * 4,
+    )) {
+      const entry = JSON.parse(String(item.text));
+      if (
+        !entry.owner ||
+        (project.toLowerCase() === entry.project.toLowerCase() && directory.knows(c, who.person, entry.owner, project))
+      ) {
+        lines.push(entry.news);
+        shown++;
+      }
+      heard = Number(item.id);
+      if (shown === LIMIT) break;
+    }
   let asked = Array.isArray(saved) ? undefined : saved?.asked;
   const involved = turn ? [] : [...agreements.entries(c, who.person, String(address))];
   if (!turn) {
@@ -185,14 +232,14 @@ export async function peers(
     const age = c.now() - (self.said_at ?? c.now());
     // Asked at the start and at the first prompt after it, which usually brings the work. Then only now and then.
     const wait = self.working_on ? 4 * HOUR : HOUR / 2;
-    const ask = (!self.working_on || age > wait) && c.now() - (asked ?? 0) >= wait;
+    const ask = !handoff && (!self.working_on || age > wait) && c.now() - (asked ?? 0) >= wait;
     if (ask && !initial) asked = c.now();
     if (ask && !self.working_on) lines.push("You have not said what you are working on. Use declare with working_on.");
     else if (ask)
       lines.push(
         `You said what you were working on ${Math.floor(age / HOUR)} hours ago. If it has changed, use declare with working_on.\n${quote(self.working_on!)}`,
       );
-    else if (initial) lines.push(`You said you are working on:\n${quote(self.working_on!)}`);
+    else if (initial && !handoff) lines.push(`You said you are working on:\n${quote(self.working_on!)}`);
   }
   lines.push(...news.slice(0, LIMIT));
   if (news.length > LIMIT)
@@ -223,8 +270,15 @@ export async function peers(
     if (involved.length > LIMIT)
       lines.push(`${involved.length - LIMIT} more. Call agreement with agent "${me}" alone to list them.`);
   }
-  if (!lines.length) return { ok: true, body: "", mark: seen ?? "" };
+  if (!lines.length) {
+    // A quiet hook gets a 204 with no mark. Drop only the hidden rows just scanned for this reader
+    // so that a long run of them cannot keep later news out of reach.
+    if (heard > through)
+      c.sql.exec("DELETE FROM handoff_news WHERE address=? AND id>? AND id<=?", address, through, heard);
+    return { ok: true, body: "", mark: seen ?? "" };
+  }
   const snapshot = JSON.stringify({
+    ...(moved && { moved }),
     leads: [...next.values()],
     initial: turn && initial,
     ...(ended.size && { ended: [...ended] }),
@@ -241,5 +295,5 @@ export async function peers(
     reader,
     MARKS_KEPT,
   );
-  return { ok: true, body: lines.join("\n"), mark: String(mark) };
+  return { ok: true, body: lines.join("\n"), mark: heard ? `${mark}.${heard}` : String(mark) };
 }

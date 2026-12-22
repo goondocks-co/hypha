@@ -81,6 +81,30 @@ saying `confirm`. Say `not_done` with a note if something is missing. Give the `
 In **Leads**, follow the count of open agreements to see who is waiting for whom. Use the thread to
 discuss a change.
 
+## Heading home
+
+Before your train, type `/hypha away`. This asks for a commit on a separate branch and a push, even
+if you said earlier to leave work uncommitted. A project rule against pushing still holds. Storage
+pushes a checkpoint. Search is waiting for storage.
+The device test needs your laptop. Before deciding, read **Next** in your direct message. The lead
+puts the steps it proposes in `next` (up to 600 characters). **Move** approves those steps alone.
+The longer brief gives the desktop background. Choose your desktop for storage and press
+**Move**. You can also choose hosts for several leads and press **Move all with a chosen host**.
+Your press tells the desktop to get started. Wait for the card to say it took the work. Search hears
+who has it. The agreement stays open. If the desktop needs an answer, follow the question on the
+card to the task thread.
+
+At home, open the laptop. Its session hears to leave the work to the desktop and send along anything
+since the checkpoint. Type `/hypha back H-1` to ask the desktop to finish. Read its result on the card
+and press **Take back**. Your session gets the branch to take up. Check your local changes first.
+
+On your next trip, ask again. Check the time beside an earlier answer before you use it.
+For work that finished elsewhere, **Close** leaves its open agreements with the ended task
+and gives nothing back. You can ask the laptop lead again.
+
+Lost contact on the way out? Look in **Leads** for the age of a prepared handoff and open its Slack
+card there. Without a checkpoint, reconnect and ask again. Even away, a session can still write and push.
+
 ## Work in several parts
 
 An agent can lead a piece of work as several tasks: your own session, when you ask it to ("run the three
@@ -144,6 +168,8 @@ without being an operator answers with who the operators are.
 | `/hypha unlink @person [label]` | An operator only: take back someone else's sign-ins with a label (none: all) |
 | `/hypha forget <agent>…` | Take agents of yours off the list (not with open work) |
 | `/hypha cancel T-n` · `/hypha go T-n` | Stop a task · let a paused thread continue |
+| `/hypha away [owner/name]` | Ask your reachable leads here to prepare handoffs, optionally for one project |
+| `/hypha back H-n` | Ask the task to finish, or give its work back after it ends |
 | `/hypha go C-n` | Let a paused conversation with one of your agents continue |
 | `/hypha pipeline` | The page that shows what Hypha is doing |
 | `/hypha here` | What is attached to this channel |

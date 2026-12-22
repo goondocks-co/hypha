@@ -139,6 +139,9 @@ export function host(d: Deps): Host {
   /** How many places are taken: the runs here that are not parked. */
   const busy = () => runs.size - parked.size;
   const offers = new Map<number, Promise<boolean>>();
+  // Only a first checkpoint claim waits for git. Keep that offer and its mail unread
+  // until a later poll, without holding up another run's answers or stops.
+  const preparing = new Set<string>();
   // Which account each of the owner's own tasks runs on, while it is here, and when each account last began one.
   const on = new Map<string, string>(),
     began = new Map<string, number>();
@@ -215,6 +218,7 @@ export function host(d: Deps): Host {
         pool: cfg.pool,
         // It can start a task from other tasks' branches (`from`): a hub gives such a task only to a host that says so.
         startsFrom: true,
+        checkpoint: true,
         platform: process.platform,
         cannotPush,
         // The release of this program that runs here (an agent card's `version`), and what each harness's own
@@ -325,6 +329,10 @@ export function host(d: Deps): Host {
     const r = d.start(settings, taskId, waited);
     runs.set(taskId, { run: r, preview: preview(settings) });
     if (id !== null) offers.set(id, r.acknowledged);
+    if (settings.checkpoint && !settings.checkpoint.taken && !waited) {
+      preparing.add(taskId);
+      void r.acknowledged.then(() => preparing.delete(taskId));
+    }
     void r.done.then((o: Outcome) => {
       d.log(`${taskId} ${o.ended}: ${o.detail.split("\n")[0]!.slice(0, 160)}`);
       if (o.ended === "failed") askAgain();
@@ -351,6 +359,7 @@ export function host(d: Deps): Host {
   }
 
   async function consider(id: number, taskId: string): Promise<boolean> {
+    if (preparing.has(taskId)) return false;
     const pending = offers.get(id);
     if (pending) return acknowledge(id, pending);
     if (queue.some((q) => q.taskId === taskId)) return false;
@@ -388,7 +397,7 @@ export function host(d: Deps): Host {
     if (busy() < cfg.limits.tasks) {
       begin(id, taskId, settings);
       changed();
-      return acknowledge(id, offers.get(id)!);
+      return preparing.has(taskId) ? false : acknowledge(id, offers.get(id)!);
     }
     queue.push({ id, taskId, settings, again: () => choose(false) });
     d.log(`${taskId} waits: ${busy()} of ${cfg.limits.tasks} tasks are running`);
@@ -504,6 +513,7 @@ export function host(d: Deps): Host {
       sandbox: confined ? d.sandbox : null,
       guest: !own,
       project,
+      ...(task.checkpoint && { checkpoint: task.checkpoint }),
       ...(typeof task.ask === "string" && { askPreview: Array.from(task.ask.slice(0, 400)).slice(0, 200).join("") }),
       tasksDir: d.tasksDir,
       secretsDir: d.secretsDir,
@@ -664,7 +674,10 @@ export function host(d: Deps): Host {
       // Counted while it is decided: an offer being looked at is neither running nor waiting yet.
       taking++;
       try {
-        for (const item of items) {
+        // Mail can predate a reoffer. Start that run before giving it the earlier mail.
+        const offered = new Set(items.filter((i) => i.kind === "offer").map((i) => i.taskId));
+        const later = (i: InboxItem) => Number(i.kind === "message" && offered.has(i.taskId));
+        for (const item of [...items].sort((a, b) => later(a) - later(b))) {
           try {
             if (item.kind === "offer" && item.taskId) {
               if (!(await consider(item.id, item.taskId))) continue;
@@ -674,12 +687,21 @@ export function host(d: Deps): Host {
             else {
               const about = item.kind === "result" ? item.body.parent : item.taskId;
               if (typeof about === "string") {
+                if (preparing.has(about)) continue;
                 const r = runs.get(about)?.run;
                 // A task that waits here and has not been taken up again yet (the host has just started, or
                 // the hub could not be reached): what arrives for it stays unread at the hub until it has.
                 if (!r && waiting.waits(d.tasksDir, about)) {
                   void restore();
                   continue;
+                }
+                // An offer held for room, or a run yet to be recovered, can still read this mail.
+                if (!r && item.kind === "message") {
+                  const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: about });
+                  if (
+                    !got.ok ? got.error !== "not_found" : !isTerminal(got.task.state) && got.task.assignee === cfg.name
+                  )
+                    continue;
                 }
                 // One being taken up again is given nothing until the hub has said it is still this host's:
                 // an answer told to the hub as read must be one that is written down here.

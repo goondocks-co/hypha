@@ -11,6 +11,7 @@ import {
   MAX_REOFFERS,
   STOP_GRACE_MS,
   TERMINAL_STATES,
+  branchOf,
   isTerminal,
   traceparent,
   type Actor,
@@ -36,6 +37,8 @@ const fail = (error: ErrorCode, message: string): { ok: false; error: ErrorCode;
 export const OPEN_SQL = `state NOT IN (${TERMINAL_STATES.map((state) => `'${state}'`).join(", ")})`;
 
 const toTask = (r: Row): Task => ({
+  ...(r.checkpoint && { checkpoint: JSON.parse(String(r.checkpoint)) }),
+  ...(r.handoff && { handoff: r.handoff as "open" | "over" }),
   id: r.id as string,
   contextId: r.context_id as string,
   state: r.state as TaskState,
@@ -97,7 +100,7 @@ export const brief = (t: Task): ThreadTask => ({
 
 export function record(
   c: Ctx,
-  task: Pick<Task, "id" | "traceparent"> | null,
+  task: Pick<Task, "id" | "traceparent" | "checkpoint"> | null,
   type: string,
   actor: Actor,
   data: Record<string, unknown> = {},
@@ -114,6 +117,12 @@ export function record(
     conversation,
   );
   if (task) c.notify?.(`task:${task.id}`);
+  // Progress and messages do not change the card. A claim can clear an outstanding question.
+  if (
+    task?.checkpoint &&
+    ["claimed", "returned", "lease_expired", "asked", "answered", ...TERMINAL_STATES].includes(type)
+  )
+    refreshFor(c, [task.id], type === "asked");
 }
 
 export const events = (c: Ctx, taskId: string): TaskEvent[] =>
@@ -135,6 +144,14 @@ export function deliver(
   body: Record<string, unknown>,
   to?: { conversation: string; address: string },
 ): void {
+  // A successor's conversation mail goes to the run just like a message in its task.
+  if (to?.address.startsWith("T-")) {
+    const t = get(c, to.address);
+    if (!t?.assignee || isTerminal(t.state)) return;
+    agent = t.assignee;
+    taskId = t.id;
+    to = { ...to, address: agent };
+  }
   c.sql.exec(
     "INSERT INTO inbox (agent, kind, task_id, body, at, conversation) VALUES (?, ?, ?, ?, ?, ?)",
     to?.address ?? agent,
@@ -188,8 +205,14 @@ export function inbox(c: Ctx, agent: string, ack: number[] = [], root?: string):
     at: r.at as number,
   }));
   // The person may have resumed under a different name since the invitation was sent.
-  for (const { body } of items) {
+  for (const { body, taskId } of items) {
     if (!body.agreement || !body.answer) continue;
+    // An unread proposal can change hands. Give instructions for whoever reads it.
+    if (taskId) {
+      body.answer = false;
+      body.text += `\nAnswer ${body.agreement} version ${body.version} with agreement as your task lead.`;
+      continue;
+    }
     const call = JSON.stringify({ agent, id: body.agreement, version: body.version, say: "accept" });
     body.text += `\nAnswer with agreement(${call}) or change "accept" to "decline".`;
   }
@@ -199,6 +222,7 @@ export function inbox(c: Ctx, agent: string, ack: number[] = [], root?: string):
 // ---------- opening ----------
 
 export interface NewTask {
+  checkpoint?: Task["checkpoint"];
   ask: string;
   createdBy: Actor;
   assignee?: string | null;
@@ -311,6 +335,10 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
     JSON.stringify(after),
     follows.waits.length ? 1 : 0,
   );
+  if (a.checkpoint) c.sql.exec("UPDATE tasks SET checkpoint=? WHERE id=?", JSON.stringify(a.checkpoint), id);
+  // A part opened after its handoff was closed is not waited for by anyone.
+  const handoff = a.checkpoint ? "open" : parent?.handoff;
+  if (handoff) c.sql.exec("UPDATE tasks SET handoff=? WHERE id=?", handoff, id);
   const task = get(c, id)!;
   record(c, task, "created", a.createdBy, {
     assignee: task.assignee,
@@ -558,6 +586,26 @@ export function session(c: Ctx, taskId: string, agent: string, epoch: number, te
   return { ok: true };
 }
 
+export function refreshHandoff(c: Ctx, card: string) {
+  record(c, null, "handoff", "hub", {}, card);
+}
+
+// A task can change the card even before it takes the places, as when it declines.
+// A session's new agreements and conversations matter only while it still holds them.
+export function refreshFor(c: Ctx, addresses: string[], question = false) {
+  for (const row of rows(
+    c,
+    `WITH changed AS (SELECT value FROM json_each(?))
+    SELECT DISTINCT card FROM handoffs WHERE closed IS NULL AND
+    (task IN changed OR (moved IS NULL AND address IN changed))`,
+    JSON.stringify(addresses),
+  )) {
+    // Questions come first, even if the owner left a long card on a later page.
+    if (question) c.sql.exec("DELETE FROM meta WHERE k=?", "handoff_page:" + row.card);
+    refreshHandoff(c, String(row.card));
+  }
+}
+
 export function ask(
   c: Ctx,
   taskId: string,
@@ -612,7 +660,17 @@ export function close(c: Ctx, t: Task, state: TerminalState, result: string, act
   ).rowsWritten;
   const task = get(c, t.id)!;
   if (!changed) return task;
+  // A host acknowledges mail for runs that have ended. Keep unread conversation mail with
+  // the task until the owner gives its place back, even if the host leaves the directory.
+  if (task.checkpoint?.taken)
+    c.sql.exec(
+      `UPDATE inbox SET agent=task_id WHERE task_id=? AND acked=0 AND kind='message'
+       AND conversation GLOB 'C-*'`,
+      task.id,
+    );
   record(c, task, state, actor, { result });
+  // Work that was moved is given back only once all that was opened under it has ended too.
+  if (t.contextId !== t.id) refreshFor(c, [t.contextId]);
   revokeForTask(c, t.id);
   // Whoever opened it hears how it ended, if that was an agent. A person sees it in Slack. `parent` says which
   // task it was opened under, so a host can give the news to the run of that task.
@@ -662,9 +720,20 @@ export function complete(
   epoch: number,
   state: "completed" | "failed" | "canceled",
   result: string,
+  location?: NonNullable<Task["checkpoint"]>["location"],
+  helpers?: NonNullable<Task["checkpoint"]>["helpers"],
 ): Result<{ task: Task }> {
   const h = held(c, taskId, agent, epoch, true);
   if (!h.ok) return h;
+  if ((location || helpers?.length) && h.task.checkpoint) {
+    if (helpers?.some(({ branch }) => !branch.startsWith(branchOf(taskId) + ".")))
+      return fail("invalid", "Name only helper branches of this task.");
+    c.sql.exec(
+      "UPDATE tasks SET checkpoint=? WHERE id=?",
+      JSON.stringify({ ...h.task.checkpoint, location, helpers }),
+      taskId,
+    );
+  }
   return { ok: true, task: close(c, h.task, state, result, `agent:${agent}`) };
 }
 

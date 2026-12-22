@@ -576,12 +576,23 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
     let shown = false;
     const show = (text?: string) => {
       shown = true;
-      if (text) pending.push(text);
       const include = news?.current() ? news : undefined;
       // The first successful listing may itself be at a prompt. Older hubs
       // cannot take working_on or conversation, so give that advice only here.
       if (include && initial) pending.push(coordinate);
-      if (include) pending.push(include.text);
+      if (include) {
+        pending.push(include.text);
+        // Only here do we know that the peer warning will actually be shown. Keep the
+        // durable copy if the peers call failed, timed out or lost its turn.
+        const warning = include.text.split("\n", 1)[0]!;
+        if (text && warning.startsWith("This work moved to ")) {
+          text = text
+            .split("\n\n")
+            .filter((item) => item !== warning)
+            .join("\n\n");
+        }
+      }
+      if (text) pending.push(arrived(me.agent, text));
       if (pending.length) io.out(d.say(tool ? "skill" : "context", pending.join("\n\n")));
       include?.told();
       pending.length = 0;
@@ -633,8 +644,7 @@ async function deliver(
       const first = ids.findIndex((id) => id > shown);
       const words = first === 0 ? a.text : a.text.split("\n\n").slice(first).join("\n\n");
       if (!words) return false;
-      const text = arrived(agent, words);
-      if (show) show(text);
+      if (show) show(words);
       else {
         if (Date.now() - log.last() < 20_000 && !/(^|\n\n)Stop work on \S+ now and report/.test(words)) return false;
         if ("nudge" in d.wake) {
@@ -646,7 +656,7 @@ async function deliver(
           }
           return false;
         }
-        await d.wake.show(text);
+        await d.wake.show(arrived(agent, words));
         woke = true;
       }
       if (!lock.owned()) return woke;

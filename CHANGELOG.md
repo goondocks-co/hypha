@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+- Before you leave, `/hypha away` asks your leads what can go on without this machine. A card in your direct
+  messages shows the next steps each proposes and lets you move the work to one of your own hosts, with its
+  open agreements and conversations.
+- `/hypha back H-1` asks for the work back. You decide when it returns, and the first lead takes up the branch.
+- When a completed task's branches are cleared, a helper's branch with work that is nowhere else is no longer
+  deleted at once. It stays for seven days.
+
 ## v0.19.0 — 2026-12-22
 
 [Full notes](docs/releases/v0.19.0.md)

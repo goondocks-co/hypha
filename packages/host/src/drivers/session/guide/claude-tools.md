@@ -19,12 +19,22 @@ What `declare` leaves out keeps its last value.
 |---|---|---|
 | `message` | `agent`, `text`, `to` for a new conversation or with `task_id` for a task, `conversation` for a reply | confirmation |
 | `conversation` | `agent`, optional `conversation` and `before` for earlier messages | conversations or the participants and latest 50 messages |
+| `handoff` | `agent`, `can_go`, `why` if false, otherwise `next`, `brief`, `branch`, `commit` and `stays` | the handoff number |
 | `agreement` | `agent`, `conversation` and `terms` to propose (optional `with`), `id` to read, add `version` and `say` to answer | the whole agreement, or all open ones with `agent` alone |
 | `inbox` | `agent`, optional `ack` (ids dealt with), optional `wait_s` (the hub answers after 50 at the latest) | `items`: `id`, `kind`, `taskId`, `body` |
 
 Inbox kinds: `offer` (`ask`, `resume`, `from`), `message` (`from`, `text`), `answer` (`question`, `text`, `by`),
 `stop` (`why`), `result` (`state`, `result`, `parent`). With the plugin's hooks, items are shown as they arrive and are
 already acknowledged.
+
+When your person asks for a handoff, include your workers. Use `handoff` with `can_go` false and
+`why` if you cannot go. Otherwise commit unfinished work to your own branch and push it, never to
+main. Give `can_go` true, `branch`, full `commit`, `next`, `brief` and what `stays` here.
+In `next`, give the steps your person reads before deciding (600 characters at most). Move approves
+only those steps. Give background in `brief`. Hypha adds agreements and conversations.
+Only your person can move the work. If it moved, do not continue.
+Send anything since the checkpoint to the task with `message`. Wait for an explicit handback.
+No process stops automatically. No permission to merge, release or use an account comes with a handoff.
 
 Use `agreement` when a lead will rely on a commitment later. Keep ordinary talk in `message`.
 Name the condition in the terms. “The pull request is open” falls short of “it is on main”.
