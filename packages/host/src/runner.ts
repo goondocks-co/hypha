@@ -61,6 +61,7 @@ export interface Place {
 }
 
 export interface Settings {
+  checkpoint?: Task["checkpoint"];
   hub: Hub;
   /** The hub's MCP address, for the lead's own tools. */
   hubUrl: string;
@@ -311,6 +312,19 @@ async function go(
     standing.arrived.push(item);
     waiting.keep(s.tasksDir, standing);
   };
+  // A handoff changes hands at claim. Make the copy first so a missing checkpoint is a decline.
+  const root = join(s.tasksDir, taskId);
+  let prepared: Work | undefined;
+  if (s.checkpoint && !s.checkpoint.taken && !waited) {
+    try {
+      prepared = await prepare(s.project, taskId, root, [], undefined, log, s.checkpoint);
+    } catch (e) {
+      const reason = `Cannot take the handoff. ${(e as Error).message}`;
+      const declined = await s.hub.call("decline", { agent: s.host, task_id: taskId, reason });
+      acknowledge(offerDecided(declined));
+      return { task: taskId, ended: "not-claimed", detail: reason };
+    }
+  }
   const claimedAt = now();
   let claimed: { epoch: number; resume: boolean; task: Task };
   // What the hub said of a task taken up again: it has been stopped, or it is no longer this host's.
@@ -339,6 +353,7 @@ async function go(
     const c = await s.hub.call<"claim", { epoch: number; resume: boolean; task: Task }>("claim", {
       agent: s.host,
       task_id: taskId,
+      ...(prepared && { checkpoint: prepared.baseAt }),
       ...(s.again !== undefined && { epoch: s.again }),
     });
     acknowledge(offerDecided(c));
@@ -462,7 +477,6 @@ async function go(
     }
   }, s.renewEveryMs ?? RENEW_EVERY_MS);
 
-  const root = join(s.tasksDir, taskId);
   let work: Work | undefined, progress: Progress | undefined, usage: ReturnType<typeof meter> | undefined;
   // What an earlier run of this task left here when it was cut off at work (going.ts), when the hub still has
   // the task's session on this host: nobody else has worked on it since, so this run goes on in that folder,
@@ -629,11 +643,19 @@ async function go(
         // fetched or made.
         if (inPlace) log(`goes on in the folder it was at work in when it was cut off (${inPlace.work.root})`);
         // A hub before 0.7.0 says nothing of what a task starts from: it starts from the project's default branch.
-        work = inPlace
-          ? inPlace.work
-          : await prepare(s.project, taskId, root, (task.from ?? []).map(branchOf), undefined, (why) =>
-              log(`making its copy of ${s.project.name} did not get through (${why}): trying once more`),
-            );
+        work =
+          prepared ??
+          (inPlace
+            ? inPlace.work
+            : await prepare(
+                s.project,
+                taskId,
+                root,
+                (task.from ?? []).map(branchOf),
+                undefined,
+                (why) => log(`making its copy of ${s.project.name} did not get through (${why}): trying once more`),
+                task.checkpoint,
+              ));
       } catch (e) {
         return await finish(
           "failed",
@@ -740,9 +762,11 @@ async function go(
       if (!progress || !branchChecked) return "";
       const n = progress.ahead,
         // The commits counted are the task's own: what the branches it started from hold is not among them.
-        since = work!.from.length
-          ? `${listed(work!.from.map((b) => `\`${b}\``))}, which it started from`
-          : `\`${work!.base}\``;
+        since =
+          task.checkpoint?.commit ??
+          (work!.from.length
+            ? `${listed(work!.from.map((b) => `\`${b}\``))}, which it started from`
+            : `\`${work!.base}\``);
       return n
         ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${shared(work!, progress) ? ", on the remote" : ", on this host only"}.`
         : "\n\nNothing was committed.";
@@ -1132,6 +1156,7 @@ async function setUpLead(
       branch: work.branch,
       base: work.base,
       from: work.from,
+      ...(task.checkpoint && { checkpoint: task.checkpoint.commit }),
       confined: !!s.sandbox,
       pullRequests: canPr,
       ...(noPr && { noPullRequest: noPr }),

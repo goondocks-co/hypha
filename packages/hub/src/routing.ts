@@ -113,7 +113,13 @@ const eligible = (h: people.Agent, project: string | null) =>
  * The hosts that may take this work and are here, best first: the opener's own, then a pool, then another
  * person's offered host; within each, one with room before one that would queue it, then the shorter queue.
  */
-function candidates(c: Ctx, who: Asker, project: string | null, approved: string[], except: string[] = []): Choice[] {
+export function candidates(
+  c: Ctx,
+  who: Asker,
+  project: string | null,
+  approved: string[],
+  except: string[] = [],
+): Choice[] {
   return people
     .agents(c)
     .filter((h) => eligible(h, project) && !except.includes(h.name))

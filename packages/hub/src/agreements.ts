@@ -17,6 +17,7 @@ type Statement = {
   party: number;
   member: number;
   speaker: string;
+  task?: string;
   say: NonNullable<Input["say"]> | "propose";
   version: number;
   at: number;
@@ -112,11 +113,11 @@ function describe(c: Ctx, viewer: string, id: string, conversation: string, part
       .map((p) => p.name)
       .join(", ");
   // Terms often say "I". Use the same name for the author as the reader sees in the roster.
-  const author = (v: Version) => {
-    const s = log.find((s) => s.version === v.version && s.terms)!;
+  const speaker = (s: Statement) => {
     const seat = parties[s.party]!;
-    return seat.member === s.member ? roster[s.party]!.name : s.speaker;
+    return seat.member === s.member && !s.task && !seat.address.startsWith("T-") ? roster[s.party]!.name : s.speaker;
   };
+  const author = (v: Version) => speaker(log.find((s) => s.version === v.version && s.terms)!);
   const others = (seats: number[]) => names(parties.map((_, i) => i).filter((i) => !seats.includes(i)));
   const last = log.at(-1)!;
   const wait = ended
@@ -131,7 +132,7 @@ function describe(c: Ctx, viewer: string, id: string, conversation: string, part
         agreed &&
           !pending &&
           (done
-            ? `${names([done.party])} reported v${agreed.version} done. Waiting for confirmation from ${others([done.party, ...confirmed])}.`
+            ? `${speaker(done)} reported v${agreed.version} done. Waiting for confirmation from ${others([done.party, ...confirmed])}.`
             : "Nobody has reported it done yet."),
       ]
         .filter(Boolean)
@@ -227,7 +228,7 @@ function propose(
     return invalid("Propose in a conversation you take part in. Call conversation to list yours.");
   const wanted = others?.map((name) => name.toLowerCase());
   // A name in this conversation still belongs to its participant even if a host has since taken it.
-  const names = wanted ? all.map((p) => conversations.described(c, viewer, p).name) : [];
+  const names = wanted ? all.map((p) => conversations.described(c, viewer, p).name.toLowerCase()) : [];
   const parties = all.filter((p, i) => !wanted || p === self || wanted.includes(names[i]!));
   if (
     parties.some((p) => p.tasksOnly) ||
@@ -292,16 +293,19 @@ export async function call(
   d: Input,
   read?: Read,
 ): Promise<Result<Record<string, unknown>>> {
-  const address = directory.address(c, me);
+  const address = conversations.identity(c, me);
   if (!address) return missing;
-  await directory.learn(c, read);
-  if (directory.address(c, me) !== address) return missing;
+  if (read) await directory.learn(c, read);
+  const moved = conversations.moved(c, address);
+  if (moved && (d.say || d.terms)) return invalid(moved);
+  if (conversations.identity(c, me) !== address) return missing;
   const { id, say, version, terms, note } = d;
   if (!id) {
     if (say || version || note) return invalid("Give id, version and say to answer an agreement.");
     if (!d.conversation && !terms && !d.with)
       return { ok: true, agreements: Array.from(entries(c, viewer, address), (e) => e.agreement) };
     if (!d.conversation || !terms) return invalid("Give conversation and terms to propose an agreement.");
+    if (me.startsWith("T-")) return missing;
     return propose(c, viewer, me, address, d.conversation, terms, d.with);
   }
   if (d.conversation || d.with || (say === "change") !== !!terms || (!say && (note || version)))
@@ -313,10 +317,16 @@ export async function call(
   const all = say
     ? conversations.participants(c, conversation)
     : await conversations.readable(c, viewer, me, conversation, address, read);
-  if (!all.length || directory.address(c, me) !== address) return missing;
+  if (!all.length || conversations.identity(c, me) !== address) return missing;
   const parties = seated(all, row.members);
   const party = parties.findIndex((p) => p.address === address);
-  if (say && party < 0) return missing;
+  if (
+    me.startsWith("T-") &&
+    row.closed &&
+    !first(c, "SELECT 1 FROM json_each((SELECT agreements FROM handoffs WHERE task=?)) WHERE value=?", me, id)
+  )
+    return missing;
+  if ((say || me.startsWith("T-")) && party < 0) return missing;
   const log = history(c, id);
   if (!log.length) return missing;
   const result = () => ({ ok: true as const, agreement: describe(c, viewer, id, conversation, parties, log) });
@@ -325,7 +335,9 @@ export async function call(
   const self = parties[party]!;
   if (self.tasksOnly) return invalid(conversations.useTask);
   if (self.info.ended) return invalid("Resume this session before answering.");
-  const member = self.member;
+  // A task has a voice of its own even though the party and its earlier votes stand.
+  const member = self.member,
+    task = me.startsWith("T-") ? me : undefined;
   const s = state(log, parties.length);
   const last = log.at(-1)!;
   if (version !== s.current.version) {
@@ -333,13 +345,14 @@ export async function call(
       say === "change" &&
       last.say === "change" &&
       last.member === member &&
+      last.task === task &&
       last.terms === terms &&
       last.version === version + 1
     )
       return result();
     return invalid(`Read ${id} again. The current version is ${s.current.version}:\n${quote(s.current.terms)}`);
   }
-  if (last.say === say && last.member === member && say !== "change") return result();
+  if (last.say === say && last.member === member && last.task === task && say !== "change") return result();
   if (say === "accept" && s.current.accepted.includes(party)) return result();
   if (s.ended) return invalid(`${id} is ${s.ended}. Give id alone to read its history.`);
   switch (say) {
@@ -373,6 +386,7 @@ export async function call(
   return write(c, viewer, id, conversation, parties, log, {
     party,
     member,
+    ...(task && { task }),
     speaker: conversations.speaker(c, conversation, self),
     say,
     version: say === "change" ? s.latest + 1 : version,
@@ -404,9 +418,25 @@ function write(
     (s.note ? "\n" + quote(s.note) : "") +
     (closed ? " " + agreement.waiting : "");
   const sender = parties[s.party]!;
-  record(c, null, "agreement", `agent:${sender.original}`, { agreement: id, statement: s, text }, conversation);
+  record(
+    c,
+    null,
+    "agreement",
+    `agent:${sender.address.startsWith("T-") ? sender.address : sender.original}`,
+    { agreement: id, statement: s, text },
+    conversation,
+  );
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", s.at, conversation);
   if (closed) c.sql.exec("UPDATE agreements SET closed=1 WHERE number=?", id.slice(2));
+  if (closed || s.say === "propose") {
+    for (const r of rows(
+      c,
+      `SELECT DISTINCT card FROM handoffs WHERE returned IS NULL AND
+      COALESCE(CASE WHEN moved IS NOT NULL THEN task END,address) IN (SELECT value FROM json_each(?))`,
+      JSON.stringify(parties.map((p) => p.address)),
+    ))
+      record(c, null, "handoff", "hub", {}, String(r.card));
+  }
   const proposal = log.find((x) => x.version === s.version && x.terms)!;
   for (const [seat, p] of parties.entries()) {
     if (seat === s.party || p.tasksOnly) continue;

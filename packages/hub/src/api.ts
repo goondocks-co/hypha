@@ -14,7 +14,8 @@ import {
   type ToolName,
 } from "@hypha/protocol";
 import type { Read } from "./channels";
-import type { Ctx } from "./db";
+import * as handoffs from "./handoffs";
+import { first, type Ctx } from "./db";
 import * as agreements from "./agreements";
 import * as conversations from "./conversations";
 import * as directory from "./directory";
@@ -123,6 +124,15 @@ export function enter(
   });
   if (!r.ok) return r;
   people.bind(c, who.person, name, s.session);
+  // Ending or resuming the session changes whether its owner can take work back.
+  if (!was || was.card.ended !== s.card?.ended || !was.here) {
+    const card = first(
+      c,
+      "SELECT card FROM handoffs WHERE address=? AND returned IS NULL",
+      directory.address(c, name)!,
+    )?.card;
+    if (card) tasks.record(c, null, "handoff", "hub", {}, String(card));
+  }
   return { ok: true, agent: people.agent(c, name)! };
 }
 
@@ -147,7 +157,11 @@ export async function call(
   const a = parsed.data;
 
   const reading = tool === "conversation" || tool === "agreement";
-  if (who.taskId && (reading || (tool === "message" && !("task_id" in a && a.task_id !== undefined))))
+  const talking = reading || (tool === "message" && !("task_id" in a && a.task_id !== undefined));
+  if (
+    who.taskId &&
+    (tool === "handoff" || (talking && !first(c, "SELECT 1 FROM participants WHERE address=?", who.taskId)))
+  )
     return no("not_yours", "A task's own token may only talk in its task thread.");
   let me = "";
   if ("agent" in a && typeof a.agent === "string") {
@@ -166,6 +180,13 @@ export async function call(
           ? `This token changes only ${who.taskId} and what was opened under it. It may read the other tasks of its thread (get_task, wait_task) and message whoever holds one.`
           : `This token is for ${who.taskId} only.`,
       );
+  }
+  if (who.taskId && talking) {
+    // The task, not the name shared by all the leads of a host, holds the place.
+    me = who.taskId;
+    await directory.learn(c, read);
+    if (!people.current(c, who)) return no("signed_out", "The task no longer holds its lease.");
+    read = undefined;
   }
   let seen: Task | undefined;
   if (ABOUT_A_TASK.has(tool) && "task_id" in a && typeof a.task_id === "string") {
@@ -212,6 +233,8 @@ export async function call(
       await directory.learn(c, read, (a as ToolArgs<"agents">).project);
       if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
       return { ok: true, agents: directory.visible(c, who.person, (a as ToolArgs<"agents">).project) };
+    case "handoff":
+      return handoffs.prepare(c, who.person, me, a as ToolArgs<"handoff">);
     case "agreement":
       return agreements.call(c, who.person, me, a as ToolArgs<"agreement">, read);
     case "conversation":
@@ -277,7 +300,7 @@ export async function call(
     }
     case "claim":
       if (who.taskId) return no("not_yours", "A task's own token cannot claim.");
-      return routing.claim(c, (a as ToolArgs<"claim">).task_id, me, (a as ToolArgs<"claim">).epoch);
+      return handoffs.claim(c, who.person, me, a as ToolArgs<"claim">);
     case "renew": {
       const d = a as ToolArgs<"renew">;
       return tasks.renew(c, d.task_id, me, d.epoch);

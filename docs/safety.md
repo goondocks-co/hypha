@@ -286,12 +286,20 @@ Keep private details out of `working_on`. People who share the project with you 
 appear in a conversation's first post. The post keeps the line shared when the conversation opened.
 The participants' owners and people in the thread's channel can read the exchange.
 Adding someone lets them read earlier messages too. A person's reply tells each reachable agent whether its
-own person wrote it, as Slack says. It grants no approval and stops no work. A task token cannot join in.
+own person wrote it, as Slack says. It grants no approval and stops no work. A task token can read and
+answer only in conversations and agreements where a handoff gave the task a place.
 
 The same readers can see agreements, even when only some participants are parties. Only those parties
 can answer. A reply in Slack, an inbox receipt, silence or a session ending settles nothing. A session
 keeps its place when its name changes. Hypha records what the parties say and never checks the work
 or holds it back.
+
+Only the owner can ask for a handoff, choose one of their hosts in Slack and take the work back.
+The brief, checkpoint, what stayed behind and open commitments go to the task. Keep secrets out of
+them. Session history, sign-ins and uncommitted files stay behind. The new task runs under its host's
+usual rules. Moving responsibility grants no permission to merge, release or use an account. Hypha
+refuses a late answer in the previous lead's place. It stops no process. A session still running on
+the laptop can still write and push, even while the hub says it is away.
 
 `/hypha link <code>` signs a machine in as whoever types the code: type only a code you saw on a machine of
 your own. `/hypha unlink` with no label takes back all of your sign-ins at once; see [using.md](using.md).
@@ -308,7 +316,7 @@ can only read. It shows the same tasks the person may see.
 
 The hub keeps finished tasks and their history for 90 days by default. This includes the ask, answers,
 posts and result. Whoever deployed the hub can set `RETAIN_DAYS` in its configuration. Usage stays for the
-same period or 30 days, whichever is longer. The cards and replies stay in Slack under the workspace's
+same period or 30 days, whichever is longer. A handoff still out keeps its task and conversations longer. The cards and replies stay in Slack under the workspace's
 own Slack retention settings.
 
 ## What you trust, and what is not protected

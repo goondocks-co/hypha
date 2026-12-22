@@ -878,3 +878,25 @@ describe("clearing up", () => {
     expect(heads(t.remote)).toEqual(["hypha/t-32", "hypha/t-99", "main"]);
   });
 });
+
+it("takes exactly the handoff commit on the remote branch, even after a later push", async () => {
+  const w = world();
+  sh(w.checkout, "switch", "-qc", "save/storage");
+  commit(w.checkout, "storage", "first");
+  const checkpoint = { branch: "save/storage", commit: sh(w.checkout, "rev-parse", "HEAD"), taken: false };
+  const take = () => prepare(w.project, "T-1", join(w.top, "task"), [], undefined, undefined, checkpoint);
+  await expect(take()).rejects.toThrow("remote branch save/storage");
+  sh(w.checkout, "push", "-q", "origin", "HEAD:refs/heads/other");
+  sh(w.checkout, "push", "-q", "origin", "main:refs/heads/save/storage");
+  await expect(take()).rejects.toThrow(checkpoint.commit);
+  commit(w.checkout, "storage", "later");
+  sh(w.checkout, "push", "-q", "origin", "HEAD");
+  const work = await take();
+  expect(sh(work.dir, "rev-parse", "HEAD")).toBe(checkpoint.commit);
+  expect(sh(work.dir, "branch", "--show-current")).toBe("hypha/t-1");
+  expect((await collect(work)).log).toEqual([]);
+  // The host made the copy, but the claim never reached the hub. The same offer comes again.
+  expect(sh((await take()).dir, "rev-parse", "HEAD")).toBe(checkpoint.commit);
+  sh(w.checkout, "push", "-q", "origin", "HEAD:refs/heads/hypha/t-1");
+  await expect(take()).rejects.toThrow("already exists");
+});

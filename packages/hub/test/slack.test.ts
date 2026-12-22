@@ -960,6 +960,65 @@ describe("the Worker's Slack routes", () => {
     }
   });
 
+  it("opens one handoff task for a retried Slack delivery and two simultaneous presses", async () => {
+    const team = "T0AWAY",
+      stub = await used(env.HUB.getByName(team));
+    const token = await stub.issue("U1", "laptop");
+    await stub.call(token, "declare", {
+      agent: "alpha",
+      kind: "session",
+      card: { project: "acme/app" },
+      available: true,
+    });
+    await stub.call(token, "declare", {
+      agent: "desk",
+      kind: "host",
+      card: { projects: ["acme/app"], checkpoint: true },
+      available: true,
+    });
+    await stub.slackCommand("U1", "away", "D1");
+    expect(
+      (
+        await stub.call(token, "handoff", {
+          agent: "alpha",
+          can_go: true,
+          branch: "save/index",
+          commit: "a".repeat(40),
+          brief: "Build the index.",
+          stays: "Nothing.",
+        })
+      ).ok,
+    ).toBe(true);
+    const press = (trigger_id: string) =>
+      signed(
+        "/slack/interactive",
+        new URLSearchParams({
+          payload: JSON.stringify({
+            type: "block_actions",
+            team: { id: team },
+            user: { id: "U1" },
+            trigger_id,
+            actions: [{ action_id: "move", value: "H-1.1" }],
+            state: { values: { one: { "host-H-1.1": { selected_option: { value: "desk" } } } } },
+          }),
+        }).toString(),
+        "application/x-www-form-urlencoded",
+      );
+    const replies = await Promise.all([press("first"), press("first"), press("second")]);
+    expect(replies.map((r) => r.status)).toEqual([200, 200, 200]);
+    await expect
+      .poll(() =>
+        runInDurableObject(
+          stub,
+          (_, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM slack_inbox WHERE input IS NULL").one().n,
+        ),
+      )
+      .toBe(2);
+    expect(
+      await runInDurableObject(stub, (_, state) => state.storage.sql.exec("SELECT id,assignee FROM tasks").toArray()),
+    ).toEqual([{ id: "T-1", assignee: "desk" }]);
+  });
+
   it("acts on one button delivery and runs repeated commands inline", async () => {
     const team = "T0REPEAT",
       hub = await used(env.HUB.getByName(team));

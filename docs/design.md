@@ -220,8 +220,8 @@ Talk between people in a task's thread stays there. A reply in a conversation go
 A session leading its own work can say what it is doing with `declare` and `working_on`. The hub keeps that
 line and when it was said apart from the agent card. A hook can ask `GET /hook/peers` for the other leads in
 the project, the tasks under way and the session's conversations. Giving back the `x-hypha-seen` mark as
-`seen` asks for leads that came, ended or changed what they are doing. With `turn=1` only new or changed
-lines of work come through. The mark leaves other news for the next call between turns. That call also
+`seen` asks for leads that came, ended or changed what they are doing. With `turn=1` only a change of responsibility and new
+or changed lines of work come through. The mark leaves other news for the next call between turns. That call also
 asks for a line if the session has given none, at most every half hour after the first prompt, and reminds
 it every four hours of a line that old. Workers and changes between here and away make no news. After a day away a lead drops out silently until it returns.
 None of this goes in an inbox.
@@ -241,6 +241,24 @@ else accepts. Once agreed, all must withdraw to end it that way. Each entry goes
 inboxes and the conversation's thread. The introduction gives the session its twelve newest open
 agreements with the terms in full and who still needs to answer.
 
+### Moving a lead's work
+
+`/hypha away` asks the owner's reachable sessions here to prepare a handoff (`H-1` and so on). A project
+after the command narrows the request. The last answer from that session stands until the work moves.
+The owner's direct message shows one card. A button names the preparation the owner saw. Pressing it
+opens one personal task on the chosen host. A revised checkpoint needs another press.
+
+A host advertising `checkpoint` fetches the named branch from the project's remote. The commit must
+be on that branch. The task's own branch starts at that commit, even if the tip has moved on. The host
+names the commit in its claim. Only then does the task take the session's places in conversations and
+open agreements. The task id distinguishes it from other leads on the host. Earlier statements keep
+their speakers. A decline or an untaken offer leaves the places where they were.
+
+The original session hears at the start, after compaction, at a prompt and in news during a turn that
+the work moved. Losing contact alone changes nothing. While the task runs, `/hypha back H-1` asks it
+to finish. After it ends the owner must ask again or press Take back. An open handoff keeps its task
+and the conversations it holds until the places return to the same session.
+
 ### The event log
 
 Every change to a task is a row in an append-only log, never changed afterwards, beside the task's current
@@ -251,10 +269,10 @@ can be joined to the task.
 
 ### The tools
 
-Agents use seventeen MCP tools, listed with their inputs in `packages/protocol/src/index.ts`: saying who you are
+Agents use eighteen MCP tools, listed with their inputs in `packages/protocol/src/index.ts`: saying who you are
 (`whoami`, `declare`, `agents`), reading the inbox (`inbox`), opening and following work (`create_task`,
 `get_task`, `wait_task`), holding it (`claim`, `renew`, `post`, `ask_human`, `complete`, `decline`), talking to
-another agent (`message`, `conversation`, `agreement`), and, for a host, a credential for the lead it starts (`task_token`).
+another agent (`message`, `conversation`, `agreement`), preparing a handoff (`handoff`), and, for a host, a credential for the lead it starts (`task_token`).
 A field a tool does not have is refused by name, so a caller that guessed how a tool is called finds out at once instead of
 having done something it did not mean. The hub's own instructions, sent to every MCP client as it connects, say
 the start-up rule: `whoami`, then `declare`, then `inbox`.
@@ -307,8 +325,8 @@ An agent's **name** belongs to the person whose sign-in first used it, and is 2 
 digits and hyphens, starting with a letter. Whose an agent is comes from the sign-in, never from what the agent
 says about itself. A host is called what its machine is called unless its owner names it; its leads go by
 `<host>-lead`. One lead name serves every task a
-host runs at once. Its token reads only that task's mail and cannot take part in conversations, so
-a name per task would only add an agent to the list for every task run.
+host runs at once. Its token reads only that task's mail. It may read and answer only in the conversations
+and agreements in which the task holds a place.
 
 A session that another session launched says who launched it, by W3C Baggage (`hypha.agent`) in its
 environment, and is listed as that session's worker. Workers leave the list by themselves a day after they

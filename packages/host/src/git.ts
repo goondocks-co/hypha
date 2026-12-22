@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { Subprocess } from "bun";
-import { branchOf, isTerminal, type TaskState } from "@hypha/protocol";
+import { branchOf, isTerminal, type Task, type TaskState } from "@hypha/protocol";
 import { endTree } from "./tree";
 
 export interface Project {
@@ -541,6 +541,7 @@ export async function prepare(
   from: string[] = [],
   base?: string,
   again?: (why: string) => void,
+  checkpoint?: Task["checkpoint"],
 ): Promise<Work> {
   // A copy left here by an earlier run of this task may hold commits that reached nowhere else. It is set
   // aside, what it has is brought into the new copy, and it is removed only when the new copy is whole.
@@ -552,7 +553,7 @@ export async function prepare(
   mkdirSync(root, { recursive: true, mode: 0o700 });
   let work: Work;
   try {
-    work = await copy(p, task, root, before, from, base, again);
+    work = await copy(p, task, root, before, from, base, again, checkpoint);
   } catch (e) {
     // A copy that could not be made holds nothing of the task's own that the one set aside does not. It goes,
     // so a task that failed here leaves nothing, and the one set aside is put back as it was, to be brought
@@ -580,6 +581,7 @@ async function copy(
   from: string[],
   base: string | undefined,
   again: ((why: string) => void) | undefined,
+  checkpoint?: Task["checkpoint"],
 ): Promise<Work> {
   const hostGit = join(root, "host.git"),
     dir = join(root, "work"),
@@ -600,6 +602,22 @@ async function copy(
       return await during(p.remote, git(hostGit, args, ms));
     }
   };
+  // Fetch into a private ref. Neither a local branch nor the mere presence of the object
+  // proves that this commit is on the branch the lead put on the remote.
+  const verify = async () => {
+    if (!checkpoint) return;
+    const { branch, commit } = checkpoint;
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new GitError("The checkpoint needs a full commit id.");
+    await git(hostGit, ["check-ref-format", "refs/heads/" + branch]);
+    try {
+      await far(fetching([`+refs/heads/${branch}:refs/hypha/checkpoint`]), MOVING_MS);
+      if ((await git(hostGit, ["rev-parse", commit + "^{commit}"])) !== commit) throw new GitError("Not a commit.");
+      await git(hostGit, ["merge-base", "--is-ancestor", commit, "refs/hypha/checkpoint"]);
+    } catch (e) {
+      throw new GitError(`Could not verify ${commit} on remote branch ${branch}: ${(e as Error).message}`);
+    }
+  };
+  if (!checkpoint?.taken) await verify();
   if (!base)
     base = (await far(["ls-remote", "--symref", "origin", "HEAD"])).match(/^ref: refs\/heads\/(\S+)\s+HEAD/m)?.[1];
   if (!base) throw new GitError(`could not tell which branch ${p.name} starts from`);
@@ -638,6 +656,20 @@ async function copy(
   const has = async (b: string) =>
     (await tryGit(hostGit, ["rev-parse", "--verify", "--quiet", `refs/heads/${b}^{commit}`])) !== "";
   const begun = await has(branch);
+  if (checkpoint) {
+    if (begun) {
+      if (!checkpoint.taken) {
+        // A claim can be lost on the way to the hub. Only our unchanged, unpublished copy can be tried again.
+        if (
+          !before ||
+          shared[branch] ||
+          (await git(hostGit, ["rev-parse", "refs/heads/" + branch])) !== checkpoint.commit
+        )
+          throw new GitError(`The task branch ${branch} already exists. Check it before moving this work.`);
+        resumed = false;
+      } else await git(hostGit, ["merge-base", "--is-ancestor", checkpoint.commit, "refs/heads/" + branch]);
+    } else if (checkpoint.taken) await verify();
+  }
   if (from.length) {
     // As the remote has them, when it does: the machine that ran each task put its branch there if it shares.
     const there = (await far(["ls-remote", "--heads", "origin", ...from.map((b) => `refs/heads/${b}`)]))
@@ -659,8 +691,8 @@ async function copy(
   }
   // A task that was begun is not started again; a new one starts from the first branch it was given, or the base.
   const start = from[0] ?? base;
-  if (!begun) await git(hostGit, ["branch", branch, start]);
-  const baseAt = await git(hostGit, ["rev-parse", `refs/heads/${start}`]);
+  if (!begun) await git(hostGit, ["branch", branch, checkpoint?.commit ?? start]);
+  const baseAt = checkpoint?.commit ?? (await git(hostGit, ["rev-parse", `refs/heads/${start}`]));
 
   // The last setting for each key wins. A name can itself contain a newline, so ask git to end each
   // setting with a zero byte. No signing key is inside a task.

@@ -80,6 +80,20 @@ The other leads accept that version or decline it. After a `done` report, each c
 saying `confirm`. Say `not_done` with a note if something is missing. In **Leads**, follow the count of
 open agreements to see who is waiting for whom. Use the thread to discuss a change.
 
+## Heading home
+
+Before your train, type `/hypha away`. Storage pushes a checkpoint. Search is waiting for storage.
+The device test needs your laptop. In your direct message, choose your desktop for storage and press
+**Move**. You can also choose hosts for several leads and press **Move all with a chosen host**.
+Wait for the card to say the desktop took the work. Search hears who has it. The agreement stays open.
+
+At home, open the laptop. Its session hears to leave the work to the desktop and send along anything
+since the checkpoint. Type `/hypha back H-1` to ask the desktop to finish. Read its result on the card
+and press **Take back**. Your session gets the branch to take up. Check your local changes first.
+
+Lost contact on the way out? Look in **Leads** for the age of a prepared handoff and open its Slack
+card there. Without a checkpoint, reconnect and ask again. Even away, a session can still write and push.
+
 ## Work in several parts
 
 An agent can lead a piece of work as several tasks: your own session, when you ask it to ("run the three
@@ -143,6 +157,8 @@ without being an operator answers with who the operators are.
 | `/hypha unlink @person [label]` | An operator only: take back someone else's sign-ins with a label (none: all) |
 | `/hypha forget <agent>…` | Take agents of yours off the list (not with open work) |
 | `/hypha cancel T-n` · `/hypha go T-n` | Stop a task · let a paused thread continue |
+| `/hypha away [owner/name]` | Ask your reachable leads here to prepare handoffs, optionally for one project |
+| `/hypha back H-n` | Ask the task to finish, or give its work back after it ends |
 | `/hypha go C-n` | Let a paused conversation with one of your agents continue |
 | `/hypha pipeline` | The page that shows what Hypha is doing |
 | `/hypha here` | What is attached to this channel |

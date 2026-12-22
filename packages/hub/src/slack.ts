@@ -5,6 +5,7 @@
 import { hex, isTerminal, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
+import * as handoffs from "./handoffs";
 import * as conversations from "./conversations";
 import * as directory from "./directory";
 import * as messages from "./messages";
@@ -84,7 +85,13 @@ const runs = (a: people.Agent): string => {
 
 function card(c: Ctx, t: Task): Record<string, unknown>[] {
   return [
-    { type: "section", text: { type: "mrkdwn", text: `*${t.id}* · ${stateWords(c, t)}\n${t.ask.slice(0, 2800)}` } },
+    {
+      type: "section",
+      text: {
+        type: t.checkpoint ? "plain_text" : "mrkdwn",
+        text: `${t.checkpoint ? t.id : "*" + t.id + "*"} · ${stateWords(c, t)}\n${t.ask.slice(0, 2800)}`,
+      },
+    },
     {
       type: "context",
       elements: [
@@ -486,21 +493,29 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, t?: Task)
     th = first(c, "SELECT * FROM slack_threads WHERE context_id = ?", context)!;
   }
   const meta = t ? { task_id: t.id, event: e.type } : { conversation: context, event: e.type };
+  const handoff = context.startsWith("H-")
+    ? { channel: String(th.channel), text: "Your handoffs", blocks: handoffs.blocks(c, context) }
+    : undefined;
+  if (handoff && th.thread_ts) {
+    await call(send, "chat.update", { ...handoff, ts: th.thread_ts });
+    return;
+  }
   if (!th.thread_ts) {
     // The card opens the thread. It always shows the task as it is now.
     const made = await post(
       c,
       send,
       `root:${context}`,
-      front
-        ? { channel: th.channel as string, text: `${front.id}: ${front.ask.slice(0, 200)}`, blocks: card(c, front) }
-        : {
-            channel: String(th.channel),
-            text: String(e.data.introduction ?? context)
-              .replaceAll("&", "&amp;")
-              .replaceAll("<", "&lt;")
-              .replaceAll(">", "&gt;"),
-          },
+      handoff ??
+        (front
+          ? { channel: th.channel as string, text: `${front.id}: ${front.ask.slice(0, 200)}`, blocks: card(c, front) }
+          : {
+              channel: String(th.channel),
+              text: String(e.data.introduction ?? context)
+                .replaceAll("&", "&amp;")
+                .replaceAll("<", "&lt;")
+                .replaceAll(">", "&gt;"),
+            }),
       meta,
     );
     // A message sent to a person lands in a conversation with its own id, and replies there name that id.
@@ -519,6 +534,7 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, t?: Task)
     );
     th = { ...th, thread_ts: made.ts, channel: made.channel };
   }
+  if (handoff) return;
   const l = t
     ? line(e, t)
     : e.type === "breaker_tripped"
@@ -929,11 +945,12 @@ const asking = (c: Ctx, taskId: string): number =>
 /** A button on something Hypha posted. True when the press settled the question, so its buttons can be taken away. */
 export function onAction(
   c: Ctx,
-  p: { user?: { id?: string }; actions?: { action_id?: string; value?: string }[] },
+  p: { state?: handoffs.Selections; user?: { id?: string }; actions?: { action_id?: string; value?: string }[] },
 ): boolean {
   const a = p.actions?.[0],
     user = p.user?.id,
     [id = "", asked = ""] = (a?.value ?? "").split(" ");
+  if (user && a?.value && a.action_id) handoffs.press(c, user, a.action_id, a.value, p.state);
   if (!a || !id || !user || (a.action_id !== "approve" && a.action_id !== "decline")) return false;
   // Buttons stay in the thread after they are used. Only those under the question now waiting count.
   if (asking(c, id) !== Number(asked)) return false;
@@ -948,6 +965,7 @@ export const renamed = (text: string, command?: string): string =>
 
 const HELP = [
   "`/hypha` who is here · `/hypha link <code>` sign a machine in as you · `/hypha unlink <label>` take a sign-in back (with no label: every sign-in of yours) · `/hypha forget <agent>` take an agent of yours off the list · `/hypha cancel T-n` stop a task · `/hypha go T-n` or `/hypha go C-n` let a paused thread continue",
+  "`/hypha away [owner/name]` prepare handoffs · `/hypha back H-n` ask to finish or take work back",
   "`/hypha pipeline` the page that shows what Hypha is doing · `/hypha pool` shared hosts · `/hypha usage` who used what · `/hypha price` the price list",
   "In a channel: `/hypha here` what is attached · `/hypha project add|remove owner/name` · `/hypha offer|withdraw <host>` let the people here ask your host · `/hypha pool attach|detach <name>` let the people here use a pool",
 ].join("\n");
@@ -1006,13 +1024,21 @@ export function onCommand(
   typed: string,
   channel = "",
   operators: string[] = [],
+  delivery?: string,
 ): { text: string; link?: string; pipeline?: boolean } {
   people.sawPerson(c, user);
   stale(c, user); // a command may change what their Home shows (a sign-in taken back)
   const text = plain(typed).trim(),
     [verb = "", arg = ""] = text.split(/\s+/, 2);
   let rest = text.slice(verb.length).trim();
+  // A retry of a request to finish may arrive after the task ends. Only a fresh command gives the work back.
+  if (delivery && /^(away|back)$/i.test(verb) && seen(c, "slash:" + delivery))
+    return { text: "Already received. See your handoffs in your direct messages." };
   switch (verb.toLowerCase()) {
+    case "away":
+      return { text: handoffs.ask(c, user, rest) };
+    case "back":
+      return { text: handoffs.back(c, user, rest.toUpperCase()) };
     case "": {
       const here = directory.visible(c, user).filter((a) => a.here || a.woken); // an agent started by a call can be reached though it is not running
       const failed = first(c, "SELECT v FROM meta WHERE k = 'slack_error'"),

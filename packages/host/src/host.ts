@@ -215,6 +215,7 @@ export function host(d: Deps): Host {
         pool: cfg.pool,
         // It can start a task from other tasks' branches (`from`): a hub gives such a task only to a host that says so.
         startsFrom: true,
+        checkpoint: true,
         platform: process.platform,
         cannotPush,
         // The release of this program that runs here (an agent card's `version`), and what each harness's own
@@ -504,6 +505,7 @@ export function host(d: Deps): Host {
       sandbox: confined ? d.sandbox : null,
       guest: !own,
       project,
+      ...(task.checkpoint && { checkpoint: task.checkpoint }),
       ...(typeof task.ask === "string" && { askPreview: Array.from(task.ask.slice(0, 400)).slice(0, 200).join("") }),
       tasksDir: d.tasksDir,
       secretsDir: d.secretsDir,

@@ -47,6 +47,13 @@ or decide, write to them with `message` before you build it. Settle who does wha
 introduction from your person. If nothing overlaps, say nothing to them. Use `conversation` to read
 an exchange again, including after compaction.
 
+When your person asks for a handoff, include your workers. Use `handoff` with `can_go` false and
+`why` if you cannot go. Otherwise commit unfinished work to your own branch and push it, never to
+main. Give `can_go` true, `branch`, full `commit`, `brief` and what `stays` on this machine. Hypha adds
+agreements and conversations. Only your person can move the work. If it moved, do not continue.
+Send anything since the checkpoint to the task with `message`. Wait for an explicit handback.
+No process stops automatically. No permission to merge, release or use an account comes with a handoff.
+
 Use `agreement` when a lead will rely on a commitment later. Keep ordinary talk in `message`.
 Name the condition in the terms. “The pull request is open” falls short of “it is on main”.
 If you are waiting, check with your own tools before `confirm`. If it falls short, say `not_done` with a note.

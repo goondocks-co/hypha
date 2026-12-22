@@ -776,7 +776,7 @@ describe("over HTTP", () => {
     expect(init.body.result.serverInfo).toEqual({ name: "hypha", version: root.version });
     const listed = await rpc(token, "tools/list", {});
     expect(listed.body.result.tools.map((t: any) => t.name)).toEqual(
-      expect.arrayContaining(["whoami", "declare", "inbox", "create_task", "claim", "renew", "complete"]),
+      expect.arrayContaining(["whoami", "declare", "inbox", "create_task", "claim", "renew", "complete", "handoff"]),
     );
     const tools = listed.body.result.tools as {
       name: string;
@@ -787,7 +787,7 @@ describe("over HTTP", () => {
     // What each tool takes is listed with it: a host reads there whether this hub gives a task back by its epoch.
     const claim = tools.find((t) => t.name === "claim")!.inputSchema;
     expect([Object.keys(claim.properties ?? {}).sort(), claim.required?.sort()]).toEqual([
-      ["agent", "epoch", "task_id"],
+      ["agent", "checkpoint", "epoch", "task_id"],
       ["agent", "task_id"],
     ]);
     expect(tools.every((t) => !!t.title)).toBe(true);

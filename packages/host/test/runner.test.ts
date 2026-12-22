@@ -432,6 +432,24 @@ describe("a task on a host", () => {
     20_000,
   );
 
+  it("declines a missing handoff before claiming or starting a lead", async () => {
+    const d = harness([]),
+      { h, of } = hub(),
+      w = world(d, h);
+    const checkpoint = { branch: "save/storage", commit: sh(w.checkout, "rev-parse", "HEAD"), taken: false };
+    const r = run({ ...w.settings, checkpoint }, "T-1");
+    expect((await r.done).ended).toBe("not-claimed");
+    expect(of("decline")[0].reason).toContain("remote branch save/storage");
+    expect(of("claim")).toEqual([]);
+    expect(d.prompts).toEqual([]);
+    sh(w.checkout, "push", "-q", "origin", "HEAD:refs/heads/save/storage");
+    const driver = harness([commitAndSay("Built.\\nVERDICT: done")]);
+    expect((await run({ ...w.settings, driver, checkpoint }, "T-2").done).ended).toBe("completed");
+    expect(of("claim")[0].checkpoint).toBe(checkpoint.commit);
+    // Only a hub that sent a checkpoint can be sent the new field.
+    expect(heldRefused()).toEqual([expect.stringContaining("checkpoint")]);
+  });
+
   it("is claimed, worked on its own branch, shared, handed back and reported with what the host saw", async () => {
     const d = harness([commitAndSay("Added the file.\\nVERDICT: done")]),
       { h, of } = hub(),

@@ -36,6 +36,7 @@ const fail = (error: ErrorCode, message: string): { ok: false; error: ErrorCode;
 export const OPEN_SQL = `state NOT IN (${TERMINAL_STATES.map((state) => `'${state}'`).join(", ")})`;
 
 const toTask = (r: Row): Task => ({
+  ...(r.checkpoint && { checkpoint: JSON.parse(String(r.checkpoint)) }),
   id: r.id as string,
   contextId: r.context_id as string,
   state: r.state as TaskState,
@@ -135,6 +136,19 @@ export function deliver(
   body: Record<string, unknown>,
   to?: { conversation: string; address: string },
 ): void {
+  // A successor's conversation mail goes to the run just like a message in its task.
+  if (to?.address.startsWith("T-")) {
+    const t = get(c, to.address);
+    if (!t?.assignee || isTerminal(t.state)) return;
+    agent = t.assignee;
+    taskId = t.id;
+    // The task token acts as its lead, not the host whose inbox the runner polls.
+    const invitation = body.answer
+      ? ` Answer ${body.agreement} version ${body.version} with agreement as your task lead.`
+      : "";
+    body = { ...body, answer: false, text: `${to.conversation}: ${body.text}${invitation}` };
+    to = undefined;
+  }
   c.sql.exec(
     "INSERT INTO inbox (agent, kind, task_id, body, at, conversation) VALUES (?, ?, ?, ?, ?, ?)",
     to?.address ?? agent,
@@ -188,6 +202,7 @@ export function inbox(c: Ctx, agent: string, ack: number[] = [], root?: string):
 // ---------- opening ----------
 
 export interface NewTask {
+  checkpoint?: Task["checkpoint"];
   ask: string;
   createdBy: Actor;
   assignee?: string | null;
@@ -300,6 +315,7 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
     JSON.stringify(after),
     follows.waits.length ? 1 : 0,
   );
+  if (a.checkpoint) c.sql.exec("UPDATE tasks SET checkpoint=? WHERE id=?", JSON.stringify(a.checkpoint), id);
   const task = get(c, id)!;
   record(c, task, "created", a.createdBy, {
     assignee: task.assignee,
@@ -603,6 +619,10 @@ export function close(c: Ctx, t: Task, state: TerminalState, result: string, act
   if (!changed) return task;
   record(c, task, state, actor, { result });
   revokeForTask(c, t.id);
+  if (t.checkpoint) {
+    const card = first(c, "SELECT card FROM handoffs WHERE task=?", t.id)?.card;
+    if (card) record(c, null, "handoff", "hub", {}, String(card));
+  }
   // Whoever opened it hears how it ended, if that was an agent. A person sees it in Slack. `parent` says which
   // task it was opened under, so a host can give the news to the run of that task.
   if (t.createdBy.startsWith("agent:"))

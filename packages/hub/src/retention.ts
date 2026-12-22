@@ -22,14 +22,33 @@ export function sweep(c: Ctx, retainMs: number, projectingThread: string | null)
   const now = c.now();
   if (now < nextDue(c)) return;
   const cutoff = now - retainMs;
+  const handoffs = dropHandoffs(c, cutoff, projectingThread);
   const old = dropTasks(c, cutoff, projectingThread);
   const conversations = dropConversations(c, cutoff, projectingThread);
   const accounting = dropUsage(c, now - Math.max(retainMs, BUDGET_WINDOW_MS));
   const transient = dropTransient(c, now, cutoff);
   c.sql.exec(
     "UPDATE meta SET v = ? WHERE k = 'retention_due'",
-    String(now + (old || conversations || accounting || transient ? CONTINUE_MS : SWEEP_INTERVAL_MS)),
+    String(now + (handoffs || old || conversations || accounting || transient ? CONTINUE_MS : SWEEP_INTERVAL_MS)),
   );
+}
+
+// Several leads share one card. Keep the thread and its place on the page until the last one returns.
+function dropHandoffs(c: Ctx, cutoff: number, projectingThread: string | null): boolean {
+  const expired = rows(
+    c,
+    `DELETE FROM handoffs WHERE number IN (SELECT number FROM handoffs
+    WHERE returned < ? AND card IS NOT ? AND NOT EXISTS
+    (SELECT 1 FROM slack_outbox WHERE context_id=handoffs.card) LIMIT ${BATCH}) RETURNING card`,
+    cutoff,
+    projectingThread,
+  );
+  for (const card of new Set(expired.map((r) => String(r.card)))) {
+    if (first(c, "SELECT 1 FROM handoffs WHERE card=?", card)) continue;
+    c.sql.exec("DELETE FROM slack_threads WHERE context_id=?", card);
+    c.sql.exec("DELETE FROM meta WHERE k=?", "handoff_page:" + card);
+  }
+  return expired.length === BATCH;
 }
 
 function dropTasks(c: Ctx, cutoff: number, projectingThread: string | null): boolean {
@@ -37,6 +56,7 @@ function dropTasks(c: Ctx, cutoff: number, projectingThread: string | null): boo
   const candidates = rows(
     c,
     `SELECT id FROM tasks WHERE state IN (${TERMINAL}) AND updated_at < ?
+    AND NOT EXISTS (SELECT 1 FROM handoffs WHERE task=tasks.id)
     AND context_id IS NOT ? ORDER BY updated_at, id LIMIT ${BATCH}`,
     cutoff,
     projectingThread,
@@ -96,7 +116,8 @@ function dropTasks(c: Ctx, cutoff: number, projectingThread: string | null): boo
 function dropConversations(c: Ctx, cutoff: number, projectingThread: string | null): boolean {
   const old = rows(
     c,
-    `SELECT id FROM conversations WHERE last_at < ? AND (closing=1 OR NOT EXISTS (
+    `SELECT id FROM conversations WHERE last_at < ? AND NOT EXISTS
+    (SELECT 1 FROM participants WHERE conversation=conversations.id AND address LIKE 'T-%') AND (closing=1 OR NOT EXISTS (
     SELECT 1 FROM agreements a JOIN json_each(a.members) m JOIN participants p ON p.member=m.value
     JOIN directory d ON d.address=p.address WHERE a.conversation=conversations.id AND a.closed=0
     AND (d.available OR json_type(d.card,'$.ended') IS NOT 'true'))) ORDER BY last_at LIMIT ${BATCH}`,
@@ -156,6 +177,9 @@ function dropUsage(c: Ctx, cutoff: number): boolean {
 
 function dropTransient(c: Ctx, now: number, cutoff: number): boolean {
   const batches: [string, string, number][] = [
+    ["events", "conversation GLOB 'H-*' AND at < ? AND id NOT IN (SELECT event_id FROM slack_outbox)", cutoff],
+    ["inbox", "conversation GLOB 'H-*' AND at < ?", cutoff],
+    ["handoff_news", "at < ?", cutoff],
     ["peer_marks", "at < ?", Math.max(cutoff, now - 7 * DAY_MS)],
     ["events", "task_id IS NULL AND conversation IS NULL AND at < ?", cutoff],
     ["inbox", "task_id IS NULL AND conversation IS NULL AND at < ?", cutoff],

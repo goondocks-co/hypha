@@ -240,6 +240,19 @@ const MIGRATIONS: string[] = [
   CREATE INDEX by_conversation ON agreements(conversation, closed);
   CREATE INDEX agreement_events ON events(json_extract(data,'$.agreement'), id) WHERE type='agreement';
   `,
+  // The address follows a session across changes of name. A card groups one person's requests.
+  `
+  ALTER TABLE tasks ADD COLUMN checkpoint TEXT;
+  CREATE TABLE handoffs (
+    number INTEGER PRIMARY KEY AUTOINCREMENT, card TEXT, owner TEXT NOT NULL, address TEXT NOT NULL,
+    name TEXT NOT NULL, project TEXT NOT NULL, asked INTEGER NOT NULL, prepared INTEGER, answer TEXT,
+    revision INTEGER NOT NULL DEFAULT 0, task TEXT UNIQUE, agreements TEXT, moved INTEGER, finishing INTEGER, returned INTEGER, notice TEXT
+  );
+  CREATE UNIQUE INDEX outstanding ON handoffs(address) WHERE returned IS NULL;
+  CREATE INDEX by_card ON handoffs(card);
+  CREATE TABLE handoff_news (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE INDEX news_for ON handoff_news(address,id);
+  `,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

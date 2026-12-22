@@ -6,7 +6,14 @@ import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import { tripped } from "./messages";
 import * as people from "./people";
-import { deliver, record } from "./tasks";
+import { deliver, get, record } from "./tasks";
+
+// Agent names are lower case. Only the hub can supply an upper-case task id here.
+export const identity = (c: Ctx, me: string) => (me.startsWith("T-") ? me : directory.address(c, me));
+export function moved(c: Ctx, address: string) {
+  const h = first(c, "SELECT task FROM handoffs WHERE address=? AND moved IS NOT NULL AND returned IS NULL", address);
+  return h ? `${h.task} holds this work now. Send any later changes to it with message.` : undefined;
+}
 
 const audience = (c: Ctx, id: string) =>
   first(c, "SELECT channel FROM slack_threads WHERE context_id=?", id)?.channel as string | undefined;
@@ -23,6 +30,7 @@ export function participants(c: Ctx, id: string) {
     id,
   ).map((r) => {
     const a = (r.current && people.agent(c, String(r.current))) || undefined;
+    const task = String(r.address).startsWith("T-") ? get(c, String(r.address)) : undefined;
     const tasksOnly = !!a && takesTasksOnly(a);
     return {
       member: Number(r.member),
@@ -30,13 +38,13 @@ export function participants(c: Ctx, id: string) {
       original: String(r.name),
       tasksOnly,
       info: {
-        name: a?.name ?? String(r.name),
+        name: task?.id ?? a?.name ?? String(r.name),
         owner: String(r.owner),
         working_on: a?.working_on ?? null,
-        here: a?.here ?? false,
+        here: task ? !!task.lease : (a?.here ?? false),
         ...(!a?.here && a && { away_since: a.seenAt }),
-        ended: !a || (a.kind === "session" && !a.available && a.card.ended === true),
-        available: !!a?.available && !tasksOnly,
+        ended: task ? task.result !== null : !a || (a.kind === "session" && !a.available && a.card.ended === true),
+        available: task ? !!task.lease : !!a?.available && !tasksOnly,
       },
     };
   });
@@ -51,6 +59,7 @@ export function described(c: Ctx, viewer: string, p: ReturnType<typeof participa
   const owner = people.whose(c, viewer, p.info.owner);
   // A participant keeps the name used in the exchange. Its later name and presence belong to the
   // live directory, just like its work. Never look up a replacement by the old name.
+  if (p.address.startsWith("T-")) return { name: p.info.name, owner };
   if (p.info.owner === viewer) return { ...p.info, owner };
   const a = directory.visible(c, viewer, undefined, p.info.name)[0];
   if (!a || directory.address(c, a.name) !== p.address) return { name: p.original, owner };
@@ -60,6 +69,7 @@ export function described(c: Ctx, viewer: string, p: ReturnType<typeof participa
 // A statement stays readable by the conversation's whole audience. Use a later name
 // in its history only if it can be shared with that audience when the agent speaks.
 export function speaker(c: Ctx, id: string, p: ReturnType<typeof participants>[number]) {
+  if (p.address.startsWith("T-")) return p.address;
   if (p.info.name === p.original) return p.original;
   const channel = audience(c, id);
   if (
@@ -98,10 +108,10 @@ export async function readable(c: Ctx, person: string, me: string, id: string, a
   if (slack && channels.isChannel(channel) && !participants(c, id).some((p) => p.info.owner === person))
     await channels.learnMembers(c, slack, channel);
   const all = participants(c, id);
-  if (!all.length || directory.address(c, me) !== address) return [];
+  if (!all.length || identity(c, me) !== address) return [];
   // A new session under a participant's former name cannot use that name to recover the old exchange.
   if (!all.some((p) => p.address === address)) {
-    if (all.some((p) => p.original === me)) return [];
+    if (me.startsWith("T-") || all.some((p) => p.original === me)) return [];
     // The person's sign-in can read on their behalf. A named session belonging to that same person
     // only speaks for itself, even if it has since traded the freed name for another.
     const mine = all.some((p) => p.info.owner === person);
@@ -119,11 +129,10 @@ export async function read(
   slack?: channels.Read,
 ): Promise<Result<Record<string, unknown>>> {
   const id = d.conversation,
-    address = directory.address(c, me);
+    address = identity(c, me);
   if (!address) return { ok: false, error: "not_yours", message: "Use one of your own agents." };
-  await directory.learn(c, slack);
-  if (directory.address(c, me) !== address)
-    return { ok: false, error: "not_yours", message: "Use one of your own agents." };
+  if (slack) await directory.learn(c, slack);
+  if (identity(c, me) !== address) return { ok: false, error: "not_yours", message: "Use one of your own agents." };
   if (!id)
     return d.before
       ? { ok: false, error: "invalid", message: "Give the conversation to read before that message." }
@@ -131,7 +140,8 @@ export async function read(
   const all = await readable(c, person, me, id, address, slack);
   if (!all.length) return missing(id);
   const roster = all.map((p) => described(c, person, p));
-  const names = new Map(all.map((p, i) => [p.member, roster[i]!.name]));
+  // A handoff changes the roster. Earlier mail still came from and went to the session.
+  const names = new Map(all.map((p, i) => [p.member, p.address.startsWith("T-") ? p.original : roster[i]!.name]));
   const page = rows(
     c,
     `SELECT id,at,actor,data FROM events WHERE conversation=? AND type='message'
@@ -147,8 +157,8 @@ export async function read(
       return {
         id: r.id,
         at: r.at,
-        from: names.get(data.sender) ?? people.whose(c, person, String(r.actor).slice(7)),
-        to: names.get(data.recipient),
+        from: data.speaker ?? names.get(data.sender) ?? people.whose(c, person, String(r.actor).slice(7)),
+        to: data.recipientTask ?? names.get(data.recipient),
         text: data.text,
       };
     });
@@ -190,21 +200,35 @@ export async function send(
   d: ToolArgs<"message">,
   slack?: channels.Read,
 ): Promise<Result<Record<string, unknown>>> {
-  const to = d.to?.toLowerCase(),
-    self = directory.address(c, me);
+  let to = d.to?.toLowerCase();
+  const self = identity(c, me);
   let id = d.conversation;
 
-  const intended = to && directory.address(c, to);
+  let intended = to && directory.address(c, to);
   const project = directory.projectOf(to ? people.agent(c, to) : undefined) || directory.projectOf(people.agent(c, me));
   const channel = id && audience(c, id);
-  if (to && project) await directory.learn(c, slack, project);
-  else if (id) await directory.learn(c, slack);
+  if (slack && to && project) await directory.learn(c, slack, project);
+  else if (slack && id) await directory.learn(c, slack);
   if (to && slack && channels.isChannel(channel)) await channels.learnMembers(c, slack, channel);
-  const from = people.agent(c, me);
-  if (!from || from.owner !== person || self !== directory.address(c, me))
+  const from = me.startsWith("T-") ? undefined : people.agent(c, me);
+  if (!me.startsWith("T-") && (!from || from.owner !== person || self !== identity(c, me)))
     return { ok: false, error: "not_yours", message: "Your agent changed. Check whoami." };
   const members = id ? participants(c, id) : [];
+  const left = self && moved(c, self);
+  if (left) return { ok: false, error: "wrong_state", message: left };
+  if (!from && !id) return { ok: false, error: "not_yours", message: "Reply in a conversation this task holds." };
   if (id && !members.some((p) => p.address === self)) return missing(id);
+  // A session called t-1 and the task T-1 can both be in the same conversation.
+  const direct =
+    to &&
+    (members.find((p) => p.address === d.to && p.address.startsWith("T-")) ??
+      members.find((p) => described(c, person, p).name === to));
+  if (!from && to && !direct) return missing(id!);
+  if (direct && direct.address === self) return { ok: false, error: "invalid", message: "Write to another agent." };
+  if (direct && (!from || direct.address.startsWith("T-"))) {
+    intended = direct.address;
+    to = undefined;
+  }
   let target: people.Agent | undefined;
   let opening: string | undefined;
   if (to !== undefined) {
@@ -212,6 +236,10 @@ export async function send(
     // A name can change hands during the membership read. Never give the new holder the invitation.
     if (!a || !intended || directory.address(c, to) !== intended)
       return { ok: false, error: "not_found", message: `There is no agent named ${to}.` };
+    // The old session cannot be added a second time beside the task that occupies its place.
+    const successor = moved(c, intended);
+    if (successor) return { ok: false, error: "wrong_state", message: successor };
+    if (members.some((p) => p.original === to && p.address.startsWith("T-"))) return missing(id!);
     if (takesTasksOnly(a)) return { ok: false, error: "invalid", message: useTask };
     const previous = members.find((p) => p.address === intended);
     if (!a.available && !previous?.info.ended)
@@ -238,8 +266,8 @@ export async function send(
         self!,
         intended,
       );
-      id = pair ? String(pair.conversation) : open(c, from, a, directory.projectOf(a) || directory.projectOf(from));
-      if (!pair) opening = introduction(c, id, [from, a]);
+      id = pair ? String(pair.conversation) : open(c, from!, a, directory.projectOf(a) || directory.projectOf(from));
+      if (!pair) opening = introduction(c, id, [from!, a]);
     }
   }
   if (!id) return { ok: false, error: "invalid", message: "Give an agent in to or a conversation." };
@@ -252,17 +280,19 @@ export async function send(
     c,
     null,
     "message",
-    `agent:${sender.original}`,
+    `agent:${from ? sender.original : me}`,
     {
       text: d.text,
       sender: sender.member,
+      ...(!from && { speaker: me }),
       ...(opening && { introduction: opening }),
       recipient: all.find((p) => p.address === intended)?.member,
+      ...(intended?.startsWith("T-") && { recipientTask: intended }),
     },
     id,
   );
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
-  const recipients = all.filter((p) => p.address !== self && (!target || p.address === intended));
+  const recipients = all.filter((p) => p.address !== self && (!intended || p.address === intended));
   const sent = recipients.filter((p) => p.info.available || p.info.ended);
   const skipped = recipients
     .filter((p) => !p.info.available && !p.info.ended)

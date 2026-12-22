@@ -434,13 +434,16 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** `workspace` is this object's own name. */
-  async slackCommand(user: string, text: string, channel = "", workspace = "") {
+  async slackCommand(user: string, text: string, channel = "", workspace = "", delivery?: string) {
     await this.begin();
     // Commands return a result in the original response. Leave time for the trip back to Slack.
     const signal = AbortSignal.timeout(1250);
     await slack.beforeCommand(this.c, (method, params) => this.readSlack(method, params, signal), user, text);
     const operators = people.operators(this.env.OPERATORS, workspace);
-    return this.finish(slack.onCommand(this.c, user, text, channel, operators));
+    const result = this.ctx.storage.transactionSync(() =>
+      slack.onCommand(this.c, user, text, channel, operators, delivery),
+    );
+    return this.finish(result);
   }
 
   private async acceptSlack(id: string, input: SlackInput): Promise<void> {

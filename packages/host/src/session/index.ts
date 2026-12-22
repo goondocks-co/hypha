@@ -570,12 +570,12 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
     let shown = false;
     const show = (text?: string) => {
       shown = true;
-      if (text) pending.push(text);
       const include = news?.current() ? news : undefined;
       // The first successful listing may itself be at a prompt. Older hubs
       // cannot take working_on or conversation, so give that advice only here.
       if (include && initial) pending.push(coordinate);
       if (include) pending.push(include.text);
+      if (text) pending.push(text);
       if (pending.length) io.out(d.say(tool ? "skill" : "context", pending.join("\n\n")));
       include?.told();
       pending.length = 0;

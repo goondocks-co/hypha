@@ -54,7 +54,7 @@ export default {
         if (p.type === "block_actions" && p.team?.id) {
           const { user, actions, response_url, message } = p;
           await env.HUB.getByName(p.team.id).slackAction(
-            { user, actions, response_url, message },
+            { user, actions, response_url, message, state: p.state },
             p.trigger_id || (await sha256(body)),
           );
         }
@@ -69,6 +69,7 @@ export default {
           form.get("text") ?? "",
           form.get("channel_id") ?? "",
           team,
+          form.get("trigger_id") ?? undefined,
         );
         let text = r.pipeline
           ? `<${url.origin}/pipeline|Open the pipeline>. It asks Slack who you are, shows the work you may see, and only reads.`
