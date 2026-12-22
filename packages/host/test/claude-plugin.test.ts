@@ -168,9 +168,12 @@ function machine(setup: Partial<Setup> = {}, o: { claude?: boolean; folder?: boo
       : [];
   /** The processes a `claude` that never ends left behind it, by what each is. */
   const started = () =>
-    ["claude", "git", "ssh"].flatMap((n) =>
-      existsSync(join(dir, `${n}.pid`)) ? [Number(readFileSync(join(dir, `${n}.pid`), "utf8"))] : [],
-    );
+    ["claude", "git", "ssh"].flatMap((n) => {
+      const file = join(dir, `${n}.pid`),
+        pid = existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
+      // A file that is there and not yet written reads as 0, which to `kill` is this whole process group.
+      return pid > 0 ? [pid] : [];
+    });
   return {
     dir,
     self,

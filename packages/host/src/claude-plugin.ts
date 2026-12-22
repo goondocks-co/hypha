@@ -104,6 +104,8 @@ async function run(argv: string[], cwd: string, env: Look["env"], ms: number): P
         }, ms);
       }),
     ]);
+    // It has ended: its number may be another process's by the time the limit is reached.
+    clearTimeout(timer);
     await Promise.race([Promise.all([out.done, err.done]), new Promise((r) => (grace = setTimeout(r, 1000)))]);
     return { ok: !late && code === 0, late, out: out.text(), said: `${out.text()}\n${err.text()}` };
   } catch (e) {
