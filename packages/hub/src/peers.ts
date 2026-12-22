@@ -1,7 +1,8 @@
 // Peer news is asked for at a turn. Nothing here delivers an item or asks an idle session to run.
 import { PROTOCOL_VERSION, type Result } from "@hypha/protocol";
+import * as agreements from "./agreements";
 import type { Read } from "./channels";
-import { mine } from "./conversations";
+import { described, mine } from "./conversations";
 import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as people from "./people";
@@ -10,7 +11,7 @@ import { firstLine, quote } from "./quote";
 import * as tasks from "./tasks";
 
 type Lead = { name: string; owner: string; address: string; work?: string; returned: number };
-type Mark = { leads: Lead[]; initial: boolean; asked?: number };
+type Mark = { leads: Lead[]; initial: boolean; ended?: string[]; asked?: number };
 const LIMIT = 12;
 /** A reader comes back with its newest mark, or with one a little older when an answer was lost on the way. One
  * whose mark is gone is only told the whole list again. */
@@ -105,6 +106,7 @@ export async function peers(
     [...addresses.values()].map((a) => [String(a.address), String(a.project ?? "").toLowerCase()]),
   );
   const next = new Map(previous?.map((a) => [a.address, a]));
+  const ended = new Set(Array.isArray(saved) ? [] : saved?.ended);
   const absent = new Map(next);
   const news: string[] = [];
   for (const a of leads) {
@@ -125,6 +127,9 @@ export async function peers(
     const joined = !old || (old.returned ?? 0) !== lead.returned;
     if (!joined && old.name === lead.name && old.work === lead.work) continue;
     if (initial || news.length < LIMIT) next.set(lead.address, lead);
+    // A turn can already tell the reader that a party returned. Clear its ending
+    // in that same mark, even if no ordinary poll comes before it ends again.
+    if (news.length < LIMIT) ended.delete(lead.address);
     const label = previous ? (joined ? "Joined: " : "Changed: ") : "";
     news.push(
       `${label}${a.name} (${people.whose(c, who.person, a.owner)}, ${a.here ? "here" : "away"}, ${a.available ? "reachable" : "not reachable"})` +
@@ -133,14 +138,48 @@ export async function peers(
   }
   const lines: string[] = [];
   let asked = Array.isArray(saved) ? undefined : saved?.asked;
+  const involved = turn ? [] : [...agreements.entries(c, who.person, String(address))];
   if (!turn) {
+    // A party may be outside this project's directory. Its presence in the agreement
+    // lets us report its ending and return, without showing its other work.
+    const parties = new Map(involved.flatMap((e) => e.parties.map((p) => [p.address, p] as const)));
+    for (const key of ended) if (!parties.has(key)) ended.delete(key);
     for (const old of absent.values()) {
+      if (parties.has(old.address)) continue;
       if (!directory.knows(c, who.person, old.owner, project)) continue;
       // A move to a private project is not an ending.
       const current = projects.get(old.address);
       if (old.owner !== who.person && current !== undefined && current !== project.toLowerCase()) continue;
       if (initial || news.length < LIMIT) next.delete(old.address);
       news.push(`Ended: ${old.name} (${people.whose(c, who.person, old.owner)}).`);
+    }
+    for (const [key, p] of parties) {
+      if (p.info.ended === ended.has(key)) continue;
+      const visible = described(c, who.person, p);
+      const name = `${visible.name} (${visible.owner})`;
+      if (!p.info.ended) {
+        if (!p.listed || !("here" in visible) || news.length >= LIMIT) continue;
+        ended.delete(key);
+        news.push(`Joined: ${name}.`);
+        continue;
+      }
+      const touched = involved.filter((e) => e.parties.some((p) => p.address === key));
+      if (initial) {
+        if (touched.some((e) => involved.indexOf(e) < LIMIT)) ended.add(key);
+        continue;
+      }
+      if (news.length < LIMIT) {
+        next.delete(key);
+        ended.add(key);
+      }
+      const waits = touched.slice(0, LIMIT).map(({ agreement: a }) => {
+        const terms = a.terms;
+        const first = firstLine(terms).slice(0, 120);
+        return `${a.id} v${a.version} in ${a.conversation} remains open. ${a.waiting}\n${quote(first + (first.length < terms.length ? "…" : ""))}`;
+      });
+      if (touched.length > LIMIT)
+        waits.push(`${touched.length - LIMIT} more. Call agreement with agent "${me}" alone.`);
+      news.push([`Ended: ${name}.`, ...waits].join("\n"));
     }
     const self = people.agent(c, me)!;
     const age = c.now() - (self.said_at ?? c.now());
@@ -180,9 +219,17 @@ export async function peers(
           .join(", ")}`,
     );
     lines.push(`Open conversations: ${open.join(", ") || "none"}.`);
+    lines.push(...involved.slice(0, LIMIT).map((e) => agreements.introduction(e.agreement)));
+    if (involved.length > LIMIT)
+      lines.push(`${involved.length - LIMIT} more. Call agreement with agent "${me}" alone to list them.`);
   }
   if (!lines.length) return { ok: true, body: "", mark: seen ?? "" };
-  const snapshot = JSON.stringify({ leads: [...next.values()], initial: turn && initial, ...(asked && { asked }) });
+  const snapshot = JSON.stringify({
+    leads: [...next.values()],
+    initial: turn && initial,
+    ...(ended.size && { ended: [...ended] }),
+    ...(asked && { asked }),
+  });
   const latest = first(c, "SELECT id,roster FROM peer_marks WHERE reader=? ORDER BY id DESC LIMIT 1", reader);
   const mark =
     latest?.roster === snapshot

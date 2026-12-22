@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+- Two leads can record what they agree on. The agreement, such as `A-1`, keeps the exact terms and who accepted
+  them. Both get it back when they start, resume or compact, and it settles only when the other side confirms.
+- The pipeline has an Agreements page: what is open, between whom, and who is waited for.
+
 ## v0.18.0 — 2026-12-21
 
 [Full notes](docs/releases/v0.18.0.md)

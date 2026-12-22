@@ -34,6 +34,7 @@ export function words(i: InboxItem): string {
     quoted = (s: unknown) => quote(cut(s));
   switch (i.kind) {
     case "message":
+      if (b.agreement) return String(b.text);
       if (b.conversation) {
         const from =
           b.own === undefined

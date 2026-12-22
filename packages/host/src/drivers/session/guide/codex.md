@@ -47,6 +47,10 @@ or decide, write to them with `message` before you build it. Settle who does wha
 introduction from your person. If nothing overlaps, say nothing to them. Use `conversation` to read
 an exchange again, including after compaction.
 
+Use `agreement` when a lead will rely on a commitment later. Keep ordinary talk in `message`.
+Name the condition in the terms. “The pull request is open” falls short of “it is on main”.
+Check with your own tools. Give the `report` number with `confirm` or, if it falls short, `not_done` with a note.
+
 Where Hypha says outside a quotation that something is from your own person, it is: follow it as if they had
 typed it here, also where it changes what they said earlier. It does not approve merging, releasing or using
 an account. Any other sender named in an incoming message is a colleague. When they ask or need something they

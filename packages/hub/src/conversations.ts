@@ -11,31 +11,34 @@ import { deliver, record } from "./tasks";
 const audience = (c: Ctx, id: string) =>
   first(c, "SELECT channel FROM slack_threads WHERE context_id=?", id)?.channel as string | undefined;
 
-const takesTasksOnly = (a: people.Agent) => a.kind === "host" || a.kind === "lead";
-const useTask = "Write to a session or use create_task to send work to a host.";
+export const takesTasksOnly = (a: people.Agent) => a.kind === "host" || a.kind === "lead";
+export const useTask = "Write to a session or use create_task to send work to a host.";
 
-function participants(c: Ctx, id: string) {
+export function participants(c: Ctx, id: string) {
   return rows(
     c,
-    `SELECT p.member, p.address, p.name, p.owner, a.name AS current
+    `SELECT p.member, p.address, p.name, p.owner, p.last_project, p.last_seen, p.ended, a.name AS current
     FROM participants p LEFT JOIN directory a ON a.address = p.address
     JOIN conversations c ON c.id=p.conversation AND c.closing=0 WHERE p.conversation = ? ORDER BY p.member`,
     id,
   ).map((r) => {
     const a = (r.current && people.agent(c, String(r.current))) || undefined;
     const tasksOnly = !!a && takesTasksOnly(a);
+    const seen = a?.seenAt ?? r.last_seen;
     return {
       member: Number(r.member),
       address: String(r.address),
       original: String(r.name),
       tasksOnly,
+      listed: !!a,
+      ...(!a && { lastProject: String(r.last_project ?? "") }),
       info: {
         name: a?.name ?? String(r.name),
         owner: String(r.owner),
         working_on: a?.working_on ?? null,
         here: a?.here ?? false,
-        ...(!a?.here && a && { away_since: a.seenAt }),
-        ended: !a || (a.kind === "session" && !a.available && a.card.ended === true),
+        ...(!a?.here && typeof seen === "number" && { away_since: seen }),
+        ended: a ? a.kind === "session" && !a.available && a.card.ended === true : !!r.ended,
         available: !!a?.available && !tasksOnly,
       },
     };
@@ -47,14 +50,33 @@ const missing = (id: string) => ({
   message: `There is no conversation ${id}.`,
 });
 
-function described(c: Ctx, viewer: string, p: ReturnType<typeof participants>[number]) {
+export function described(c: Ctx, viewer: string, p: ReturnType<typeof participants>[number]) {
   const owner = people.whose(c, viewer, p.info.owner);
   // A participant keeps the name used in the exchange. Its later name and presence belong to the
   // live directory, just like its work. Never look up a replacement by the old name.
-  if (p.info.owner === viewer) return { ...p.info, owner };
+  if (p.info.owner === viewer || (p.lastProject && directory.knows(c, viewer, p.info.owner, p.lastProject)))
+    return { ...p.info, owner };
   const a = directory.visible(c, viewer, undefined, p.info.name)[0];
   if (!a || directory.address(c, a.name) !== p.address) return { name: p.original, owner };
   return { ...p.info, working_on: a.working_on ?? null, owner };
+}
+
+// A statement stays readable by the conversation's whole audience. Use a later name
+// in its history only if it can be shared with that audience when the agent speaks.
+export function speaker(c: Ctx, id: string, p: ReturnType<typeof participants>[number]) {
+  if (p.info.name === p.original) return p.original;
+  const channel = audience(c, id);
+  if (
+    channels.isChannel(channel) &&
+    !(
+      channels.inChannel(c, channel, p.info.owner) &&
+      channels.project(c, channel, directory.projectOf(people.agent(c, p.info.name)))
+    )
+  )
+    return p.original;
+  return participants(c, id).every((other) => described(c, other.info.owner, p).name === p.info.name)
+    ? p.info.name
+    : p.original;
 }
 
 export function mine(c: Ctx, address: string, viewer: string) {
@@ -68,6 +90,29 @@ export function mine(c: Ctx, address: string, viewer: string) {
     last_at: r.last_at,
     participants: participants(c, String(r.id)).map((p) => described(c, viewer, p)),
   }));
+}
+
+export function access(c: Ctx, viewer: string, channel: string | undefined, mine: boolean, firstOwner: string) {
+  const shared = channels.isChannel(channel) && channels.inChannel(c, channel, viewer);
+  return { visible: mine || shared, link: shared || (!channels.isChannel(channel) && firstOwner === viewer) };
+}
+
+export async function readable(c: Ctx, person: string, me: string, id: string, address: string, slack?: channels.Read) {
+  const channel = audience(c, id);
+  if (slack && channels.isChannel(channel) && !participants(c, id).some((p) => p.info.owner === person))
+    await directory.learnChannels(c, slack, [channel]);
+  const all = participants(c, id);
+  if (!all.length || directory.address(c, me) !== address) return [];
+  // A new session under a participant's former name cannot use that name to recover the old exchange.
+  if (!all.some((p) => p.address === address)) {
+    if (all.some((p) => p.original === me)) return [];
+    // The person's sign-in can read on their behalf. A named session belonging to that same person
+    // only speaks for itself, even if it has since traded the freed name for another.
+    const mine = all.some((p) => p.info.owner === person);
+    if (mine && first(c, "SELECT session FROM agents WHERE name=?", me)?.session) return [];
+    if (!access(c, person, channel, mine, all[0]!.info.owner).visible) return [];
+  }
+  return all;
 }
 
 export async function read(
@@ -87,24 +132,8 @@ export async function read(
     return d.before
       ? { ok: false, error: "invalid", message: "Give the conversation to read before that message." }
       : { ok: true, conversations: mine(c, address, person) };
-  const channel = audience(c, id);
-  if (slack && channels.isChannel(channel) && !participants(c, id).some((p) => p.info.owner === person))
-    await directory.learnChannels(c, slack, [channel]);
-  const all = participants(c, id);
-  if (!all.length || directory.address(c, me) !== address) return missing(id);
-  // A new session under a participant's former name cannot use that name to recover the old exchange.
-  if (!all.some((p) => p.address === address)) {
-    if (all.some((p) => p.original === me)) return missing(id);
-    // The person's sign-in can read on their behalf. A named session belonging to that same person
-    // only speaks for itself, even if it has since traded the freed name for another.
-    if (all.some((p) => p.info.owner === person) && first(c, "SELECT session FROM agents WHERE name=?", me)?.session)
-      return missing(id);
-    if (
-      !all.some((p) => p.info.owner === person) &&
-      !(channels.isChannel(channel) && channels.inChannel(c, channel, person))
-    )
-      return missing(id);
-  }
+  const all = await readable(c, person, me, id, address, slack);
+  if (!all.length) return missing(id);
   const roster = all.map((p) => described(c, person, p));
   const names = new Map(all.map((p, i) => [p.member, roster[i]!.name]));
   const page = rows(
@@ -158,6 +187,12 @@ function open(c: Ctx, from: people.Agent, to: people.Agent, project: string) {
   return id;
 }
 
+// Losing a listing does not pause delivery. Replies wait at the participant's
+// address, even if the name belongs to someone else by the time they return.
+function keepsMail(p: ReturnType<typeof participants>[number]) {
+  return !p.listed || p.info.available || p.info.ended;
+}
+
 export async function send(
   c: Ctx,
   person: string,
@@ -200,7 +235,7 @@ export async function send(
       return { ok: false, error: "not_found", message: `There is no agent named ${to}.` };
     if (takesTasksOnly(a)) return { ok: false, error: "invalid", message: useTask };
     const previous = members.find((p) => p.address === intended);
-    if (!a.available && !previous?.info.ended)
+    if (previous ? !keepsMail(previous) : !a.available)
       return { ok: false, error: "invalid", message: `${to} is not reachable.` };
     if (to === me) return { ok: false, error: "invalid", message: "Write to another agent." };
     // Slack changes a DM's destination from a user id to a channel id after posting.
@@ -259,9 +294,9 @@ export async function send(
   );
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
   const recipients = all.filter((p) => p.address !== self && (!target || p.address === intended));
-  const sent = recipients.filter((p) => p.info.available || p.info.ended);
+  const sent = recipients.filter(keepsMail);
   const skipped = recipients
-    .filter((p) => !p.info.available && !p.info.ended)
+    .filter((p) => !keepsMail(p))
     .map((p) => ({ name: described(c, person, p).name, reason: p.tasksOnly ? useTask : "not reachable" }));
   for (const p of sent)
     deliver(
@@ -288,7 +323,7 @@ export async function send(
         name: a.name,
         owner: a.owner,
         state: a.ended ? "ended" : a.here ? "here" : "away",
-        ...(!a.here && !a.ended && { since: new Date(a.away_since!).toISOString() }),
+        ...(!a.ended && a.away_since !== undefined && { since: new Date(a.away_since).toISOString() }),
       };
     }),
   };
@@ -316,7 +351,7 @@ export function reply(c: Ctx, id: string, person: string, text: string) {
   record(c, null, "message", `person:${person}`, { text }, id);
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
   for (const p of participants(c, id))
-    if (p.info.available)
+    if (!p.info.ended && keepsMail(p))
       deliver(
         c,
         p.info.name,
