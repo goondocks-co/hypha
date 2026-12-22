@@ -89,6 +89,7 @@ test("the signed rollback review is specific to the tested release pairs", () =>
     manifest(config, release, Buffer.from(`// hypha-hub {"release":"${release}"}\nexport default {};`)).rollbackFrom;
   expect(sources("0.18.0")).toEqual(["0.16.0", "0.17.0", "0.17.1"]);
   expect(sources("0.19.0")).toEqual(["0.16.0", "0.17.0", "0.17.1", "0.18.0"]);
+  expect(sources("0.20.0")).toEqual(["0.16.0", "0.17.0", "0.17.1", "0.18.0", "0.19.0"]);
   expect(sources("0.17.1")).toEqual(["0.16.0", "0.17.0"]);
   expect(sources("0.17.0")).toEqual(["0.16.0"]);
   expect(sources("0.16.0")).toEqual([]);
