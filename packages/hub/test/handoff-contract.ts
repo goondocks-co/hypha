@@ -139,4 +139,4 @@ Agreed v1, in the words of alpha. Nobody has reported it done yet.
 > Storage before search.
 Use message and agreement in those conversations. Check the current terms before answering.`;
 export const others = "T-1 now holds alpha's work. A-1 remains open.";
-export const left = `This work moved to T-1 on desk at ${at}. Your files here are as you left them. Do not go on with it. Send anything you did after the checkpoint with message (task_id "T-1", to "desk"). Your person can take it back with /hypha back H-1.`;
+export const left = `This work moved to T-1 on desk at ${at}. Your files here are as you left them. Do not go on with it. Send anything you did after the checkpoint with message (task_id "T-1", to "desk"). If T-1 has ended by then, keep it and tell your person. Your person can take it back with /hypha back H-1.`;

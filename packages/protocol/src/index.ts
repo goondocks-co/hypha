@@ -64,6 +64,11 @@ export interface Task {
     location?: "remote" | "host" | "checkpoint";
     helpers?: z.infer<typeof handoffHelper>[];
   };
+  /**
+   * The task is moved work, or was opened under it. `open` until the work is given back or closed: its person
+   * approved certain steps only, and its results and branches are kept for whoever takes the work back.
+   */
+  handoff?: "open" | "over";
   id: string;
   /** A2A's contextId: the root task of the thread this task belongs to. */
   contextId: string;

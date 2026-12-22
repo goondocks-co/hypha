@@ -255,6 +255,7 @@ const MIGRATIONS: string[] = [
   // The address follows a session across changes of name. A card groups one person's requests.
   `
   ALTER TABLE tasks ADD COLUMN checkpoint TEXT;
+  ALTER TABLE tasks ADD COLUMN handoff TEXT;
   CREATE TABLE handoffs (
     number INTEGER PRIMARY KEY AUTOINCREMENT, card TEXT, owner TEXT NOT NULL, address TEXT NOT NULL,
     name TEXT NOT NULL, project TEXT NOT NULL, work TEXT, asked INTEGER NOT NULL, prepared INTEGER, answer TEXT,

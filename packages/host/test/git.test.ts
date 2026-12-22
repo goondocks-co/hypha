@@ -816,14 +816,13 @@ describe("clearing up", () => {
     await share(work);
     remember(ledger, w.project, work);
     const problems: string[] = [];
-    const run = (state: TaskState, o: { age?: number; running?: boolean; event?: string } = {}) =>
+    const run = (state: TaskState, o: { age?: number; running?: boolean; handoff?: "open" | "over" } = {}) =>
       sweep(ledger, {
         log: (p) => problems.push(p),
         stateOf: async () => ({
           state,
           updatedAt: Date.now() - (o.age ?? 0),
-          ...(checkpoint && { checkpoint: { ...checkpoint, taken: true } }),
-          events: o.event ? [{ type: o.event }] : [],
+          ...(checkpoint && { handoff: o.handoff ?? "open" }),
         }),
         running: () => !!o.running,
         keepMs: 7 * 86_400_000,
@@ -854,7 +853,7 @@ describe("clearing up", () => {
     it(`keeps the only copy of a helper's work when the ${kind} task branch never advanced`, async () => {
       const t = await done("T-35", kind);
       const helper = t.work.branch + ".helper";
-      const returned = kind === "handoff" ? { event: "handed_back" } : {};
+      const returned = kind === "handoff" ? { handoff: "over" as const } : {};
       expect(heads(t.remote)).toContain(t.work.branch);
       expect(sh(t.remote, "show", helper + ":feature.txt")).toBe("x");
       expect(await t.run("completed", returned)).toEqual([]);
@@ -870,7 +869,7 @@ describe("clearing up", () => {
     it(`takes a helper's work the lead of the ${kind} task never took off after a week, and not before`, async () => {
       const t = await done("T-37", kind),
         day = 86_400_000,
-        event = kind === "handoff" ? { event: "handed_back" } : {};
+        event = kind === "handoff" ? { handoff: "over" as const } : {};
       expect(await t.run("completed", { age: 6 * day, ...event })).toEqual([]);
       const [gone] = await t.run("completed", { age: 8 * day, ...event });
       expect(gone).toMatchObject({ branches: [t.work.branch, `${t.work.branch}.helper`], why: "expired" });
@@ -883,7 +882,7 @@ describe("clearing up", () => {
     sh(t.checkout, "push", "-q", "origin", "main");
     expect(await t.run("completed")).toEqual([]);
     expect(await t.run("failed", { age: 8 * 86_400_000 })).toEqual([]);
-    expect((await t.run("completed", { event: "handoff_closed" }))[0]?.branches).toContain(t.work.branch + ".helper");
+    expect((await t.run("completed", { handoff: "over" }))[0]?.branches).toContain(t.work.branch + ".helper");
   });
 
   it("clears the ledger when the task branches are gone", async () => {

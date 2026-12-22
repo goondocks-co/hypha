@@ -78,10 +78,10 @@ function close(
   tasks.refreshHandoff(c, h.card);
 }
 
-// The host keeps the task's branches until it hears that the handoff is over. So the task stays here as long
-// from now as any other does from its end, however long ago it ended itself.
+// The host keeps the branches of the moved work, and of all opened under it, until it hears that the handoff is
+// over. So these tasks stay here as long from now as any other does from its end, however long ago they ended.
 function settle(c: Ctx, h: Handoff, how: "handed_back" | "handoff_closed", by: `person:${string}` | "hub") {
-  c.sql.exec("UPDATE tasks SET updated_at=? WHERE id=?", c.now(), h.task!.id);
+  c.sql.exec("UPDATE tasks SET updated_at=?, handoff='over' WHERE context_id=?", c.now(), h.task!.contextId);
   tasks.record(c, h.task!, how, by, { handoff: h.id });
 }
 
@@ -133,7 +133,7 @@ export function presence(c: Ctx, before: people.Agent | undefined, after: people
 }
 
 export function warning(id: string, task: string, host: string, at: number) {
-  return `This work moved to ${task} on ${host} at ${new Date(at).toISOString()}. Your files here are as you left them. Do not go on with it. Send anything you did after the checkpoint with message (task_id "${task}", to "${host}"). Your person can take it back with /hypha back ${id}.`;
+  return `This work moved to ${task} on ${host} at ${new Date(at).toISOString()}. Your files here are as you left them. Do not go on with it. Send anything you did after the checkpoint with message (task_id "${task}", to "${host}"). If ${task} has ended by then, keep it and tell your person. Your person can take it back with /hypha back ${id}.`;
 }
 
 export function ask(c: Ctx, owner: string, project: string) {

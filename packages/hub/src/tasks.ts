@@ -38,6 +38,7 @@ export const OPEN_SQL = `state NOT IN (${TERMINAL_STATES.map((state) => `'${stat
 
 const toTask = (r: Row): Task => ({
   ...(r.checkpoint && { checkpoint: JSON.parse(String(r.checkpoint)) }),
+  ...(r.handoff && { handoff: r.handoff as "open" | "over" }),
   id: r.id as string,
   contextId: r.context_id as string,
   state: r.state as TaskState,
@@ -335,6 +336,7 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
     follows.waits.length ? 1 : 0,
   );
   if (a.checkpoint) c.sql.exec("UPDATE tasks SET checkpoint=? WHERE id=?", JSON.stringify(a.checkpoint), id);
+  if (a.checkpoint || parent?.handoff) c.sql.exec("UPDATE tasks SET handoff='open' WHERE id=?", id);
   const task = get(c, id)!;
   record(c, task, "created", a.createdBy, {
     assignee: task.assignee,

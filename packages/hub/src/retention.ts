@@ -60,7 +60,7 @@ function dropTasks(c: Ctx, cutoff: number, projectingThread: string | null): boo
   const candidates = rows(
     c,
     `SELECT id FROM tasks WHERE state IN (${TERMINAL}) AND updated_at < ?
-    AND NOT EXISTS (SELECT 1 FROM handoffs WHERE task=tasks.id AND moved IS NOT NULL AND closed IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM handoffs WHERE task=tasks.context_id AND moved IS NOT NULL AND closed IS NULL)
     AND context_id IS NOT ? ORDER BY updated_at, id LIMIT ${BATCH}`,
     cutoff,
     projectingThread,

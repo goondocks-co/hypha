@@ -1101,9 +1101,11 @@ async function cleanWork(
   // Handback carries only the task's own branch. A worker's branch needs a remote copy of its own.
   const localWorkers =
     progress && Object.entries(progress.heads).some(([b, sha]) => b !== work.branch && work.shared[b] !== sha);
+  // Moved work can end before its checkpoint, with commits taken back. That too is a result: it is not thrown away.
+  const changed = !!progress && (progress.ahead > 0 || (!!work.moved && progress.heads[work.branch] !== work.baseAt));
   if (existsSync(usageFile)) log(`usage that the hub has not accepted is kept in ${usageFile}`);
   else if (!checked) log(`work that could not be checked is kept in ${work.root}`);
-  else if (!localWorkers && (!progress?.ahead || handed || shared(work, progress))) {
+  else if (!localWorkers && (!changed || handed || shared(work, progress))) {
     // The task has its result either way, and this is no part of it.
     try {
       const held = discard(work);
@@ -1202,6 +1204,7 @@ async function setUpLead(
       base: work.base,
       from: work.from,
       ...(task.checkpoint && { checkpoint: task.checkpoint.commit }),
+      ...(task.handoff && { underHandoff: !task.checkpoint }),
       confined: !!s.sandbox,
       pullRequests: canPr,
       ...(noPr && { noPullRequest: noPr }),

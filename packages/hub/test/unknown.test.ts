@@ -222,6 +222,7 @@ describe("a workspace that is in use", () => {
         DROP TABLE handoff_news;
         DROP TABLE handoffs;
         ALTER TABLE tasks DROP COLUMN checkpoint;
+        ALTER TABLE tasks DROP COLUMN handoff;
         DROP INDEX agreement_events;
         DROP TABLE agreements;
         DROP VIEW directory;

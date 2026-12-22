@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { Subprocess } from "bun";
-import { branchOf, isTerminal, type Task, type TaskEvent } from "@hypha/protocol";
+import { branchOf, isTerminal, type Task } from "@hypha/protocol";
 import { endTree } from "./tree";
 
 export interface Project {
@@ -41,6 +41,8 @@ export interface Work {
   base: string;
   /** The commit the work started from: the base's, or the tip of the first branch in `from`. */
   baseAt: string;
+  /** The work was moved here from another machine, and started at `baseAt` exactly. */
+  moved?: boolean;
   /** Other tasks' branches this one starts from: its own began at the first, the rest are there to merge. Empty for most. */
   from: string[];
   /** True when the branch was already on the remote: someone began this task. */
@@ -746,7 +748,7 @@ async function copy(
   }
   if (display) await git(dir, ["remote", "set-url", "origin", display]);
   else await git(dir, ["remote", "remove", "origin"]);
-  return { task, root, dir, hostGit, branch, base, baseAt, from, resumed, shared };
+  return { task, root, dir, hostGit, branch, base, baseAt, from, resumed, shared, ...(checkpoint && { moved: true }) };
 }
 
 export interface Progress {
@@ -923,8 +925,6 @@ export interface Swept {
   why: "merged" | "expired";
 }
 
-type SweepTask = Pick<Task, "state" | "updatedAt" | "checkpoint"> & { events?: Pick<TaskEvent, "type">[] };
-
 /**
  * Take off the remotes what this host put there and nobody needs any more:
  * a completed task's branches once everything on every branch is in the project's default branch (merged any way,
@@ -936,7 +936,7 @@ type SweepTask = Pick<Task, "state" | "updatedAt" | "checkpoint"> & { events?: P
 export async function sweep(
   ledger: string,
   o: {
-    stateOf(task: string): Promise<SweepTask | null>;
+    stateOf(task: string): Promise<Pick<Task, "state" | "updatedAt" | "handoff"> | null>;
     running(task: string): boolean;
     keepMs: number;
     scratch: string;
@@ -956,8 +956,7 @@ export async function sweep(
       if (!t || !isTerminal(t.state)) continue;
       // The handback card still points to these branches even after a run ends or fails.
       // The hub counts the task from there again.
-      if (t.checkpoint?.taken && !t.events?.some((e) => e.type === "handed_back" || e.type === "handoff_closed"))
-        continue;
+      if (t.handoff === "open") continue;
       const old = (o.now ?? Date.now()) - t.updatedAt > o.keepMs;
       const there = new Map(
         (await git(null, ["ls-remote", "--heads", rec.remote, ...Object.keys(rec.branches)], 60_000))

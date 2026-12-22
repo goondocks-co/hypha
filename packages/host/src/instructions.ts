@@ -5,6 +5,8 @@ import { quote } from "@hypha/protocol";
 
 export interface Brief {
   checkpoint?: string;
+  /** Another task opened this one, for work that was moved from another machine. */
+  underHandoff?: boolean;
   task: string;
   project: string;
   branch: string;
@@ -30,8 +32,10 @@ export interface Brief {
 const pullRequest = (b: Brief) => {
   // Work that was moved here goes as far as the steps its person approved, and publishing is one of them.
   const only = b.checkpoint
-    ? "Open a pull request only if the approved next steps say to. If they do not, open none and say in your summary that the work is ready for one. If they do, then when"
-    : "When";
+    ? "Open a pull request only if the approved next steps say to. If they do not, open none and say in your summary that the work is ready for one. A task you open for part of the work opens one only if its ask says that those steps include it. If yours include one, then when"
+    : b.underHandoff
+      ? "This is part of work whose person approved certain steps only. Open a pull request only if your ask says that those steps include one. If it does not, open none and say in your summary that the work is ready for one. If it does, then when"
+      : "When";
   const ready = `- ${only} the work is committed and you judge it ready for a person to review, open one pull request from ${b.branch} into ${b.base}, unless one is already open.`,
     said = `Give the pull request's address (its html_url) on a line starting "PR: ".`;
   if (!b.pullRequests && b.noPullRequest)

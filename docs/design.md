@@ -270,10 +270,10 @@ the work moved. The warning stays in its inbox until acknowledged. When a hook h
 from both reads, it shows it once. Peers with an open agreement get inbox mail. Other peers hear
 of the move only through their hooks. Losing contact alone changes nothing. While the task runs,
 `/hypha back H-1` or **Ask to finish** asks it to finish, leaving any open question unanswered.
-After the task ends, the owner can ask again or press Take back to return the places to the
-same session. The host reports where it left the task branch and any helper branches with work.
-Close leaves them with the ended task. Its agreements stand. A handoff left open
-closes when the hub forgets the finished task. If the original session ends before the move, only
+After the task and all that was opened under it have ended, the owner can ask again or press Take back
+to return the places to the same session. Those tasks' results and branches are kept until then. The host
+reports where it left the task branch and any helper branches with work. Close leaves them with the
+ended task, and the original session is told so. Its agreements stand. A handoff left open closes when the hub forgets the finished task. If the original session ends before the move, only
 a checkpoint prepared within the last day can still go.
 
 ### The event log

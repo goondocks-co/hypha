@@ -631,7 +631,11 @@ it("lets only the owner close ended work, leaving its agreements open with an en
 it("offers only Close until the original session resumes through declare", () =>
   world(async (w) => {
     const { enter, call, away, press, end, card } = await moved(w);
+    const late = { agent: "alpha", to: "desk", task_id: "T-1", text: "I also fixed the test." };
+    expect(await call("message", late)).toMatchObject({ ok: true });
     await end();
+    // Nobody reads there any more, so the first lead keeps what it did and is told so.
+    expect(await call("message", late)).toMatchObject({ ok: false, error: "wrong_state" });
     expect(away()).toContain("alpha finished on desk");
     expect(await card()).toEqual(cards.ended);
     enter("alpha", true);
@@ -698,6 +702,8 @@ it("gives the work back only once all that was opened under it has ended, and na
       ok: true,
     });
     expect(await call("claim", { agent: "desk", task_id: "T-2" })).toMatchObject({ ok: true });
+    // Its host holds it to the approved steps too.
+    expect(w.get("T-2").handoff).toBe("open");
     await end();
     expect(JSON.stringify(await card())).toContain("T-2 was opened under it and has not ended yet.");
     expect(JSON.stringify(await card())).not.toContain('"back"');
@@ -715,6 +721,33 @@ it("gives the work back only once all that was opened under it has ended, and na
       "T-2 was opened under it and ended as canceled. What it committed is on hypha/t-2, from desk.",
     );
     expect(own).toContain("> Half measured.");
+    for (const id of ["T-1", "T-2"]) expect(w.get(id)).toMatchObject({ handoff: "over", updatedAt: w.clock.at });
+  }));
+
+it("keeps what a part of moved work left for as long as the handoff is open, however early it ended", () =>
+  world(async (w) => {
+    const { call, end, press, inbox } = await moved(w);
+    nextDue(w.c);
+    const lead = await taskLead(w, call);
+    for (const parent_id of ["T-1", undefined])
+      await (parent_id ? lead : call)("create_task", {
+        ...(parent_id ? { parent_id } : { agent: "beta" }),
+        ask: "Measure it.",
+        assignee: "desk",
+      });
+    for (const task_id of ["T-2", "T-3"]) {
+      await call("claim", { agent: "desk", task_id });
+      await call("complete", { agent: "desk", task_id, epoch: 1, result: "Measured." });
+    }
+    w.clock.at += 2 * DAY_MS;
+    w.c.sql.exec("UPDATE tasks SET lease_expires=? WHERE id='T-1'", w.clock.at + DAY_MS);
+    sweep(w.c, DAY_MS, null);
+    expect(w.get("T-2").result).toBe("Measured.");
+    // One that has nothing to do with the handoff goes when its time is up.
+    expect(rows(w.c, "SELECT id FROM tasks ORDER BY id")).toEqual([{ id: "T-1" }, { id: "T-2" }]);
+    await end();
+    press("back", "H-1");
+    expect((await inbox("alpha")).at(-1)).toContain("T-2 was opened under it and ended as completed.");
   }));
 
 it("shows no more leads on a page than are read aloud with it", () =>
