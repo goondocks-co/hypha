@@ -203,18 +203,33 @@ describe("a workspace that is in use", () => {
       runInDurableObject(env.HUB.getByName(team), (_obj, state) => ({
         session: state.storage.sql.exec("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'session'").toArray()
           .length,
+        work: state.storage.sql.exec("SELECT 1 FROM pragma_table_info('agents') WHERE name = 'working_on'").toArray()
+          .length,
         done: Number(state.storage.sql.exec("SELECT MAX(version) AS v FROM _migrations").one().v),
       }));
     const now = await columns();
-    expect(now.session).toBe(1);
+    expect(now).toMatchObject({ session: 1, work: 1 });
 
-    // As a release before the newest change to the tables left it: without that change, and with no alarm.
+    // As a release before the last three changes to the tables left it: without that change, and with no alarm.
     await runInDurableObject(env.HUB.getByName(team), async (_obj, state) => {
-      state.storage.sql.exec("ALTER TABLE tasks DROP COLUMN session");
-      state.storage.sql.exec("DELETE FROM _migrations WHERE version = ?", now.done);
+      state.storage.sql.exec(`
+        DROP VIEW directory;
+        ALTER TABLE agents DROP COLUMN returned_at;
+        DROP TABLE peer_marks;
+        DROP TABLE conversations;
+        DROP TABLE participants;
+        DROP INDEX conversation_events;
+        DROP INDEX conversation_inbox;
+        ALTER TABLE events DROP COLUMN conversation;
+        ALTER TABLE inbox DROP COLUMN conversation;
+        ALTER TABLE agents DROP COLUMN working_on;
+        ALTER TABLE agents DROP COLUMN said_at;
+        ALTER TABLE tasks DROP COLUMN session;
+      `);
+      state.storage.sql.exec("DELETE FROM _migrations WHERE version >= ?", now.done - 2);
       await state.storage.deleteAlarm();
     });
-    expect(await columns()).toEqual({ session: 0, done: now.done - 1 });
+    expect(await columns()).toEqual({ session: 0, work: 0, done: now.done - 3 });
     await expect(
       runInDurableObject(env.HUB.getByName(team), (_obj, state) => state.abort("a new release")),
     ).rejects.toThrow();

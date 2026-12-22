@@ -849,22 +849,33 @@ Inside a Claude Code session, type:
     /plugin marketplace add goondocks-co/hypha
     /plugin install hypha@hypha          # asks for the hub's address
     /hypha:link                          # signs this machine in by a code typed in Slack
-    /hypha:join                          # per project: reachable, listed or off
-    /hypha:status                        # when a session is not listed: what is and is not in order
+    /hypha:status                        # when a session is not listed
 
-`/hypha:join` takes effect in sessions started after it: start a new session. `reachable` means the session
-is listed and people and agents may message it or offer it work; `listed` that it is listed and its hooks
-fetch nothing for it (its own Hypha tools still work); `off` that nothing leaves the machine. Until a
-project has chosen, nothing is shared. A session started by a session that takes part is listed whatever
-its own project chose, even `off`. `HYPHA_MODE` overrides it for one session. The choice is the project's on
-this machine, whichever harness a session runs in: Claude Code and Codex sessions there share it.
+Installing the plugin on a signed-in machine makes interactive sessions reachable in **every project**,
+including repositories you clone later, unless you chose otherwise. Your agents can see your sessions.
+Others can see them only in projects attached to a Slack channel they belong to. They can write or offer work.
+Claude Code and Codex share the choice across worktrees on this machine.
+
+- `/hypha:join` shows the project's choice and the machine default. Keep an earlier choice or change it
+  with `/hypha:join reachable`, `/hypha:join listed` (visible without delivery) or `/hypha:join off`
+  (the hooks share nothing about sessions here).
+- `/hypha:join --every off` turns off projects without a choice. Use `listed` or `reachable` in place of
+  `off` to change the default again. In a terminal use `hypha-host session join --every off`.
+- Start a new session after a change. `HYPHA_MODE` overrides the setting for one session. Unattended runs
+  such as Claude Code `-p`, SDK calls and `codex exec` need an explicit project choice or `HYPHA_MODE`.
+  A worker launched by another session is only listed when participation is on, unless overridden.
 
 The hub names a session when it starts: the project and your user name (`api-jules`), with `-2`, `-3` for
-further sessions of yours open at the same time, and `<its name>-w-<id>` for one another session started.
+further sessions of yours open at the same time, and `<its name>-w-<id>` for a worker whose launcher is known.
 `HYPHA_AGENT` asks for a name of your own choosing.
 
+Codex waits from the first turn with the hooks you already trust. In Claude Code the latest hooks
+also restart the waiter after a message and show other leads’ work at the next tool call.
+The hooks wait about twenty seconds between interruptions so that nearby messages arrive together.
+A request to stop skips that wait.
+
 A machine already signed in as a host is signed in for its sessions too. A reachable session is shown
-what arrives for it, and when idle is woken by it, for up to two hours at a time (`HYPHA_WAKE_MIN`, in
+what arrives while it works and can be woken while idle, for up to two hours at a time (`HYPHA_WAKE_MIN`, in
 minutes, default 120). A task it claims is renewed every 30 seconds (`HYPHA_KEEP_S`) for up to two hours
 (`HYPHA_KEEP_MIN`, default 120) while the session runs and the hub accepts it. A session's claim lasts half
 an hour from the last thing it said about the task, and does not lapse while the task waits for a person or
@@ -905,11 +916,11 @@ itself. You do not need to install the plugin for a host to lead with Codex.
         codex plugin add hypha@hypha
 
 2. Open Codex in a trusted Git checkout with an `origin` remote. Use `/hooks` to review and trust Hypha’s
-   hooks. After an update Codex may ask you to review them again. Keep your usual tool approvals.
-3. Say **Use the Hypha skill to join this project as reachable.** Choose **listed** for visibility without
-   incoming messages, or **off** (default) to disable the hooks for this project. This choice is local,
-   shared across worktrees of the repository, and the same one Claude Code sessions in this project go by.
-   It does not remove your independently configured MCP connection.
+   hooks on first installation. Keep your usual tool approvals.
+3. Interactive sessions are reachable by default. To change that, ask the Hypha skill for **listed**
+   (visibility only) or **off** for this project. For example, **Use the Hypha skill to set the machine
+   default to off** leaves your project choices alone. The same [settings](#claude-code) apply in Claude
+   Code. Turning off the hooks leaves your independently configured MCP connection in place.
 4. Start a fresh session and send a prompt. Look for the project and your user name in Slack with `/hypha`,
    such as `api-jules`; a second session open at the same time is `api-jules-2`. Address that name directly,
    for example `@Hypha api-jules: say hello in this thread and finish`. If it is not there, say
@@ -917,7 +928,8 @@ itself. You do not need to install the plugin for a host to lead with Codex.
 
 **Idle wakeups.** Start with plain `codex`. On our Mac and on Ubuntu 24.04, Codex 0.177.4 started the
 local daemon automatically. If needed on macOS or Linux, run `codex app-server daemon start` and open the
-repository with `codex --remote unix://`. A reachable session waits for up to two hours after each turn.
+repository with `codex --remote unix://`. A reachable session waits from startup and for up to two hours after each
+turn. The server can notify a running turn. During review or compaction the message waits.
 Waking the idle thread can consume model usage. Without the local Unix socket, including on native
 Windows, messages arrive on the next prompt.
 
@@ -941,7 +953,7 @@ release's tag, and the plugin carries the release's version. To take a new relea
     codex plugin marketplace upgrade hypha
     codex plugin add hypha@hypha
 
-Codex then asks you to review the hooks again. Start a new session afterwards. Codex's documentation names no
+If the hooks changed, review them in Codex. Start a new session afterwards. Codex's documentation names no
 way to have it do this by itself. You seldom need to: as with Claude Code, what a session does and is told
 comes from `hypha-host`, which updates itself, and a release's notes say when the plugin's own files changed. Updating the host or the hub
 does not do this. The plugin needs a `hypha-host` of its own release or a later one: a session whose
@@ -1304,7 +1316,7 @@ up. Where a log is named, it is `~/.local/state/hypha/host.log`.
   it answers, whether this machine's sign-in is accepted, whether the harness's connection to Hypha's tools
   goes to that same hub, the project, the mode, the name the session goes by, and whether an idle session can
   be woken. The line that is wrong says what to do. The sign-in itself is never shown.
-- Every line is in order: the session was started before the project joined or the machine was signed in.
+- Every line is in order: the session may have started before a settings change or sign-in.
   Start a new one and send it a prompt. A session is listed for two minutes after it was last heard from, and
   an idle one is heard from only while it waits to be woken (two hours after its last turn, by default).
 - Nothing is printed at all, or the command is not there. `hypha-host` is not installed, or is older than

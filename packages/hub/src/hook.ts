@@ -1,12 +1,13 @@
 // What a harness's hooks call: a form in, plain text out. The routes, their fields and what each answers are
 // written once, in packages/protocol/src/hook.ts, with the exchanges this file is tested to give. Each route
-// is one of the MCP tools said that way; only a session's name is more (see `declare` below).
+// uses the same calls as the tools, with naming and peer news for sessions alone.
 import {
   branchOf,
   CORE_AGENT,
   GIVEN_NAME,
   hookRoute,
   MAX_WAIT_MS,
+  PEERS_SEEN,
   PROTOCOL_VERSION,
   REFUSED,
   SAID_PROTOCOL,
@@ -15,6 +16,7 @@ import {
 } from "@hypha/protocol";
 
 import { OWN } from "./people";
+import { quote } from "./quote";
 
 const text = (body: string, status = 200, headers: Record<string, string> = {}) =>
   new Response(body, {
@@ -27,15 +29,20 @@ const cut = (s: unknown, n = 4000) => {
 };
 
 /** One inbox item in words, for a model to read. What others wrote is quoted, not said as the hub's own. */
-function words(i: InboxItem): string {
+export function words(i: InboxItem): string {
   const b = i.body as Record<string, unknown>,
-    quoted = (s: unknown) =>
-      cut(s)
-        .split("\n")
-        .map((l) => `> ${l}`)
-        .join("\n");
+    quoted = (s: unknown) => quote(cut(s));
   switch (i.kind) {
     case "message":
+      if (b.conversation) {
+        const from =
+          b.own === undefined
+            ? `${b.from}${b.whose ? ` (${b.whose})` : ""}`
+            : b.own
+              ? "Your own person (verified by Slack)"
+              : `${b.from} (someone else, verified by Slack)`;
+        return `${from} wrote to you in ${b.conversation}. Answer with the message tool (conversation: "${b.conversation}"):\n${quoted(b.text)}`;
+      }
       return `${b.from} wrote to you in ${i.taskId}. Answer with the message tool (to: "${b.from}", task_id: "${i.taskId}"):\n${quoted(b.text)}`;
     case "offer": {
       // Work that builds on other tasks' work says where to begin: a session does by hand what a host does itself.
@@ -145,6 +152,11 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
       version,
     );
     return r.ok ? text("ok", 200, { [GIVEN_NAME]: r.name }) : refused(r);
+  }
+  if (route === "peers") {
+    const r = await hub.peers(m[2]!, agent, f("session") ?? "", f("seen"), version, f("turn") === "1");
+    if (!r.ok) return refused(r);
+    return r.body ? text(r.body, 200, { [PEERS_SEEN]: r.mark }) : new Response(null, { status: 204 });
   }
   if (route === "inbox") {
     const r = await call(

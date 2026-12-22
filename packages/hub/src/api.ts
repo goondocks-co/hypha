@@ -15,8 +15,11 @@ import {
 } from "@hypha/protocol";
 import type { Read } from "./channels";
 import type { Ctx } from "./db";
+import * as conversations from "./conversations";
+import * as directory from "./directory";
 import * as messages from "./messages";
 import * as people from "./people";
+import * as peers from "./peers";
 import * as pipeline from "./pipeline";
 import * as routing from "./routing";
 import * as tasks from "./tasks";
@@ -117,8 +120,11 @@ export function enter(
     ...(s.card && { card: s.card }),
     ...(s.available !== undefined && { available: s.available }),
   });
-  if (r.ok) people.bind(c, who.person, name, s.session);
-  return r;
+  if (!r.ok) return r;
+  people.bind(c, who.person, name, s.session);
+  // Its line of work ends with it. One that is resumed says anew what it is doing.
+  if (s.card?.ended === true) people.declare(c, who.person, { name, working_on: "" });
+  return { ok: true, agent: people.agent(c, name)! };
 }
 
 const old = (version: number) =>
@@ -141,9 +147,13 @@ export async function call(
     return no("invalid", parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "));
   const a = parsed.data;
 
+  if (who.taskId && (tool === "conversation" || (tool === "message" && !("task_id" in a && a.task_id !== undefined))))
+    return no("not_yours", "A task's own token may only talk in its task thread.");
   let me = "";
   if ("agent" in a && typeof a.agent === "string") {
-    const as = actAs(c, who, a.agent, heard);
+    if (tool === "conversation" && !people.mayActAs(c, who, a.agent.toLowerCase()))
+      return no("not_yours", "Use one of your own agents.");
+    const as = actAs(c, who, a.agent, heard && tool !== "conversation");
     if (!as.ok) return as;
     me = as.agent;
   }
@@ -178,21 +188,43 @@ export async function call(
       };
     case "declare": {
       const d = a as ToolArgs<"declare">;
-      return people.declare(c, who.person, {
+      const said = people.declare(c, who.person, {
         name: me,
         ...(d.kind && { kind: who.taskId ? "lead" : d.kind }),
         ...(d.card && { card: d.card }),
+        ...(d.working_on !== undefined && { working_on: d.working_on }),
         ...(d.available !== undefined && { available: d.available }),
       });
+      if (!said.ok || who.taskId || !d.working_on) return said;
+      // The line is written before anything is waited for, so of two who speak at once one reads the other's.
+      await directory.learn(c, read, directory.projectOf(said.agent));
+      if (!people.current(c, who) || !people.mayActAs(c, who, me)) return said;
+      const others = peers.others(c, who.person, me);
+      return {
+        ...said,
+        ...(others.length && {
+          other_leads: others,
+          next: "If their work could touch what you are about to change or decide, write to them with message before you build it. If nothing overlaps, say nothing to them.",
+        }),
+      };
     }
     case "agents":
-      return { ok: true, agents: people.agents(c) };
+      await directory.learn(c, read, (a as ToolArgs<"agents">).project);
+      if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
+      return { ok: true, agents: directory.visible(c, who.person, (a as ToolArgs<"agents">).project) };
+    case "conversation":
+      return conversations.read(c, who.person, me, a as ToolArgs<"conversation">, read);
     case "inbox": {
       const d = a as ToolArgs<"inbox">;
       return { ok: true, items: tasks.inbox(c, me, d.ack, who.taskId ?? undefined) };
     }
     case "create_task": {
       const d = a as ToolArgs<"create_task">;
+      if (d.assignee) {
+        await directory.learnFor(c, read, who.person, d.assignee.toLowerCase());
+        if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
+        if (!people.mayActAs(c, who, me)) return no("not_yours", "Your agent changed. Check whoami.");
+      }
       if (who.taskId && !d.parent_id) d.parent_id = who.taskId;
       if (d.parent_id) {
         if (!inScope(c, who, d.parent_id)) return no("not_yours", `This token is for ${who.taskId} only.`);
@@ -286,12 +318,22 @@ export async function call(
     }
     case "message": {
       const d = a as ToolArgs<"message">;
+      if (d.task_id === undefined) return conversations.send(c, who.person, me, d, read);
+      if (d.conversation !== undefined) return no("invalid", "Give task_id or conversation, never both.");
+      if (d.to === undefined) return no("invalid", "Give to with task_id.");
+      const to = d.to.toLowerCase();
+      await directory.learnFor(c, read, who.person, to);
       // A thread is written in by those with a part in it: who may see the task, and an agent already written to there.
       const t = tasks.get(c, d.task_id);
       if (!who.taskId && t && read) await pipeline.learnVisibility(c, read, who.person, t);
       if (!t || (!who.taskId && !pipeline.sees(c, who.person, t) && !tasks.addressed(c, me, t.contextId)))
         return no("not_found", `There is no task ${d.task_id}.`);
-      return messages.message(c, me, d.to.toLowerCase(), d.text, d.task_id);
+      if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
+      if (!people.mayActAs(c, who, me)) return no("not_yours", "Your agent changed. Check whoami.");
+      // Whoever wrote to an agent in this thread can be answered there, wherever it works.
+      if (!directory.visible(c, who.person, undefined, to).length && !tasks.wrote(c, to, me, t.contextId))
+        return no("not_found", `There is no agent named ${to}.`);
+      return messages.message(c, me, to, d.text, d.task_id);
     }
     case "task_token": {
       const d = a as ToolArgs<"task_token">;

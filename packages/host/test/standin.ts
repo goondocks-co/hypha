@@ -4,10 +4,10 @@
 // hold is kept in `unrecorded`, which every test using it expects to be empty. The hub's own tests prove the
 // real hub gives those same answers. And every answer it gives has to be one the oldest hub this program is
 // held to work with gave too (held.ts), since a hub is often older than the program that calls it.
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { SAID_PROTOCOL, hookRoute, recorded, type HookRoute, type HookSituation } from "@hypha/protocol";
+import { TO_ACK, SAID_PROTOCOL, hookRoute, recorded, type HookRoute, type HookSituation } from "@hypha/protocol";
 import root from "../../../package.json";
 import { differs } from "./held";
 
@@ -29,7 +29,11 @@ export interface StandIn {
   release: string | null;
   /** The situation the hub is in, which decides what it answers. A test sets it. */
   given: HookSituation[];
+  /** Replaying the recorded offer as a new item gives it a new id, including on the acknowledgement. */
+  offerId?: string;
   calls: Call[];
+  /** Requests to a route the old hub did not have. */
+  missing: HookRoute[];
   /** What it was asked that the record does not hold, or that the oldest hub the program is held to answers otherwise. */
   unrecorded: string[];
   /**
@@ -71,6 +75,10 @@ export function standIn(): StandIn {
         hub.unrecorded.push(`${req.method} ${url.pathname} without the sign-in`);
         return new Response("no", { status: 599 });
       }
+      if (route === "peers" && !hub.later) {
+        hub.missing.push(route);
+        return new Response("Not found", { status: 404 });
+      }
       hub.calls.push({
         route,
         fields,
@@ -78,15 +86,20 @@ export function standIn(): StandIn {
         protocol: req.headers.get(SAID_PROTOCOL),
       });
       await hub.on[route]?.();
-      const x = recorded(route, fields, hub.given);
+      const replay = hub.offerId && hub.given.includes("an offer waiting");
+      const original = replay && route === "ack" && fields.ids === hub.offerId ? { ...fields, ids: "1" } : fields;
+      const x = recorded(route, original, hub.given);
       if (!x) {
         hub.unrecorded.push(`${route} ${JSON.stringify(fields)} given ${hub.given.join(", ")}`);
         return new Response("no", { status: 599 });
       }
       // The hub this program meets may be older than the program (held.ts): it has to answer this alike.
-      const no = hub.later ? null : differs(x, fields, hub.given);
+      const no = hub.later ? null : differs(x, original, hub.given);
       if (no) hub.unrecorded.push(no);
-      return new Response(x.status === 204 ? null : x.body, { status: x.status, headers: x.headers ?? {} });
+      return new Response(x.status === 204 ? null : x.body, {
+        status: x.status,
+        headers: replay && x.headers?.[TO_ACK] === "1" ? { ...x.headers, [TO_ACK]: hub.offerId! } : (x.headers ?? {}),
+      });
     },
   });
   const hub: StandIn = {
@@ -94,6 +107,7 @@ export function standIn(): StandIn {
     release: root.version,
     given: ["signed in"],
     calls: [],
+    missing: [],
     unrecorded: [],
     later: false,
     on: {},
@@ -199,7 +213,14 @@ export function machine(session = "0a1b2c3d-1111-2222-3333-444455556666") {
   writeFileSync(join(home, "projects"), "acme/app\treachable\n");
   /** Start a hook: its line in a shell, with the input a harness gives that event. */
   function start(shell: Shell, line: string, input: object = {}, env: Record<string, string> = {}) {
-    const p = Bun.spawn(shell.run(line), {
+    // Git's shell on Windows starts a script through a process that is gone a moment later, so a hook would find
+    // no way back to its session. The installed program is no script. There the shell is given a function of that
+    // name in the script's place, which starts it as directly.
+    const direct =
+      process.platform === "win32" && shell.kind === "sh" && existsSync(join(bin, "hypha-host"))
+        ? `hypha-host() { "${process.execPath.replaceAll("\\", "/")}" "${MAIN.replaceAll("\\", "/")}" "$@"; }; `
+        : "";
+    const p = Bun.spawn(shell.run(direct + line), {
       cwd: app,
       windowsVerbatimArguments: !!shell.verbatim,
       env: {

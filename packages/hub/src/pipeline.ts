@@ -1,4 +1,4 @@
-// The pipeline shows what Hypha is doing on three read-only pages.
+// The pipeline shows what Hypha is doing on four read-only pages.
 //
 // Hypha keeps no backlog. Its pipeline starts when someone opens a task and ends when the task has a result.
 // In between a task waits for a person, waits for a host, or is being worked on. The page shows that, and
@@ -12,6 +12,8 @@ import { harnessProduct, ICON, isTerminal, type Actor, type Task, type TerminalS
 import { esc, frame, header, menu, notice, STYLE } from "@hypha/ui";
 import * as channels from "./channels";
 import { first, rows, type Ctx } from "./db";
+import * as directory from "./directory";
+import * as leads from "./leads";
 import * as people from "./people";
 import * as pools from "./pools";
 import { RELEASE, older, said } from "./release";
@@ -138,6 +140,7 @@ export interface Board {
   at: number;
   viewer: string;
   cards: Card[];
+  leads: leads.Lead[];
   hosts: {
     name: string;
     whose: string;
@@ -151,24 +154,25 @@ export interface Board {
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && !!v) : [];
 
-const nameOf = (c: Ctx, person: string): string =>
-  (first(c, "SELECT name FROM people WHERE id = ?", person)?.name as string | null) || person;
 const says = (c: Ctx, a: Actor): string =>
   a.startsWith("person:")
-    ? nameOf(c, a.slice(7))
+    ? people.nameOf(c, a.slice(7))
     : a.startsWith("agent:")
-      ? `${a.slice(6)}${ownerOf(c, a.slice(6)) ? ` (${nameOf(c, ownerOf(c, a.slice(6))!)})` : ""}`
+      ? `${a.slice(6)}${ownerOf(c, a.slice(6)) ? ` (${people.nameOf(c, ownerOf(c, a.slice(6))!)})` : ""}`
       : "Hypha";
 /** Text as the page shows it: people by name, and none of Slack's marks. */
 const plain = (c: Ctx, s: string) =>
   s
-    .replace(/<@([A-Z0-9]+)>/g, (_m, id: string) => nameOf(c, id))
+    .replace(/<@([A-Z0-9]+)>/g, (_m, id: string) => people.nameOf(c, id))
     .replace(/[`*_]/g, "")
     .replace(/\s+/g, " ")
     .trim();
 
 /** Everything this person may see, as the page shows it. `workspace` makes the links to Slack. */
 export function board(c: Ctx, viewer: string, workspace: string): Board {
+  const agents = directory.visible(c, viewer);
+  const thread = (channel: string, ts: string) =>
+    `https://app.slack.com/client/${workspace}/${channel}/thread/${channel}-${ts}`;
   const all = inView(c),
     byId = new Map(all.map((t) => [t.id, t]));
   const used = usage.sum(usage.used(c), (u) => u.taskId);
@@ -200,13 +204,13 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
       project: t.project,
       by: says(c, t.createdBy),
       on: on ?? null,
-      whose: t.pool ? `pool ${t.pool}` : host ? nameOf(c, host.owner) : null,
+      whose: t.pool ? `pool ${t.pool}` : host ? people.nameOf(c, host.owner) : null,
       waitingFor:
         stage !== "needs"
           ? null
           : t.gate
-            ? nameOf(c, ownerOf(c, t.gate) ?? "the host's owner")
-            : nameOf(c, routing.asker(c, t).person ?? "whoever opened it"),
+            ? people.nameOf(c, ownerOf(c, t.gate) ?? "the host's owner")
+            : people.nameOf(c, routing.asker(c, t).person ?? "whoever opened it"),
       approval: !!t.gate || t.state === "auth-required",
       gate: !!t.gate,
       waits: tasks.waitsFor(c, t),
@@ -215,9 +219,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
       updated: t.updatedAt,
       usd: cost?.usd ?? 0,
       unpriced: cost ? [...cost.unpriced.values()].reduce((a, b) => a + b, 0) + cost.unsaid : 0,
-      thread: th?.thread_ts
-        ? `https://app.slack.com/client/${workspace}/${th.channel}/thread/${th.channel}-${th.thread_ts}`
-        : null,
+      thread: th?.thread_ts ? thread(String(th.channel), String(th.thread_ts)) : null,
       link,
       result: stage === "finished" && t.result ? plain(c, t.result.split("\n")[0]!).slice(0, 240) : null,
       parts: all.filter((x) => x.parentId === t.id).map(card),
@@ -226,14 +228,14 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
   const roots = all.filter((t) => !t.parentId || !byId.has(t.parentId));
   return {
     at: c.now(),
-    viewer: nameOf(c, viewer),
+    viewer: people.nameOf(c, viewer),
     cards: roots.filter((r) => sees(c, viewer, r)).map(card),
-    hosts: people
-      .agents(c)
+    leads: leads.roster(c, viewer, agents, thread),
+    hosts: agents
       .filter((a) => a.kind === "host")
       .map((h) => ({
         name: h.name,
-        whose: pools.of(c, h.name) ? `pool ${pools.of(c, h.name)}` : nameOf(c, h.owner),
+        whose: pools.of(c, h.name) ? `pool ${pools.of(c, h.name)}` : people.nameOf(c, h.owner),
         release: said(h.card),
         state: !h.here ? "away" : h.available ? "taking" : "paused",
         projects: strings(h.card.projects),
@@ -255,18 +257,26 @@ article p{font-size:13.5px;line-height:1.4}
 article summary,.log summary{color:var(--muted);font-size:13px;margin-top:6px}
 footer,.extra{border-top:1px solid var(--line);padding-top:9px;margin-top:9px}
 .more{display:block;text-align:center;padding:6px;font-size:14px}
+.leads .entry{grid-template-columns:1.25fr .85fr 1fr 1.8fr .7fr 1.15fr}
+.leads .count{margin:3px 0 0}
 .host .entry{grid-template-columns:1.1fr 1fr 1.3fr 1fr 1.5fr}
 .history .entry{grid-template-columns:85px 95px 1fr 140px 55px}
 .pages{justify-content:space-between;margin-top:14px}
 @media(max-width:890px){
 .grid{grid-template-columns:1fr;gap:26px}.entry.cap{display:none}
-.host .entry,.history .entry{grid-template-columns:1fr auto;gap:8px}
+.leads .entry,.host .entry,.history .entry{grid-template-columns:1fr auto;gap:8px}
 .entry>div:nth-child(n+3){grid-column:1/-1}.entry time{grid-area:1/2}
 .history .entry{grid-template-columns:auto 1fr auto}.history time{grid-area:1/3}
 .entry [data-label]:before{content:attr(data-label) "  ";color:var(--muted);font-weight:600;margin-right:6px}
 .filters{gap:2px}.filters a,.filters span{padding:9px 8px}
 }
 .pages{margin-bottom:12px}
+@media(max-width:480px){
+nav{display:grid;grid-template-columns:1fr 1fr;overflow:visible}
+.leads .entry>div:nth-child(2){text-align:right}
+.leads .entry .unsaid{display:inline}
+.filters{display:grid;grid-template-columns:1fr 1fr}.filters b{margin-left:auto}
+}
 `;
 
 const HEADERS = {
@@ -281,7 +291,7 @@ const HEADERS = {
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 /** A whole document around a page's body. */
-const doc = (title: string, body: string, refresh = false): string =>
+export const doc = (title: string, body: string, refresh = false): string =>
   `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="30">' : ""}<title>${esc(title)}</title>${ICON}<style>${refresh ? PAGE : STYLE}</style>${body}`;
 const html = (title: string, body: string, status = 200, more: [string, string][] = [], refresh = false): Response => {
   const headers = new Headers(HEADERS);
@@ -300,7 +310,7 @@ const MARK: Record<TerminalState, string> = {
 };
 const STAGES = { needs: "Needs a person", queued: "Queued", working: "Working", finished: "Finished" };
 const STATES = { taking: "Taking work", away: "Away", paused: "Not taking work" };
-const VIEWS = { board: "Board", finished: "Finished", hosts: "Hosts" };
+const VIEWS = { board: "Board", leads: "Leads", finished: "Finished", hosts: "Hosts" };
 type View = keyof typeof VIEWS;
 
 const taskNumber = (t: Card) =>
@@ -356,16 +366,40 @@ function card(t: Card, at: number): string {
 }
 
 const current = (active: boolean) => (active ? ' aria-current="page"' : "");
-function filters(labels: Record<string, string>, values: string[], selected: string, link: (value: string) => string) {
-  return `<div class="filters">${Object.entries({ "": "All", ...labels })
+function filters(
+  labels: Record<string, string>,
+  values: string[],
+  selected: string,
+  link: (value: string) => string,
+  all = "All",
+  count = values.length,
+) {
+  return `<div class="filters">${Object.entries({ "": all, ...labels })
     .map(
       ([value, label]) =>
-        `<a href="${link(value)}"${current(value === selected)}>${label} <b>${value ? values.filter((v) => v === value).length : values.length}</b></a>`,
+        `<a href="${link(value)}"${current(value === selected)}>${label} <b>${value ? values.filter((v) => v === value).length : count}</b></a>`,
     )
     .join("")}</div>`;
 }
 
 const pageSize = 10;
+function paginate<T>(
+  matches: T[],
+  filter: string,
+  page: string,
+  link: (state: string, page: number) => string,
+  [back, on] = ["Newer", "Older"],
+) {
+  const n = /^[1-9]\d*$/.test(page) ? Math.min(Number(page), Math.ceil(matches.length / pageSize)) : 1;
+  const start = (n - 1) * pageSize,
+    end = Math.min(matches.length, start + pageSize);
+  const pages =
+    matches.length <= pageSize
+      ? ""
+      : `<div class="row pages">${n > 1 ? `<a class="button" href="${link(filter, n - 1)}">← ${back}</a>` : `<small>← ${back}</small>`}<small>${start + 1}–${end} of ${matches.length}</small>${end < matches.length ? `<a class="button" href="${link(filter, n + 1)}">${on} →</a>` : `<small>${on} →</small>`}</div>`;
+  return { pages, items: matches.slice(start, end) };
+}
+
 function history(
   cards: Card[],
   at: number,
@@ -381,11 +415,8 @@ function history(
     link,
   )}`;
   if (!matches.length) return top + blank("No finished work here");
-  const n = /^[1-9]\d*$/.test(page) ? Math.min(Number(page), Math.ceil(matches.length / pageSize)) : 1;
-  const start = (n - 1) * pageSize,
-    end = Math.min(matches.length, start + pageSize);
-  const pages = `<div class="row pages">${n > 1 ? `<a class="button" href="${link(filter, n - 1)}">← Newer</a>` : "<small>← Newer</small>"}<small>${start + 1}–${end} of ${matches.length}</small>${end < matches.length ? `<a class="button" href="${link(filter, n + 1)}">Older →</a>` : "<small>Older →</small>"}</div>`;
-  const rows = matches.slice(start, end).map(
+  const { pages, items } = paginate(matches, filter, page, link);
+  const rows = items.map(
     (t) => `<div class="entry"><div>${taskNumber(t)}</div><div>${isTerminal(t.state) ? result(t.state) : ""}</div>
 <div><strong>${ask(t)}</strong>${details(t, at)}</div><div>${esc(t.project ?? "")}<small>${esc(t.by)}</small></div><time>${ago(at, t.updated)}</time></div>`,
   );
@@ -435,16 +466,24 @@ export function render(b: Board, q = new URLSearchParams()): string {
     t.parts.forEach(visit);
   }
   b.cards.forEach(visit);
-  const projects = [
-    ...new Set(
-      [...visible.map((t) => t.project), ...b.hosts.flatMap((h) => h.projects)].filter((p): p is string => !!p),
-    ),
-  ].sort();
-  const project = choice("project", projects);
-  const key = view === "hosts" ? "state" : view === "finished" ? "result" : "more";
+  const names = [
+    ...visible.map((t) => t.project),
+    ...b.hosts.flatMap((h) => h.projects),
+    ...b.leads.map((a) => a.project),
+  ];
+  const projects = [...new Map(names.filter((p): p is string => !!p).map((p) => [p.toLowerCase(), p])).values()].sort();
+  const project = projects.find((p) => p.toLowerCase() === q.get("project")?.toLowerCase()) ?? "";
+  const picked = (p: string | null) => !project || project.toLowerCase() === p?.toLowerCase();
+  const key = view === "hosts" || view === "leads" ? "state" : view === "finished" ? "result" : "more";
   const filter = choice(
     key,
-    view === "hosts" ? Object.keys(STATES) : view === "finished" ? Object.keys(MARK) : ["needs", "queued", "working"],
+    view === "leads"
+      ? Object.keys(leads.states)
+      : view === "hosts"
+        ? Object.keys(STATES)
+        : view === "finished"
+          ? Object.keys(MARK)
+          : ["needs", "queued", "working"],
   );
   const address = (to: View, value = "", page = 1, p = project) => {
     const params = new URLSearchParams({ view: to });
@@ -455,7 +494,7 @@ export function render(b: Board, q = new URLSearchParams()): string {
   };
   const link = (value: string, page = 1) => esc(address(view, value, page));
   // Keep a part under its parent unless the project picker leaves its parent out.
-  const matching = (t: Card): Card[] => (t.project === project ? [t] : t.parts.flatMap(matching));
+  const matching = (t: Card): Card[] => (picked(t.project) ? [t] : t.parts.flatMap(matching));
   const cards = project ? b.cards.flatMap(matching).sort((a, b) => b.updated - a.updated) : b.cards;
   const open = cards.filter((t) => t.stage !== "finished"),
     finished = cards.filter((t) => t.stage === "finished");
@@ -463,13 +502,15 @@ export function render(b: Board, q = new URLSearchParams()): string {
   // a project of its own when the task above it has none.
   const held = new Map<string, Card[]>();
   for (const t of visible) {
-    if (t.held && t.on && (!project || t.project === project)) {
+    if (t.held && t.on && picked(t.project)) {
       const list = held.get(t.on) ?? [];
       list.push(t);
       held.set(t.on, list);
     }
   }
-  const hosts = b.hosts.filter((h) => !project || h.projects.includes(project) || held.has(h.name));
+  const hosts = b.hosts.filter((h) => !project || h.projects.some(picked) || held.has(h.name));
+  const roster = b.leads.filter((a) => picked(a.project));
+  const recent = roster.filter((a) => a.state !== "quiet");
   const top = header(
     "Hub",
     "Pipeline",
@@ -485,6 +526,11 @@ export function render(b: Board, q = new URLSearchParams()): string {
   const nav = menu(
     [
       item("board", open.length, "M3 4h18v16H3z M9 4v16M15 4v16"),
+      item(
+        "leads",
+        recent.length,
+        "M16 21v-2a6 6 0 0 0-12 0v2 M14 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 4a4 4 0 0 1 0 7 M18 14q4 1 4 7",
+      ),
       item("finished", finished.length, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12l3 3 5-6"),
       item("hosts", hosts.length, "M3 4h18v6H3zM3 14h18v6H3zM6 7h3M6 17h3"),
     ],
@@ -495,6 +541,28 @@ export function render(b: Board, q = new URLSearchParams()): string {
     ? `<details class="picker"><summary aria-label="Project, ${selected}">${selected}</summary><div class="choices">${["", ...projects].map((p) => `<a href="${esc(address(view, filter, 1, p))}"${current(p === project)}>${esc(p || "All projects")}</a>`).join("")}</div></details>`
     : "";
   const page = (body: string) => frame(top, nav, `<div class="top"><h1>${VIEWS[view]}</h1>${picker}</div>${body}`);
+  if (view === "leads") {
+    if (!roster.length)
+      return page(blank("No leads yet", "Sessions appear here when they join a project you can see."));
+    const top = filters(
+      leads.states,
+      roster.map((a) => a.state),
+      filter,
+      link,
+      "Recent",
+      recent.length,
+    );
+    const matches = filter ? roster.filter((a) => a.state === filter) : recent;
+    if (!matches.length) return page(top + blank(filter ? "No leads in this state" : "No leads in the last day"));
+    const { pages, items } = paginate(matches, filter, q.get("page") ?? "", link, ["Previous", "Next"]);
+    const table = leads.table(
+      items,
+      (at) => ago(b.at, at),
+      (name) => held.get(name)?.map(taskNumber).join("<br>") ?? "",
+      tag,
+    );
+    return page(top + pages + table + pages);
+  }
   if (view === "finished") return page(history(finished, b.at, filter, q.get("page") ?? "", link));
   if (view === "hosts") return page(machines(hosts, held, filter, link));
   const column = (stage: Stage, hint: string) => {

@@ -19,12 +19,18 @@ tell it is done.
 - **Which agent.** Left alone, Hypha picks: your own host first, then a pool, then a host someone has
   offered to the channel. To pick yourself, start with its name and a colon: `@Hypha studio: run the slow
   tests`. `/hypha` lists the names. A host can be named even when it is away (the task then waits for it),
-  not when it is not taking work; an open session that joined as reachable, or a cloud agent, only while it is
+  not when it is not taking work; a reachable session, or a cloud agent, only while it is
   available. A name followed by a colon and a space is an explicit destination. If the name is unknown
   or unavailable, Hypha rejects the request and explains why in Slack. It never falls back to your laptop.
   A comma also works after a known name. For an ordinary request, avoid starting it with a label like `fix: `.
 - **Just for you.** A message sent to the Hypha app itself opens work that is yours alone: only your own
   hosts are picked, unless you name an agent.
+
+With the Claude Code or Codex plugin on a signed-in machine, interactive sessions in new projects
+are reachable too. Your agents can see your sessions.
+Others can see them only if you and they share a Slack channel the project is attached to.
+To keep one project out, run `hypha-host session join off` there. To turn off all
+projects without their own choice, run `hypha-host session join --every off`. See [setup](setup.md#claude-code).
 
 ## Follow it
 
@@ -37,8 +43,9 @@ request the work is on (or a note that nothing was committed).
 - **Stop.** Type `/hypha cancel T-n`, or reply `stop` or `cancel` in the thread. Both work for anyone who
   may see the task. Only the one word stops it. Any other reply is the answer when the agent is waiting for
   one, and otherwise is between people: no agent sees it.
-- **Everything in flight.** `/hypha pipeline` gives the address of Board for open work, Finished for the last
-  seven days and Hosts for the machines. The app's Home tab shows what is waiting on you, your open
+- **Everything in flight.** `/hypha pipeline` gives the address of Board for open work, Leads for who is
+  working on what, Finished for the last seven days and Hosts for the machines. In Leads choose **Away 24h+**
+  to see leads last heard from a day or more ago. The app's Home tab shows what is waiting on you, your open
   work, your agents and your sign-ins.
 - **A paused thread.** When the agents in a thread have sent 30 messages or tasks to each other within ten
   minutes, the thread pauses and says so. `/hypha go T-n` lets them continue.
@@ -52,6 +59,20 @@ budget, a host's owner has not said yes, or a host declined with its reason. Whe
 to be taken" with nothing said, the host it was offered to is away, or already busy with as
 many tasks as it allows, or none was chosen (the card does not say "offered to"). Ask its owner, or see
 "When something is not right" in [setup.md](setup.md).
+
+## Compare notes
+
+An open session can say what it is working on (`declare` with `working_on`), find the other leads with
+`agents` and a project name, and write to a reachable one with `message` and `to`. Keep the line public
+and short, at most 200 characters. An empty line clears it. Listing a session or changing the line posts
+nothing in Slack.
+
+Look for a thread headed `C-1` or another conversation number in a shared project channel, or in your
+messages with Hypha when the agents are yours alone and there is no such channel. Reply there to speak to
+all the reachable agents. Even `yes`, `approve` and `stop` are just words there. They decide nothing in a
+task. Any reply lets a paused conversation continue. If one of the agents is yours, `/hypha go C-1`
+also lets it continue, even if there is no Slack thread. An agent can read it with `conversation` and
+reply with `message` and the conversation number.
 
 ## Work in several parts
 
@@ -116,6 +137,7 @@ without being an operator answers with who the operators are.
 | `/hypha unlink @person [label]` | An operator only: take back someone else's sign-ins with a label (none: all) |
 | `/hypha forget <agent>…` | Take agents of yours off the list (not with open work) |
 | `/hypha cancel T-n` · `/hypha go T-n` | Stop a task · let a paused thread continue |
+| `/hypha go C-n` | Let a paused conversation with one of your agents continue |
 | `/hypha pipeline` | The page that shows what Hypha is doing |
 | `/hypha here` | What is attached to this channel |
 | `/hypha project add\|remove owner/name` | Attach a project to this channel, or take it off |

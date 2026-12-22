@@ -20,16 +20,24 @@ function text(response: unknown): string | undefined {
 export const claude: SessionDriver = {
   name: "claude",
   title: "Claude Code",
-  words: { join: "/hypha:join", link: "/hypha:link", reread: "load the Hypha skill again (`hypha:hypha`)" },
+  words: { link: "/hypha:link", reread: "load the Hypha skill again (`hypha:hypha`)" },
   guide: { main, tools },
 
-  read(_event, stdin) {
+  current: (env) => ({
+    session: env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID || "",
+    headless: env.CLAUDE_CODE_SESSION_ATTENDED === "0" || /^sdk(?:-|$)/.test(env.CLAUDE_CODE_ENTRYPOINT ?? ""),
+  }),
+
+  read(_event, stdin, env) {
     const j = JSON.parse(stdin || "{}") as Record<string, unknown>,
       args = j.tool_input as { agent?: unknown; task_id?: unknown } | undefined,
       answer = text(j.tool_response);
     const input: Input = {
       session: typeof j.session_id === "string" ? j.session_id : "",
       cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
+      stop: j.hook_event_name === "Stop",
+      compacted: j.source === "compact",
+      headless: this.current(env).headless === true,
       helper: typeof j.agent_id === "string" && j.agent_id !== "",
     };
     const skill = (j.tool_input as { skill?: unknown } | undefined)?.skill;
@@ -65,9 +73,10 @@ export const claude: SessionDriver = {
 
   // The words go on stderr, and the hook line ends with 2 when the program says it woke the session: that is
   // what wakes Claude Code, and shows it what the hook wrote.
-  async wake(_input, arrived) {
-    await Bun.write(Bun.stderr, arrived.text + "\n");
-    return { shown: true };
+  wake: {
+    async show(text) {
+      await Bun.write(Bun.stderr, text + "\n");
+    },
   },
 
   signIn: "machine",
@@ -90,7 +99,7 @@ export const claude: SessionDriver = {
   hooks() {
     const run = (event: string, more: Record<string, unknown> = {}) => ({
       type: "command",
-      command: either(event, "claude", event === "wake" ? 2 : undefined),
+      command: either(event, "claude", event === "wake" || event === "rearm" ? 2 : undefined),
       ...more,
     });
     // A waiter lives two hours at most; Claude Code ends a background hook at its timeout, set past that.
@@ -99,10 +108,14 @@ export const claude: SessionDriver = {
       hooks: {
         SessionStart: [{ hooks: [run("declare", { timeout: 15 }), wait] }],
         UserPromptSubmit: [{ hooks: [run("context", { timeout: 15 })] }],
+        // A wake ends the background hook. Until then the shell alone checks for its mark.
+        PreToolUse: [{ hooks: [run("rearm", { timeout: 7500, async: true, asyncRewake: true })] }],
         PostToolUse: [
           { matcher: "mcp__.*hypha__claim", hooks: [run("keep", { async: true })] },
           // Every skill the session loads comes by here; the program answers for Hypha's own and no other.
           { matcher: "Skill", hooks: [run("skill", { timeout: 10 })] },
+          // Context on a real tool result can never start a turn, even after an interrupt.
+          { hooks: [run("news", { timeout: 8 })] },
         ],
         Stop: [{ hooks: [wait] }],
         SessionEnd: [{ hooks: [run("end", { timeout: 3 })] }],

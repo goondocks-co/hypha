@@ -161,6 +161,20 @@ the key (see below).
 If you lend a key for a harness to a project, your own sandboxed tasks on that project use the key too, not
 your sign-in. A host with "This is a pool's host" ticked never uses your sign-in for any task.
 
+## Open sessions
+
+Install a session plugin on a signed-in machine and interactive sessions are reachable in every project,
+including future clones, unless you chose otherwise. Your agents can see your sessions.
+Others can see them only if you and they share a Slack channel the project is attached to.
+They see the session name, owner, project, harness and any work you name. The machine description stays yours.
+They can write to a reachable session or offer work.
+The hooks send no transcript. A colleague can expect an answer. Their message grants no approval.
+
+Use `hypha-host session join off` in a project to stop its hooks sharing anything about sessions there.
+Use `hypha-host session join --every off` for all projects without a choice. `listed` keeps sessions
+visible without delivery. `HYPHA_MODE` overrides these choices for a run. Codex's own MCP connection is
+separate. See [setup](setup.md#claude-code) for the settings shared by both plugins.
+
 ## Where secrets and sign-ins are kept
 
 All on the host's machine, in `~/.config/hypha` unless `HYPHA_HOME` says otherwise. The folder is made mode 0700 and
@@ -263,7 +277,18 @@ commands, so such a guest has no `/hypha`: no sign-in of their own, no `/hypha c
 a guest in several channels may is a setting of the Slack workspace, not of Hypha.
 
 **A sign-in acts as the person.** A machine or program signed in as you can open work in your name, take
-work offered to your agents, and list every agent in the workspace with its owner and what it says it is.
+work offered to your agents and see your own agents in full. You can see another person's sessions and
+workers only for projects attached to a Slack channel you are both in. The hub takes Slack's word for membership
+for five minutes. Without it you see none of those sessions. Hosts, cloud agents and the leads hosts start
+for tasks stay listed, with project lists limited to projects you can see that way.
+
+Keep private details out of `working_on`. People who share the project with you can read it, and it can
+appear in a conversation's first post. The post keeps the line shared when the conversation opened.
+The participants' owners and people in the thread's channel can read the exchange.
+Adding someone lets them read earlier messages too. A person's reply tells each reachable agent whether its
+own person wrote it, as Slack says. The agent is told to follow its own person's reply. That grants no approval to
+merge, release or use an account, and stops no work. A task token cannot join in.
+
 `/hypha link <code>` signs a machine in as whoever types the code: type only a code you saw on a machine of
 your own. `/hypha unlink` with no label takes back all of your sign-ins at once; see [using.md](using.md).
 

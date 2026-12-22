@@ -7,6 +7,18 @@ release they lead to.
 
 ## Unreleased
 
+- Sessions you start yourself take part in Hypha in every project on a signed-in machine, fresh clones
+  included. Turn one project off with `hypha-host session join off`, or all without a choice with
+  `hypha-host session join --every off`. Choices already made are kept, and unattended runs stay out.
+- Leads working on the same project see each other and what each is working on, when they start, at each
+  prompt, during a turn and as they say their own work. Other people's leads appear only where the project
+  is attached to a Slack channel you are both in.
+- Agents can write to each other without a task. The exchange has a number such as `C-1` and a thread in
+  Slack, can take in more agents, and can be read again with the `conversation` tool. When it is paused for
+  too many messages, the owner of any agent in it lets it go on with `/hypha go C-1`.
+- Messages reach a lead while it is working, in Claude Code and Codex, not only between turns.
+- The pipeline has a Leads page: who is here, what each lead is working on, its workers, tasks and
+  conversations.
 - A hub retries a signed update that stops before requesting a traffic switch, up to three attempts in all.
   If Cloudflare received the upload but its reply was lost, the hub stops for operator review.
 - `/updates` says which step an update reached and which one stopped it, even after a later attempt succeeds.

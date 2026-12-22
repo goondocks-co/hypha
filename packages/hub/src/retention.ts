@@ -23,11 +23,12 @@ export function sweep(c: Ctx, retainMs: number, projectingThread: string | null)
   if (now < nextDue(c)) return;
   const cutoff = now - retainMs;
   const old = dropTasks(c, cutoff, projectingThread);
+  const conversations = dropConversations(c, cutoff, projectingThread);
   const accounting = dropUsage(c, now - Math.max(retainMs, BUDGET_WINDOW_MS));
   const transient = dropTransient(c, now, cutoff);
   c.sql.exec(
     "UPDATE meta SET v = ? WHERE k = 'retention_due'",
-    String(now + (old || accounting || transient ? CONTINUE_MS : SWEEP_INTERVAL_MS)),
+    String(now + (old || conversations || accounting || transient ? CONTINUE_MS : SWEEP_INTERVAL_MS)),
   );
 }
 
@@ -92,6 +93,42 @@ function dropTasks(c: Ctx, cutoff: number, projectingThread: string | null): boo
   return deferred || candidates.length === BATCH || deleted.length < candidates.length;
 }
 
+function dropConversations(c: Ctx, cutoff: number, projectingThread: string | null): boolean {
+  const old = rows(c, `SELECT id FROM conversations WHERE last_at < ? ORDER BY last_at LIMIT ${BATCH}`, cutoff);
+  let more = old.length === BATCH;
+  for (const { id } of old) {
+    if (id === projectingThread) {
+      more = true;
+      continue;
+    }
+    // A long conversation can take several sweeps. Close it before the first batch so a new message
+    // cannot bring back half a conversation.
+    c.sql.exec("UPDATE conversations SET closing=1 WHERE id=?", id!);
+    const batch = `SELECT id FROM events WHERE conversation=? ORDER BY id LIMIT ${BATCH}`;
+    c.sql.exec(`DELETE FROM slack_posts WHERE id IN (SELECT 'event:' || id FROM (${batch}))`, id!);
+    c.sql.exec(`DELETE FROM slack_outbox WHERE event_id IN (${batch})`, id!);
+    c.sql.exec(`DELETE FROM events WHERE id IN (${batch})`, id!);
+    c.sql.exec(`DELETE FROM inbox WHERE id IN (SELECT id FROM inbox WHERE conversation=? LIMIT ${BATCH})`, id!);
+    c.sql.exec("DELETE FROM slack_threads WHERE context_id=?", id!);
+    c.sql.exec("DELETE FROM slack_posts WHERE id='root:' || ?", id!);
+    c.sql.exec(
+      `DELETE FROM participants WHERE rowid IN (SELECT rowid FROM participants WHERE conversation=? LIMIT ${BATCH})`,
+      id!,
+    );
+    // Look for what is left. The count of rows written takes in the indexes too, so it says nothing of a batch.
+    const gone = rows(
+      c,
+      `DELETE FROM conversations WHERE id=?
+      AND NOT EXISTS (SELECT 1 FROM events WHERE conversation=conversations.id)
+      AND NOT EXISTS (SELECT 1 FROM inbox WHERE conversation=conversations.id)
+      AND NOT EXISTS (SELECT 1 FROM participants WHERE conversation=conversations.id) RETURNING id`,
+      id!,
+    );
+    if (!gone.length) more = true;
+  }
+  return more;
+}
+
 function dropUsage(c: Ctx, cutoff: number): boolean {
   const oldRuns = `SELECT task_id, run FROM usage_runs WHERE at < ? ORDER BY at LIMIT ${BATCH}`;
   const counts = c.sql.exec(
@@ -108,13 +145,14 @@ function dropUsage(c: Ctx, cutoff: number): boolean {
   const keys = c.sql.exec(`DELETE FROM usage_keyed_runs WHERE rowid IN (SELECT rowid FROM usage_keyed_runs k
     WHERE NOT EXISTS (SELECT 1 FROM usage_runs WHERE task_id = k.task_id)
     AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = k.task_id) LIMIT ${BATCH})`).rowsWritten;
-  return counts === BATCH || runs === BATCH || keys === BATCH;
+  return counts >= BATCH || runs >= BATCH || keys >= BATCH;
 }
 
 function dropTransient(c: Ctx, now: number, cutoff: number): boolean {
   const batches: [string, string, number][] = [
-    ["events", "task_id IS NULL AND at < ?", cutoff],
-    ["inbox", "task_id IS NULL AND at < ?", cutoff],
+    ["peer_marks", "at < ?", Math.max(cutoff, now - 7 * DAY_MS)],
+    ["events", "task_id IS NULL AND conversation IS NULL AND at < ?", cutoff],
+    ["inbox", "task_id IS NULL AND conversation IS NULL AND at < ?", cutoff],
     ["slack_seen", "at < ?", now - DAY_MS],
     ["slack_inbox", "input IS NULL AND at < ?", now - DAY_MS],
     ["web_sessions", "expires <= ?", now],
@@ -147,7 +185,7 @@ function dropTransient(c: Ctx, now: number, cutoff: number): boolean {
       SELECT rowid FROM ${table} WHERE ${where} LIMIT ${BATCH})`,
       at,
     ).rowsWritten;
-    more = deleted === BATCH || more;
+    more = deleted >= BATCH || more;
   }
   return more;
 }

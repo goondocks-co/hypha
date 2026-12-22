@@ -5,6 +5,8 @@
 import { hex, isTerminal, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
+import * as conversations from "./conversations";
+import * as directory from "./directory";
 import * as messages from "./messages";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
@@ -236,7 +238,7 @@ export function nextDue(c: Ctx): number | null {
     `SELECT MIN(due) AS at FROM (
     SELECT due FROM (${HEADS})
     UNION ALL SELECT retry_at FROM slack_home WHERE stale = 1
-    UNION ALL SELECT 0 WHERE EXISTS (SELECT 1 FROM events WHERE id > ? AND task_id IS NOT NULL)
+    UNION ALL SELECT 0 WHERE EXISTS (SELECT 1 FROM events WHERE id > ? AND (task_id IS NOT NULL OR (conversation IS NOT NULL AND actor NOT LIKE 'person:%')))
   )`,
     cursor(c),
   )!.at as number | null;
@@ -290,7 +292,8 @@ export async function project(
   if (to > from) {
     c.sql.exec(
       `INSERT OR IGNORE INTO slack_outbox (event_id, context_id)
-      SELECT e.id, t.context_id FROM events e JOIN tasks t ON t.id = e.task_id WHERE e.id > ? AND e.id <= ?`,
+      SELECT e.id, COALESCE(t.context_id,e.conversation) FROM events e LEFT JOIN tasks t ON t.id = e.task_id WHERE e.id > ? AND e.id <= ?
+      AND (t.id IS NOT NULL OR (e.conversation IS NOT NULL AND e.actor NOT LIKE 'person:%'))`,
       from,
       to,
     );
@@ -328,14 +331,14 @@ export async function project(
       data: JSON.parse(r.data as string),
       traceparent: r.traceparent as string | null,
     };
-    const t = tasks.get(c, e.taskId!),
-      root = t && tasks.get(c, t.contextId);
-    if (t) {
-      activeThread?.(t.contextId);
+    const t = e.taskId ? tasks.get(c, e.taskId) : undefined,
+      context = t?.contextId ?? (r.conversation as string);
+    if (context) {
+      activeThread?.(context);
       try {
-        await show(c, send, e, t, root);
+        await show(c, send, e, context, t);
       } catch (err) {
-        holdThread(c, t.contextId, err);
+        holdThread(c, context, err);
         const state = first(
           c,
           "SELECT attempts, failure_deadline, rate_limited_at FROM slack_outbox WHERE event_id = ?",
@@ -354,7 +357,7 @@ export async function project(
           if (next.rateLimitedAt === null) status(c, "slack_error", err);
           continue;
         }
-        status(c, "slack_skipped", err, t.id);
+        status(c, "slack_skipped", err, t?.id ?? context);
       } finally {
         activeThread?.(null);
       }
@@ -467,11 +470,11 @@ function rememberDM(c: Ctx, person: string, channel: string): void {
   }
 }
 
-async function show(c: Ctx, send: Send, e: TaskEvent, t: Task, root: Task | undefined): Promise<void> {
-  const context = t.contextId,
-    front = root ?? t;
+async function show(c: Ctx, send: Send, e: TaskEvent, context: string, t?: Task): Promise<void> {
+  const front = t && (tasks.get(c, context) ?? t);
   let th = first(c, "SELECT * FROM slack_threads WHERE context_id = ?", context);
   if (!th) {
+    if (!front) return;
     const channel = home(c, front);
     if (!channel) return; // nowhere to show it
     c.sql.exec(
@@ -482,14 +485,22 @@ async function show(c: Ctx, send: Send, e: TaskEvent, t: Task, root: Task | unde
     );
     th = first(c, "SELECT * FROM slack_threads WHERE context_id = ?", context)!;
   }
-  const meta = { task_id: t.id, event: e.type };
+  const meta = t ? { task_id: t.id, event: e.type } : { conversation: context, event: e.type };
   if (!th.thread_ts) {
     // The card opens the thread. It always shows the task as it is now.
     const made = await post(
       c,
       send,
       `root:${context}`,
-      { channel: th.channel as string, text: `${front.id}: ${front.ask.slice(0, 200)}`, blocks: card(c, front) },
+      front
+        ? { channel: th.channel as string, text: `${front.id}: ${front.ask.slice(0, 200)}`, blocks: card(c, front) }
+        : {
+            channel: String(th.channel),
+            text: String(e.data.introduction ?? context)
+              .replaceAll("&", "&amp;")
+              .replaceAll("<", "&lt;")
+              .replaceAll(">", "&gt;"),
+          },
       meta,
     );
     // A message sent to a person lands in a conversation with its own id, and replies there name that id.
@@ -508,7 +519,11 @@ async function show(c: Ctx, send: Send, e: TaskEvent, t: Task, root: Task | unde
     );
     th = { ...th, thread_ts: made.ts, channel: made.channel };
   }
-  const l = line(e, t);
+  const l = t
+    ? line(e, t)
+    : e.type === "breaker_tripped"
+      ? { text: "This conversation is paused. Reply here to let the agents continue." }
+      : said(who(e.actor), String(e.data.text));
   if (l)
     await post(
       c,
@@ -518,7 +533,7 @@ async function show(c: Ctx, send: Send, e: TaskEvent, t: Task, root: Task | unde
       meta,
     );
   // The card follows the root task's state. A failure here is not worth holding the thread up for.
-  if (t.id === context && e.type !== "post" && e.type !== "message") {
+  if (t && t.id === context && e.type !== "post" && e.type !== "message") {
     await call(send, "chat.update", {
       channel: th.channel,
       ts: th.thread_ts,
@@ -772,6 +787,12 @@ function seen(c: Ctx, id: string): boolean {
   ).rowsWritten;
 }
 
+const requestText = (ev: Record<string, any>) =>
+  String(ev.text ?? "")
+    .replace(/<@[A-Z0-9]+>/g, "")
+    .trim();
+const destination = (text: string) => text.match(/^([a-z][a-z0-9-]{1,39})\s*([:,])\s+([\s\S]+)$/i);
+
 /** One delivery from Slack's Events API. Slack sends again when it gets no quick answer, so each is handled once. */
 export function onEvent(
   c: Ctx,
@@ -783,9 +804,7 @@ export function onEvent(
   // Hypha's own posts come back as events, and so do other apps'. Only people open or steer work here.
   if (ev.bot_id || ev.subtype || !ev.user || (ev.app_id && ev.app_id === envelope.api_app_id)) return;
   const by: Actor = `person:${ev.user}`,
-    text = String(ev.text ?? "")
-      .replace(/<@[A-Z0-9]+>/g, "")
-      .trim();
+    text = requestText(ev);
   people.sawPerson(c, ev.user);
   if ((ev.channel_type === "im" || ev.type === "app_home_opened") && typeof ev.channel === "string")
     rememberDM(c, ev.user, ev.channel);
@@ -801,6 +820,19 @@ export function onEvent(
   }
   if (ev.thread_ts) {
     if (ev.type !== "message" && ev.type !== "app_mention") return;
+    const conversation = first(
+      c,
+      "SELECT context_id FROM slack_threads WHERE channel=? AND thread_ts=? AND context_id LIKE 'C-%'",
+      ev.channel,
+      ev.thread_ts,
+    );
+    if (conversation) {
+      // A reply that mentions the app can arrive as both a message and a mention.
+      if (ev.ts && seen(c, `reply:${ev.channel}:${ev.ts}`)) return;
+      if (String(ev.text ?? "").trim())
+        conversations.reply(c, String(conversation.context_id), ev.user, String(ev.text));
+      return;
+    }
     const t = threadTask(c, ev.channel, ev.thread_ts);
     if (!t || isTerminal(t.state)) return;
     if (t.gate) {
@@ -831,11 +863,12 @@ export function onEvent(
     if (seen(c, key)) return;
     // A colon explicitly addresses an agent even when the name is wrong. A comma also
     // works for known names, while "please, ..." remains ordinary text.
-    const m = text.match(/^([a-z][a-z0-9-]{1,39})\s*([:,])\s+([\s\S]+)$/i);
+    const m = destination(text);
     const name = m?.[1]?.toLowerCase();
-    const named = name && (m?.[2] === ":" || people.agent(c, name)) ? name : null;
+    const recipient = name ? directory.visible(c, ev.user, undefined, name)[0] : undefined;
+    const named = name && (m?.[2] === ":" || recipient) ? name : null;
     const ask = named ? m![3]!.trim() : text;
-    const project = routing.projectIn(c, ev.channel, ask, named);
+    const project = routing.projectIn(c, ev.user, ev.channel, ask, recipient);
     let made = routing.open(c, { ask, createdBy: by, channel: ev.channel, assignee: named, project });
     // Work that may not be opened is still shown where the person asked: closed, with the reason.
     if (!made.ok) {
@@ -860,8 +893,8 @@ export function onEvent(
 }
 
 /**
- * What must be read from Slack before an event is acted on. A mention in a channel where someone else's host
- * is offered: who is in that channel, and what kind of person this is. Kept briefly, so most mentions read nothing.
+ * Before looking up a named session or project, learn who shares it, even for a direct message.
+ * A mention where someone else's host is offered also needs to know what kind of person this is.
  */
 export async function before(
   c: Ctx,
@@ -869,16 +902,15 @@ export async function before(
   envelope: { team_id?: string; event?: Record<string, any> },
 ): Promise<void> {
   const ev = envelope.event;
-  if (!ev || ev.bot_id || ev.subtype || !ev.user || !channels.isChannel(ev.channel)) return;
-  if (
-    ev.thread_ts &&
-    (ev.type === "message" || ev.type === "app_mention") &&
-    stopSaid(
-      String(ev.text ?? "")
-        .replace(/<@[A-Z0-9]+>/g, "")
-        .trim(),
-    )
-  ) {
+  if (!ev || ev.bot_id || ev.subtype || !ev.user) return;
+  if (!ev.thread_ts && (ev.type === "app_mention" || (ev.type === "message" && ev.channel_type === "im"))) {
+    const text = requestText(ev);
+    const name = destination(text)?.[1]?.toLowerCase();
+    if (text.includes("/")) await directory.learn(c, read);
+    else if (name) await directory.learnFor(c, read, ev.user, name);
+  }
+  if (!channels.isChannel(ev.channel)) return;
+  if (ev.thread_ts && (ev.type === "message" || ev.type === "app_mention") && stopSaid(requestText(ev))) {
     const task = threadTask(c, ev.channel, ev.thread_ts);
     if (task) await pipeline.learnVisibility(c, read, ev.user, task);
     return;
@@ -915,7 +947,7 @@ export const renamed = (text: string, command?: string): string =>
   command && command !== "/hypha" ? text.replace(/(?<![\w/])\/hypha\b(?!-)/g, command) : text;
 
 const HELP = [
-  "`/hypha` who is here · `/hypha link <code>` sign a machine in as you · `/hypha unlink <label>` take a sign-in back (with no label: every sign-in of yours) · `/hypha forget <agent>` take an agent of yours off the list · `/hypha cancel T-n` stop a task · `/hypha go T-n` let a paused thread continue",
+  "`/hypha` who is here · `/hypha link <code>` sign a machine in as you · `/hypha unlink <label>` take a sign-in back (with no label: every sign-in of yours) · `/hypha forget <agent>` take an agent of yours off the list · `/hypha cancel T-n` stop a task · `/hypha go T-n` or `/hypha go C-n` let a paused thread continue",
   "`/hypha pipeline` the page that shows what Hypha is doing · `/hypha pool` shared hosts · `/hypha usage` who used what · `/hypha price` the price list",
   "In a channel: `/hypha here` what is attached · `/hypha project add|remove owner/name` · `/hypha offer|withdraw <host>` let the people here ask your host · `/hypha pool attach|detach <name>` let the people here use a pool",
 ].join("\n");
@@ -962,6 +994,7 @@ function stopTask(c: Ctx, user: string, task: Task | undefined, why: string) {
 
 export async function beforeCommand(c: Ctx, read: channels.Read, user: string, typed: string): Promise<void> {
   const [verb = "", arg = ""] = plain(typed).trim().split(/\s+/, 2);
+  if (!verb || verb.toLowerCase() === "forget") return directory.learn(c, read);
   if (verb.toLowerCase() !== "cancel" && verb.toLowerCase() !== "go") return;
   const task = tasks.get(c, arg.toUpperCase());
   if (task) await pipeline.learnVisibility(c, read, user, task);
@@ -981,7 +1014,7 @@ export function onCommand(
   let rest = text.slice(verb.length).trim();
   switch (verb.toLowerCase()) {
     case "": {
-      const here = people.agents(c).filter((a) => a.here || a.woken); // an agent started by a call can be reached though it is not running
+      const here = directory.visible(c, user).filter((a) => a.here || a.woken); // an agent started by a call can be reached though it is not running
       const failed = first(c, "SELECT v FROM meta WHERE k = 'slack_error'"),
         f = failed ? (JSON.parse(failed.v as string) as { at: number; error: string }) : null;
       const behind = first(
@@ -1033,7 +1066,14 @@ export function onCommand(
       };
     }
     case "forget":
-      return { text: people.forget(c, user, rest.split(/[\s,]+/).filter(Boolean)) };
+      return {
+        text: people.forget(
+          c,
+          user,
+          rest.split(/[\s,]+/).filter(Boolean),
+          (name) => directory.visible(c, user, undefined, name)[0],
+        ),
+      };
     case "cancel": {
       const r = stopTask(c, user, tasks.get(c, arg.toUpperCase()), `Cancelled by <@${user}>.`);
       return {
@@ -1043,6 +1083,11 @@ export function onCommand(
       };
     }
     case "go": {
+      const id = arg.toUpperCase();
+      if (id.startsWith("C-")) {
+        const r = messages.reset(c, id, `person:${user}`);
+        return { text: r.ok ? `${id} may continue.` : r.message };
+      }
       const task = tasks.get(c, arg.toUpperCase());
       if (!task || !pipeline.sees(c, user, task)) return { text: "That task is not yours to continue." };
       const r = messages.reset(c, task.contextId, `person:${user}`);

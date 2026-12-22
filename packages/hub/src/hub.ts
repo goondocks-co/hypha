@@ -6,6 +6,8 @@ import * as channels from "./channels";
 import type { Read } from "./channels";
 import { RELEASE } from "./release";
 import { first, migrate, type Ctx } from "./db";
+import * as directory from "./directory";
+import { peers } from "./peers";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
 import * as retention from "./retention";
@@ -311,6 +313,12 @@ export class Hub extends DurableObject<Env> {
     return this.finish(r);
   }
 
+  async peers(token: string, agent: string, session: string, seen: string | undefined, version: number, turn: boolean) {
+    const who = this.setUp ? await people.whoIs(this.c, token) : null;
+    if (!who) return Hub.SIGNED_OUT;
+    return peers(this.c, who, agent, session, seen, version, this.read, turn);
+  }
+
   /** A session's hook says the session is here, or has ended, and is told its name (api.enter). */
   async enter(token: string, s: Parameters<typeof api.enter>[2], version?: number) {
     const who = this.setUp ? await people.whoIs(this.c, token) : null;
@@ -331,7 +339,10 @@ export class Hub extends DurableObject<Env> {
         error: "not_yours" as const,
         message: "A task's own token cannot set a wake address. Use your person's sign-in.",
       };
-    return this.finish(wake.set(this.c, who.person, agent, url, key));
+    const name = agent.toLowerCase();
+    await directory.learnFor(this.c, this.read, who.person, name);
+    if (!directory.visible(this.c, who.person, undefined, name).length) return wake.missing(name);
+    return this.finish(wake.set(this.c, who.person, name, url, key));
   }
 
   // What the Worker's own routes and the Slack side use. None of these is reachable with a token alone.
@@ -397,6 +408,7 @@ export class Hub extends DurableObject<Env> {
     // Who is in the channels this work was opened in, as Slack says now. Kept briefly; not learned counts as not in.
     for (const ch of pipeline.channelsInView(this.c).slice(0, 20))
       await channels.learn(this.c, this.read, workspace, ch, person).catch(() => {});
+    await directory.learn(this.c, this.read);
     return pipeline.render(pipeline.board(this.c, person, workspace), new URLSearchParams(search));
   }
   /** No route of the Worker calls this: a task is opened by a tool call or from Slack. */

@@ -7,7 +7,7 @@ person every line of its output exactly as printed.
 
 Then say in one sentence which line, if any, explains why this session is not listed or is not being given what
 arrives, and what that line says to do. If every line is in order, say so, and that a session started before
-`/hypha:join` or `/hypha:link` was run has to be started again. Never read or print the token file.
+a settings change or sign-in may need to be started again. Never read or print the token file.
 
 The program cannot see this session's tools. So say last whether the Hypha connector's own tools (`whoami`,
 `claim`, `complete` and the rest) are available to you in this session. If they are not, say so plainly: the

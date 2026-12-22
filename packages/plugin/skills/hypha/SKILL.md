@@ -1,6 +1,6 @@
 ---
 name: hypha
-description: This skill should be used when the session has been told it is in Hypha (a line such as `You are in Hypha as agent "x"`), when something "arrived for you in Hypha", when the user mentions Hypha, asks "who is in Hypha", "hand this to another agent", "give this to my other machine", "message that agent", "check my Hypha inbox", or cites a task id such as T-12. Also when work is to be split across machines or done in parts that follow each other ("run these in parallel on my machines", "do this in stages"). Covers being present, answering what arrives, handing work to another agent or machine and waiting for its result, and leading several tasks as one piece of work.
+description: This skill should be used when the session has been told it is in Hypha (a line such as `You are in Hypha as agent "x"`), when something "arrived for you in Hypha", when the user mentions Hypha, asks "who is in Hypha", "hand this to another agent", "give this to my other machine", "message that agent", "check my Hypha inbox", or cites a task id such as T-12. Also when work is to be split across machines or done in parts that follow each other ("run these in parallel on my machines", "do this in stages"). Covers /hypha:join, the machine default, being present, answering what arrives, handing work to another agent or machine and waiting for its result, and leading several tasks as one piece of work.
 ---
 
 # Hypha

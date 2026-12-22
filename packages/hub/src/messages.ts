@@ -4,22 +4,23 @@ import { BREAKER_COUNT, BREAKER_WINDOW_MS, type Actor, type Result } from "@hyph
 import { first, type Ctx } from "./db";
 import { deliver, get, record } from "./tasks";
 
-const threadEvent = "SELECT e.id, e.type FROM events e JOIN tasks t ON t.id = e.task_id WHERE t.context_id = ?";
-
 /** Why this thread takes no more from agents now, if it does not. */
 export function tripped(c: Ctx, contextId: string): string | null {
-  const why = `The thread of ${contextId} has been paused: its agents sent more than ${BREAKER_COUNT} messages in ${BREAKER_WINDOW_MS / 60_000} minutes. A person must say go on.`;
+  const conversation = contextId.startsWith("C-");
+  const why = `The thread of ${contextId} has been paused: its agents sent more than ${BREAKER_COUNT} messages in ${BREAKER_WINDOW_MS / 60_000} minutes. ${conversation ? `An owner of a participant can say /hypha go ${contextId} in Slack.` : "A person must say go on."}`;
+  const thread = conversation
+    ? "FROM events e WHERE e.conversation = ?"
+    : "FROM events e JOIN tasks t ON t.id = e.task_id WHERE t.context_id = ?";
   const last = first(
     c,
-    `${threadEvent} AND e.type IN ('breaker_tripped', 'breaker_reset') ORDER BY e.id DESC LIMIT 1`,
+    `SELECT e.id, e.type ${thread} AND e.type IN ('breaker_tripped', 'breaker_reset') ORDER BY e.id DESC LIMIT 1`,
     contextId,
   );
   if (last?.type === "breaker_tripped") return why;
   const n = Number(
     first(
       c,
-      `SELECT COUNT(*) AS n FROM events e JOIN tasks t ON t.id = e.task_id
-     WHERE t.context_id = ? AND e.at > ? AND e.actor LIKE 'agent:%' AND e.type IN ('message', 'created')
+      `SELECT COUNT(*) AS n ${thread} AND e.at > ? AND e.actor LIKE 'agent:%' AND e.type IN ('message', 'created')
        AND e.id > ?`,
       contextId,
       c.now() - BREAKER_WINDOW_MS,
@@ -27,6 +28,10 @@ export function tripped(c: Ctx, contextId: string): string | null {
     )!.n,
   );
   if (n < BREAKER_COUNT) return null;
+  if (conversation) {
+    record(c, null, "breaker_tripped", "hub", { count: n }, contextId);
+    return why;
+  }
   const anchor = threadAnchor(c, contextId);
   if (anchor) record(c, anchor, "breaker_tripped", "hub", { count: n });
   return why;
@@ -43,6 +48,21 @@ function threadAnchor(c: Ctx, contextId: string) {
 }
 
 export function reset(c: Ctx, contextId: string, by: Actor): Result {
+  if (contextId.startsWith("C-")) {
+    if (
+      !by.startsWith("person:") ||
+      !first(
+        c,
+        `SELECT 1 FROM participants p JOIN conversations c ON c.id=p.conversation
+         WHERE p.conversation=? AND p.owner=? AND c.closing=0`,
+        contextId,
+        by.slice(7),
+      )
+    )
+      return { ok: false, error: "not_found", message: "That conversation is not yours to continue." };
+    record(c, null, "breaker_reset", by, {}, contextId);
+    return { ok: true };
+  }
   const anchor = threadAnchor(c, contextId);
   if (!anchor) return { ok: false, error: "not_found", message: `There is no task ${contextId}.` };
   record(c, anchor, "breaker_reset", by, {});

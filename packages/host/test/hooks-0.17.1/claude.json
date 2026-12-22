@@ -1,0 +1,79 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${none+\"} <# \"}; PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 || { echo 'The Hypha plugin is here but its program, hypha-host, is not, so this session is not in Hypha. Tell the person once: install it (https://hypha.build), then start a new session.'; exit 0; }; hypha-host session declare --harness claude || echo 'The hypha-host here is older than the Hypha plugin, so this session is not in Hypha. Tell the person once: run hypha-host update, then start a new session.'; exit 0 #>; $env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session declare --harness claude; if ($LASTEXITCODE) { 'The hypha-host here is older than the Hypha plugin, so this session is not in Hypha. Tell the person once: run hypha-host update, then start a new session.' } } else { 'The Hypha plugin is here but its program, hypha-host, is not, so this session is not in Hypha. Tell the person once: install it (https://hypha.build), then start a new session.' }; exit 0",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "${none+\"} <# \"}; PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 && hypha-host session wake --harness claude; [ $? = 3 ] && exit 2; exit 0 #>; $env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session wake --harness claude; if ($LASTEXITCODE -eq 3) { exit 2 } }; exit 0",
+            "timeout": 7500,
+            "async": true,
+            "asyncRewake": true
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${none+\"} <# \"}; PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 && hypha-host session context --harness claude; exit 0 #>; $env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session context --harness claude }; exit 0",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__.*hypha__claim",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${none+\"} <# \"}; PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 && hypha-host session keep --harness claude; exit 0 #>; $env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session keep --harness claude }; exit 0",
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${none+\"} <# \"}; PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 && hypha-host session skill --harness claude; exit 0 #>; $env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session skill --harness claude }; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${none+\"} <# \"}; PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 && hypha-host session wake --harness claude; [ $? = 3 ] && exit 2; exit 0 #>; $env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session wake --harness claude; if ($LASTEXITCODE -eq 3) { exit 2 } }; exit 0",
+            "timeout": 7500,
+            "async": true,
+            "asyncRewake": true
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${none+\"} <# \"}; PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 && hypha-host session end --harness claude; exit 0 #>; $env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session end --harness claude }; exit 0",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

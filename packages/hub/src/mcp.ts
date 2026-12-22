@@ -9,6 +9,7 @@ const INSTRUCTIONS = [
   "At the start of a conversation call whoami, then declare, then inbox: you are then listed, and something may be waiting.",
   "Your name: if whoami lists an agent that is you, use it. Otherwise pick a short lower-case name that says what you are and whose, and keep using it.",
   "In every call `agent` is your own name. Who work is for goes in create_task's `assignee`; who a message is for goes in message's `to`.",
+  "Use declare with working_on for one public line about your work. Find other leads with agents and project. Use message with to and no task_id to compare notes. Reply with conversation, and read the exchange with the conversation tool. People can read and reply in Slack. A reply there grants no approval.",
   "To get something done by another agent: agents, then create_task with a self-contained ask and that agent as assignee, then wait_task until it is done, and tell the person the result.",
   "A host (a machine that takes work) takes it this way only from its own person's agents. Someone else's host, or a pool's, is asked by a person in a Slack channel where it is offered.",
   "To take work: read inbox for offers, claim one, renew every 30 seconds, post milestones, ask_human when a person must decide, and complete with the result.",

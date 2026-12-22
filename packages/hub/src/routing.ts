@@ -19,6 +19,7 @@ import {
 } from "@hypha/protocol";
 import { first, rows, type Ctx } from "./db";
 import * as channels from "./channels";
+import * as directory from "./directory";
 import * as people from "./people";
 import * as pools from "./pools";
 import * as tasks from "./tasks";
@@ -157,14 +158,19 @@ function sessionProject(agent: people.Agent | undefined): string | null {
 }
 
 /** An explicit project comes first, then a named session's checkout, then the channel default. */
-export function projectIn(c: Ctx, channel: string | null, text: string, named: string | null = null): string | null {
-  const checkout = named ? sessionProject(people.agent(c, named)) : null;
+export function projectIn(
+  c: Ctx,
+  viewer: string,
+  channel: string | null,
+  text: string,
+  named?: people.Agent,
+): string | null {
+  const checkout = sessionProject(named);
   const here = channels.isChannel(channel) ? channels.projects(c, channel) : [];
+  const hosts = text.includes("/") ? directory.visible(c, viewer).filter((a) => a.kind === "host") : [];
   const known = new Set([
     ...here,
-    ...people
-      .agents(c)
-      .flatMap((h) => (h.kind === "host" && Array.isArray(h.card.projects) ? h.card.projects.map(String) : [])),
+    ...hosts.flatMap((h) => (Array.isArray(h.card.projects) ? h.card.projects.map(String) : [])),
   ]);
   const words = new Set(text.split(/\s+/).map((w) => w.replace(/^[`(<"']+|[`)>"'.,;:!?]+$/g, "").toLowerCase()));
   return (
@@ -239,9 +245,12 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
     if (here.length === 1) project = here[0]!;
   }
 
-  const named = a.assignee ? people.agent(c, a.assignee) : undefined;
-  if (byPerson && a.assignee) {
-    if (!named) return fail("not_found", `There is no agent named \`${a.assignee}\`. Check the name with \`/hypha\`.`);
+  // The caller names the destination, even when opening a part on someone else's behalf.
+  const caller = personOf(c, a.createdBy);
+  const named = a.assignee && caller ? directory.visible(c, caller, undefined, a.assignee)[0] : undefined;
+  if (a.assignee && !named)
+    return fail("not_found", `There is no agent named \`${a.assignee}\`. Check the name with \`/hypha\`.`);
+  if (byPerson && named) {
     if (named.kind !== "host" && !named.available)
       return fail("wrong_state", `\`${named.name}\` is not taking work. Choose an available agent with \`/hypha\`.`);
     const checkout = sessionProject(named);

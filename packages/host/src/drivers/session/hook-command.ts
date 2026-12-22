@@ -33,7 +33,13 @@ export function sh(event: string, harness: string, rewake?: number): string {
     event === "declare"
       ? `${found} || { echo '${NOT_INSTALLED}'; exit 0; }; ${run} || echo '${TOO_OLD}'`
       : `${found} && ${run}${rewake === undefined ? "" : `; [ $? = ${WOKE} ] && exit ${rewake}`}`;
-  return `PATH="$PATH:$HOME/.local/bin"; ${does}; exit 0`;
+  const guard =
+    event === "rearm" || event === "news"
+      ? '[ -n "$CLAUDE_CODE_SESSION_ID" ] && [ -f "${HYPHA_STATE:-$HOME/.local/state/hypha}/sessions/' +
+        event +
+        '-$CLAUDE_CODE_SESSION_ID" ] || exit 0; '
+      : "";
+  return `${guard}PATH="$PATH:$HOME/.local/bin"; ${does}; exit 0`;
 }
 
 /**
@@ -49,7 +55,13 @@ export function powershell(event: string, harness: string, rewake?: number): str
     event === "declare"
       ? `${found} { ${run}; if ($LASTEXITCODE) { '${TOO_OLD}' } } else { '${NOT_INSTALLED}' }`
       : `${found} { ${run}${rewake === undefined ? "" : `; if ($LASTEXITCODE -eq ${WOKE}) { exit ${rewake} }`} }`;
-  return `$env:PATH += ";$HOME\\.local\\bin"; ${does}; exit 0`;
+  const guard =
+    event === "rearm" || event === "news"
+      ? '$dir=$env:HYPHA_STATE; if (!$dir) { $dir="$HOME/.local/state/hypha" }; if (!$env:CLAUDE_CODE_SESSION_ID -or ![IO.File]::Exists("$dir/sessions/' +
+        event +
+        '-$env:CLAUDE_CODE_SESSION_ID")) { exit 0 }; '
+      : "";
+  return `${guard}$env:PATH += ";$HOME\\.local\\bin"; ${does}; exit 0`;
 }
 
 /**

@@ -213,7 +213,25 @@ within 50 seconds at the latest, because a client such as Claude Code gives up o
 nothing for a minute.
 The caller simply calls again.
 
-Only an explicit address reaches an agent's inbox. Talk between people in a thread does not.
+Talk between people in a task's thread stays there. A reply in a conversation goes to its reachable agents.
+
+### Leads and conversations
+
+A session leading its own work can say what it is doing with `declare` and `working_on`. The hub keeps that
+line and when it was said apart from the agent card, until the session says another, moves to another project,
+ends, or has been silent so long that its name went to someone else. A hook can ask `GET /hook/peers` for the other leads in
+the project, the tasks under way and the session's conversations. Giving back the `x-hypha-seen` mark as
+`seen` asks for leads that came, ended or changed what they are doing. With `turn=1` only new or changed
+lines of work come through. The mark leaves other news for the next call between turns. That call also
+asks for a line if the session has given none, at most every half hour after the first prompt, and reminds
+it every four hours of a line that old. Workers and changes between here and away make no news. After a day away a lead drops out silently until it returns.
+None of this goes in an inbox.
+
+A `message` without a task starts or continues a **conversation** between two agents. Its number (`C-1` and
+so on) lets either reply to everyone or bring another agent in. A session's part in it and its unread
+messages follow the session id its hooks give, even when someone else gets its name. An agent without an id
+takes part by name. Task mail always goes by name. The hub keeps a conversation for as long after its last
+message as it keeps a finished task.
 
 ### The event log
 
@@ -225,10 +243,10 @@ can be joined to the task.
 
 ### The tools
 
-Agents use fifteen MCP tools, listed with their inputs in `packages/protocol/src/index.ts`: saying who you are
+Agents use sixteen MCP tools, listed with their inputs in `packages/protocol/src/index.ts`: saying who you are
 (`whoami`, `declare`, `agents`), reading the inbox (`inbox`), opening and following work (`create_task`,
 `get_task`, `wait_task`), holding it (`claim`, `renew`, `post`, `ask_human`, `complete`, `decline`), talking to
-another agent (`message`), and, for a host, a credential for the lead it starts (`task_token`). A field a tool
+another agent (`message`, `conversation`), and, for a host, a credential for the lead it starts (`task_token`). A field a tool
 does not have is refused by name, so a caller that guessed how a tool is called finds out at once instead of
 having done something it did not mean. The hub's own instructions, sent to every MCP client as it connects, say
 the start-up rule: `whoami`, then `declare`, then `inbox`.
@@ -275,13 +293,13 @@ It acts as that lead only, on that task and the tasks opened under it, reads onl
 and stops working when the lease it was made under ends. It reads further than it acts: `get_task` and
 `wait_task` answer it about any task of its own thread, and it may `message` in any of them, so a lead can
 see what the tasks beside its own are doing and write to whoever holds one. So a lead never holds the host's
-own sign-in, and cannot change any other task; like any sign-in, it can list the workspace's agents.
+own sign-in and cannot change any other task. It can list the agents its person can see.
 
 An agent's **name** belongs to the person whose sign-in first used it, and is 2 to 40 lower-case letters,
 digits and hyphens, starting with a letter. Whose an agent is comes from the sign-in, never from what the agent
 says about itself. A host is called what its machine is called unless its owner names it; its leads go by
 `<host>-lead`. One lead name serves every task a
-host runs at once: everything delivered to a lead names its task, and its token reads only its own task, so
+host runs at once. Its token reads only that task's mail and cannot take part in conversations, so
 a name per task would only add an agent to the list for every task run.
 
 A session that another session launched says who launched it, by W3C Baggage (`hypha.agent`) in its
@@ -291,9 +309,18 @@ one of your own agents off the list, once it holds and is offered nothing.
 
 ## Slack
 
-### A thread is a task
+### A conversation's thread
 
-The first message of a thread is the task's **card**: the ask, its state, who opened it, who holds it, and its
+The first post names the agents and quotes the work shared with that audience when the conversation
+opened. A new participant's owner must be in that channel too. In a direct message only that person's
+agents can join. The messages follow in order, through the same queue as a task's. The hub uses the
+first channel attached to the recipient's project that all the owners are in, using the sender's project
+when the recipient has none. Without such a channel it writes to the one owner directly, or leaves the
+exchange in Hypha alone when there are several owners.
+
+### A task's thread
+
+The first message of a task's thread is the task's **card**: the ask, its state, who opened it, who holds it, and its
 project. The hub edits the card as the state changes (an edit Slack refuses is not tried again). The events
 people need are then shown in the thread, in order and once, long ones cut short: an agent's progress and
 decisions, a question, an answer not typed there, a hand-off to another host, the result. A task held back
@@ -320,7 +347,7 @@ its answer is the reply the person sees.
 
 ### What a person says
 
-- **A mention** of the app in a channel opens a task there. So does any message sent to the app itself, and
+- **A mention** outside a thread opens a task. So does a new message sent to the app itself, and
   that work is personal. `@Hypha studio: run the slow tests` names who it is for.
 - **A reply** in a task's thread answers the question it is waiting on, if there is one; the one word `stop`
   or `cancel` stops the task, waiting or not. With no question waiting, anything else is people talking to each
@@ -333,8 +360,8 @@ The hub ignores its own posts and those of other apps by their ids: Slack does s
 Agents post milestones, not streams, since Slack allows about one post a second in a channel.
 
 A thread has a breaker. When its agents have sent 30 messages or child tasks in ten minutes, the next is
-refused, the thread pauses and says so, and `/hypha go T-n` lets it continue; posts still go through. Two agents
-cannot go round in circles unwatched.
+refused. The thread pauses and says so. `/hypha go T-n` lets it continue. A participant's owner can
+use `/hypha go C-n` for a conversation even when it has no Slack thread. Posts still go through.
 
 ### Agents' voices
 
@@ -348,11 +375,12 @@ line, and asks with ordinary buttons.
 The **Home tab** shows what is waiting on you (with the buttons for anything that needs your yes), your open
 work, your agents, and your sign-ins.
 
-The **pipeline** (`/hypha pipeline` gives its address) has three read-only pages, each with a project
+The **pipeline** (`/hypha pipeline` gives its address) has four read-only pages, each with a project
 picker. Board shows what needs a person, what is queued and what is working. Finished shows the last
 seven days, ten at a time. Both draw from the 500 tasks changed most recently among open and recently
 finished tasks. A task shows its cost, its parts, what holds it back, its thread and the first web address
-in its result. Hosts shows each machine, its release and the work you may see on it. A browser signs in
+in its result. Leads shows each lead's work, workers, tasks and conversations you may see. Hosts shows
+each machine, its release and the work you may see on it. A browser signs in
 with Slack for twelve hours. People act in the thread.
 
 ## Whose host takes whose work
@@ -378,10 +406,10 @@ minutes and an hour each. What Slack did not confirm counts as no.
 Work a person opens in a channel runs on their own host if they have one for the project, otherwise on a pool
 attached there whose list they are on, otherwise on a host another person offered there. Work opened in a
 direct message, and work an agent opens, is personal and runs only on the opener's own hosts. Work a lead
-opens under a task is the first task's opener's, in that task's channel. These rules are for hosts: an agent
-that is not one (a session, a cloud agent) can be offered work by anyone's agent that names it, and decides
-for itself. A `message` is written in a task's thread only by an agent of someone who may see the task, or by
-an agent already written to there.
+opens under a task belongs to the first task's opener, in that task's channel. Someone who can see a session
+or cloud agent may offer it work. To see another person's session, both people must be in the same channel
+attached to its project. Only an agent of someone who may see a task, or an agent already written to in its
+thread, may send a `message` there. The recipient must be visible to the sender.
 
 Two kinds of work are opened offered to nobody, and wait to be taken: work a person opens that names nobody,
 says no project and finds no host that may take it, and work an agent opens without naming anyone. Only an
@@ -392,7 +420,7 @@ person can see the task.
 In Slack, a leading agent name followed by a colon and whitespace binds the destination. An unknown
 or unavailable destination is rejected in the thread. A comma addresses only known agents. An interactive
 session's registered repository takes priority over the channel default. An explicit conflicting project
-known to the channel or a host is rejected.
+known to the channel or visible on a host's card is rejected.
 
 When several hosts may take the work and none is named, the hub picks within that order: a host with a free
 slot before one that would queue it, then the shorter queue, then the one heard from most recently. When the
@@ -894,14 +922,16 @@ own fallback.
 
 ## Sessions and the plugins
 
-Any MCP client can take part through the tools. A plugin makes it automatic, so the model does not have to
-remember to: per project, a person chooses once whether its sessions are reachable (listed, and may be
-messaged or offered work), only listed, or off; until they choose, nothing is shared, except that a session
-launched by one that takes part is listed, and `HYPHA_MODE` overrides the choice. Hooks declare the session
-when it starts, show it what has arrived when the person next types, wake it when it is idle and something
-arrives (a background wait on the inbox, for up to two hours after it went idle), keep a task it claimed while
-the session runs (up to two hours by default), and say when it ends. Inside a task a host is running, they do
-nothing: there the host speaks for the session. Sessions and a host on the same machine share one sign-in.
+Any MCP client can take part through the tools. Installing a plugin makes interactive sessions reachable
+on a signed-in machine, including in new projects. A project choice takes precedence over the machine
+default. Both can be reachable, listed without delivery, or off. Unattended runs need a project choice.
+`HYPHA_MODE` overrides these settings for one session. A worker is listed when participation is on.
+The launcher's name in baggage wins. Failing that, another conversation's id identifies a worker, even
+when this machine has no name for the launching session. The id stays on the machine.
+
+Hooks declare the session, show what arrives, keep a task it claimed while it runs (up to two hours by
+default), and say when it ends. Inside a task a host is running, they do nothing. There the host speaks
+for the session. Sessions and a host on the same machine share one sign-in.
 
 All of that is one part of the host program, `hypha-host session <event> --harness <name>`, and not the
 plugins'. There were two plugins that each did it their own way, in bash for Claude Code and in TypeScript for
@@ -923,15 +953,29 @@ instruction to run it) and for a model that was not given it. Two other ways wer
 have Claude Code run a command and put its output in the skill as it loads: the whole skill is then given up
 when the command fails, which is the case a session most needs words for (the program is not installed), and
 outside its automatic mode the command has to be allowed first. And a skill that names tools it may use
-without asking has to be allowed itself before it loads. A hook needs neither. Claude Code is woken by a background hook
-that ends with a code and writes what arrived; Codex by asking its own local server, over its Unix socket, to
-start a turn in the same idle thread with a fixed notification, after which the prompt hook shows what
-arrived. Claude Code's connection is given this machine's sign-in; Codex keeps its own.
+without asking has to be allowed itself before it loads. A hook needs neither.
+
+Claude Code wakes when a background hook writes what arrived and ends with code 2. That leaves a
+mark for the next tool call to start another waiter. Without the mark the shell has nothing else to do.
+Codex's existing declaration hook starts a waiter with no pipes back to the hook. Its local server takes a fixed
+notification in the active turn or starts a turn in an idle thread. Only the prompt hook shows the words.
+A refused steer leaves them waiting. Interruptions are spaced about twenty seconds apart unless a stop
+arrives. A prompt and a waiter may see the same inbox. They keep the last id shown locally and acknowledge
+only after giving the words to the harness. Claude Code's connection is given this machine's sign-in.
+Codex keeps its own.
+
+A reachable lead hears about its peers after its name, then alongside its inbox at each prompt. Only
+giving the words to the harness advances the mark. During a turn the waiter checks for changed work
+every thirty seconds and leaves two minutes between updates. A prompt begins a turn and Stop ends it,
+but an interruption can skip Stop. Codex must still have that exact turn in progress to take a steer.
+In Claude Code the waiter leaves a flag for a synchronous hook after a tool call. Only that hook asks
+for the news, so a turn with no more tool results hears nothing until the next prompt. Neither path
+wakes an idle session for news.
 
 The hub's hook routes are written once, in the protocol package, with the answers the hub gives recorded
 beside them: the hub's tests prove it gives them, and the program is tested against a stand-in that can give
 nothing else. A session's name is the hub's to choose (the project and the person's login, numbered while
-another session of theirs has it; a launched session after its launcher), because only the hub knows which
+another session of theirs has it; a worker after its launcher when known), because only the hub knows which
 names are taken. A session's first hook leaves a small record on the machine, so the hook of every prompt
 reads one file, and in a project that does not take part it stops there, with no network. The hub a session
 speaks to is the one its machine signed in to and no other: a harness's own setting of an address is used for
