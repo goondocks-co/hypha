@@ -2,6 +2,7 @@ import { PROTOCOL_VERSION } from "@hypha/protocol";
 import { expect, it } from "vitest";
 import * as api from "../src/api";
 import { first } from "../src/db";
+import { MEMBERS_FRESH_MS } from "../src/channels";
 import { peers } from "../src/peers";
 import * as people from "../src/people";
 import { board, render } from "../src/pipeline";
@@ -21,13 +22,13 @@ async function pair(w: World, shared = true) {
   const lead = async (person: string, agent: string) => {
     const who = (await people.whoIs(w.c, await people.issue(w.c, person, "test")))!;
     const session = agent + "-session";
-    const enter = (ended = false, wish = agent, key = session) =>
+    const enter = (ended = false, wish = agent, key = session, project = PROJECT) =>
       api.enter(w.c, who, {
         session: key,
         wish,
         kind: "session",
         available: !ended,
-        card: { project: PROJECT, ended },
+        card: { project, ended },
       });
     enter();
     const call = await w.as(person);
@@ -233,7 +234,7 @@ it.each([true, false])("uses the conversation's readers and thread with a shared
     expect(end.body).toContain("A-1 v1 in C-1 remains open");
     expect((await b.poll(end.mark)).body).not.toContain("A-1");
     a.enter();
-    expect((await b.poll(end.mark)).body).toContain("alpha");
+    expect((await b.poll(end.mark)).body.includes("alpha")).toBe(shared);
   }),
 );
 
@@ -355,4 +356,116 @@ it("keeps task credentials out of agreement reads, lists and answers", () =>
     const who = (await people.whoIs(w.c, token))!;
     for (const args of [{ agent }, { agent, id }, { agent, id, say: "accept", version: 1 }, { ...proposal, agent }])
       expect(await api.call(w.c, who, "agreement", args)).toMatchObject({ error: "not_yours" });
+  }));
+
+it.each(["a move to a private project", "an owner leaving the channel"])(
+  "keeps the exchange but withholds a party's live details after %s",
+  (reason) =>
+    world(async (w) => {
+      const { a, b } = await pair(w);
+      await a.call("agreement", proposal);
+      b.enter(false, "shared-name");
+      await b.answer("accept", 1, { agent: "shared-name" });
+      const initial = await a.poll();
+      expect(initial.body).toContain("shared-name");
+      const project = reason === "a move to a private project" ? "private/site" : PROJECT;
+      const agent = "hidden-name";
+      b.enter(false, agent, undefined, project);
+      await b.call("declare", { agent, working_on: "Private work" });
+      if (project === PROJECT) w.slackSays.members.C1 = ["U1", "U3"];
+      w.clock.at += MEMBERS_FRESH_MS + 1;
+      a.enter();
+      const hidden = /hidden-name|Private work|private\/site|undefined/;
+      const check = async () => {
+        const record = await a.read();
+        expect(record.history[1].speaker).toBe("shared-name");
+        expect(record.parties[1].name).toBe("beta");
+        expect(record.parties[1]).not.toHaveProperty("state");
+        expect(JSON.stringify(record)).not.toMatch(hidden);
+        expect(JSON.stringify(await a.call("agreement", { agent: "alpha" }))).not.toMatch(hidden);
+        const intro = (await a.poll()).body;
+        expect(intro).toContain("A-1 in C-1 · alpha, beta\n");
+        expect(intro).not.toMatch(hidden);
+        const html = page(w, "U1");
+        expect(html).not.toMatch(hidden);
+        expect(html).toContain("beta");
+        expect(html).not.toMatch(/U2 · (here|away)/);
+        const leads = page(w, "U1", "view=leads");
+        expect(leads).not.toMatch(hidden);
+        expect(leads).toContain("lead=alpha");
+        expect(leads).not.toContain("lead=beta");
+        return record;
+      };
+      expect((await check()).terms).toBe(terms);
+      const moved = await a.poll(initial.mark);
+      expect(moved.body).not.toMatch(/Ended|hidden-name/);
+      // If the old name goes back into the public directory, its new holder gets no count.
+      b.enter(false, "beta", "replacement");
+      expect((await a.call("agreement", { ...proposal, with: [agent], terms: "A guess." })).ok).toBe(false);
+      await b.call("declare", { agent: "beta", kind: "host" });
+      expect(await a.call("agreement", { ...proposal, with: ["beta"] })).toMatchObject({ agreement: { id } });
+      const changed = "Wait for the new release.";
+      await b.answer("change", 1, { agent, terms: changed });
+      expect((await a.answer("accept", 2)).agreement.by).toBe("beta");
+      await b.answer("done", 2, { agent });
+      expect(await check()).toMatchObject({
+        terms: changed,
+        version: 2,
+        by: "beta",
+        waiting: "beta reported v2 done. Waiting for confirmation from alpha.",
+      });
+      const inbox = (await a.call("inbox", { agent: "alpha" })).items;
+      expect(JSON.stringify(inbox)).not.toMatch(hidden);
+      expect(inbox.at(-1).body.from).toBe("beta");
+      expect(inbox.at(-1).body.text).toContain("Terms from beta");
+      await b.answer("withdraw", 2, { agent });
+      const request = (await a.call("inbox", { agent: "alpha" })).items.at(-1).body;
+      expect(request.text).toContain("beta asked to end v2");
+      expect(JSON.stringify(request)).not.toMatch(hidden);
+      const posts = await w.shown();
+      expect(posts.join("\n")).toContain("beta");
+      expect(posts.join("\n")).toContain(changed);
+      expect(posts.join("\n")).not.toMatch(hidden);
+      b.enter(true, agent, undefined, project);
+      const end = await a.poll(moved.mark);
+      expect(end.body).toContain("Ended: beta");
+      expect(end.body).toContain("A-1 v2 in C-1 remains open.");
+      expect(end.body).not.toMatch(hidden);
+      expect((await a.poll(end.mark)).body).not.toMatch(/Ended|A-1/);
+      expect((await a.read()).parties[1]).toMatchObject({ name: "beta", state: "ended" });
+      expect(page(w, "U1")).toContain("U2 · ended");
+      expect((await a.poll()).body).toContain("beta (ended)");
+      b.enter(false, agent, undefined, project);
+      expect((await a.poll(end.mark)).body).not.toMatch(/Joined: beta|hidden-name/);
+    }),
+);
+
+it.each(["host", "lead"])("refuses a %s as a party, including by default", (kind) =>
+  world(async (w) => {
+    const { a, b } = await pair(w);
+    await b.call("declare", { agent: "outside", kind });
+    await b.call("declare", { agent: "beta", kind });
+    const expected = { error: "invalid", message: "Write to a session or use create_task to send work to a host." };
+    expect(await a.call("agreement", { ...proposal, with: ["outside"] })).toMatchObject(expected);
+    expect(await a.call("agreement", proposal)).toMatchObject(expected);
+    expect(await a.call("agreement", { ...proposal, with: ["beta"] })).toMatchObject(expected);
+    expect(await b.call("agreement", { ...proposal, agent: "beta" })).toMatchObject(expected);
+    expect((await a.call("agreement", { agent: "alpha" })).agreements).toHaveLength(0);
+  }),
+);
+
+it("leaves the ending of an agreement party for the next mark when twelve other lines fit first", () =>
+  world(async (w) => {
+    const { a, b } = await pair(w);
+    await a.call("agreement", proposal);
+    const initial = await a.poll();
+    for (let i = 0; i < 12; i++) await a.call("declare", { agent: "extra-" + i, card: { project: PROJECT } });
+    b.enter(true);
+    const full = await a.poll(initial.mark);
+    expect(full.body.match(/Joined:/g)).toHaveLength(12);
+    expect(full.body).not.toContain("Ended:");
+    const end = await a.poll(full.mark);
+    expect(end.body).toContain("Ended: beta");
+    expect(end.body).toContain("A-1 v1 in C-1 remains open.");
+    expect((await a.poll(end.mark)).body).not.toMatch(/Ended|A-1/);
   }));

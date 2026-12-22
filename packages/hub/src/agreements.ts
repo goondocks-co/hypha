@@ -105,16 +105,17 @@ function state(log: Statement[], count: number) {
 
 function describe(c: Ctx, viewer: string, id: string, conversation: string, parties: Party[], log: Statement[]) {
   const { pending, agreed, current, done, confirmed, withdrawing, ended } = state(log, parties.length);
+  const roster = parties.map((p) => conversations.described(c, viewer, p));
   const names = (seats: number[]) =>
-    parties
+    roster
       .filter((_, i) => seats.includes(i))
-      .map((p) => p.info.name)
+      .map((p) => p.name)
       .join(", ");
-  // Terms often say "I". Whose words they are is said by the name that lead goes by now.
+  // Terms often say "I". Use the same name for the author as the reader sees in the roster.
   const author = (v: Version) => {
     const s = log.find((s) => s.version === v.version && s.terms)!;
     const seat = parties[s.party]!;
-    return seat.member === s.member ? seat.info.name : s.speaker;
+    return seat.member === s.member ? roster[s.party]!.name : s.speaker;
   };
   const others = (seats: number[]) => names(parties.map((_, i) => i).filter((i) => !seats.includes(i)));
   const last = log.at(-1)!;
@@ -146,12 +147,12 @@ function describe(c: Ctx, viewer: string, id: string, conversation: string, part
     ...(standing && !ended && { agreed: standing }),
     waiting: wait,
     since: ended ? last.at : (pending?.since ?? done?.at ?? current.since),
-    parties: parties.map(({ member, info: a }, party) => ({
+    parties: roster.map((a, party) => ({
       party,
-      member,
+      member: parties[party]!.member,
       name: a.name,
-      owner: whose(c, viewer, a.owner),
-      state: a.ended ? "ended" : a.here ? "here" : "away",
+      owner: a.owner,
+      ...(parties[party]!.info.ended ? { state: "ended" } : "here" in a ? { state: a.here ? "here" : "away" } : {}),
       accepted: current.accepted.includes(party),
       said: log
         .filter((s) => s.party === party)
@@ -225,12 +226,22 @@ function propose(
   if (!self || self.info.ended)
     return invalid("Propose in a conversation you take part in. Call conversation to list yours.");
   const wanted = others?.map((name) => name.toLowerCase());
-  const parties = all.filter((p) => !wanted || p === self || wanted.includes(p.info.name));
+  // A name in this conversation still belongs to its participant even if a host has since taken it.
+  const names = wanted ? all.map((p) => conversations.described(c, viewer, p).name) : [];
+  const parties = all.filter((p, i) => !wanted || p === self || wanted.includes(names[i]!));
+  if (
+    parties.some((p) => p.tasksOnly) ||
+    wanted?.some(
+      (name) =>
+        !names.includes(name) && directory.visible(c, viewer, undefined, name).some(conversations.takesTasksOnly),
+    )
+  )
+    return invalid(conversations.useTask);
   if (
     parties.length < 2 ||
     (wanted &&
       (new Set(wanted).size !== wanted.length ||
-        wanted.some((name) => name === me || parties.filter((p) => p.info.name === name).length !== 1)))
+        wanted.some((name) => name === me || names.filter((n) => n === name).length !== 1)))
   )
     return invalid("Give each other participant once in with. Call conversation to see their names.");
   const members = JSON.stringify(parties.map((p) => p.member));
@@ -264,7 +275,7 @@ function propose(
   return write(c, viewer, "A-" + number, conversation, parties, [], {
     party: parties.indexOf(self),
     member: self.member,
-    speaker: me,
+    speaker: conversations.speaker(c, conversation, self),
     say: "propose",
     version: 1,
     terms,
@@ -272,8 +283,8 @@ function propose(
   });
 }
 
-// Only a reader outside the conversation may need to wait for Slack. A party's check, answer,
-// event and deliveries all run together, without yielding to another answer.
+// Refresh shared channels before looking up names. After that a party's check, answer,
+// event and deliveries run together without yielding to another answer.
 export async function call(
   c: Ctx,
   viewer: string,
@@ -283,6 +294,8 @@ export async function call(
 ): Promise<Result<Record<string, unknown>>> {
   const address = directory.address(c, me);
   if (!address) return missing;
+  await directory.learn(c, read);
+  if (directory.address(c, me) !== address) return missing;
   const { id, say, version, terms, note } = d;
   if (!id) {
     if (say || version || note) return invalid("Give id, version and say to answer an agreement.");
@@ -310,6 +323,7 @@ export async function call(
   if (!say) return result();
   if (!version) return invalid("Give the version you are answering. Read the agreement with id alone first.");
   const self = parties[party]!;
+  if (self.tasksOnly) return invalid(conversations.useTask);
   if (self.info.ended) return invalid("Resume this session before answering.");
   const member = self.member;
   const s = state(log, parties.length);
@@ -359,7 +373,7 @@ export async function call(
   return write(c, viewer, id, conversation, parties, log, {
     party,
     member,
-    speaker: me,
+    speaker: conversations.speaker(c, conversation, self),
     say,
     version: say === "change" ? s.latest + 1 : version,
     at: c.now(),
@@ -389,13 +403,17 @@ function write(
     (s.terms ? "\n" + quote(s.terms) : "") +
     (s.note ? "\n" + quote(s.note) : "") +
     (closed ? " " + agreement.waiting : "");
-  record(c, null, "agreement", `agent:${s.speaker}`, { agreement: id, statement: s, text }, conversation);
+  const sender = parties[s.party]!;
+  record(c, null, "agreement", `agent:${sender.original}`, { agreement: id, statement: s, text }, conversation);
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", s.at, conversation);
   if (closed) c.sql.exec("UPDATE agreements SET closed=1 WHERE number=?", id.slice(2));
   const proposal = log.find((x) => x.version === s.version && x.terms)!;
   for (const [seat, p] of parties.entries()) {
-    if (seat === s.party) continue;
-    const from = `${s.speaker} (${whose(c, p.info.owner, viewer)})`;
+    if (seat === s.party || p.tasksOnly) continue;
+    // Waiting lines can name a third party. Compose them for the recipient, too.
+    const recipient = p.info.owner === viewer ? agreement : describe(c, p.info.owner, id, conversation, parties, log);
+    const speaker = recipient.parties[s.party]!.name;
+    const from = `${speaker} (${whose(c, p.info.owner, viewer)})`;
     const body =
       `${from} ${action} in ${conversation}. Terms from ${proposal.speaker}:\n${quote(proposal.terms!)}` +
       (s.note ? "\nNote:\n" + quote(s.note) : "");
@@ -403,14 +421,14 @@ function write(
     const lines = [body];
     if (status === "waiting" && agreement.agreed)
       lines.push(`Agreed v${agreement.agreed.version} still stands.`, quote(agreement.agreed.terms));
-    if (!answer) lines.push(nextStep(agreement, s));
+    if (!answer) lines.push(nextStep(recipient, s));
     deliver(
       c,
       p.info.name,
       "message",
       null,
       {
-        from: s.speaker,
+        from: speaker,
         conversation,
         agreement: id,
         version: s.version,
@@ -433,7 +451,7 @@ function nextStep(a: Agreement, s: Statement) {
 
 export function introduction(a: Agreement) {
   const lines = [
-    `${a.id} in ${a.conversation} · ${a.parties.map((p) => p.name + (p.state === "here" ? "" : " (" + p.state + ")")).join(", ")}`,
+    `${a.id} in ${a.conversation} · ${a.parties.map((p) => p.name + (!p.state || p.state === "here" ? "" : " (" + p.state + ")")).join(", ")}`,
   ];
   if (a.status === "waiting") {
     lines.push(

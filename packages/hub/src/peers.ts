@@ -2,7 +2,7 @@
 import { PROTOCOL_VERSION, type Result } from "@hypha/protocol";
 import * as agreements from "./agreements";
 import type { Read } from "./channels";
-import { mine } from "./conversations";
+import { described, mine } from "./conversations";
 import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as people from "./people";
@@ -151,9 +151,10 @@ export async function peers(
     }
     for (const [key, p] of parties) {
       if (p.info.ended === ended.has(key)) continue;
-      const name = `${p.info.name} (${people.whose(c, who.person, p.info.owner)})`;
+      const visible = described(c, who.person, p);
+      const name = `${visible.name} (${visible.owner})`;
       if (!p.info.ended) {
-        if (!next.has(key) && news.length >= LIMIT) continue;
+        if (!("here" in visible) || (!next.has(key) && news.length >= LIMIT)) continue;
         ended.delete(key);
         if (!next.has(key)) news.push(`Joined: ${name}.`);
         continue;

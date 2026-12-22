@@ -249,7 +249,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
       status: a.status,
       waiting: a.waiting,
       since: a.since,
-      parties: a.parties.map(({ name, state, owner }) => ({ name, state, owner })),
+      parties: a.parties.map(({ name, state, owner }) => ({ name, ...(state && { state }), owner })),
       thread: t ? thread(t.channel, t.ts) : null,
     })),
     leads: leads.roster(c, viewer, agents, thread),
@@ -441,13 +441,17 @@ const agreementStates = {
   closed: "Settled or ended",
 };
 const closed = (a: AgreementRow) => a.status === "settled" || a.status === "ended";
-const includesLead = (a: AgreementRow, name: string) => a.parties.some((p) => p.name === name && p.state !== "ended");
+const includesLead = (a: AgreementRow, name: string) =>
+  a.parties.some((p) => p.name === name && (p.state === "here" || p.state === "away"));
 
 function agreementTable(items: AgreementRow[], at: number) {
   const entries = items.map((a) => {
     const link = a.thread ? `<a href="${esc(a.thread)}" rel="noreferrer">${a.conversation} ↗</a>` : a.conversation;
     const parties = a.parties
-      .map((p) => `<div class="party"><strong>${esc(p.name)}</strong><small>${esc(p.owner)} · ${p.state}</small></div>`)
+      .map(
+        (p) =>
+          `<div class="party"><strong>${esc(p.name)}</strong><small>${esc(p.owner)}${p.state ? " · " + p.state : ""}</small></div>`,
+      )
       .join("");
     const terms = (label: string, v: number, by: string, text: string) =>
       `<div class="terms"><small>${label} v${v} · words of ${esc(by)}</small>${esc(text)}</div>`;

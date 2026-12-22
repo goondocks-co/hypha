@@ -11,8 +11,8 @@ import { deliver, record } from "./tasks";
 const audience = (c: Ctx, id: string) =>
   first(c, "SELECT channel FROM slack_threads WHERE context_id=?", id)?.channel as string | undefined;
 
-const takesTasksOnly = (a: people.Agent) => a.kind === "host" || a.kind === "lead";
-const useTask = "Write to a session or use create_task to send work to a host.";
+export const takesTasksOnly = (a: people.Agent) => a.kind === "host" || a.kind === "lead";
+export const useTask = "Write to a session or use create_task to send work to a host.";
 
 export function participants(c: Ctx, id: string) {
   return rows(
@@ -47,7 +47,7 @@ const missing = (id: string) => ({
   message: `There is no conversation ${id}.`,
 });
 
-function described(c: Ctx, viewer: string, p: ReturnType<typeof participants>[number]) {
+export function described(c: Ctx, viewer: string, p: ReturnType<typeof participants>[number]) {
   const owner = people.whose(c, viewer, p.info.owner);
   // A participant keeps the name used in the exchange. Its later name and presence belong to the
   // live directory, just like its work. Never look up a replacement by the old name.
@@ -55,6 +55,24 @@ function described(c: Ctx, viewer: string, p: ReturnType<typeof participants>[nu
   const a = directory.visible(c, viewer, undefined, p.info.name)[0];
   if (!a || directory.address(c, a.name) !== p.address) return { name: p.original, owner };
   return { ...p.info, working_on: a.working_on ?? null, owner };
+}
+
+// A statement stays readable by the conversation's whole audience. Use a later name
+// in its history only if it can be shared with that audience when the agent speaks.
+export function speaker(c: Ctx, id: string, p: ReturnType<typeof participants>[number]) {
+  if (p.info.name === p.original) return p.original;
+  const channel = audience(c, id);
+  if (
+    channels.isChannel(channel) &&
+    !(
+      channels.inChannel(c, channel, p.info.owner) &&
+      channels.project(c, channel, directory.projectOf(people.agent(c, p.info.name)))
+    )
+  )
+    return p.original;
+  return participants(c, id).every((other) => described(c, other.info.owner, p).name === p.info.name)
+    ? p.info.name
+    : p.original;
 }
 
 export function mine(c: Ctx, address: string, viewer: string) {
