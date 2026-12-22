@@ -22,6 +22,20 @@ const until = async (what: () => boolean, ms = 15_000) => {
 };
 const fresh = () => realpathSync(mkdtempSync(join(tmpdir(), "hypha-tether-")));
 const pidIn = (file: string) => Number(readFileSync(file, "utf8"));
+/** Ends the processes these files name, and waits until they are gone. */
+const endAll = async (files: string[]) => {
+  const pids = files
+    .filter((f) => existsSync(f))
+    .map(pidIn)
+    .filter((pid) => pid > 0 && alive(pid));
+  for (const pid of pids)
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Gone since it was looked at.
+    }
+  await until(() => !pids.some(alive), 5_000);
+};
 
 /**
  * A stand-in for a lead: it says which process it is, starts one of its own that says the same, and another in
@@ -109,21 +123,54 @@ setInterval(() => {}, 1000);`,
   }, 60_000);
 
   it.skipIf(windows)(
+    "leaves no lead running when it is interrupted as the lead starts",
+    async () => {
+      const dir = fresh();
+      // Each lead interrupts what started it as the first thing it does, and stays unless that is passed on.
+      const tries = Array.from({ length: 24 }, (_, i) => {
+        const file = join(dir, `${i}.pid`);
+        const command = ["/bin/sh", "-c", 'echo $$ > "$0"; kill -INT $PPID; exec sleep 40', file];
+        return {
+          file,
+          t: Bun.spawn([...TETHER, dir, "--", ...command], { stdin: "pipe", stdout: "ignore", stderr: "ignore" }),
+        };
+      });
+      try {
+        // Well before a lead that nobody interrupted would end by itself.
+        expect(await until(() => tries.every(({ t }) => t.exitCode !== null || t.signalCode !== null))).toBe(true);
+        const left = () => tries.filter(({ file }) => alive(pidIn(file))).length;
+        await until(() => !left(), 5_000);
+        expect(left()).toBe(0);
+      } finally {
+        for (const { t } of tries) endTethered(t);
+        await Promise.all(tries.map(({ t }) => t.exited));
+        await endAll(tries.map(({ file }) => file));
+      }
+    },
+    60_000,
+  );
+
+  it.skipIf(windows)(
     "passes an interruption on to the lead alone, which ends its own turn",
     async () => {
       const dir = fresh(),
         script = lead(dir);
       const t = Bun.spawn([...TETHER, dir, "--", bun, script], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
       try {
-        expect(await until(() => existsSync(join(dir, "lead.pid")) && existsSync(join(dir, "helper.pid")))).toBe(true);
-        const helper = pidIn(join(dir, "helper.pid"));
+        const files = ["lead.pid", "helper.pid", "apart.pid"];
+        // A file is there before what is written to it.
+        const said = (f: string) => existsSync(join(dir, f)) && pidIn(join(dir, f)) > 0;
+        expect(await until(() => files.every(said))).toBe(true);
         t.kill("SIGINT");
         expect(await t.exited).toBe(0); // the lead's own answer to it
         expect(existsSync(join(dir, "interrupted"))).toBe(true);
-        // As before there was a tether: what the lead started is the lead's to end on an interruption.
-        if (alive(helper)) process.kill(helper, "SIGKILL");
       } finally {
-        t.kill("SIGKILL");
+        // Not killed outright, which would leave the lead running if it was not interrupted.
+        endTethered(t);
+        await t.exited;
+        // As before there was a tether: what the lead started is the lead's to end on an interruption. This
+        // stand-in does not, so the test ends both here.
+        await endAll(["lead.pid", "helper.pid", "apart.pid"].map((f) => join(dir, f)));
       }
     },
     60_000,
