@@ -115,15 +115,17 @@ setInterval(() => {}, 1000);`,
         script = lead(dir);
       const t = Bun.spawn([...TETHER, dir, "--", bun, script], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
       try {
-        expect(await until(() => existsSync(join(dir, "lead.pid")) && existsSync(join(dir, "helper.pid")))).toBe(true);
-        const helper = pidIn(join(dir, "helper.pid"));
+        const files = ["lead.pid", "helper.pid", "apart.pid"];
+        expect(await until(() => files.every((f) => existsSync(join(dir, f))))).toBe(true);
         t.kill("SIGINT");
         expect(await t.exited).toBe(0); // the lead's own answer to it
         expect(existsSync(join(dir, "interrupted"))).toBe(true);
-        // As before there was a tether: what the lead started is the lead's to end on an interruption.
-        if (alive(helper)) process.kill(helper, "SIGKILL");
       } finally {
         t.kill("SIGKILL");
+        // As before there was a tether: what the lead started is the lead's to end on an interruption. This
+        // stand-in does not, so the test ends both here.
+        for (const f of ["helper.pid", "apart.pid"])
+          if (existsSync(join(dir, f)) && alive(pidIn(join(dir, f)))) process.kill(pidIn(join(dir, f)), "SIGKILL");
       }
     },
     60_000,
