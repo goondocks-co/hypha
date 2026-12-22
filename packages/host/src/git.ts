@@ -923,12 +923,13 @@ export interface Swept {
   why: "merged" | "expired";
 }
 
-type SweepTask = Pick<Task, "state" | "updatedAt" | "checkpoint"> & { events?: Pick<TaskEvent, "type">[] };
+type SweepTask = Pick<Task, "state" | "updatedAt" | "checkpoint"> & { events?: Pick<TaskEvent, "type" | "at">[] };
 
 /**
  * Take off the remotes what this host put there and nobody needs any more:
  * a completed task's branches once everything on every branch is in the project's default branch (merged any way,
- * a squash included: merging it again would change nothing), and a failed or cancelled task's after `keepMs`.
+ * a squash included: merging it again would change nothing), and a failed or cancelled task's after `keepMs`, as is
+ * work on a helper's branch that the lead never took.
  * A host clears only what it put there itself, and only while the remote still has exactly that: a branch
  * another machine moved on, or one of the same name from somewhere else, is never touched.
  */
@@ -954,8 +955,9 @@ export async function sweep(
       const t = await o.stateOf(rec.task);
       if (!t || !isTerminal(t.state)) continue;
       // The handback card still points to these branches even after a run ends or fails.
-      if (t.checkpoint?.taken && !t.events?.some((e) => e.type === "handed_back" || e.type === "handoff_closed"))
-        continue;
+      const settled = t.events?.find((e) => e.type === "handed_back" || e.type === "handoff_closed");
+      if (t.checkpoint?.taken && !settled) continue;
+      const old = (o.now ?? Date.now()) - Math.max(t.updatedAt, settled?.at ?? 0) > o.keepMs;
       const there = new Map(
         (await git(null, ["ls-remote", "--heads", rec.remote, ...Object.keys(rec.branches)], 60_000))
           .split("\n")
@@ -973,13 +975,19 @@ export async function sweep(
 
       let go: [string, string][] = [],
         why: Swept["why"] = "merged";
-      if (t.state !== "completed") {
-        if ((o.now ?? Date.now()) - t.updatedAt > o.keepMs) {
+      if (t.state === "completed") {
+        const stands = there.has(main);
+        if (stands && rec.branches[main] !== there.get(main)) continue;
+        if (await merged(o.scratch, rec, still)) go = still;
+        // What a lead left on a helper's branch is not rubbish at once, nor kept for ever once its own is done with.
+        else if (old && (!stands || (await merged(o.scratch, rec, [[main, rec.branches[main]!]])))) {
           go = still;
           why = "expired";
         }
-      } else if ((!there.has(main) || rec.branches[main] === there.get(main)) && (await merged(o.scratch, rec, still)))
+      } else if (old) {
         go = still;
+        why = "expired";
+      }
       if (!go.length) continue;
 
       // From a repository of the host's own: git pushes only from inside one, wherever the host was started.

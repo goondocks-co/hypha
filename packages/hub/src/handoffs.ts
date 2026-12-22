@@ -288,7 +288,7 @@ function changedProject(c: Ctx, h: Handoff) {
 }
 function move(c: Ctx, h: Handoff, revision: number, host?: string) {
   const d = h.answer;
-  if (!d?.can_go || !d.next || changedProject(c, h)) return;
+  if (!d?.can_go || changedProject(c, h)) return;
   const tell = (message: string) => {
     c.sql.exec("UPDATE handoffs SET notice=? WHERE number=?", message, h.number);
     tasks.refreshHandoff(c, h.card);
@@ -409,8 +409,6 @@ export function claim(c: Ctx, owner: string, me: string, d: ToolArgs<"claim">) {
       message: `Check the remote commit before claiming ${t.id}. Run hypha-host update on ${me} if needed.`,
     };
   const lead = details(c, h);
-  if (!t.checkpoint.taken && !lead.answer?.next)
-    return { ok: false as const, error: "wrong_state" as const, message: "The lead must give the next steps first." };
   if (changedProject(c, lead))
     return {
       ok: false as const,
@@ -527,8 +525,6 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
     if (!d.can_go) {
       state = "stays on this machine";
       lines.push(["Why:", d.why!]);
-    } else if (!d.next && !h.moved) {
-      lines.push("Ask the lead to prepare again with the next steps.");
     } else if (t && h.moved) {
       times.push(`Moved to ${t.id} on ${t.assignee} ${when(h.moved)}`);
       if (isTerminal(t.state)) {
@@ -583,7 +579,7 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
         );
       }
     }
-    if (d.can_go && d.next) lines.push(["Next:", d.next]);
+    if (d.next) lines.push(["Next:", d.next]);
     if (d.stays && !(h.moved && t && isTerminal(t.state))) lines.push(["Left behind:", d.stays]);
   }
   const agreements = open(c, h).map((a) => {

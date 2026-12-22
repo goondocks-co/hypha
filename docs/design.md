@@ -679,7 +679,8 @@ A branch stays on the remote until it is not needed: a completed task's once eve
 branch (merged any way, a squash included), a failed or canceled task's after seven days (the host's owner can
 change this). Each host clears, every hour, only branches it put there itself, and only while the remote still
 has exactly what it put. For a completed task, the host checks each helper's branch too, even if the
-task branch is gone. Handoff branches stay until the owner takes the work back or closes the handoff.
+task branch is gone; work on one that the lead never took goes after the same seven days. Handoff branches
+stay until the owner takes the work back or closes the handoff, and the seven days begin there.
 A branch another machine moved on, or one of the same name from somewhere else, is never touched.
 
 ### People in the loop
