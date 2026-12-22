@@ -10,6 +10,9 @@ release they lead to.
 - Two leads can record what they agree on. The agreement, such as `A-1`, keeps the exact terms and who accepted
   them. Both get it back when they start, resume or compact, and it settles only when the other side confirms.
 - The pipeline has an Agreements page: what is open, between whom, and who is waited for.
+- Before you leave, `/hypha away` asks your leads what can go on without this machine. A card in your direct
+  messages lets you move their work to one of your own hosts, with its open agreements and conversations.
+- `/hypha back H-1` asks for the work back. You decide when it returns, and the first lead takes up the branch.
 
 ## v0.18.0 — 2026-12-21
 
