@@ -7,6 +7,9 @@ release they lead to.
 
 ## Unreleased
 
+- A task that is stopped in the moment its agent starts no longer leaves that agent running on a macOS or
+  Linux host, where the host could wait on it before it moved on.
+
 ## v0.18.0 — 2026-12-21
 
 [Full notes](docs/releases/v0.18.0.md)

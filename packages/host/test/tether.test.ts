@@ -109,6 +109,34 @@ setInterval(() => {}, 1000);`,
   }, 60_000);
 
   it.skipIf(windows)(
+    "leaves no lead running when it is interrupted as the lead starts",
+    async () => {
+      const dir = fresh();
+      // Each lead interrupts what started it as the first thing it does, and stays unless that is passed on.
+      const tries = Array.from({ length: 24 }, (_, i) => {
+        const file = join(dir, `${i}.pid`);
+        const command = ["/bin/sh", "-c", 'echo $$ > "$0"; kill -INT $PPID; exec sleep 40', file];
+        return {
+          file,
+          t: Bun.spawn([...TETHER, dir, "--", ...command], { stdin: "pipe", stdout: "ignore", stderr: "ignore" }),
+        };
+      });
+      try {
+        await Promise.all(tries.map(({ t }) => t.exited));
+        const left = () => tries.filter(({ file }) => alive(pidIn(file))).length;
+        await until(() => !left(), 5_000);
+        expect(left()).toBe(0);
+      } finally {
+        for (const { t, file } of tries) {
+          t.kill("SIGKILL");
+          if (existsSync(file) && alive(pidIn(file))) process.kill(pidIn(file), "SIGKILL");
+        }
+      }
+    },
+    60_000,
+  );
+
+  it.skipIf(windows)(
     "passes an interruption on to the lead alone, which ends its own turn",
     async () => {
       const dir = fresh(),
