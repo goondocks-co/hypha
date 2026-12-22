@@ -809,8 +809,9 @@ async function go(
         Object.entries(progress.heads).some(([b, sha]) => b !== main && sha !== task.checkpoint!.commit)
       )
         return "\n\nA helper committed work on a separate branch.";
+      const pushed = task.checkpoint ? work!.shared[main] === progress.heads[main] : shared(work!, progress);
       return n
-        ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${work!.shared[main] === progress.heads[main] ? ", on the remote" : ", on this host only"}.`
+        ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${pushed ? ", on the remote" : ", on this host only"}.`
         : "\n\nNothing was committed.";
     };
     // Usage is reported as totals for this run of the task, so the latest report replaces the one before.
@@ -1411,9 +1412,11 @@ async function runTurns(
     while (!placed && !stopped()) await wait();
   };
   const note = (m: InboxItem) =>
-    m.body.finishHandoff
-      ? `Your own person (verified by Slack) asks you to finish:\n${quote(String(m.body.text))}`
-      : messageWords(m);
+    m.kind === "answer"
+      ? `The answer to your question, from ${String(m.body.by).replace(/^person:/, "a person, ")}:\n${quote(String(m.body.text))}`
+      : m.body.finishHandoff
+        ? `Your own person (verified by Slack) asks you to finish:\n${quote(String(m.body.text))}`
+        : messageWords(m);
   /** The tasks opened under this one, as the hub has them now. Null from a hub that does not say (before 0.7.0). */
   const opened = async (): Promise<ThreadTask[] | null> => {
     const r = await s.hub.call<"get_task", { thread?: ThreadTask[] }>("get_task", { task_id: held.task_id });
@@ -1441,7 +1444,7 @@ async function runTurns(
         after: b,
       };
     return {
-      prompt: `The answer to your question, from ${String(answer.body.by).replace(/^person:/, "a person, ")}:\n${quote(String(answer.body.text))}\n\nContinue.`,
+      prompt: `${note(answer)}\n\nContinue.`,
       after: b,
     };
   };
@@ -1575,7 +1578,8 @@ async function runTurns(
     const said = read(last.text);
     // Anything sent to the lead while it worked is its next turn, whatever it concluded.
     const notes = [];
-    for (let m; (m = next(["message"]));) notes.push(note(m));
+    // A request to finish leaves the question open. Its answer may arrive during that turn.
+    for (let m; (m = next(["message", "answer"]));) notes.push(note(m));
     if (notes.length) {
       prompt = `While you were working, this arrived for you:\n${notes.join("\n")}\n\nTake it into account, then finish as before.`;
       continue;

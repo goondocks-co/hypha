@@ -7,7 +7,7 @@ import { first, rows, type Ctx, type Row } from "./db";
 import * as directory from "./directory";
 import { tripped } from "./messages";
 import { whose } from "./people";
-import { deliver, record } from "./tasks";
+import { deliver, record, refreshFor } from "./tasks";
 
 type Input = ToolArgs<"agreement">;
 type Party = ReturnType<typeof conversations.participants>[number];
@@ -185,17 +185,16 @@ const source = `FROM agreements a JOIN conversations c ON c.id=a.conversation AN
     LEFT JOIN slack_threads t ON t.context_id=c.id`;
 const fields = "a.*, c.project, t.channel, t.thread_ts";
 
-export function* entries(c: Ctx, viewer: string, address?: string, project?: string) {
-  const held = address ? conversations.seats(address, project) : undefined;
+export function* entries(c: Ctx, viewer: string, address?: string) {
   yield* records(
     c,
     viewer,
     rows(
       c,
       `SELECT ${fields} ${source}
-    ${held ? `WHERE a.closed=0 AND a.conversation IN (${held.sql})` : ""}
+    ${address ? "WHERE a.closed=0 AND a.conversation IN (SELECT conversation FROM participants WHERE address=?)" : ""}
     ORDER BY a.number DESC`,
-      ...(held?.args ?? []),
+      ...(address ? [address] : []),
     ),
     address,
   );
@@ -572,15 +571,11 @@ function write(
           id,
           p.address,
         );
-  if (closed || s.say === "propose") {
-    for (const r of rows(
+  if (closed || s.say === "propose")
+    refreshFor(
       c,
-      `SELECT DISTINCT card FROM handoffs WHERE closed IS NULL AND
-      COALESCE(CASE WHEN moved IS NOT NULL THEN task END,address) IN (SELECT value FROM json_each(?))`,
-      JSON.stringify(parties.map((p) => p.address)),
-    ))
-      record(c, null, "handoff", "hub", {}, String(r.card));
-  }
+      parties.map((p) => p.address),
+    );
   const proposal = log.find((x) => x.version === s.version && x.terms)!;
   for (const [seat, p] of parties.entries()) {
     if (seat === s.party || p.tasksOnly) continue;

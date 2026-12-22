@@ -954,25 +954,41 @@ describe("a task on a host", () => {
     },
   );
 
-  it("wakes a parked lead to finish without treating the request as an answer", async () => {
-    const d = harness([say("VERDICT: blocked\\nQUESTION: Push it?"), say("VERDICT: partial")]);
-    const { h, of } = hub();
-    const quiet = place();
-    const w = world(d, h, { place: quiet.p });
-    const r = run(w.settings, "T-1");
-    try {
-      await until(() => quiet.did.length === 1);
-      r.deliver(item("message", { from: "Your person", text: "Finish.", finishHandoff: true }));
-      await until(() => quiet.did.length > 1, 1000);
-      expect((await r.done).ended).toBe("completed");
-      expect(d.prompts[1]).toContain("Finish.");
-      expect(d.prompts[1]).toContain("unanswered");
-      expect(of("ask_human")).toHaveLength(1);
-    } finally {
-      r.abandon("Test ended.");
-      await r.done;
-    }
-  });
+  it.each([false, true])(
+    "wakes a parked lead to finish and delivers a later answer if one comes: %s",
+    async (answers) => {
+      const d = harness(
+        [
+          say("VERDICT: blocked\\nQUESTION: Push it?"),
+          "echo finishing; " + say("VERDICT: partial"),
+          say("VERDICT: done"),
+        ],
+        (line) => {
+          if (line === "finishing" && answers)
+            r.deliver(item("answer", { by: "person:pat", text: "Wait.\nKeep it here." }));
+        },
+      );
+      const { h, of } = hub();
+      const quiet = place();
+      const w = world(d, h, { place: quiet.p });
+      const r = run(w.settings, "T-1");
+      try {
+        await until(() => quiet.did.length === 1);
+        r.deliver(item("message", { from: "Your person", text: "Finish.", finishHandoff: true }));
+        await until(() => quiet.did.length > 1, 1000);
+        expect((await r.done).ended).toBe("completed");
+        expect(d.prompts[1]).toContain("Finish.");
+        expect(d.prompts[1]).toContain("unanswered");
+        expect(d.prompts).toHaveLength(answers ? 3 : 2);
+        if (answers)
+          expect(d.prompts[2]).toContain("The answer to your question, from a person, pat:\n> Wait.\n> Keep it here.");
+        expect(of("ask_human")).toHaveLength(1);
+      } finally {
+        r.abandon("Test ended.");
+        await r.done;
+      }
+    },
+  );
 
   it("keeps commits, reports them as on this host only and says so to the host, when neither the remote nor the owner's checkout takes them", async () => {
     const { h, of } = hub(),
@@ -1076,6 +1092,26 @@ describe("a task on a host", () => {
         started.mockRestore();
       }
     }
+  });
+
+  it("warns when only the main branch of an ordinary task reached the remote", async () => {
+    const { h, of } = hub();
+    const d = harness(
+      [
+        commitAndSay("VERDICT: done"),
+        `git switch -qc hypha/t-1.helper && git commit --allow-empty -qm helper && ${say("VERDICT: done")}`,
+      ],
+      (line) => {
+        if (line.startsWith("SAY") && d.prompts.length === 1)
+          r.deliver(item("message", { from: "pat", text: "Add a helper." }));
+      },
+    );
+    const w = world(d, h, { pushed: () => refusing(w.remote) });
+    const r = run(w.settings, "T-1");
+    expect((await r.done).ended).toBe("completed");
+    expect(hasBranch(w.remote)).toBe(true);
+    expect(sh(w.remote, "branch", "--list", "hypha/t-1.helper")).toBe("");
+    expect(of("complete")[0].result).toContain("on this host only");
   });
 
   it("keeps a worker branch that never reached the remote, even when the task branch did not move", async () => {

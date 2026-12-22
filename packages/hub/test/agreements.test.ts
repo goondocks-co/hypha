@@ -667,7 +667,6 @@ it.each([
   ["decline v2 twice", "decline", "retry"],
   ["change from v1 to v3 twice", "decline", "change"],
   ["retry a change after its acceptance", "accept", "accepted"],
-  ["the task repeats its lead's change after acceptance", "accept", "task"],
   ["retry acceptance after a change", "accept", "first"],
 ] as const)("recognizes the named version on a retry: %s", (_, close, action) =>
   world(async (w) => {
@@ -686,34 +685,6 @@ it.each([
     const third = () => a.answer("change", 1, { terms: "Wait until Monday." });
     if (action === "change") expect((await third()).agreement.version).toBe(3);
     const before = await a.read();
-    if (action === "task") {
-      w.host("U1", "desk", { checkpoint: true });
-      w.cmd("U1", "D1", "away");
-      const commit = "a".repeat(40);
-      await a.call("handoff", {
-        agent: "alpha",
-        can_go: true,
-        branch: "save/work",
-        commit,
-        brief: "Carry on.",
-        stays: "Nothing.",
-      });
-      slack.onAction(w.c, {
-        user: { id: "U1" },
-        actions: [{ action_id: "move", value: "H-1.1" }],
-        state: { values: { block: { "host-H-1.1": { selected_option: { value: "desk" } } } } },
-      });
-      const offer = { agent: "desk", task_id: "T-1" };
-      await a.call("claim", { ...offer, checkpoint: commit });
-      const lead = "desk-lead";
-      const { token } = await a.call("task_token", { ...offer, epoch: 1, lead });
-      const who = (await people.whoIs(w.c, token))!;
-      // The terms stand, but this speaker never made the original change.
-      const repeated = await api.call(w.c, who, "agreement", { agent: lead, id, say: "change", version: 1, ...change });
-      expect(repeated).toMatchObject({ ok: false, message: expect.stringContaining("current version is 2") });
-      expect((await b.read()).history).toEqual(before.history);
-      return;
-    }
     const repeat =
       action === "change"
         ? await third()

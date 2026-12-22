@@ -24,8 +24,16 @@ const lead = (state: string, extra: string[]) => [
     elements: [
       {
         type: "rich_text_section",
-        elements: ["acme/app", "Storage", ...extra, "Open agreements: A-1 with beta"].flatMap((line, i) => {
-          const label = /^(Left behind|Why|Result \(completed\)|Branch|Question|Open agreements):/.exec(line)?.[0];
+        elements: [
+          "acme/app",
+          "Storage",
+          ...extra,
+          "Open agreements: A-1 with beta",
+          "Other projects: C-1 (acme/site)",
+        ].flatMap((line, i) => {
+          const label = /^(Left behind|Why|Result \(completed\)|Branch|Question|Open agreements|Other projects):/.exec(
+            line,
+          )?.[0];
           return [
             ...(i ? [{ type: "text", text: "\n" }] : []),
             ...(label ? [{ type: "text", text: label, style: { bold: true } }] : []),
@@ -114,7 +122,7 @@ In alpha's words:
 > Stop here until authorized to implement.
 Stays behind:
 > the sign-in
-Read with conversation: C-1 with beta.
+Read with conversation: C-1 (acme/site) with beta.
 A-1 in C-1 · alpha, beta
 Agreed v1, in the words of alpha. Nobody has reported it done yet.
 > Storage before search.

@@ -46,8 +46,7 @@ function actAs(c: Ctx, who: people.Who, name: string, heard = true): Result<{ ag
     return no("not_yours", `The name ${name} belongs to someone else's agent.`);
   if (heard) {
     people.touch(c, name);
-    if (before?.kind === "host" && !before.here && before.available)
-      handoffs.hostChanged(c, before, people.agent(c, name)!);
+    if (before && !before.here) handoffs.presence(c, before, people.agent(c, name)!);
   }
   return { ok: true, agent: name };
 }
@@ -132,20 +131,11 @@ export function enter(
   });
   if (!r.ok) return r;
   people.bind(c, who.person, name, s.session);
-  if (s.card) handoffs.checkProject(c, r.agent);
   // Its line of work ends with it. One that is resumed says anew what it is doing.
   if (s.card?.ended === true) people.declare(c, who.person, { name, working_on: "" });
-  // Ending or resuming the session changes whether its owner can take work back.
-  if (!was || was.card.ended !== s.card?.ended || !was.here) {
-    if (s.card?.ended) handoffs.expire(c, who.person);
-    const card = first(
-      c,
-      "SELECT card FROM handoffs WHERE address=? AND closed IS NULL",
-      directory.address(c, name)!,
-    )?.card;
-    if (card) tasks.record(c, null, "handoff", "hub", {}, String(card));
-  }
-  return { ok: true, agent: people.agent(c, name)! };
+  const agent = people.agent(c, name)!;
+  handoffs.presence(c, was, agent);
+  return { ok: true, agent };
 }
 
 const old = (version: number) =>
@@ -235,6 +225,7 @@ export async function call(
     case "declare": {
       const d = a as ToolArgs<"declare">;
       const before = people.agent(c, me);
+      if (!who.taskId && before?.card.ended) handoffs.expire(c, who.person);
       const said = people.declare(c, who.person, {
         name: me,
         ...(d.kind && { kind: who.taskId ? "lead" : d.kind }),
@@ -242,9 +233,7 @@ export async function call(
         ...(d.working_on !== undefined && { working_on: d.working_on }),
         ...(d.available !== undefined && { available: d.available }),
       });
-      if (said.ok) handoffs.hostChanged(c, before, said.agent);
-      if (said.ok && !who.taskId && d.card) handoffs.checkProject(c, said.agent);
-      if (said.ok && !who.taskId && d.card?.ended && !said.agent.available) handoffs.expire(c, who.person);
+      if (said.ok && !who.taskId) handoffs.presence(c, before, said.agent);
       if (!said.ok || who.taskId || !d.working_on) return said;
       // The line is written before anything is waited for, so of two who speak at once one reads the other's.
       await directory.learn(c, read, directory.projectOf(said.agent));

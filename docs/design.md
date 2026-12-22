@@ -260,10 +260,9 @@ be on that branch. The task's own branch starts at that commit, even if the tip 
 names the commit in its claim. Until then it can still handle other offers and answers. If the host
 stops during preparation, it discards the copy and leaves the offer unread for its next start.
 
-At claim the task takes the places the lead joined from this project, with their open agreements.
-Two leads in one conversation may work in different projects, so each place records the project its
-lead joined from. The original lead can still start other conversations and keep its places in other
-projects. Earlier statements keep their speakers. A decline or an untaken offer moves nothing.
+Every open place the lead holds moves with it at claim and comes back with it on return, including
+conversations and agreements in other projects. The original lead can still start or join new conversations.
+Earlier statements keep their speakers. A decline or an untaken offer moves nothing.
 
 The original session hears at the start, after compaction, at a prompt and in news during a turn that
 the work moved. The warning stays in its inbox until acknowledged. When a hook has the same warning

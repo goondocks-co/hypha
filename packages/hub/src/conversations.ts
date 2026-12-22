@@ -6,7 +6,7 @@ import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import { tripped } from "./messages";
 import * as people from "./people";
-import { deliver, get, leaseCurrent, record } from "./tasks";
+import { deliver, get, leaseCurrent, record, refreshFor } from "./tasks";
 
 // Agent names are lower case. Only the hub can supply an upper-case task id here.
 export const identity = (c: Ctx, me: string) => (me.startsWith("T-") ? me : directory.address(c, me));
@@ -106,24 +106,17 @@ export function speaker(c: Ctx, id: string, p: ReturnType<typeof participants>[n
     : p.original;
 }
 
-// Older seats have only the conversation's project. A conversation between projects
-// can move with either lead on the project that lead joined from.
-export function seats(address: string, project?: string) {
-  return {
-    sql: `SELECT p.conversation FROM participants p JOIN conversations c ON c.id=p.conversation
-      WHERE c.closing=0 AND p.address=?${project ? " AND COALESCE(p.joined_project,c.project,?) = ? COLLATE NOCASE" : ""}`,
-    args: project ? [address, project, project] : [address],
-  };
-}
-
-export function mine(c: Ctx, address: string, viewer: string, project?: string) {
-  const held = seats(address, project);
+export function threads(c: Ctx, address: string) {
   return rows(
     c,
-    `SELECT c.id, c.last_at FROM conversations c WHERE c.id IN (${held.sql})
-    ORDER BY c.last_at DESC, (SELECT max(id) FROM events WHERE conversation=c.id) DESC`,
-    ...held.args,
-  ).map((r) => ({
+    `SELECT c.id, c.last_at, c.project FROM conversations c JOIN participants p ON p.conversation=c.id
+    WHERE c.closing=0 AND p.address=? ORDER BY c.last_at DESC, (SELECT max(id) FROM events WHERE conversation=c.id) DESC`,
+    address,
+  );
+}
+
+export function mine(c: Ctx, address: string, viewer: string) {
+  return threads(c, address).map((r) => ({
     conversation: String(r.id),
     last_at: r.last_at,
     participants: participants(c, String(r.id)).map((p) => described(c, viewer, p)),
@@ -204,14 +197,15 @@ export async function read(
 }
 
 function join(c: Ctx, id: string, a: people.Agent) {
-  c.sql.exec(
-    "INSERT OR IGNORE INTO participants (conversation,address,owner,name,joined_project) VALUES (?,?,?,?,?)",
+  const address = directory.address(c, a.name)!;
+  const added = c.sql.exec(
+    "INSERT OR IGNORE INTO participants (conversation,address,owner,name) VALUES (?,?,?,?)",
     id,
-    directory.address(c, a.name)!,
+    address,
     a.owner,
     a.name,
-    directory.projectOf(a) || null,
   );
+  if (added.rowsWritten) refreshFor(c, [address]);
 }
 
 function open(c: Ctx, from: people.Agent, to: people.Agent, project: string) {

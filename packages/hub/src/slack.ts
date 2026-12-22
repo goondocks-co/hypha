@@ -573,7 +573,7 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
     );
     th = { ...th, thread_ts: made.ts, channel: made.channel };
     // A delayed first post may have left the handoff showing a question without a link.
-    if (t?.checkpoint && tasks.get(c, t.id)?.question) tasks.refreshHandoff(c, t);
+    if (t?.checkpoint && tasks.get(c, t.id)?.question) tasks.refreshFor(c, [t.id]);
   }
   if (handoff) return;
   const l = t

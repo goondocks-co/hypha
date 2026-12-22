@@ -11,7 +11,7 @@ import { warning } from "./handoffs";
 import * as tasks from "./tasks";
 
 type Lead = { name: string; owner: string; address: string; work?: string; returned: number };
-type Mark = { moved?: number; news?: number; leads: Lead[]; initial: boolean; ended?: string[]; asked?: number };
+type Mark = { moved?: number; leads: Lead[]; initial: boolean; ended?: string[]; asked?: number };
 const LIMIT = 12;
 /** A reader comes back with its newest mark, or with one a little older when an answer was lost on the way. One
  * whose mark is gone is only told the whole list again. */
@@ -79,7 +79,8 @@ export async function peers(
   if (who.taskId || !address) return { ok: false, error: "not_yours", message: "Ask under your own session's name." };
   const project = directory.projectOf(people.agent(c, me)!);
   const reader = JSON.stringify([address, project.toLowerCase()]);
-  const prior = seen && first(c, "SELECT roster FROM peer_marks WHERE reader=? AND id=?", reader, seen);
+  const [, roster, newsId] = /^(\d+)(?:\.(\d+))?$/.exec(seen ?? "") ?? [];
+  const prior = roster && first(c, "SELECT roster FROM peer_marks WHERE reader=? AND id=?", reader, roster);
   const saved: Mark | Lead[] | undefined = prior ? JSON.parse(String(prior.roster)) : undefined;
   const previous = Array.isArray(saved) ? saved : saved?.leads;
   const initial = !previous || (!Array.isArray(saved) && !!saved?.initial);
@@ -148,7 +149,21 @@ export async function peers(
   if (handoff && (!turn || moved !== last?.moved)) {
     lines.push(warning("H-" + moved, String(handoff.id), String(handoff.assignee), Number(handoff.moved)));
   }
-  let heard = last?.news ?? 0,
+  // The hook echoes a mark only after showing its words. Keep the receipt with the news,
+  // which follows the session even when a change of project or a week away clears its roster.
+  if (newsId)
+    c.sql.exec(
+      "UPDATE handoff_news SET text=json_set(text,'$.read',1) WHERE address=? AND id=? AND json_extract(text,'$.read') IS NULL",
+      address,
+      newsId,
+    );
+  const through = prior
+    ? Number(newsId ?? 0)
+    : Number(
+        first(c, "SELECT max(id) AS id FROM handoff_news WHERE address=? AND json_extract(text,'$.read')=1", address)
+          ?.id,
+      );
+  let heard = through,
     shown = 0;
   if (!turn)
     for (const item of rows(
@@ -258,13 +273,12 @@ export async function peers(
   if (!lines.length) {
     // A quiet hook gets a 204 with no mark. Drop only the hidden rows just scanned for this reader
     // so that a long run of them cannot keep later news out of reach.
-    if (heard > (last?.news ?? 0))
-      c.sql.exec("DELETE FROM handoff_news WHERE address=? AND id>? AND id<=?", address, last?.news ?? 0, heard);
+    if (heard > through)
+      c.sql.exec("DELETE FROM handoff_news WHERE address=? AND id>? AND id<=?", address, through, heard);
     return { ok: true, body: "", mark: seen ?? "" };
   }
   const snapshot = JSON.stringify({
     ...(moved && { moved }),
-    ...(heard && { news: heard }),
     leads: [...next.values()],
     initial: turn && initial,
     ...(ended.size && { ended: [...ended] }),
@@ -281,5 +295,5 @@ export async function peers(
     reader,
     MARKS_KEPT,
   );
-  return { ok: true, body: lines.join("\n"), mark: String(mark) };
+  return { ok: true, body: lines.join("\n"), mark: heard ? `${mark}.${heard}` : String(mark) };
 }

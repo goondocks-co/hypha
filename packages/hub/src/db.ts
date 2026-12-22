@@ -265,8 +265,6 @@ const MIGRATIONS: string[] = [
   CREATE TABLE handoff_news (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
   CREATE INDEX news_for ON handoff_news(address,id);
   `,
-  // The thread may be in the other party's project. Keep the project each lead joined from.
-  `ALTER TABLE participants ADD COLUMN joined_project TEXT;`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

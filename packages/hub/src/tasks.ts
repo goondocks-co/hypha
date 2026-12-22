@@ -99,7 +99,7 @@ export const brief = (t: Task): ThreadTask => ({
 
 export function record(
   c: Ctx,
-  task: Pick<Task, "id" | "traceparent"> | null,
+  task: Pick<Task, "id" | "traceparent" | "checkpoint"> | null,
   type: string,
   actor: Actor,
   data: Record<string, unknown> = {},
@@ -116,6 +116,12 @@ export function record(
     conversation,
   );
   if (task) c.notify?.(`task:${task.id}`);
+  // Progress and messages do not change the card. A claim can clear an outstanding question.
+  if (
+    task?.checkpoint &&
+    ["claimed", "returned", "lease_expired", "asked", "answered", ...TERMINAL_STATES].includes(type)
+  )
+    refreshFor(c, [task.id], type === "asked");
 }
 
 export const events = (c: Ctx, taskId: string): TaskEvent[] =>
@@ -470,7 +476,6 @@ export function claim(
   const owner = (first(c, "SELECT owner FROM agents WHERE name = ?", agent)?.owner as string | undefined) ?? null,
     pool = (first(c, "SELECT pool FROM pool_hosts WHERE host = ?", agent)?.pool as string | undefined) ?? null;
   record(c, task, "claimed", `agent:${agent}`, { epoch, resume, ...(back && { again: true }), owner, pool, ...more });
-  if (t.checkpoint?.taken && t.state === "submitted") refreshHandoff(c, task);
   return { ok: true, epoch, expires, resume, task };
 }
 
@@ -515,7 +520,6 @@ function comeBack(c: Ctx, taskId: string, agent: string, epoch: number): void {
     taskId,
   );
   record(c, t, "returned", `agent:${agent}`, { epoch });
-  refreshHandoff(c, t);
 }
 
 /**
@@ -579,14 +583,24 @@ export function session(c: Ctx, taskId: string, agent: string, epoch: number, te
   return { ok: true };
 }
 
-// A question and its answer change the owner's handoff card as well as the task thread.
-export function refreshHandoff(c: Ctx, t: Task) {
-  if (!t.checkpoint) return;
-  const card = first(c, "SELECT card FROM handoffs WHERE task=? AND closed IS NULL", t.id)?.card;
-  if (!card) return;
-  // Questions come first, even if the owner left a long card on a later page.
-  if (t.question) c.sql.exec("DELETE FROM meta WHERE k=?", "handoff_page:" + card);
-  record(c, null, "handoff", "hub", {}, String(card));
+export function refreshHandoff(c: Ctx, card: string) {
+  record(c, null, "handoff", "hub", {}, card);
+}
+
+// A task can change the card even before it takes the places, as when it declines.
+// A session's new agreements and conversations matter only while it still holds them.
+export function refreshFor(c: Ctx, addresses: string[], question = false) {
+  for (const row of rows(
+    c,
+    `WITH changed AS (SELECT value FROM json_each(?))
+    SELECT DISTINCT card FROM handoffs WHERE closed IS NULL AND
+    (task IN changed OR (moved IS NULL AND address IN changed))`,
+    JSON.stringify(addresses),
+  )) {
+    // Questions come first, even if the owner left a long card on a later page.
+    if (question) c.sql.exec("DELETE FROM meta WHERE k=?", "handoff_page:" + row.card);
+    refreshHandoff(c, String(row.card));
+  }
 }
 
 export function ask(
@@ -611,7 +625,6 @@ export function ask(
   );
   const task = get(c, taskId)!;
   record(c, task, "asked", `agent:${agent}`, { question: task.question, approval });
-  refreshHandoff(c, task);
   return { ok: true, task };
 }
 
@@ -627,7 +640,6 @@ export function answer(c: Ctx, taskId: string, by: Actor, text: string, inThread
   c.sql.exec("UPDATE tasks SET state = 'working', question = NULL, updated_at = ? WHERE id = ?", c.now(), taskId);
   const task = get(c, taskId)!;
   record(c, task, "answered", by, { text, ...(inThread && { inThread }) });
-  refreshHandoff(c, task);
   if (t.lease) {
     heard(c, t, t.lease.holder);
     deliver(c, t.lease.holder, "answer", taskId, { question: t.question, text, by });
@@ -647,7 +659,6 @@ export function close(c: Ctx, t: Task, state: TerminalState, result: string, act
   if (!changed) return task;
   record(c, task, state, actor, { result });
   revokeForTask(c, t.id);
-  refreshHandoff(c, t);
   // Whoever opened it hears how it ended, if that was an agent. A person sees it in Slack. `parent` says which
   // task it was opened under, so a host can give the news to the run of that task.
   if (t.createdBy.startsWith("agent:"))
@@ -780,10 +791,7 @@ export function tick(
     record(c, t, "lease_expired", "hub", { holder: t.lease!.holder, epoch: t.lease!.epoch });
     const to = reoffer(c, get(c, t.id)!),
       again = get(c, t.id)!;
-    if (to && !isTerminal(again.state)) {
-      offer(c, again, to, true);
-      refreshHandoff(c, again);
-    }
+    if (to && !isTerminal(again.state)) offer(c, again, to, true);
   }
   // A task held back for other tasks is not closed for being idle: the wait is not its own. Nor is one that
   // someone holds and has asked a person about: it goes on whenever the answer comes.

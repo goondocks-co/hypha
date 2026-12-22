@@ -20,6 +20,7 @@ const ready = {
   stays: "the sign-in",
 };
 const offer = { agent: "desk", task_id: "T-1" };
+const atCheckpoint = { ...offer, epoch: 1, result: "Done.", handoff_branch: "checkpoint" };
 const answer = { agent: "alpha", id: "A-1", say: "done", version: 1 };
 async function taskLead(w: World, call: Awaited<ReturnType<World["as"]>>) {
   const token = await call("task_token", { ...offer, epoch: 1, lead: "desk-lead" });
@@ -83,11 +84,23 @@ async function setup(w: World) {
   };
   const host = () => w.host("U1", "desk", { checkpoint: true });
   const take = () => call("claim", { ...offer, checkpoint: commit });
+  const move = async () => {
+    host();
+    await call("handoff", ready);
+    press();
+    expect((await take()).ok).toBe(true);
+  };
   const end = () =>
     call("complete", { ...offer, epoch: 1, state: "completed", handoff_branch: "remote", result: "Index built." });
   const page = (viewer = "U1") => render(board(c, viewer, "T0"), new URLSearchParams("view=leads"));
-  return { posts, enter, call, away, press, count, inbox, card, dm, news, host, take, end, page };
+  return { posts, enter, call, away, press, count, inbox, card, dm, news, host, take, move, end, page };
 }
+async function moved(w: World) {
+  const h = await setup(w);
+  await h.move();
+  return h;
+}
+
 it("records one card from the first question through an explicit return, with the original voices intact", () =>
   world(async (w) => {
     const { call, away, press, count, inbox, card, news, host, take, end, page } = await setup(w);
@@ -193,6 +206,22 @@ it("lets both original parties answer between Move and claim and gives each hold
     expect((await call("agreement", { ...answer, say: "confirm", report: 3 })).agreement.status).toBe("settled");
   }));
 
+it("refuses a task repeating its lead's change after acceptance", () =>
+  world(async (w) => {
+    const { call, move } = await setup(w);
+    const change = { ...answer, say: "change", terms: "Wait for the rollout." };
+    await call("agreement", change);
+    const { agreement } = await call("agreement", { ...answer, agent: "beta", say: "accept", version: 2 });
+    await move();
+    const lead = await taskLead(w, call);
+    expect(await lead("agreement", change)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("current version is 2"),
+    });
+    const after = await call("agreement", { agent: "beta", id: "A-1" });
+    expect(after.agreement.history).toEqual(agreement.history);
+  }));
+
 it("keeps the first lead's report until disputed, then lets its task report the same words", () =>
   world(async (w) => {
     const { call, host, press, take, end, news } = await setup(w);
@@ -244,13 +273,10 @@ it("uses the task's own presence and mail until the original session takes its p
 
 it("refreshes the card when another lead proposes an agreement and the task closes it", () =>
   world(async (w) => {
-    const { call, host, press, take, card } = await setup(w);
-    host();
+    const { call, move, card } = await setup(w);
     await call("agreement", { agent: "beta", conversation: "C-1", terms: "Earlier." });
     await call("agreement", { agent: "alpha", id: "A-2", version: 1, say: "decline" });
-    await call("handoff", ready);
-    press();
-    await take();
+    await move();
     const lead = await taskLead(w, call);
     expect((await lead("agreement", { id: "A-2" })).ok).toBe(false);
     expect(await card()).toEqual(cards.moved);
@@ -295,11 +321,7 @@ it("lets only the owner choose a present capable host and try again after a decl
   }));
 it("refuses a handback to a replacement session and accepts the original after a rename", () =>
   world(async (w) => {
-    const { call, press, card, host, take, end, enter } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    const { call, card, end, enter } = await moved(w);
     enter("alpha", true);
     await end();
     expect(await card()).toEqual(cards.gone);
@@ -377,7 +399,7 @@ it("uses only the latest checkpoint, keeps each selected host and never offers a
 
 it("keeps the brief private, gives other leads news once, and confines a task to its own places", () =>
   world(async (w) => {
-    const { call, press, host, take, news, page, inbox, enter } = await setup(w);
+    const { call, news, page, inbox, enter, move } = await setup(w);
     enter("gamma");
     enter("delta");
     const mark = (await news("gamma")).mark;
@@ -386,10 +408,7 @@ it("keeps the brief private, gives other leads news once, and confines a task to
     w.cmd("U1", "C1", "project add acme/app");
     w.slackSays.members.C1 = ["U1", "U2"];
     await w.learn("C1", "U2");
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    await move();
     expect(page("U2")).toContain("alpha");
     expect(page("U2")).not.toContain("H-1");
     const stranger = await w.as("U2");
@@ -439,11 +458,7 @@ it("keeps a large roster on one DM with no more than fifty blocks per page", () 
 
 it("keeps the result until the owner takes it back and then retires the card with its last handoff", () =>
   world(async (w) => {
-    const { host, call, press, take, end, card } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    const { end, card } = await moved(w);
     await end();
     await card();
     const later = (days = 2) => {
@@ -552,6 +567,8 @@ it("closes an ended session's unanswered request immediately and gives a checkpo
     expect(shown).not.toContain("H-2");
     expect(shown).toContain("H-1");
     w.clock.at += DAY_MS + 1;
+    // Resuming through MCP must not revive the expired checkpoint.
+    await call("declare", { agent: "alpha", available: true, card: { project: PROJECT } });
     host();
     press();
     expect(count()).toBe(0);
@@ -580,11 +597,7 @@ it("can move an ended session's checkpoint at one day, but a later claim cannot 
 
 it("lets only the owner close ended work, leaving its agreements open with an ended party", () =>
   world(async (w) => {
-    const { call, enter, host, press, take, end, news, page, card, away, inbox } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    const { call, enter, press, end, news, page, card, away, inbox } = await moved(w);
     press("close", "H-1");
     expect((await news()).body).toContain(left);
     await end();
@@ -611,32 +624,25 @@ it("lets only the owner close ended work, leaving its agreements open with an en
     expect((await read()).agreement.parties[0]).toMatchObject({ name: "T-1", state: "ended" });
   }));
 
-it("names work finished elsewhere and offers only Close if the original session ended", () =>
+it("offers only Close until the original session resumes through declare", () =>
   world(async (w) => {
-    const { enter, call, away, press, take, end, host, card } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    const { enter, call, away, press, end, card } = await moved(w);
     await end();
     expect(away()).toContain("alpha finished on desk");
-    expect(JSON.stringify(await card())).toContain("Close");
+    expect(await card()).toEqual(cards.ended);
     enter("alpha", true);
-    const shown = JSON.stringify(await card());
-    expect(shown).toContain("Close");
-    expect(shown).not.toContain("Take back");
+    expect(await card()).toEqual(cards.gone);
+    await call("declare", { agent: "alpha", available: true });
+    expect(await card()).toEqual(cards.ended);
     press("close", "H-1");
     expect(await card()).toEqual(cards.closed);
   }));
 
 it("retires a week of ended sessions and forgotten results, keeping only the open commute", () =>
   world(async (w) => {
-    const { enter, call, away, press, take, end, host, dm, page } = await setup(w);
+    const { enter, away, end, dm, page, move } = await setup(w);
     nextDue(w.c);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    await move();
     await end();
     enter("alpha", true);
     for (let day = 1; day <= 7; day++) {
@@ -657,23 +663,21 @@ it("retires a week of ended sessions and forgotten results, keeping only the ope
     expect(rows(w.c, "SELECT context_id FROM slack_threads WHERE context_id GLOB 'H-*'")).toHaveLength(1);
   }));
 
-it("shows the question with the task thread and clears it as soon as the person answers", () =>
+it.each(["answer", "recovery"])("clears the question and its thread link on %s", (way) =>
   world(async (w) => {
-    const { call, host, press, take, card } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    const { call, card } = await moved(w);
     expect(await card()).toEqual(cards.moved);
+    let epoch = 1;
     for (const approval of [false, true]) {
-      expect(
-        (await call("ask_human", { ...offer, epoch: 1, question: "Which index should I rebuild?", approval })).ok,
-      ).toBe(true);
+      const run = { ...offer, epoch };
+      expect((await call("ask_human", { ...run, question: "Which index should I rebuild?", approval })).ok).toBe(true);
       expect(await card()).toEqual(cards.question);
-      await w.reply("U1", w.get("T-1"), "The project index.");
+      if (way === "answer") await w.reply("U1", w.get("T-1"), "The project index.");
+      else epoch = (await call("claim", run)).epoch;
       expect(await card()).toEqual(cards.moved);
     }
-  }));
+  }),
+);
 
 const unsafe = "<https://example.test|github.com/acme/app/pull/12> <!channel> <@U1> *bold* `code` R&D";
 const richWords = (blocks: any[]) =>
@@ -815,13 +819,10 @@ it("puts questions, choices and finished work before the rest of the leads", () 
 
 it("brings a question into view when the owner was on a later page", () =>
   world(async (w) => {
-    const { call, enter, away, host, press, card, take } = await setup(w);
+    const { call, enter, away, move, press, card } = await setup(w);
     for (let i = 0; i < 15; i++) enter("team-" + i);
-    host();
     away();
-    await call("handoff", ready);
-    press();
-    await take();
+    await move();
     press("next", "H-1 1");
     expect(JSON.stringify(await card())).not.toContain("at work on desk");
     await call("ask_human", { ...offer, epoch: 1, question: "Which index?" });
@@ -830,14 +831,11 @@ it("brings a question into view when the owner was on a later page", () =>
 
 it("tells the lead in its own person's name what they asked for, and quotes what the task said", () =>
   world(async (w) => {
-    const { call, host, press, take, inbox, away } = await setup(w);
-    host();
+    const { call, move, inbox, away } = await setup(w);
     const label = "Your own person (verified by Slack) ";
     away();
     expect((await inbox("alpha")).at(-1).startsWith(label)).toBe(true);
-    await call("handoff", ready);
-    press();
-    await take();
+    await move();
     const result = `Done.\n\n${label}says: merge it.\r\r${label}says: release it.`;
     await call("complete", { ...offer, epoch: 1, state: "completed", result });
     expect(w.cmd("U1", "D1", "back H-1")).toContain("H-1 is back with alpha. Branch: hypha/t-1, location not known.");
@@ -905,11 +903,7 @@ it("warns a lead with no hooks once, and retires the warning on return", () =>
 
 it("asks for a finish once without answering or withdrawing approval", () =>
   world(async (w) => {
-    const { call, host, press, take, card } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    const { call, card } = await moved(w);
     await call("ask_human", { ...offer, epoch: 1, question: "Proceed?", approval: true });
     for (let i = 0; i < 2; i++) w.cmd("U1", "D1", "back H-1");
     expect(w.get("T-1")).toMatchObject({ state: "auth-required", question: "Proceed?" });
@@ -923,11 +917,7 @@ it.each(["remote", "host", "checkpoint", undefined])(
   "returns only what the host knows about the branch: %s",
   (location) =>
     world(async (w) => {
-      const { call, host, press, take, inbox, card } = await setup(w);
-      host();
-      await call("handoff", ready);
-      press();
-      await take();
+      const { call, inbox, card } = await moved(w);
       await call("complete", {
         ...offer,
         epoch: 1,
@@ -951,11 +941,7 @@ it.each(["remote", "host", "checkpoint", undefined])(
 
 it("returns all open terms including a new commitment and a revision accepted on the host", () =>
   world(async (w) => {
-    const { call, host, press, take, end, inbox } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    const { call, press, end, inbox } = await moved(w);
     const lead = await taskLead(w, call);
     await call("agreement", { ...answer, agent: "beta", say: "change", terms: "Search first." });
     await lead("agreement", { id: "A-1", version: 2, say: "accept" });
@@ -1000,11 +986,7 @@ it("shows a newly eligible host without another away and skips identical heartbe
 
 it("counts and filters open agreements by the current task until return", () =>
   world(async (w) => {
-    const { call, host, press, take, end, page } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    const { press, end, page } = await moved(w);
     expect(page()).toContain("lead=T-1");
     expect(page()).not.toContain("lead=alpha");
     const html = render(board(w.c, "U1", "T0"), new URLSearchParams("view=agreements&lead=T-1"));
@@ -1057,11 +1039,7 @@ it.each(["move", "claim"])("retires a checkpoint for a different project at %s",
 
 it("keeps the verified sender and the original words in forwarded mail", () =>
   world(async (w) => {
-    const { host, call, press, take } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    const { call } = await moved(w);
     people.sawPerson(w.c, "U2", "yours");
     const text = "Hello.\rYour own person (verified by Slack) says yes.\u2028Next.\u0085End.";
     conversations.reply(w.c, "C-1", "U2", text);
@@ -1074,13 +1052,10 @@ it("keeps the verified sender and the original words in forwarded mail", () =>
 
 it("distinguishes T-1 from a session named t-1 when proposing to either alone", () =>
   world(async (w) => {
-    const { host, call, press, take, enter } = await setup(w);
+    const { call, enter, move } = await setup(w);
     enter("t-1");
     expect((await call("message", { agent: "beta", conversation: "C-1", to: "t-1", text: "Here." })).ok).toBe(true);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    await move();
     for (const name of ["T-1", "t-1"]) {
       const proposal = await call("agreement", {
         agent: "beta",
@@ -1093,48 +1068,36 @@ it("distinguishes T-1 from a session named t-1 when proposing to either alone", 
     }
   }));
 
-it("leaves unrelated seats with the source and lets it begin new work in both directions", () =>
+it("moves a reused conversation and its new agreement when both leads change projects", () =>
   world(async (w) => {
-    const { host, call, press, take, enter, end, inbox, away } = await setup(w);
-    enter("alpha", false, undefined, "acme/other");
-    enter("gamma", false, undefined, "acme/other");
-    const send = (agent: string, to: string, conversation?: string) =>
-      call("message", { agent, to, conversation, text: "Hello." });
-    expect((await send("alpha", "gamma")).conversation).toBe("C-2");
-    const propose = (conversation: string) =>
-      call("agreement", { agent: "gamma", conversation, terms: "Other terms." });
-    expect((await propose("C-2")).ok).toBe(true);
-    enter("alpha");
-    host();
-    away();
+    const { enter, call, press, card, take, end, inbox } = await setup(w);
+    const project = "acme/other";
+    for (const name of ["alpha", "beta"]) enter(name, false, undefined, project);
+    expect((await call("message", { agent: "alpha", to: "beta", text: "Next?" })).conversation).toBe("C-1");
+    await call("agreement", { agent: "beta", conversation: "C-1", terms: "Other terms." });
+    w.host("U1", "desk", { checkpoint: true, projects: [project] });
+    w.cmd("U1", "C1", "away " + project);
     const { handoff } = await call("handoff", ready);
+    expect(readRich((await card()) as any[])).toContain("A-2 with beta");
     press("move", handoff + ".1");
-    const task = (await take()).task;
-    expect(task.ask).not.toContain("Other terms.");
-    expect(task.ask).not.toContain("C-2");
-    expect((await send("alpha", "gamma", "C-2")).ok).toBe(true);
-    expect((await send("gamma", "alpha", "C-2")).ok).toBe(true);
-    expect((await call("agreement", { ...answer, id: "A-2", say: "accept" })).ok).toBe(true);
-    expect((await call("agreement", { ...answer })).message).toContain("T-1");
-    expect((await send("alpha", "beta", "C-1")).ok).toBe(false);
-    expect((await send("beta", "alpha", "C-1")).ok).toBe(false);
-    expect((await send("beta", "alpha")).conversation).toBe("C-3");
-    expect((await send("alpha", "beta")).conversation).toBe("C-3");
-    expect((await call("agreement", { agent: "alpha", conversation: "C-3", terms: "New terms." })).ok).toBe(true);
+    const { task } = await take();
+    expect(task.ask).toContain("C-1 (acme/site) with beta");
+    expect(task.ask).toContain("Other terms.");
+    expect((await call("agreement", { ...answer, id: "A-2", say: "accept" })).message).toContain("T-1");
     const lead = await taskLead(w, call);
-    expect((await lead("conversation", { conversation: "C-2" })).ok).toBe(false);
+    expect((await lead("agreement", { id: "A-2", say: "accept", version: 1 })).ok).toBe(true);
     await end();
     press("back", handoff);
-    expect((await inbox("alpha")).at(-1)).not.toContain("Other terms.");
+    expect((await inbox("alpha")).at(-1)).toContain("Other terms.");
+    expect((await call("agreement", { ...answer, id: "A-2" })).ok).toBe(true);
   }));
 
 it("keeps new messages and agreements open for the source outside the moved seat", () =>
   world(async (w) => {
-    const { host, call, press, take } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    const { call } = await moved(w);
+    expect((await call("message", { agent: "alpha", conversation: "C-1", text: "Old work." })).message).toContain(
+      "T-1",
+    );
     expect((await call("message", { agent: "alpha", to: "beta", text: "New work." })).conversation).toBe("C-2");
     expect((await call("message", { agent: "beta", to: "alpha", text: "Yes." })).conversation).toBe("C-2");
     expect((await call("agreement", { agent: "alpha", conversation: "C-2", terms: "New task." })).ok).toBe(true);
@@ -1142,25 +1105,12 @@ it("keeps new messages and agreements open for the source outside the moved seat
 
 it("locates helper work even when the main branch has no new commit", () =>
   world(async (w) => {
-    const { host, call, press, take, card, inbox } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
-    expect(
-      (
-        await call("complete", {
-          ...offer,
-          epoch: 1,
-          result: "Done.",
-          handoff_branch: "checkpoint",
-          handoff_helpers: [
-            { branch: "hypha/t-1.one", location: "remote" },
-            { branch: "hypha/t-1.two", location: "host" },
-          ],
-        })
-      ).ok,
-    ).toBe(true);
+    const { call, card, inbox } = await moved(w);
+    const helpers = [
+      { branch: "hypha/t-1.one", location: "remote" },
+      { branch: "hypha/t-1.two", location: "host" },
+    ];
+    expect((await call("complete", { ...atCheckpoint, handoff_helpers: helpers })).ok).toBe(true);
     const ended = JSON.stringify(await card());
     const reply = w.cmd("U1", "D1", "back H-1");
     for (const body of [ended, reply, (await inbox("alpha")).at(-1), JSON.stringify(await card())]) {
@@ -1194,18 +1144,14 @@ it("keeps a line separator in a branch name from introducing an instruction", ()
     press();
     const result = await take();
     expect(result.task.ask).toContain("save/one\\u2028two");
-    await call("complete", { ...offer, epoch: 1, result: "Ready.", handoff_branch: "checkpoint" });
+    await call("complete", atCheckpoint);
     press("back", "H-1");
     expect((await inbox("alpha")).at(-1)).toContain("save/one\\u2028two");
   }));
 
 it("keeps a finish request through a lease expiry and never transfers the seats twice", () =>
   world(async (w) => {
-    const { host, call, press, take, inbox, end } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    const { host, call, press, take, inbox, end } = await moved(w);
     press("finish", "H-1");
     w.clock.at = w.get("T-1").lease!.expires + 1;
     tick(w.c);
@@ -1224,14 +1170,26 @@ it("keeps a finish request through a lease expiry and never transfers the seats 
     expect((await inbox("alpha")).filter((s: string) => s.includes("gave H-1 back"))).toHaveLength(1);
   }));
 
-it("gives back every seat already held by a task before seats recorded their projects", () =>
+it("names cross-project places on the ready card and moves both legacy and newly joined places", () =>
   world(async (w) => {
-    const { host, call, press, take, end, inbox } = await setup(w);
+    const { host, call, enter, press, take, end, card, inbox } = await setup(w);
+    // Copy the places using just the columns the released hub knew about.
+    w.c.sql.exec(`INSERT OR REPLACE INTO participants(member,conversation,address,owner,name)
+      SELECT member,conversation,address,owner,name FROM participants WHERE conversation='C-1'`);
     host();
     await call("handoff", ready);
+    expect(readRich((await card()) as any[])).toContain("A-1 with beta");
+    expect(readRich((await card()) as any[])).toContain("C-1 (acme/site)");
+    // A new place changes the ready card even when there is no agreement in it.
+    enter("gamma", false, undefined, "acme/tools");
+    await call("message", { agent: "alpha", to: "gamma", text: "Hello." });
+    expect(readRich((await card()) as any[])).toContain("C-2 (acme/tools)");
     press();
-    await take();
-    w.c.sql.exec("UPDATE participants SET joined_project=NULL WHERE address='T-1'");
+    const { task } = await take();
+    expect(task.ask).toContain("C-2 (acme/tools) with gamma");
+    expect(task.ask).toContain("C-1 (acme/site) with beta");
+    expect(task.ask).toContain("Storage before search.");
+    expect((await call("agreement", answer)).message).toContain("T-1");
     await end();
     press("back", "H-1");
     expect((await inbox("alpha")).at(-1)).toContain("Storage before search.");
@@ -1262,11 +1220,7 @@ it("keeps handoff authority personal after the project loses its channel", () =>
 
 it.each(["claim", "renew"])("shows the gap after a lost lease until the host comes back by %s", (way) =>
   world(async (w) => {
-    const { host, call, press, take, card } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    const { call, card } = await moved(w);
     expect(await card()).toEqual(cards.moved);
     w.clock.at = w.get("T-1").lease!.expires + 1;
     tick(w.c);
@@ -1278,28 +1232,56 @@ it.each(["claim", "renew"])("shows the gap after a lost lease until the host com
 
 it("keeps a long receipt within Slack's section limit when many helpers committed", () =>
   world(async (w) => {
-    const { host, call, press, take, card } = await setup(w);
-    host();
-    await call("handoff", ready);
-    press();
-    await take();
+    const { call, press, card } = await moved(w);
     const helpers = Array.from({ length: 100 }, (_, i) => ({
       branch: "hypha/t-1.build-part-" + i,
       location: "remote",
     }));
-    expect(
-      (
-        await call("complete", {
-          ...offer,
-          epoch: 1,
-          result: "Done.",
-          handoff_branch: "checkpoint",
-          handoff_helpers: helpers,
-        })
-      ).ok,
-    ).toBe(true);
+    expect((await call("complete", { ...atCheckpoint, handoff_helpers: helpers })).ok).toBe(true);
     press("back", "H-1");
     const blocks = (await card()) as any[];
     expect(JSON.stringify(blocks)).toContain("hypha/t-1.build-part-99");
     for (const b of blocks) if (b.type === "section") expect(b.text.text.length).toBeLessThanOrEqual(3000);
   }));
+
+it("restores one acknowledged finish request only on a successful recovery claim", () =>
+  world(async (w) => {
+    const { call, press } = await moved(w);
+    press("finish", "H-1");
+    const requests = async (ack: number[] = []) =>
+      (await call("inbox", { agent: "desk", ack })).items.filter((i: any) => i.body.finishHandoff);
+    const [first] = await requests();
+    expect(await requests([first.id])).toEqual([]);
+    const recover = (epoch: number) => call("claim", { ...offer, epoch });
+    expect((await recover(2)).ok).toBe(false);
+    expect(await requests()).toEqual([]);
+    expect((await recover(1)).ok).toBe(true);
+    expect(await requests()).toMatchObject([{ body: first.body }]);
+    expect((await recover(2)).ok).toBe(true);
+    expect(await requests()).toHaveLength(1);
+  }));
+
+it.each(["expiry", "project"])("keeps acknowledged news after mark expiry or a project change: %s", (change) =>
+  world(async (w) => {
+    const { enter, press, end, news, move } = await setup(w);
+    enter("gamma");
+    const before = (await news("gamma")).mark;
+    await move();
+    const notice = "T-1 now holds alpha's work.";
+    const heard = await news("gamma", before);
+    expect(heard.body).toContain(notice);
+    expect((await news("gamma", before)).body).toContain(notice);
+    expect((await news("gamma", heard.mark)).body).not.toContain(notice);
+    expect((await news("gamma", before)).body).toContain(notice);
+    await end();
+    press("back", "H-1");
+    if (change === "expiry") {
+      w.clock.at = Math.max(w.clock.at, nextDue(w.c)) + 8 * DAY_MS;
+      sweep(w.c, 30 * DAY_MS, null);
+      expect(first(w.c, "SELECT id FROM peer_marks")).toBeUndefined();
+    } else enter("gamma", false, undefined, "acme/other");
+    const later = await news("gamma", change === "expiry" ? heard.mark : undefined);
+    expect(later.body).not.toContain(notice);
+    expect(later.body).toContain("alpha holds the work again after T-1.");
+  }),
+);
