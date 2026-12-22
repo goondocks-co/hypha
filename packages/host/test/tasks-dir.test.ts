@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { leftElsewhere, tasksDirOf } from "../src/tasks-dir";
@@ -49,4 +49,33 @@ test("guesses nothing when the note cannot be read", () => {
     writeFileSync(join(state, "tasks", "hub.json"), text);
     expect(() => tasksDirOf(state, one)).toThrow();
   }
+});
+
+test("goes by the note in a folder, not by its name", () => {
+  const state = made(),
+    two = { ...one, hub: "https://two.example.test" },
+    first = tasksDirOf(state, one),
+    second = tasksDirOf(state, two);
+  // The first is taken away: the other hub's stays its own, and does not begin anew in `tasks`.
+  rmSync(first, { recursive: true });
+  expect(tasksDirOf(state, two)).toBe(second);
+  expect(tasksDirOf(state, one)).toBe(first);
+  // Each put back in the other's place, by hand.
+  renameSync(first, `${first}.aside`);
+  renameSync(second, first);
+  renameSync(`${first}.aside`, second);
+  expect(tasksDirOf(state, two)).toBe(first);
+  expect(tasksDirOf(state, one)).toBe(second);
+  // A third's folder where this one's would go is not taken.
+  writeFileSync(join(second, "hub.json"), JSON.stringify({ hub: "https://three.example.test", workspace: "T1" }));
+  writeFileSync(join(first, "hub.json"), JSON.stringify(one));
+  expect(() => tasksDirOf(state, two)).toThrow("another's");
+});
+
+test("tells of a saved answer to another hub's task that has no folder", () => {
+  const state = made(),
+    first = tasksDirOf(state, one),
+    second = tasksDirOf(state, { ...one, workspace: "T2" });
+  writeFileSync(join(first, "T-1.mail.json"), "{}");
+  expect(leftElsewhere(state, second)).toEqual([first]);
 });
