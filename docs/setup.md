@@ -599,17 +599,38 @@ harness keeps its plugins in the same folder as its sign-in.
 - **Never from a checkout**: a host that runs from a checkout is updated with git, as
   [CONTRIBUTING.md](../CONTRIBUTING.md) says; `hypha-host update` there only says so.
 
-Only the `hypha-host` program is updated this way. A plugin is updated by its harness (see
-[Claude Code](#claude-code) and [Codex](#codex), which say how), and a hub by whoever deployed it (part 1).
-A plugin seldom has to be: it holds nothing that decides what a session does. Its hooks, its commands and its
+The same updater then keeps the Claude Code plugin current (see "The plugin in Claude Code" below). The
+Codex plugin is updated by you ([Codex](#codex) says how), and a hub by whoever deployed it (part 1). A
+plugin seldom matters: it holds nothing that decides what a session does. Its hooks, its commands and its
 skill each call `hypha-host`, and what a session is told of Hypha is the program's too: in Claude Code a hook
 of the plugin gives it to the session when the skill is loaded, and `hypha-host session guide --harness
 claude` (or `codex`) prints it anywhere. So a session that is open while the program is updated goes on with
 the new program from its next prompt. In Claude Code a session that has read that guidance is told there,
 once, when it has changed, and has the new text by loading the skill again, which it does itself; a Codex
-thread has the newest the next time it loads the skill. Nothing is restarted and no plugin is loaded again.
-A release's `hypha-host` works with the hub of the release before it, so a host that moves ahead of its hub
+thread has the newest the next time it loads the skill. None of that needs anything restarted or a plugin
+loaded again. A release's `hypha-host` works with the hub of the release before it, so a host that moves ahead of its hub
 goes on working.
+
+**The plugin in Claude Code.** Once the program is the newest on its channel, the updater, and a
+`hypha-host update` you type, bring Hypha's plugin in Claude Code to the release its marketplace gives, with
+Claude Code's own `claude plugin marketplace update hypha` and `claude plugin update hypha@hypha` (for your
+own install, `--scope user`). You do not need to turn on auto-update in Claude Code.
+
+- It does so only for a plugin that is installed for you (user scope), turned on, and from the marketplace
+  named `hypha` fetched from a repository. It installs nothing, turns nothing on, touches no other plugin or
+  marketplace, and leaves a marketplace that is a folder on your machine alone.
+- It never takes the plugin past the program: a marketplace that names a newer release than your
+  `hypha-host` is left until the program is there.
+- It accepts nothing for you. Where Claude Code wants a confirmation, or an update fails, the plugin stays as
+  it is and the line says what to type.
+- It acts on the Claude Code of the environment it runs in: your default folder, or the one
+  `CLAUDE_CONFIG_DIR` names there. A plugin installed in another account's folder is updated by the commands
+  under [Claude Code](#claude-code), run for that folder.
+- A session that is already open keeps the plugin it started with until you start it again or type
+  `/reload-plugins` in it.
+- What it did is said beside the program's update: a `Claude Code plugin:` line from `hypha-host update`,
+  `hypha-host update --check` and a session's status, and on the host's page. Turning automatic updates off
+  turns this off in the background too; `hypha-host update` still does it.
 
 **By hand.** `hypha-host update` moves to the newest release now, the same way; `hypha-host update --check`
 only says whether there is one, and `hypha-host --version` says which this is. The running host then moves to
@@ -883,18 +904,16 @@ for a task opened under it; left longer than that, it lapses and the task is off
 0.7.0 gives a session two minutes.)
 
 The plugin you get is the newest release's: the marketplace names that release's tag, and a pre-release
-does not change it. You seldom need a newer one (see "Updating a host": what a session does and is told comes
-from `hypha-host`, which updates itself), and a release's notes say when the plugin's own files changed. To
-take a new release of the plugin, in a shell, refresh its marketplace and update the plugin:
+does not change it. You do nothing to keep it current: once `hypha-host` has updated itself, it brings the
+plugin to the marketplace's release with Claude Code's own commands (see "Updating a host"). It looks once a
+day, so a new plugin can follow the program by up to a day; `hypha-host update` does both at once. To do it
+yourself, for a plugin it leaves alone or where it says it could not, in a shell:
 
     claude plugin marketplace update hypha
     claude plugin update hypha@hypha
 
-then `/reload-plugins` in a session that is open, or start a new one. Claude Code does this by itself once
-you turn it on for the marketplace, which is off for one you added yourself: `/plugin`, the **Marketplaces**
-tab, `hypha`, turn auto-update on. It then looks some minutes after a session's first message, and the new
-plugin loads at the next launch or `/reload-plugins`. Updating the host or the hub does
-not do this. The plugin needs a `hypha-host` of its own release or a later one: a session whose `hypha-host`
+then `/reload-plugins` in a session that is open, or start a new one. Updating the hub does not update any
+plugin. The plugin needs a `hypha-host` of its own release or a later one: a session whose `hypha-host`
 is older says so when it starts, and `hypha-host update` brings the newest. A `hypha-host` or a plugin too
 old for its hub says so too, with the command to run.
 
@@ -953,10 +972,11 @@ release's tag, and the plugin carries the release's version. To take a new relea
     codex plugin marketplace upgrade hypha
     codex plugin add hypha@hypha
 
-If the hooks changed, review them in Codex. Start a new session afterwards. Codex's documentation names no
-way to have it do this by itself. You seldom need to: as with Claude Code, what a session does and is told
-comes from `hypha-host`, which updates itself, and a release's notes say when the plugin's own files changed. Updating the host or the hub
-does not do this. The plugin needs a `hypha-host` of its own release or a later one: a session whose
+If the hooks changed, review and trust them with `/hooks`. Start a new session afterwards. Unlike the
+Claude Code plugin, `hypha-host` does not do this for you: Codex runs a changed hook only after you have
+reviewed it, so an update made by itself could turn Hypha's hooks off until you noticed. You seldom need a
+newer plugin: what a session does and is told comes from `hypha-host`, which updates itself, and a release's
+notes say when the plugin's own files changed. Updating the host or the hub does not update it. The plugin needs a `hypha-host` of its own release or a later one: a session whose
 `hypha-host` is older says so when it starts, and `hypha-host update` brings the newest.
 
 **MCP only.** For manual participation, run just the `codex mcp add` command, then use the

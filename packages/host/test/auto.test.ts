@@ -503,6 +503,27 @@ it("has a running host move to a new program only when nothing is in hand, once,
   expect(logs.at(-1)).toContain("stopping, to be started again from it");
   expect(kept.waiting()).toBeNull();
 
+  // While the update that put it there is still at work (it has the plugin to see to), it stays: where the
+  // system ends what a host started, going now would end it.
+  let working = true,
+    went = 0;
+  const after = mover({
+    same: () => false,
+    idle: () => true,
+    updating: () => working,
+    kept: true,
+    go: () => went++,
+    log: (t) => logs.push(t),
+  });
+  for (let n = 0; n < 3; n++) after.look();
+  expect(went).toBe(0);
+  expect(logs.at(-1)).toBe(
+    "a newer hypha-host is in place; this host moves to it once the update at work here is done",
+  );
+  working = false;
+  after.look();
+  expect(went).toBe(1);
+
   // Where what starts it again does so only at set times (Windows), it stops just before one, and not sooner.
   let soon = false,
     left = 0;

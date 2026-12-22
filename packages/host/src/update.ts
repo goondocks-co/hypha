@@ -52,6 +52,9 @@ export function pick(releases: unknown, channel: Channel): string | null {
   return best;
 }
 
+/** Is this written as a release is? */
+export const isRelease = (version: string): boolean => parts(version) !== null;
+
 /** The file a release holds for this kind of machine. Null: there is none. */
 export function asset(platform: string = process.platform, arch: string = process.arch): string | null {
   const os =
@@ -62,16 +65,14 @@ export function asset(platform: string = process.platform, arch: string = proces
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
-/** The newest version on the channel, asked of GitHub. Beta reads the newest 100 releases, GitHub's largest page. */
-export async function latest(channel: Channel, fetchFn: Fetch = fetch): Promise<string> {
+/** GitHub's list of releases: the newest 100, its largest page. */
+async function releases(fetchFn: Fetch): Promise<unknown> {
   const r = await fetchFn(`https://api.github.com/repos/${REPO}/releases?per_page=100`, {
     headers: { accept: "application/vnd.github+json", "user-agent": "hypha-host" },
     signal: AbortSignal.timeout(15_000),
   });
   if (!r.ok) throw new Error(`GitHub answered ${r.status} when asked for Hypha's releases`);
-  const v = pick(await r.json(), channel);
-  if (!v) throw new Error(`There is no release on the ${channel} channel yet`);
-  return v;
+  return r.json();
 }
 
 /**
@@ -154,6 +155,8 @@ export interface Outcome {
   note: string;
   /** The newest release seen on the channel, when GitHub could be asked. */
   latest?: string;
+  /** The newest stable release seen with it, when there is one: the one a plugin marketplace gives. */
+  release?: string;
 }
 
 export interface Want {
@@ -211,11 +214,22 @@ async function sha256(file: string): Promise<string> {
 }
 
 export async function update(w: Want): Promise<Outcome> {
+  let release: string | null = null;
+  const r = await move(w, (all) => void (release = pick(all, "stable")));
+  return release ? { ...r, release } : r;
+}
+
+/** `update`, telling `seen` the list of releases it read. */
+async function move(w: Want, seen: (releases: unknown) => void): Promise<Outcome> {
   const fetchFn = w.fetchFn ?? fetch,
     on = w.channel === "beta" ? " on the beta channel" : "";
   let found: string;
   try {
-    found = await latest(w.channel, fetchFn);
+    const all = await releases(fetchFn),
+      newest = pick(all, w.channel);
+    if (!newest) throw new Error(`There is no release on the ${w.channel} channel yet`);
+    seen(all);
+    found = newest;
   } catch (e) {
     return { ok: false, updated: false, note: `${(e as Error).message}. Nothing was changed.` };
   }

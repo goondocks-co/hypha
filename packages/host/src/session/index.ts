@@ -854,7 +854,9 @@ async function status(d: SessionDriver, args: string[], io: Io): Promise<number>
     session = args.find((a) => a && !/^https?:\/\//.test(a)) ?? d.current(io.env).session,
     say = (line: string) => io.out(line + "\n");
   say(`Program: hypha-host ${VERSION}, protocol ${PROTOCOL_VERSION}, at ${process.execPath}`);
-  say(updates({ built: BUILT }).line);
+  const current = updates({ built: BUILT });
+  say(current.line);
+  if (current.plugin) say(current.plugin.line);
   say(
     Bun.which("git") ? "Tools: git (found)" : "Tools: git is missing, so a project is known by its folder's name only",
   );

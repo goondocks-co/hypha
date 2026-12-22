@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ticked } from "../src/accounts";
+import type { Plugin } from "../src/claude-plugin";
 import { driverFor } from "../src/drivers";
 import { defaults } from "../src/config";
 import { models } from "../src/models";
@@ -42,6 +43,7 @@ const facts = {
   version: "0.1.0",
   updates: "Updates: automatic.",
   updateFailed: null,
+  plugin: null as Plugin | null,
   newer: null,
   hub: "0.5.0",
   hubOld: null,
@@ -162,6 +164,24 @@ describe("the host's own page, as a browser runs it", () => {
     cfg.limits.tasks = 6;
     await look();
     expect($("tasks").value).toBe("6");
+  });
+
+  it("says how the Claude Code plugin stands beside the program, and raises one that was not updated", async () => {
+    const fact = () => $("facts").textContent ?? "",
+      raised = () => $("issues").textContent ?? "";
+    await look();
+    expect(fact()).not.toContain("Claude Code plugin");
+    facts.plugin = { state: "current", line: "Claude Code plugin: 0.18.0, current." };
+    await look();
+    expect(fact()).toContain("Claude Code pluginCurrent0.18.0, current.");
+    expect(raised()).not.toContain("Claude Code plugin");
+    const line = "Claude Code plugin: still 0.17.1: type claude plugin update hypha@hypha";
+    facts.plugin = { state: "failed", line };
+    await look();
+    expect(fact()).toContain("Not updated");
+    expect(raised()).toContain("Claude Code plugin was not updated");
+    expect(raised()).toContain(line);
+    facts.plugin = null;
   });
 
   it("keeps a change made while a save is on its way, and says that it is not saved", async () => {
