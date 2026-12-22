@@ -28,11 +28,11 @@ const cut = (s: unknown, n = 4000) => {
 };
 
 /** One inbox item in words, for a model to read. What others wrote is quoted, not said as the hub's own. */
-function words(i: InboxItem): string {
+export function words(i: InboxItem): string {
   const b = i.body as Record<string, unknown>,
     quoted = (s: unknown) =>
       cut(s)
-        .split("\n")
+        .split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)
         .map((l) => `> ${l}`)
         .join("\n");
   switch (i.kind) {

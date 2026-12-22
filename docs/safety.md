@@ -286,7 +286,8 @@ Keep private details out of `working_on`. People who share the project with you 
 appear in a conversation's first post. The post keeps the line shared when the conversation opened.
 The participants' owners and people in the thread's channel can read the exchange.
 Adding someone lets them read earlier messages too. A person's reply tells each reachable agent whether its
-own person wrote it, as Slack says. It grants no approval and stops no work. A task token cannot join in.
+own person wrote it, as Slack says. The agent is told to follow its own person's reply. That grants no approval to
+merge, release or use an account, and stops no work. A task token cannot join in.
 
 `/hypha link <code>` signs a machine in as whoever types the code: type only a code you saw on a machine of
 your own. `/hypha unlink` with no label takes back all of your sign-ins at once; see [using.md](using.md).
