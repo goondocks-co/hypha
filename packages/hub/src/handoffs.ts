@@ -66,6 +66,15 @@ function close(
   if (h.moved) settle(c, h, "handoff_closed", by);
   else if (h.task && !isTerminal(h.task.state)) tasks.stop(c, h.task.id, "hub", reason);
   c.sql.exec("UPDATE inbox SET acked=1 WHERE agent=? AND conversation=?", h.address, h.id);
+  // Whatever it was told before is gone from its inbox, and it may not have read it.
+  if (h.moved)
+    notify(
+      c,
+      h,
+      h.name,
+      h.address,
+      `${h.id} is closed. Your work moved to ${h.task!.id}, which has ended (${h.task!.state}), and was not given back to you. Do not continue it, and do not answer for its agreements. Ask your person if you think it should go on.`,
+    );
   tasks.refreshHandoff(c, h.card);
 }
 
@@ -464,6 +473,13 @@ function where(h: Handoff) {
         : `${branch}, location not known. Check ${t.assignee} before continuing from ${checkpoint}`;
   return [main, ...helpers].join(". ");
 }
+/** The tasks opened under the one that took the work, and those among them that have not ended yet. */
+function under(c: Ctx, t: Task) {
+  const all = tasks.thread(c, t.contextId).filter((x) => x.id !== t.id);
+  return { all, open: all.filter((x) => !isTerminal(x.state)).map((x) => x.id) };
+}
+const stopping = (ids: string[]) =>
+  `${tasks.listed(ids)} ${ids.length === 1 ? "was opened under it and has" : "were opened under it and have"} not ended yet. Take the work back after that.`;
 const finishRequest = "Bring your branch up to date and finish. I want to take this work back.";
 function finish(c: Ctx, t: Task) {
   tasks.deliver(c, t.assignee!, "message", t.id, { from: "Your person", text: finishRequest, finishHandoff: true });
@@ -491,10 +507,19 @@ export function back(c: Ctx, owner: string, id: string, action?: string) {
     tasks.refreshHandoff(c, h.card);
     return "The previous session ended. Resume it before taking this back.";
   }
+  const { all, open: running } = under(c, t);
+  if (running.length) {
+    tasks.refreshHandoff(c, h.card);
+    return stopping(running);
+  }
   const returned = change(c, h, true);
   const current = open(c, h, h.address).filter((a) => returned.has(a.id));
   const text = `Your own person (verified by Slack) gave ${h.id} back to you. Moving it approved the next steps you named, and nothing beyond them. Branch: ${where(h)}. Check your local changes before continuing.${reportAdvice(current)} ${t.id} ended as ${t.state}:\n${quote(t.result || "No result given.")}`;
-  notify(c, h, h.name, h.address, [text, ...current.map(agreements.introduction)].join("\n"));
+  const parts = all.map(
+    (x) =>
+      `${x.id} was opened under it and ended as ${x.state}. What it committed is on ${branchOf(x.id)}, from ${x.assignee ?? "no host"}. get_task gives its whole result:\n${quote((x.result || "No result given.").slice(0, 500))}`,
+  );
+  notify(c, h, h.name, h.address, [text, ...parts, ...current.map(agreements.introduction)].join("\n"));
   return escape(
     `${h.id} is back with ${h.name}. Branch: ${where(h)}. ${t.id} ${t.state}: ${t.result || "No result given."}`,
   );
@@ -545,7 +570,9 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
         else lines.push(["Result:", t.state]);
         lines.push(["Branch:", where(h)]);
         const buttons = [];
-        if (h.ended) lines.push("The previous session ended. Resume it before taking this back.");
+        const { open: running } = under(c, t);
+        if (running.length) lines.push(stopping(running));
+        else if (h.ended) lines.push("The previous session ended. Resume it before taking this back.");
         else {
           lines.push(`Take back returns the work and open agreements to ${h.name}.`);
           buttons.push(button("Take back", "back", h.id));
@@ -610,17 +637,21 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
   return { priority, body, choice };
 }
 
-/** The card in words, for a screen reader and a notification: Slack reads a message's text there, not its blocks. */
-export function spoken(card: Block[]) {
-  const said = card.flatMap((b: any) =>
+const words = (card: Block[]): string[] =>
+  card.flatMap((b: any) =>
     b.type === "section"
       ? [b.text.text]
-      : b.type === "rich_text"
-        ? [escape(b.elements[0].elements.map((e: { text: string }) => e.text).join(""))]
-        : [],
+      : b.type === "context"
+        ? [b.elements.map((e: { text: string }) => e.text).join(" · ")]
+        : b.type === "rich_text"
+          ? [escape(b.elements[0].elements.map((e: { text: string }) => e.text).join(""))]
+          : [],
   );
+
+/** The card in words, for a screen reader and a notification: Slack reads a message's text there, not its blocks. */
+export function spoken(card: Block[]) {
   let text = "Your handoffs";
-  for (const s of said) {
+  for (const s of words(card)) {
     // Slack asks for at most 4,000 characters. A part that does not fit is left to the card, never cut in two.
     if (text.length + s.length > 3900) return text + "\nOpen the card for the rest.";
     text += "\n" + s;
@@ -643,7 +674,9 @@ export function blocks(c: Ctx, card: string, when: When, thread: Thread) {
     )
     .sort((a, b) => a.priority - b.priority);
   if (!entries.length) return [section("No open handoffs.")];
-  // Reserve room for the explanation, Move all and navigation within Slack's fifty blocks.
+  // Reserve room for the explanation, Move all and navigation within Slack's fifty blocks, and in the text that
+  // is read aloud: a lead that is only on the card could be moved by someone who never heard what it proposes.
+  const aloud = (body: Block[]) => words(body).join("\n").length;
   const pages: { body: Block[]; ready: string[] }[] = [];
   function next() {
     const page = { body: [] as Block[], ready: [] as string[] };
@@ -652,7 +685,8 @@ export function blocks(c: Ctx, card: string, when: When, thread: Thread) {
   }
   let page = next();
   for (const e of entries) {
-    if (page.body.length && page.body.length + e.body.length > 47) page = next();
+    if (page.body.length && (page.body.length + e.body.length > 47 || aloud([...page.body, ...e.body]) > 3600))
+      page = next();
     for (const block of e.body) {
       if (page.body.length === 47) page = next();
       page.body.push(block);

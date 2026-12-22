@@ -665,6 +665,8 @@ export function close(c: Ctx, t: Task, state: TerminalState, result: string, act
       task.id,
     );
   record(c, task, state, actor, { result });
+  // Work that was moved is given back only once all that was opened under it has ended too.
+  if (t.contextId !== t.id) refreshFor(c, [t.contextId]);
   revokeForTask(c, t.id);
   // Whoever opened it hears how it ended, if that was an agent. A person sees it in Slack. `parent` says which
   // task it was opened under, so a host can give the news to the run of that task.

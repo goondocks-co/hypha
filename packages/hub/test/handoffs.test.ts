@@ -608,6 +608,8 @@ it("lets only the owner close ended work, leaving its agreements open with an en
     press("close", "H-1");
     expect(page()).not.toContain("H-1 moved");
     expect(await card()).toEqual(cards.closed);
+    // The first lead may not have read that the work had moved: closing leaves it a word of its own.
+    expect((await inbox("alpha")).at(-1)).toMatch(/^H-1 is closed\. Your work moved to T-1, .* Do not continue it/);
     expect((await news()).body).not.toContain(left);
     expect(w.cmd("U1", "D1", "back H-1")).toContain("No such");
     const read = () => call("agreement", { agent: "beta", id: "A-1" });
@@ -688,6 +690,56 @@ it("keeps a task whose handoff nobody ended until its host has had time to hear 
     expect(await heard()).toBe(false);
   }));
 
+it("gives the work back only once all that was opened under it has ended, and names what it left", () =>
+  world(async (w) => {
+    const { call, end, press, card, inbox } = await moved(w);
+    const lead = await taskLead(w, call);
+    expect(await lead("create_task", { ask: "Measure it.", parent_id: "T-1", assignee: "desk" })).toMatchObject({
+      ok: true,
+    });
+    expect(await call("claim", { agent: "desk", task_id: "T-2" })).toMatchObject({ ok: true });
+    await end();
+    expect(JSON.stringify(await card())).toContain("T-2 was opened under it and has not ended yet.");
+    expect(JSON.stringify(await card())).not.toContain('"back"');
+    expect(w.cmd("U1", "D1", "back H-1")).toContain("T-2 was opened under it");
+    press("back", "H-1");
+    expect(w.get("T-1").state).toBe("completed");
+    await call("complete", { agent: "desk", task_id: "T-2", epoch: 1, state: "canceled", result: "Half measured." });
+    // Its end alone brings the button.
+    expect(JSON.stringify(await card())).toContain('"back"');
+    press("back", "H-1");
+    const own = (await inbox("alpha")).at(-1);
+    expect(own).toContain(
+      "T-2 was opened under it and ended as canceled. What it committed is on hypha/t-2, from desk.",
+    );
+    expect(own).toContain("> Half measured.");
+  }));
+
+it("shows no more leads on a page than are read aloud with it", () =>
+  world(async (w) => {
+    const { enter, away, call, card, host, press, posts } = await setup(w);
+    host();
+    const names = ["alpha", ...Array.from({ length: 7 }, (_, i) => "team-" + i)];
+    for (const n of names.slice(1)) enter(n);
+    away();
+    for (const agent of names)
+      await call("handoff", { ...ready, agent, next: `${agent} next. `.repeat(40).trim(), stays: "x".repeat(500) });
+    const heard = new Set<string>();
+    for (let i = 0; i < names.length; i++) {
+      press("next", "H-1 " + i);
+      const blocks = JSON.stringify(await card()),
+        { text } = posts.at(-1);
+      expect(text.length).toBeLessThan(4000);
+      expect(text).not.toContain("Open the card for the rest.");
+      for (const n of names)
+        if (blocks.includes(`${n} next.`)) {
+          expect(text).toContain(`${n} next.`);
+          heard.add(n);
+        }
+    }
+    expect([...heard].sort()).toEqual([...names].sort());
+  }));
+
 it("says the whole card in words where Slack does not read its blocks", () => {
   const unsafe = "Rebuild <!channel> & index.";
   const long = Array.from({ length: 6 }, (_, i) => ({
@@ -701,9 +753,12 @@ it("says the whole card in words where Slack does not read its blocks", () => {
       elements: [{ type: "rich_text_section", elements: [{ text: "Next:" }, { text: " " + unsafe }] }],
     },
     { type: "divider" },
+    { type: "context", elements: [{ text: "H-1 · save/storage · aaaaaaa" }, { text: "Prepared today" }] },
     { type: "actions", elements: [] },
   ]);
-  expect(said).toBe("Your handoffs\n*alpha · ready to move*\nNext: Rebuild &lt;!channel&gt; &amp; index.");
+  expect(said).toBe(
+    "Your handoffs\n*alpha · ready to move*\nNext: Rebuild &lt;!channel&gt; &amp; index.\nH-1 · save/storage · aaaaaaa · Prepared today",
+  );
   const cut = handoffs.spoken(long);
   expect(cut.length).toBeLessThan(4000);
   expect(cut.endsWith("3\nOpen the card for the rest.")).toBe(true);
