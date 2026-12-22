@@ -248,6 +248,56 @@ describe("the recorded exchanges", () => {
       case "an older Claude Code plugin":
       case "an older Codex plugin":
         return;
+      case "open agreements":
+      case "agreement proposal":
+      case "agreement change":
+      case "agreement decline":
+      case "agreement accept":
+      case "agreement done":
+      case "agreement not_done":
+      case "agreement confirm":
+      case "agreement withdraw": {
+        await session();
+        await ann.post("/hook/declare", { ...listed, session: SESSION_TWO });
+        const me = "app-ann",
+          other = "app-ann-2",
+          conversation = "C-1";
+        await ann.call("message", { agent: me, to: other, text: "What has to land first?" });
+        const say = given.slice("agreement ".length);
+        const theirs = ["proposal", "done", "withdraw"].includes(say);
+        await ann.call("agreement", {
+          agent: theirs ? other : me,
+          conversation,
+          terms: "Wait for storage on main before integrating search.",
+        });
+        const answer = (agent: string, say: string, extra = {}) =>
+          ann.call("agreement", { agent, id: "A-1", version: 1, say, ...extra });
+        if (given === "open agreements") {
+          await answer(other, "accept");
+          await ann.call("agreement", { agent: other, conversation, terms: "Keep the old index until search ships." });
+          return;
+        }
+        if (say === "proposal") return;
+        if (theirs) await ann.call("inbox", { agent: me, ack: [2] });
+        if (say === "done") await answer(me, "accept");
+        if (say === "confirm" || say === "not_done") {
+          await answer(other, "accept");
+          await ann.call("inbox", { agent: me, ack: [3] });
+          await answer(me, "done");
+        }
+        await answer(
+          other,
+          say,
+          say === "change"
+            ? { terms: "Wait for the release." }
+            : say === "not_done"
+              ? { report: 1, note: "Only open." }
+              : say === "confirm"
+                ? { report: 1 }
+                : {},
+        );
+        return;
+      }
       case "peers at the start":
       case "work in a turn":
       case "work in a first turn":

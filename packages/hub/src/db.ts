@@ -234,6 +234,24 @@ const MIGRATIONS: string[] = [
   `,
   // A quiet day takes a lead out of peer news without a new mark. Remember its return even if nobody polled.
   `ALTER TABLE agents ADD COLUMN returned_at INTEGER;`,
+  // Party seats point to conversation members. The words and the speakers stay in the event log.
+  `
+  CREATE TABLE agreements (number INTEGER PRIMARY KEY AUTOINCREMENT, conversation TEXT NOT NULL, members TEXT NOT NULL, closed INTEGER NOT NULL DEFAULT 0);
+  CREATE INDEX by_conversation ON agreements(conversation, closed);
+  CREATE INDEX agreement_events ON events(json_extract(data,'$.agreement'), id) WHERE type='agreement';
+  `,
+  // The directory can lose a session before its conversations go away.
+  `
+  ALTER TABLE participants ADD COLUMN last_seen INTEGER;
+  ALTER TABLE participants ADD COLUMN last_project TEXT;
+  ALTER TABLE participants ADD COLUMN ended INTEGER NOT NULL DEFAULT 0;
+  `,
+  // Find a page of agreements before reading the statements of those on it.
+  `
+  ALTER TABLE agreements ADD COLUMN status TEXT NOT NULL DEFAULT 'waiting';
+  ALTER TABLE agreements ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX open_agreements ON agreements(closed,conversation);
+  `,
 ];
 
 export type Row = Record<string, SqlStorageValue>;
