@@ -1041,7 +1041,7 @@ waits in the background for a session is the program too, for hours, so an updat
 on Windows the running file is moved aside under a name nothing has and removed once nothing runs from it,
 and a background hook that finds the program at its path replaced ends, so the next one is the new program.
 
-The program keeps itself current, and nothing is installed to do it. Something of Hypha's that runs anyway (a
+The program keeps itself current, and the Claude Code plugin with it; nothing is installed to do it. Something of Hypha's that runs anyway (a
 host, or a session's first hook, which is all that runs on a machine with no host) looks at the age of one
 file, and at most once a day starts an updater apart from itself and carries on: a hook waits for nothing and
 asks the network nothing. An update that could not be made sets that file's age so that the next is started
@@ -1053,7 +1053,19 @@ restarted by anything Hypha starts: it sees that the file at its own path is ano
 running, waiting or being decided, and stops as if asked to; launchd, systemd or the task in Task Scheduler,
 which keep it running anyway, start it from the new file. Task Scheduler starts a stopped host only on every
 fifth minute, so on Windows the host stops in the seconds before one. A host nothing keeps running stays up
-and says a newer program is waiting. A program moves ahead of its hub and its plugins this way, so a
+and says a newer program is waiting. A host also waits while the updater still holds its lock, since a
+system that ends what a host started (systemd does) would end the updater with it.
+
+The updater then sees to the plugin, under the same lock. Claude Code updates a marketplace a person added
+only where they turned that on, so the program asks it to, with its own commands, for the person's own
+install of `hypha@hypha` from the marketplace in this repository, and only up to a release the program is not
+behind. That repository's marketplace names a release's tag, and the plugin at a tag has the tag's version;
+of another's nothing of the kind is known. The program reads the refreshed marketplace file to learn that
+release, writes no file of Claude Code's, and passes no flag that accepts anything. Claude Code cannot be
+held to what was read, so a release published in between can put the plugin ahead; that is said, and the next
+look brings the program up. Whatever becomes of it, the program's update stands. An updater that is ended
+takes Claude Code and its git with it. Codex is left to its
+person: it runs a changed hook only once reviewed. A program moves ahead of its hub and its plugins this way, so a
 release's program works with the hub and the plugins of the release before it. That hub is kept as text
 under the host's tests, which refuse a call it would not take and an answer it did not give. A hub says which
 release it is as it answers a connection; a host and a session's status read that, show it, and say in plain
