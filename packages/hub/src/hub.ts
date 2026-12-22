@@ -171,7 +171,8 @@ export class Hub extends DurableObject<Env> {
     return (this.showing = (async () => {
       let failed = false;
       try {
-        const operators = people.operators(this.env.OPERATORS, this.ctx.id.name ?? "");
+        const workspace = this.ctx.id.name ?? "";
+        const operators = people.operators(this.env.OPERATORS, workspace);
         do {
           this.more = false;
           await slack.project(
@@ -181,6 +182,7 @@ export class Hub extends DurableObject<Env> {
               this.projectingThread = context;
             },
             operators,
+            workspace,
           );
         } while (this.more);
       } catch (e) {

@@ -1,5 +1,6 @@
 // Ann asks before she leaves. The clock is held still so the words and the buttons can be compared in full.
-const plain = (text: string) => ({ type: "plain_text", text });
+const plain = (text: string) => ({ type: "plain_text", text, emoji: false });
+const formatted = (text: string) => ({ type: "mrkdwn", text, verbatim: true });
 const section = (text: string) => ({ type: "section", text: plain(text) });
 const button = (text: string, action_id: string, value: string) => ({
   type: "button",
@@ -9,13 +10,22 @@ const button = (text: string, action_id: string, value: string) => ({
 });
 const actions = (...elements: object[]) => ({ type: "actions", elements });
 const top = section(
-  "Moving work opens a task. It stops no process and gives no permission to merge, release or use an account.",
+  "Move offers the work to the host you choose without stopping the original session or granting permission to merge, release or use an account.",
 );
-const lead = "H-1 · alpha · acme/app\nStorage\nA-1 with beta";
+const divider = { type: "divider" };
 const at = "2027-01-15T08:00:00.000Z";
+const date = "<!date^1800000000^{date_short_pretty} at {time}|2027-01-15 08:00 UTC>";
 export const commit = "a".repeat(40);
-const prepared = lead + "\nPrepared " + at + ".";
-const ready = prepared + "\nCan go. save/storage at " + commit + "\nStays here: the sign-in";
+const lead = (state: string, extra: string[]) => [
+  divider,
+  { type: "section", text: formatted("*alpha · " + state + "*") },
+  section(["acme/app", "Storage", ...extra, "Open agreements: A-1 with beta"].join("\n")),
+];
+const leftBehind = "Left behind: the sign-in";
+const prepared = formatted("Prepared " + date);
+const checkpoint = plain("H-1 · save/storage · aaaaaaa");
+const ready = { type: "context", elements: [checkpoint, prepared] };
+const moved = { type: "context", elements: [checkpoint, prepared, formatted("Moved to T-1 on desk " + date)] };
 const move = (version: string) => [
   actions(
     {
@@ -28,59 +38,70 @@ const move = (version: string) => [
   ),
   actions(button("Move all with a chosen host", "move-all", version)),
 ];
-const moved = ready + "\nT-1 on desk holds this work since " + at + ".";
-const ended = moved + "\nT-1 completed. Index built. Branch: hypha/t-1.";
+const finished = (note: string) => [
+  ...lead("finished on desk", [
+    "Result (completed): Index built.",
+    "Branch: hypha/t-1",
+    note,
+    "Close leaves the agreements open with T-1 and gives nothing back.",
+  ]),
+  moved,
+];
+const close = button("Close", "close", "H-1");
 export const cards = {
-  waiting: [top, section(lead + "\nNo answer since " + at + ". Checkpoint and what stays are unknown.")],
-  stays: [top, section(prepared + "\nStays here. Needs the device.\nCheckpoint and what stays are unknown.")],
-  nowhere: [top, section(ready + "\nNone of your hosts here can take this project.")],
-  ready: [top, section(ready + "\nChoose a host and press Move to offer it this work."), ...move("H-1.1")],
+  waiting: [
+    ...lead("not answered yet", [
+      "If the session is asleep, type anything there so the lead reads the request and answers.",
+    ]),
+    { type: "context", elements: [plain("H-1"), formatted("Asked " + date)] },
+  ],
+  stays: [
+    ...lead("stays on this machine", ["Why: Needs the device."]),
+    { type: "context", elements: [plain("H-1"), prepared] },
+  ],
+  nowhere: [...lead("no host available", ["None of your hosts here can take this project.", leftBehind]), ready],
+  ready: [top, ...lead("ready to move", [leftBehind]), ready, ...move("H-1.1")],
   offered: [
-    top,
-    section(ready + "\nOffered T-1 to desk. alpha remains responsible until desk has the commit and claims it."),
+    ...lead("offered to desk", ["alpha remains responsible until desk has the commit and claims T-1.", leftBehind]),
+    ready,
   ],
   declined: [
     top,
-    section(
-      ready + "\nT-1: Missing commit. alpha remains responsible.\nChoose a host and press Move to offer it this work.",
-    ),
+    ...lead("ready to move", ["T-1: Missing commit. alpha remains responsible.", leftBehind]),
+    ready,
     ...move("H-1.2"),
   ],
-  moved: [
-    top,
-    section(moved + "\nAsk it to update its branch and finish."),
-    actions(button("Ask to finish", "finish", "H-1")),
+  moved: [...lead("at work on desk", [leftBehind]), moved, actions(button("Ask to finish", "finish", "H-1"))],
+  question: [
+    ...lead("waiting for your answer", ["Question: Which index should I rebuild?", leftBehind]),
+    { type: "section", text: formatted("<https://app.slack.com/client/T0/D1/thread/D1-1.1|Answer in T-1’s thread>") },
+    moved,
   ],
-  finishing: [top, section(moved + "\nAsked to update its branch and finish. Nothing returns automatically.")],
+  finishing: [
+    ...lead("at work on desk", ["Asked to update its branch and finish. Nothing returns automatically.", leftBehind]),
+    moved,
+  ],
   ended: [
-    top,
-    section(
-      ended +
-        "\nGive the work and its open commitments back to alpha.\nClose without giving anything back. Open agreements stay with the ended task T-1.",
-    ),
-    actions(button("Take back", "back", "H-1"), button("Close", "close", "H-1")),
+    ...finished("Take back returns the work and open agreements to alpha."),
+    actions(button("Take back", "back", "H-1"), close),
   ],
-  gone: [
-    top,
-    section(
-      ended +
-        "\nThe previous session ended. Resume it before taking this back.\nClose without giving anything back. Open agreements stay with the ended task T-1.",
-    ),
-    actions(button("Close", "close", "H-1")),
-  ],
-  returned: [section("No open handoffs.")],
+  gone: [...finished("The previous session ended. Resume it before taking this back."), actions(close)],
+  returned: [divider, section("H-1 · Back with alpha on hypha/t-1.")],
+  closed: [divider, section("H-1 · Closed. Open agreements stay with T-1.")],
 };
 export const request =
-  "Your person asks you to prepare a handoff with the handoff tool. Include your workers. Say what can travel and what stays here, or why you cannot go. Nothing moves until your person chooses a host and it takes the work.";
-export const successor = `Take over H-1 from alpha at save/storage (${commit}).
+  "Your person asks for a checkpoint. Commit unfinished work on a branch of your own and push that branch, even if you were told earlier to leave the work uncommitted. Never push to main for this. If the project forbids pushing, follow that rule and say why you cannot go. Use the handoff tool to say what can go and what stays here, or why you cannot go. Include your workers. Nothing moves until your person chooses a host and it takes the work.";
+export const successor = `Your person moved this work here so it can continue. Do the next steps now without asking again whether to begin. This settles any earlier instruction to wait for permission to start. All conditions of your agreements still apply. You have no new permission to merge, release or use an account.
+Take over H-1 from alpha at save/storage (${commit}).
 In alpha's words:
 > Build the index.
+> Stop here until authorized to implement.
 Stays behind:
 > the sign-in
 Read with conversation: C-1 with beta.
 A-1 in C-1 · alpha, beta
 Agreed v1, in the words of alpha. Nobody has reported it done yet.
 > Storage before search.
-Use message and agreement in those conversations. Check the current terms before answering. This grants no permission to merge, release or use an account.`;
+Use message and agreement in those conversations. Check the current terms before answering.`;
 export const others = "T-1 now holds alpha's work. A-1 remains open.";
 export const left = `This work moved to T-1 on desk at ${at}. Your files here are as you left them. Do not go on with it. Send anything you did after the checkpoint with message (task_id "T-1", to "desk"). Your person can take it back with /hypha back H-1.`;

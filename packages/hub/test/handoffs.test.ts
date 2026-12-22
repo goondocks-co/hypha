@@ -13,7 +13,7 @@ import { cards, commit, left, others, request, successor } from "./handoff-contr
 const ready = {
   agent: "alpha",
   can_go: true,
-  brief: "Build the index.",
+  brief: "Build the index.\nStop here until authorized to implement.",
   branch: "save/storage",
   commit,
   stays: "the sign-in",
@@ -44,17 +44,23 @@ async function setup(w: World) {
   const inbox = async (agent: string) => (await call("inbox", { agent })).items.map((i: any) => i.body.text);
   const cards = new Map<string, unknown>();
   const dm = async (interrupt = false) => {
-    await slack.project(c, async (method, body) => {
-      if (body.text === "Your handoffs" || cards.has(String(body.ts))) {
-        const ts = method === "chat.postMessage" ? `${cards.size + 10}.1` : String(body.ts);
-        if (method === "chat.postMessage") expect(["U1", "D1"]).toContain(body.channel);
-        else expect(cards.has(ts)).toBe(true);
-        if (interrupt && method === "chat.postMessage") return { ok: false, error: "ratelimited" };
-        cards.set(ts, Array.isArray(body.blocks) && body.blocks.length ? body.blocks : body.text);
-        return { ok: true, ts, channel: "D1" };
-      }
-      return { ok: true, ts: "1.1", channel: "D1" };
-    });
+    await slack.project(
+      c,
+      async (method, body) => {
+        if (body.text === "Your handoffs" || cards.has(String(body.ts))) {
+          const ts = method === "chat.postMessage" ? `${cards.size + 10}.1` : String(body.ts);
+          if (method === "chat.postMessage") expect(["U1", "D1"]).toContain(body.channel);
+          else expect(cards.has(ts)).toBe(true);
+          if (interrupt && method === "chat.postMessage") return { ok: false, error: "ratelimited" };
+          cards.set(ts, Array.isArray(body.blocks) && body.blocks.length ? body.blocks : body.text);
+          return { ok: true, ts, channel: "D1" };
+        }
+        return { ok: true, ts: String(body.text).startsWith("T-1:") ? "1.1" : "2.1", channel: "D1" };
+      },
+      undefined,
+      [],
+      "T0",
+    );
     return [...cards.values()];
   };
   const card = async () => {
@@ -131,6 +137,8 @@ it("records one card from the first question through an explicit return, with th
     expect((await news()).body).toContain(left);
     press("back", "H-1");
     expect(await card()).toEqual(cards.returned);
+    away();
+    expect(JSON.stringify(await card())).not.toContain("Back with alpha");
     expect((await news()).body).not.toContain(left);
     expect((await inbox("alpha")).join(" ")).toContain("hypha/t-1");
     const { messages } = await call("conversation", { agent: "beta", conversation: "C-1" });
@@ -225,7 +233,7 @@ it("uses only the latest checkpoint, keeps each selected host and never offers a
     host();
     w.host("U1", "studio", { checkpoint: true });
     await call("handoff", ready);
-    expect(await card()).toEqual(expect.arrayContaining([cards.ready[1]]));
+    expect(await card()).toEqual(expect.arrayContaining([cards.ready[2], cards.ready[3]]));
     press();
     const revised = { ...ready, commit: "b".repeat(40) };
     await call("handoff", revised);
@@ -300,7 +308,7 @@ it("shows the declined offer and waits for a fresh choice", () =>
     expect(await card()).toEqual(cards.declined);
   }));
 
-it("keeps a large roster on one DM with a second page", () =>
+it("keeps a large roster on one DM with no more than fifty blocks per page", () =>
   world(async (w) => {
     const { enter, away, card, press } = await setup(w);
     for (let i = 0; i < 50; i++) enter("team-" + i);
@@ -308,7 +316,10 @@ it("keeps a large roster on one DM with a second page", () =>
     const firstPage = (await card()) as object[];
     expect(firstPage.length).toBeLessThanOrEqual(50);
     expect(JSON.stringify(firstPage)).toContain("Next");
-    press("next", "H-1 1");
+    for (let i = 1; i <= 4; i++) {
+      press("next", "H-1 " + i);
+      expect(((await card()) as object[]).length).toBeLessThanOrEqual(50);
+    }
     expect(JSON.stringify(await card())).toContain("H-51");
   }));
 
@@ -341,7 +352,7 @@ it("asks again on Tuesday and offers Monday's checkpoint with its age until the 
     const { enter, away, call, inbox, dm, host, press, take } = await setup(w);
     host();
     await call("handoff", ready);
-    const monday = new Date(w.clock.at).toISOString();
+    const monday = "<!date^1800000000^{date_short_pretty} at {time}|2027-01-15 08:00 UTC>";
     await dm();
     w.clock.at += tenMinutes - 1;
     enter("alpha");
@@ -358,7 +369,7 @@ it("asks again on Tuesday and offers Monday's checkpoint with its age until the 
     await call("handoff", ready);
     expect(await inbox("alpha")).not.toContain(request);
     const current = JSON.stringify((await dm()).at(-1));
-    expect(current).toContain("Prepared " + new Date(w.clock.at).toISOString());
+    expect(current).toContain("Prepared <!date^" + Math.floor(w.clock.at / 1000));
     expect(current).not.toContain("Previous answer");
     press();
     expect((await take()).ok).toBe(true);
@@ -382,7 +393,7 @@ it("retires the old buttons before retrying a post and still takes a press alrea
     w.clock.at += 60_000;
     const all = await dm();
     expect(all).toHaveLength(2);
-    expect(JSON.stringify(all[1])).toContain("T-1 on desk holds this work");
+    expect(JSON.stringify(all[1])).toContain("Moved to T-1 on desk");
     expect(JSON.stringify(all[1])).not.toContain("Waiting for a new answer");
   }));
 
@@ -467,7 +478,7 @@ it("lets only the owner close ended work, leaving its agreements open with an en
     expect(page()).toContain("H-1 moved");
     press("close", "H-1");
     expect(page()).not.toContain("H-1 moved");
-    expect(JSON.stringify(await card())).not.toContain("H-1");
+    expect(await card()).toEqual(cards.closed);
     expect((await news()).body).not.toContain(left);
     expect(w.cmd("U1", "D1", "back H-1")).toContain("No such");
     const read = () => call("agreement", { agent: "beta", id: "A-1" });
@@ -478,6 +489,7 @@ it("lets only the owner close ended work, leaving its agreements open with an en
     away();
     expect(await inbox("alpha")).toContain(request);
     expect((await call("handoff", ready)).handoff).toBe("H-2");
+    expect(JSON.stringify(await card())).not.toContain("H-1");
     nextDue(w.c);
     w.clock.at += 2 * DAY_MS;
     enter("beta", false, undefined, "acme/site");
@@ -500,7 +512,7 @@ it("names work finished elsewhere and offers only Close if the original session 
     expect(shown).toContain("Close");
     expect(shown).not.toContain("Take back");
     press("close", "H-1");
-    expect(JSON.stringify(await card())).not.toContain("H-1");
+    expect(await card()).toEqual(cards.closed);
   }));
 
 it("retires a week of ended sessions and forgotten results, keeping only the open commute", () =>
@@ -529,4 +541,117 @@ it("retires a week of ended sessions and forgotten results, keeping only the ope
     expect(rows(w.c, "SELECT name FROM handoffs")).toEqual([{ name: "lead-7" }]);
     expect(rows(w.c, "SELECT id FROM tasks")).toEqual([]);
     expect(rows(w.c, "SELECT context_id FROM slack_threads WHERE context_id GLOB 'H-*'")).toHaveLength(1);
+  }));
+
+it("shows the question with the task thread and clears it as soon as the person answers", () =>
+  world(async (w) => {
+    const { call, host, press, take, card } = await setup(w);
+    host();
+    await call("handoff", ready);
+    press();
+    await take();
+    expect(await card()).toEqual(cards.moved);
+    for (const approval of [false, true]) {
+      expect(
+        (await call("ask_human", { ...offer, epoch: 1, question: "Which index should I rebuild?", approval })).ok,
+      ).toBe(true);
+      expect(await card()).toEqual(cards.question);
+      await w.reply("U1", w.get("T-1"), "The project index.");
+      expect(await card()).toEqual(cards.moved);
+    }
+  }));
+
+it("keeps a lead's words out of Slack formatting, mentions and links", () =>
+  world(async (w) => {
+    const { call, host, press, take, card } = await setup(w);
+    const words = "<!channel> @here *bold* `code` https://example.org/x?a=1&b=2";
+    const escaped = "&lt;!channel&gt; @here *bold* `code` https://example.org/x?a=1&amp;b=2";
+    const check = async (label: string) => {
+      const blocks = (await card()) as any[];
+      const elements = blocks.flatMap((b) => [b.text, ...(b.elements ?? [])]).filter(Boolean);
+      expect(elements.some((e) => e.type === "plain_text" && e.text.includes(label + escaped))).toBe(true);
+      for (const e of elements.filter((e) => e.type === "mrkdwn")) {
+        expect(e.verbatim).toBe(true);
+        expect(e.text).not.toMatch(/channel|@here|bold|code|example\.org/);
+      }
+    };
+    host();
+    await call("declare", { agent: "alpha", working_on: words });
+    await call("handoff", { agent: "alpha", can_go: false, why: words });
+    await check("Why: ");
+    await check("acme/app\n");
+    await call("handoff", { ...ready, stays: words, branch: "save/<!channel>" });
+    await check("Left behind: ");
+    expect(JSON.stringify(await card())).toContain("save/&lt;!channel&gt;");
+    press("move", "H-1.2");
+    await take();
+    await call("ask_human", { ...offer, epoch: 1, question: words });
+    await check("Question: ");
+    await w.reply("U1", w.get("T-1"), "Proceed.");
+    await call("complete", { ...offer, epoch: 1, state: "completed", result: words });
+    await check("Result (completed): ");
+  }));
+
+it("puts questions, choices and finished work before the rest of the leads", () =>
+  world(async (w) => {
+    const { call, enter, away, host, press, card, take } = await setup(w);
+    for (const [agent, working_on] of [
+      ["checks", "Run the test suite"],
+      ["device", "Test the camera"],
+      ["search", "Build the search index"],
+    ] as const) {
+      enter(agent);
+      await call("declare", { agent, working_on });
+    }
+    away();
+    host();
+    await call("handoff", { agent: "device", can_go: false, why: "The camera is connected to this laptop." });
+    await call("handoff", {
+      ...ready,
+      agent: "search",
+      branch: "save/search",
+      commit: "b".repeat(40),
+      stays: "Nothing.",
+    });
+    await call("handoff", ready);
+    press();
+    await take();
+    await call("ask_human", { ...offer, epoch: 1, question: "Which index should I rebuild?" });
+    const headings = async () => {
+      const shown = (await card()) as any[];
+      expect(JSON.stringify(shown)).not.toMatch(/unknown|T08:00:00|aaaaaaaa/i);
+      return shown.filter((b) => b.text?.text?.startsWith("*")).map((b) => b.text.text);
+    };
+    expect(await headings()).toEqual([
+      "*alpha · waiting for your answer*",
+      "*search · ready to move*",
+      "*checks · not answered yet*",
+      "*device · stays on this machine*",
+    ]);
+    const four = (await card()) as any[];
+    expect(four.filter((b) => b.type === "divider")).toHaveLength(4);
+    expect(four.filter((b) => b.text?.text?.startsWith("Move offers"))).toHaveLength(1);
+    expect(JSON.stringify(four)).toContain("Build the search index");
+    enter("docs");
+    away();
+    await call("handoff", { ...ready, agent: "docs" });
+    press("move", "H-5.1");
+    await call("claim", { ...offer, task_id: "T-2", checkpoint: commit });
+    await call("complete", { ...offer, task_id: "T-2", epoch: 1, state: "completed", result: "Done." });
+    expect((await headings())[2]).toBe("*docs · finished on desk*");
+  }));
+
+it("brings a question into view when the owner was on a later page", () =>
+  world(async (w) => {
+    const { call, enter, away, host, press, card, take } = await setup(w);
+    for (let i = 0; i < 15; i++) enter("team-" + i);
+    host();
+    away();
+    await call("handoff", ready);
+    press();
+    await take();
+    press("next", "H-1 1");
+    expect(JSON.stringify(await card())).not.toContain("at work on desk");
+    await call("ask_human", { ...offer, epoch: 1, question: "Which index?" });
+    expect(JSON.stringify(await card())).toContain("Which index?");
   }));

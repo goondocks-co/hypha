@@ -480,7 +480,7 @@ export const TOOLS = {
   handoff: {
     title: "Prepare a Handoff",
     description:
-      "When your person asks, say whether your work can continue on another machine. Commit unfinished work on a branch of your own and push that branch to the project's remote. Never push to the main branch for this. Give branch, full commit, brief and stays with can_go true, or can_go false and why. Include your workers. Hypha adds your agreements and conversations. You can revise this until the work moves. Only your person can move it. Nothing here stops a process or grants permission to merge, release or use an account.",
+      "When your person asks, say whether your work can continue on another machine. Commit unfinished work on a branch of your own and push that branch to the project's remote. Never push to the main branch for this. If the project forbids pushing, say why you cannot go. Give branch, full commit, brief and stays with can_go true, or can_go false and why. In brief, say what remains for the successor to do at once. Include your workers. Hypha adds your agreements and conversations. You can revise this until the work moves. Only your person can move it. Nothing here stops a process or grants permission to merge, release or use an account.",
     input: z.strictObject({
       agent,
       can_go: z.boolean(),
@@ -492,7 +492,7 @@ export const TOOLS = {
         .max(6000)
         .optional()
         .describe(
-          "What the work is, decisions and why, what you tried and dropped, what you verified and how, what remains and the next step.",
+          "What the work is, decisions and why, what you tried and dropped, and what you verified and how. End with what remains, starting with the next step. The successor will do this work at once.",
         ),
       branch: z
         .string()

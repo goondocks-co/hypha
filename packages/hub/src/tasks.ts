@@ -574,6 +574,16 @@ export function session(c: Ctx, taskId: string, agent: string, epoch: number, te
   return { ok: true };
 }
 
+// A question and its answer change the owner's handoff card as well as the task thread.
+export function refreshHandoff(c: Ctx, t: Task) {
+  if (!t.checkpoint) return;
+  const card = first(c, "SELECT card FROM handoffs WHERE task=? AND closed IS NULL", t.id)?.card;
+  if (!card) return;
+  // Questions come first, even if the owner left a long card on a later page.
+  if (t.question) c.sql.exec("DELETE FROM meta WHERE k=?", "handoff_page:" + card);
+  record(c, null, "handoff", "hub", {}, String(card));
+}
+
 export function ask(
   c: Ctx,
   taskId: string,
@@ -596,6 +606,7 @@ export function ask(
   );
   const task = get(c, taskId)!;
   record(c, task, "asked", `agent:${agent}`, { question: task.question, approval });
+  refreshHandoff(c, task);
   return { ok: true, task };
 }
 
@@ -611,6 +622,7 @@ export function answer(c: Ctx, taskId: string, by: Actor, text: string, inThread
   c.sql.exec("UPDATE tasks SET state = 'working', question = NULL, updated_at = ? WHERE id = ?", c.now(), taskId);
   const task = get(c, taskId)!;
   record(c, task, "answered", by, { text, ...(inThread && { inThread }) });
+  refreshHandoff(c, task);
   if (t.lease) {
     heard(c, t, t.lease.holder);
     deliver(c, t.lease.holder, "answer", taskId, { question: t.question, text, by });
@@ -630,10 +642,7 @@ export function close(c: Ctx, t: Task, state: TerminalState, result: string, act
   if (!changed) return task;
   record(c, task, state, actor, { result });
   revokeForTask(c, t.id);
-  if (t.checkpoint) {
-    const card = first(c, "SELECT card FROM handoffs WHERE task=?", t.id)?.card;
-    if (card) record(c, null, "handoff", "hub", {}, String(card));
-  }
+  refreshHandoff(c, t);
   // Whoever opened it hears how it ended, if that was an agent. A person sees it in Slack. `parent` says which
   // task it was opened under, so a host can give the news to the run of that task.
   if (t.createdBy.startsWith("agent:"))

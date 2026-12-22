@@ -293,6 +293,7 @@ export async function project(
   send: Send,
   activeThread?: (context: string | null) => void,
   operators: string[] = [],
+  workspace = "",
 ): Promise<void> {
   const from = cursor(c);
   const to = Number(first(c, "SELECT MAX(id) AS id FROM events WHERE id > ?", from)?.id ?? from);
@@ -343,7 +344,7 @@ export async function project(
     if (context) {
       activeThread?.(context);
       try {
-        await show(c, send, e, context, t);
+        await show(c, send, e, context, workspace, t);
       } catch (err) {
         holdThread(c, context, err);
         const state = first(
@@ -477,7 +478,7 @@ function rememberDM(c: Ctx, person: string, channel: string): void {
   }
 }
 
-async function show(c: Ctx, send: Send, e: TaskEvent, context: string, t?: Task): Promise<void> {
+async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace: string, t?: Task): Promise<void> {
   const front = t && (tasks.get(c, context) ?? t);
   let th = first(c, "SELECT * FROM slack_threads WHERE context_id = ?", context);
   if (!th) {
@@ -494,7 +495,11 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, t?: Task)
   }
   const meta = t ? { task_id: t.id, event: e.type } : { conversation: context, event: e.type };
   const handoff = context.startsWith("H-")
-    ? { channel: String(th.channel), text: "Your handoffs", blocks: handoffs.blocks(c, context) }
+    ? {
+        channel: String(th.channel),
+        text: "Your handoffs",
+        blocks: handoffs.blocks(c, context, when, pipeline.threadLink(workspace)),
+      }
     : undefined;
   // Retire the old controls before posting another card. Slack retries this thread in order.
   // If the post was interrupted, the saved timestamp tells us which step remains.
@@ -545,6 +550,8 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, t?: Task)
       e.id,
     );
     th = { ...th, thread_ts: made.ts, channel: made.channel };
+    // A delayed first post may have left the handoff showing a question without a link.
+    if (t?.checkpoint && tasks.get(c, t.id)?.question) tasks.refreshHandoff(c, t);
   }
   if (handoff) return;
   const l = t

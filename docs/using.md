@@ -82,10 +82,14 @@ open agreements to see who is waiting for whom. Use the thread to discuss a chan
 
 ## Heading home
 
-Before your train, type `/hypha away`. Storage pushes a checkpoint. Search is waiting for storage.
+Before your train, type `/hypha away`. This asks for a commit on a separate branch and a push, even
+if you said earlier to leave work uncommitted. A project rule against pushing still holds. Storage
+pushes a checkpoint. Search is waiting for storage.
 The device test needs your laptop. In your direct message, choose your desktop for storage and press
 **Move**. You can also choose hosts for several leads and press **Move all with a chosen host**.
-Wait for the card to say the desktop took the work. Search hears who has it. The agreement stays open.
+Your press tells the desktop to get started. Wait for the card to say it took the work. Search hears
+who has it. The agreement stays open. If the desktop needs an answer, follow the question on the
+card to the task thread.
 
 At home, open the laptop. Its session hears to leave the work to the desktop and send along anything
 since the checkpoint. Type `/hypha back H-1` to ask the desktop to finish. Read its result on the card

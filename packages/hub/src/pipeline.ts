@@ -176,11 +176,13 @@ const plain = (c: Ctx, s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+export const threadLink = (workspace: string) => (channel: string, ts: string) =>
+  `https://app.slack.com/client/${workspace}/${channel}/thread/${channel}-${ts}`;
+
 /** Everything this person may see, as the page shows it. `workspace` makes the links to Slack. */
 export function board(c: Ctx, viewer: string, workspace: string): Board {
   const agents = directory.visible(c, viewer);
-  const thread = (channel: string, ts: string) =>
-    `https://app.slack.com/client/${workspace}/${channel}/thread/${channel}-${ts}`;
+  const thread = threadLink(workspace);
   const all = inView(c),
     byId = new Map(all.map((t) => [t.id, t]));
   const used = usage.sum(usage.used(c), (u) => u.taskId);

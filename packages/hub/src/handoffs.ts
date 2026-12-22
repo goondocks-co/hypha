@@ -12,9 +12,8 @@ const TEN_MINUTES = 10 * 60_000;
 const CHECKPOINT_GRACE = 24 * 60 * 60_000;
 type Answer = ToolArgs<"handoff">;
 const request =
-  "Your person asks you to prepare a handoff with the handoff tool. Include your workers. Say what can travel and what stays here, or why you cannot go. Nothing moves until your person chooses a host and it takes the work.";
+  "Your person asks for a checkpoint. Commit unfinished work on a branch of your own and push that branch, even if you were told earlier to leave the work uncommitted. Never push to main for this. If the project forbids pushing, follow that rule and say why you cannot go. Use the handoff tool to say what can go and what stays here, or why you cannot go. Include your workers. Nothing moves until your person chooses a host and it takes the work.";
 const refresh = (c: Ctx, card: string) => tasks.record(c, null, "handoff", "hub", {}, card);
-const date = (at: number) => new Date(at).toISOString();
 const quote = (text: string) => "> " + text.replace(/\r\n|[\n\r\u2028\u2029]/g, "\n> ");
 function details(c: Ctx, r: Row) {
   const address = String(r.address),
@@ -30,7 +29,7 @@ function details(c: Ctx, r: Row) {
     owner,
     project: String(r.project),
     // What was handed over keeps its own line. The lead's present one ends with it, or turns to other work.
-    work: (r.moved ? undefined : lead?.working_on) ?? (r.work as string | null) ?? "Work unknown",
+    work: (r.moved ? undefined : lead?.working_on) ?? (r.work as string | null),
     name: lead?.name ?? String(r.name),
     lead,
     ended: !lead || lead.kind !== "session" || (!lead.available && lead.card.ended === true),
@@ -50,8 +49,8 @@ function byId(c: Ctx, owner: string, id: string) {
   const row = first(c, "SELECT * FROM handoffs WHERE number=? AND owner=? AND closed IS NULL", id.slice(2), owner);
   return row && details(c, row);
 }
-function close(c: Ctx, h: Handoff) {
-  c.sql.exec("UPDATE handoffs SET closed=? WHERE number=?", c.now(), h.number);
+function close(c: Ctx, h: Handoff, notice: string | null = null) {
+  c.sql.exec("UPDATE handoffs SET closed=?,notice=? WHERE number=?", c.now(), notice, h.number);
   if (!h.moved && h.task && !isTerminal(h.task.state))
     tasks.stop(c, h.task.id, "hub", "The previous session ended and its checkpoint expired.");
   c.sql.exec("UPDATE inbox SET acked=1 WHERE agent=? AND conversation=?", h.address, h.id);
@@ -123,8 +122,17 @@ export function ask(c: Ctx, owner: string, project: string) {
     tasks.deliver(c, a.name, "message", null, { handoff: id, text: request }, { address, conversation: id });
     count++;
   }
-  if (!card || !first(c, "SELECT 1 FROM handoffs WHERE card=? AND closed IS NULL", card))
+  if (!card) return "None of your leads here can be reached.";
+  c.sql.exec("DELETE FROM meta WHERE k=?", "handoff_page:" + card);
+  // A button's receipt lasts until the next request, even when both arrived in the same millisecond.
+  const cleared = c.sql.exec(
+    "UPDATE handoffs SET notice=NULL WHERE card=? AND closed IS NOT NULL AND notice IS NOT NULL",
+    card,
+  );
+  if (!first(c, "SELECT 1 FROM handoffs WHERE card=? AND closed IS NULL", card)) {
+    if (cleared.rowsWritten) refresh(c, card);
     return "None of your leads here can be reached.";
+  }
   const finished = rows(
     c,
     `SELECT COALESCE(d.name,h.name) AS lead, t.assignee, h.number FROM handoffs h
@@ -202,6 +210,7 @@ function firstWords(c: Ctx, h: Handoff) {
         .join(", "),
   );
   return [
+    "Your person moved this work here so it can continue. Do the next steps now without asking again whether to begin. This settles any earlier instruction to wait for permission to start. All conditions of your agreements still apply. You have no new permission to merge, release or use an account.",
     `Take over ${h.id} from ${h.name} at ${d.branch} (${d.commit}).`,
     `In ${h.name}'s words:`,
     quote(d.brief!),
@@ -209,7 +218,7 @@ function firstWords(c: Ctx, h: Handoff) {
     quote(d.stays!),
     `Read with conversation: ${read.join("; ") || "none"}.`,
     ...open(c, h).map(agreements.introduction),
-    "Use message and agreement in those conversations. Check the current terms before answering. This grants no permission to merge, release or use an account.",
+    "Use message and agreement in those conversations. Check the current terms before answering.",
   ].join("\n");
 }
 const choices = (c: Ctx, h: Handoff) =>
@@ -276,7 +285,12 @@ function change(c: Ctx, h: Handoff, back: boolean) {
     to,
     from,
   );
-  c.sql.exec(`UPDATE handoffs SET ${back ? "closed" : "moved"}=?,notice=NULL WHERE number=?`, c.now(), h.number);
+  c.sql.exec(
+    `UPDATE handoffs SET ${back ? "closed" : "moved"}=?,notice=? WHERE number=?`,
+    c.now(),
+    back ? `${h.id} · Back with ${h.name} on ${branchOf(t.id)}.` : null,
+    h.number,
+  );
   // Other leads in the project get news between turns. A conversation can reach outside it.
   for (const a of directory.leads(people.agents(c))) {
     const address = directory.address(c, a.name)!;
@@ -352,7 +366,7 @@ export function back(c: Ctx, owner: string, id: string, action?: string) {
     return `Asked ${t.id} to finish. Take it back once it ends.`;
   }
   if (action === "close") {
-    close(c, h);
+    close(c, h, `${h.id} · Closed. Open agreements stay with ${t.id}.`);
     tasks.record(c, t, "handoff_closed", `person:${owner}`, { handoff: id });
     return "Closed without giving the work back.";
   }
@@ -374,8 +388,13 @@ export function back(c: Ctx, owner: string, id: string, action?: string) {
   return text;
 }
 
-const plain = (text: string) => ({ type: "plain_text", text });
-const section = (text: string) => ({ type: "section", text: plain(text) });
+// Only Hypha's own headings, dates and thread links use Slack formatting. Keep everything a lead
+// supplies, including a branch name, in plain text. Break long results between characters.
+const escape = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const plain = (s: string) => ({ type: "plain_text", text: escape(s), emoji: false });
+const formatted = (text: string) => ({ type: "mrkdwn", text, verbatim: true });
+const section = (s: string) => ({ type: "section", text: plain(s) });
+const divider = { type: "divider" };
 const button = (label: string, action_id: string, value: string) => ({
   type: "button",
   text: plain(label),
@@ -383,114 +402,162 @@ const button = (label: string, action_id: string, value: string) => ({
   value,
 });
 const actions = (...elements: object[]) => ({ type: "actions", elements });
-export function blocks(c: Ctx, card: string) {
-  const out: Record<string, unknown>[] = [
-    section(
-      "Moving work opens a task. It stops no process and gives no permission to merge, release or use an account.",
-    ),
-  ];
-  // Slack accepts fifty blocks in a message. Keep a single DM even for a large team.
-  const pageKey = "handoff_page:" + card;
-  const page = Number(first(c, "SELECT v FROM meta WHERE k=?", pageKey)?.v ?? 0);
-  const empty = (): { body: Record<string, unknown>[]; ready: string[] } => ({ body: [], ready: [] });
-  let group = empty();
-  const pages = [group];
-  const nextPage = () => {
-    group = empty();
-    pages.push(group);
-  };
-  for (const row of rows(c, "SELECT * FROM handoffs WHERE card=? AND closed IS NULL ORDER BY number", card)) {
-    const h = details(c, row),
-      d = h.answer,
-      t = h.task;
-    const lines = [`${h.id} · ${h.name} · ${h.project || "project unknown"}`, h.work];
-    for (const a of open(c, h))
-      lines.push(
-        `${a.id} with ${a.parties
-          .filter((p) => p.name !== (h.moved ? t?.id : h.name))
-          .map((p) => p.name)
-          .join(", ")}`,
-      );
-    let controls, choice;
-    if (!d) lines.push(`No answer since ${date(h.asked)}. Checkpoint and what stays are unknown.`);
-    else {
-      lines.push(
-        !h.moved && !h.ended && h.asked > h.prepared
-          ? `Previous answer from ${date(h.prepared)}. Waiting for a new answer.`
-          : `Prepared ${date(h.prepared)}.`,
-      );
-      lines.push(d.can_go ? "Can go. " + d.branch + " at " + d.commit : "Stays here. " + d.why);
-      if (!d.can_go && !d.branch && !d.commit && !d.stays) lines.push("Checkpoint and what stays are unknown.");
-      else {
-        if (!d.can_go) lines.push(`Checkpoint: ${d.branch ?? "unknown"} at ${d.commit ?? "unknown"}.`);
-        lines.push("Stays here: " + (d.stays ?? "unknown"));
-      }
-      if (t && h.moved) {
-        lines.push(`${t.id} on ${t.assignee} holds this work since ${date(h.moved)}.`);
-        if (isTerminal(t.state)) {
-          lines.push(`${t.id} ${t.state}. ${t.result || "No result given."} Branch: ${branchOf(t.id)}.`);
-          const buttons = [];
-          if (h.ended) lines.push("The previous session ended. Resume it before taking this back.");
-          else {
-            lines.push(`Give the work and its open commitments back to ${h.name}.`);
-            buttons.push(button("Take back", "back", h.id));
-          }
-          lines.push(`Close without giving anything back. Open agreements stay with the ended task ${t.id}.`);
-          controls = actions(...buttons, button("Close", "close", h.id));
-        } else if (h.finishing) lines.push("Asked to update its branch and finish. Nothing returns automatically.");
+type Block = Record<string, unknown>;
+type When = (ms: number) => string;
+type Thread = (channel: string, ts: string) => string;
+
+function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
+  const d = h.answer,
+    t = h.task;
+  const lines = [h.project, h.work].filter(Boolean);
+  const context = [plain([h.id, d?.branch, d?.commit?.slice(0, 7)].filter(Boolean).join(" · "))];
+  const times = [];
+  let state = "not answered yet",
+    priority = 3,
+    controls,
+    choice,
+    link;
+  if (!d) {
+    times.push("Asked " + when(h.asked));
+    lines.push("If the session is asleep, type anything there so the lead reads the request and answers.");
+  } else {
+    const earlier = !h.moved && !h.ended && h.asked > h.prepared;
+    times.push((earlier ? "Previous answer from " : "Prepared ") + when(h.prepared));
+    if (earlier) lines.push("Waiting for a new answer.");
+    if (!d.can_go) {
+      state = "stays on this machine";
+      lines.push("Why: " + d.why);
+    } else if (t && h.moved) {
+      times.push(`Moved to ${t.id} on ${t.assignee} ${when(h.moved)}`);
+      if (isTerminal(t.state)) {
+        priority = 2;
+        state = `finished on ${t.assignee}`;
+        if (t.result) lines.push(`Result (${t.state}): ${t.result}`);
+        else lines.push(`Result: ${t.state}`);
+        lines.push("Branch: " + branchOf(t.id));
+        const buttons = [];
+        if (h.ended) lines.push("The previous session ended. Resume it before taking this back.");
         else {
-          lines.push("Ask it to update its branch and finish.");
-          controls = actions(button("Ask to finish", "finish", h.id));
+          lines.push(`Take back returns the work and open agreements to ${h.name}.`);
+          buttons.push(button("Take back", "back", h.id));
         }
-      } else if (t && !isTerminal(t.state))
-        lines.push(
-          `Offered ${t.id} to ${t.assignee}. ${h.name} remains responsible until ${t.assignee} has the commit and claims it.`,
+        lines.push(`Close leaves the agreements open with ${t.id} and gives nothing back.`);
+        controls = actions(...buttons, button("Close", "close", h.id));
+      } else {
+        state = `at work on ${t.assignee}`;
+        if (t.question) {
+          priority = 0;
+          state = "waiting for your answer";
+          lines.push("Question: " + t.question);
+          const th = first(c, "SELECT channel,thread_ts FROM slack_threads WHERE context_id=?", t.contextId);
+          if (th?.thread_ts) link = `<${thread(String(th.channel), String(th.thread_ts))}|Answer in ${t.id}’s thread>`;
+          else lines.push(`Answer in ${t.id}’s thread.`);
+        }
+        if (h.finishing) lines.push("Asked to update its branch and finish. Nothing returns automatically.");
+        else if (!t.question) controls = actions(button("Ask to finish", "finish", h.id));
+      }
+    } else if (t && !isTerminal(t.state)) {
+      state = `offered to ${t.assignee}`;
+      lines.push(`${h.name} remains responsible until ${t.assignee} has the commit and claims ${t.id}.`);
+    } else {
+      if (t) lines.push(`${t.id}: ${t.result || t.state} ${h.name} remains responsible.`);
+      if (h.ended) lines.push("The session ended. You can move this checkpoint for one day after preparation.");
+      else if (!h.lead?.here) lines.push("The session may still be working.");
+      const hosts = choices(c, h);
+      for (const a of hosts) if (a.card.checkpoint !== true) lines.push(old(a.name));
+      const options = hosts
+        .filter((a) => a.card.checkpoint === true)
+        .map((a) => ({ text: plain(a.name), value: a.name }));
+      if (!options.length) {
+        state = "no host available";
+        lines.push("None of your hosts here can take this project.");
+      } else {
+        priority = 1;
+        state = "ready to move";
+        choice = h.id + "." + h.revision;
+        controls = actions(
+          { type: "static_select", action_id: "host-" + choice, placeholder: plain("Choose a host"), options },
+          button("Move", "move", choice),
         );
-      else if (d.can_go) {
-        if (t) lines.push(`${t.id}: ${t.result || t.state} ${h.name} remains responsible.`);
-        if (h.ended) lines.push("The session ended. You can move this checkpoint for one day after preparation.");
-        else if (!h.lead?.here) lines.push("The session may still be working.");
-        const hosts = choices(c, h);
-        for (const a of hosts) if (a.card.checkpoint !== true) lines.push(old(a.name));
-        const options = hosts
-          .filter((a) => a.card.checkpoint === true)
-          .map((a) => ({ text: plain(a.name), value: a.name }));
-        if (!options.length) lines.push("None of your hosts here can take this project.");
-        else {
-          const version = h.id + "." + h.revision;
-          lines.push("Choose a host and press Move to offer it this work.");
-          choice = version;
-          controls = actions(
-            { type: "static_select", action_id: "host-" + version, placeholder: plain("Choose a host"), options },
-            button("Move", "move", version),
-          );
-        }
       }
     }
-    if (h.notice) lines.push(h.notice);
-    const text = Array.from(lines.join("\n"));
-    if (group.body.length && group.body.length + Math.ceil(text.length / 2900) + Number(!!controls) > 47) nextPage();
-    for (let i = 0; i < text.length; i += 2900) {
-      if (group.body.length === 47) nextPage();
-      group.body.push(section(text.slice(i, i + 2900).join("")));
-    }
-    if (controls) group.body.push(controls);
-    if (choice) group.ready.push(choice);
+    if (d.stays && !(h.moved && t && isTerminal(t.state))) lines.push("Left behind: " + d.stays);
   }
-  const index = Math.min(page, pages.length - 1);
-  const current = pages[index]!;
-  if (!current.body.length) return [section("No open handoffs.")];
-  out.push(...current.body);
-  if (current.ready.length)
-    out.push(actions(button("Move all with a chosen host", "move-all", current.ready.join(" "))));
+  const agreements = open(c, h).map((a) => {
+    const others = a.parties.filter((p) => p.name !== (h.moved ? t?.id : h.name)).map((p) => p.name);
+    return `${a.id} with ${others.join(", ")}`;
+  });
+  if (agreements.length) lines.push("Open agreements: " + agreements.join("; "));
+  if (h.notice) lines.push(h.notice);
+
+  const body: Block[] = [divider, { type: "section", text: formatted(`*${h.name} · ${state}*`) }];
+  let part = "",
+    length = 0;
+  for (const ch of lines.join("\n")) {
+    const size = escape(ch).length;
+    if (length + size > 2900) {
+      body.push(section(part));
+      part = "";
+      length = 0;
+    }
+    part += ch;
+    length += size;
+  }
+  if (part) body.push(section(part));
+  if (link) body.push({ type: "section", text: formatted(link) });
+  body.push({ type: "context", elements: [...context, ...times.map(formatted)] });
+  if (controls) body.push(controls);
+  return { priority, body, choice };
+}
+
+export function blocks(c: Ctx, card: string, when: When, thread: Thread) {
+  const entries = rows(
+    c,
+    `SELECT * FROM handoffs WHERE card=? AND (closed IS NULL OR notice IS NOT NULL) ORDER BY number`,
+    card,
+  )
+    .map((r) =>
+      r.closed
+        ? { priority: 4, body: [divider, section(String(r.notice))], choice: undefined }
+        : entry(c, details(c, r), when, thread),
+    )
+    .sort((a, b) => a.priority - b.priority);
+  if (!entries.length) return [section("No open handoffs.")];
+  // Reserve room for the explanation, Move all and navigation within Slack's fifty blocks.
+  const pages: { body: Block[]; ready: string[] }[] = [];
+  function next() {
+    const page = { body: [] as Block[], ready: [] as string[] };
+    pages.push(page);
+    return page;
+  }
+  let page = next();
+  for (const e of entries) {
+    if (page.body.length && page.body.length + e.body.length > 47) page = next();
+    for (const block of e.body) {
+      if (page.body.length === 47) page = next();
+      page.body.push(block);
+    }
+    if (e.choice) page.ready.push(e.choice);
+  }
+  const at = Number(first(c, "SELECT v FROM meta WHERE k=?", "handoff_page:" + card)?.v ?? 0);
+  const index = Math.min(at, pages.length - 1);
+  const { body, ready } = pages[index]!;
+  if (ready.length) {
+    body.unshift(
+      section(
+        "Move offers the work to the host you choose without stopping the original session or granting permission to merge, release or use an account.",
+      ),
+    );
+    body.push(actions(button("Move all with a chosen host", "move-all", ready.join(" "))));
+  }
   if (pages.length > 1)
-    out.push(
+    body.push(
       actions(
         button("Previous", "previous", card + " " + Math.max(0, index - 1)),
         button("Next", "next", card + " " + Math.min(pages.length - 1, index + 1)),
       ),
     );
-  return out;
+  return body;
 }
 
 export type Selections = { values?: Record<string, Record<string, { selected_option?: { value?: string } | null }>> };
