@@ -171,7 +171,7 @@ export async function peers(
       }
       const waits = touched.slice(0, LIMIT).map(({ agreement: a }) => {
         const terms = a.terms;
-        const first = terms.split(/[\n\r\u2028\u2029]/, 1)[0]!.slice(0, 120);
+        const first = firstLine(terms).slice(0, 120);
         return `${a.id} v${a.version} in ${a.conversation} remains open. ${a.waiting} ${JSON.stringify(first + (first.length < terms.length ? "…" : ""))}`;
       });
       if (touched.length > LIMIT)
