@@ -923,7 +923,7 @@ export interface Swept {
   why: "merged" | "expired";
 }
 
-type SweepTask = Pick<Task, "state" | "updatedAt" | "checkpoint"> & { events?: Pick<TaskEvent, "type" | "at">[] };
+type SweepTask = Pick<Task, "state" | "updatedAt" | "checkpoint"> & { events?: Pick<TaskEvent, "type">[] };
 
 /**
  * Take off the remotes what this host put there and nobody needs any more:
@@ -955,9 +955,10 @@ export async function sweep(
       const t = await o.stateOf(rec.task);
       if (!t || !isTerminal(t.state)) continue;
       // The handback card still points to these branches even after a run ends or fails.
-      const settled = t.events?.find((e) => e.type === "handed_back" || e.type === "handoff_closed");
-      if (t.checkpoint?.taken && !settled) continue;
-      const old = (o.now ?? Date.now()) - Math.max(t.updatedAt, settled?.at ?? 0) > o.keepMs;
+      // The hub counts the task from there again.
+      if (t.checkpoint?.taken && !t.events?.some((e) => e.type === "handed_back" || e.type === "handoff_closed"))
+        continue;
+      const old = (o.now ?? Date.now()) - t.updatedAt > o.keepMs;
       const there = new Map(
         (await git(null, ["ls-remote", "--heads", rec.remote, ...Object.keys(rec.branches)], 60_000))
           .split("\n")

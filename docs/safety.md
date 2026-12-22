@@ -296,7 +296,7 @@ keeps its place when its name changes. Hypha records what the parties say and ne
 or holds it back.
 
 Only the owner can ask for a handoff, choose one of their hosts in Slack and take the work back.
-Move approves the steps shown under **Next**. The task gets those steps, the brief, the checkpoint,
+Move approves the steps shown under **Next**; the task opens a pull request only if they say so. The task gets those steps, the brief, the checkpoint,
 what stayed behind, open commitments and unread conversation mail. Keep secrets out of them.
 Session history, sign-ins and uncommitted files stay behind. The new task runs under its host's
 usual rules. Moving responsibility grants no permission to merge, release or use an account. Hypha

@@ -519,13 +519,8 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
     th = first(c, "SELECT * FROM slack_threads WHERE context_id = ?", context)!;
   }
   const meta = t ? { task_id: t.id, event: e.type } : { conversation: context, event: e.type };
-  const handoff = context.startsWith("H-")
-    ? {
-        channel: String(th.channel),
-        text: "Your handoffs",
-        blocks: handoffs.blocks(c, context, when, pipeline.threadLink(workspace)),
-      }
-    : undefined;
+  const blocks = context.startsWith("H-") && handoffs.blocks(c, context, when, pipeline.threadLink(workspace));
+  const handoff = blocks ? { channel: String(th.channel), text: handoffs.spoken(blocks), blocks } : undefined;
   // Retire the old controls before posting another card. Slack retries this thread in order.
   // If the post was interrupted, the saved timestamp tells us which step remains.
   if (handoff && th.thread_ts && e.type === "handoffs_asked" && e.data.previous === th.thread_ts) {

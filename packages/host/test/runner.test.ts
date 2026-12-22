@@ -2544,6 +2544,12 @@ describe("what a lead is told", () => {
     );
     // A pull request still goes to the project's default branch, whatever the work started from.
     expect(three).toContain("open one pull request from hypha/t-12 into main");
+    expect(three).not.toContain("approved next steps");
+    // Work that was moved here is published only if its person approved that.
+    for (const confined of [true, false])
+      expect(instructions({ ...brief, from: [], confined, pullRequests: true, checkpoint: "a".repeat(40) })).toContain(
+        "- Open a pull request only if the approved next steps say to. If they do not, open none",
+      );
   });
 
   it("tells a lead that is not confined that it works as its owner does, and opens a pull request with the owner's sign-in", () => {

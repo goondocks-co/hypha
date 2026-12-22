@@ -506,7 +506,9 @@ export const TOOLS = {
         .min(1)
         .max(600)
         .optional()
-        .describe("Required when can_go is true. What the successor should do now, for your person to approve."),
+        .describe(
+          "Required when can_go is true. What the successor should do now, for your person to approve. Say so if that includes opening a pull request.",
+        ),
       brief: z
         .string()
         .trim()

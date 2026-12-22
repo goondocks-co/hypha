@@ -28,7 +28,11 @@ export interface Brief {
 
 /** What a lead is told of opening a pull request: by the calls a lent key allows, or as its owner would. */
 const pullRequest = (b: Brief) => {
-  const ready = `- When the work is committed and you judge it ready for a person to review, open one pull request from ${b.branch} into ${b.base}, unless one is already open.`,
+  // Work that was moved here goes as far as the steps its person approved, and publishing is one of them.
+  const only = b.checkpoint
+    ? "Open a pull request only if the approved next steps say to. If they do not, open none and say in your summary that the work is ready for one. If they do, then when"
+    : "When";
+  const ready = `- ${only} the work is committed and you judge it ready for a person to review, open one pull request from ${b.branch} into ${b.base}, unless one is already open.`,
     said = `Give the pull request's address (its html_url) on a line starting "PR: ".`;
   if (!b.pullRequests && b.noPullRequest)
     return `- Do not open a pull request. The host gave this reason:\n${quote(b.noPullRequest)}\nWhen the work is ready for one, say so in your summary, and that this machine could not open it. Do not comment on issues or publish anything.`;

@@ -816,14 +816,14 @@ describe("clearing up", () => {
     await share(work);
     remember(ledger, w.project, work);
     const problems: string[] = [];
-    const run = (state: TaskState, o: { age?: number; running?: boolean; event?: string; settled?: number } = {}) =>
+    const run = (state: TaskState, o: { age?: number; running?: boolean; event?: string } = {}) =>
       sweep(ledger, {
         log: (p) => problems.push(p),
         stateOf: async () => ({
           state,
           updatedAt: Date.now() - (o.age ?? 0),
           ...(checkpoint && { checkpoint: { ...checkpoint, taken: true } }),
-          events: o.event ? [{ type: o.event, at: Date.now() - (o.settled ?? 0) }] : [],
+          events: o.event ? [{ type: o.event }] : [],
         }),
         running: () => !!o.running,
         keepMs: 7 * 86_400_000,
@@ -871,13 +871,8 @@ describe("clearing up", () => {
       const t = await done("T-37", kind),
         day = 86_400_000,
         event = kind === "handoff" ? { event: "handed_back" } : {};
-      expect(await t.run("completed", { age: 6 * day, ...event, settled: 6 * day })).toEqual([]);
-      // Taken back a week after the task ended: the week begins there.
-      if (kind === "handoff") {
-        expect(await t.run("completed", { age: 8 * day, ...event, settled: day })).toEqual([]);
-        expect(await t.run("failed", { age: 8 * day, ...event, settled: day })).toEqual([]);
-      }
-      const [gone] = await t.run("completed", { age: 8 * day, ...event, settled: 8 * day });
+      expect(await t.run("completed", { age: 6 * day, ...event })).toEqual([]);
+      const [gone] = await t.run("completed", { age: 8 * day, ...event });
       expect(gone).toMatchObject({ branches: [t.work.branch, `${t.work.branch}.helper`], why: "expired" });
       expect(t.problems).toEqual([]);
     });

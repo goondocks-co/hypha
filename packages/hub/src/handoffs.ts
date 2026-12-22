@@ -60,11 +60,20 @@ function close(
   h: Handoff,
   notice: string | null = null,
   reason = "The previous session ended and its checkpoint expired.",
+  by: `person:${string}` | "hub" = "hub",
 ) {
   c.sql.exec("UPDATE handoffs SET closed=?,notice=? WHERE number=?", c.now(), notice, h.number);
-  if (!h.moved && h.task && !isTerminal(h.task.state)) tasks.stop(c, h.task.id, "hub", reason);
+  if (h.moved) settle(c, h, "handoff_closed", by);
+  else if (h.task && !isTerminal(h.task.state)) tasks.stop(c, h.task.id, "hub", reason);
   c.sql.exec("UPDATE inbox SET acked=1 WHERE agent=? AND conversation=?", h.address, h.id);
   tasks.refreshHandoff(c, h.card);
+}
+
+// The host keeps the task's branches until it hears that the handoff is over. So the task stays here as long
+// from now as any other does from its end, however long ago it ended itself.
+function settle(c: Ctx, h: Handoff, how: "handed_back" | "handoff_closed", by: `person:${string}` | "hub") {
+  c.sql.exec("UPDATE tasks SET updated_at=? WHERE id=?", c.now(), h.task!.id);
+  tasks.record(c, h.task!, how, by, { handoff: h.id });
 }
 
 // An absent session can still be working. Only an explicit end or the loss of its address counts here.
@@ -341,18 +350,20 @@ function change(c: Ctx, h: Handoff, back: boolean) {
     notify(c, h, h.name, h.address, warning(h.id, t.id, t.assignee!, at), true);
     c.sql.exec("UPDATE handoffs SET agreements=? WHERE number=?", JSON.stringify(ids), h.number);
   }
-  // Move the original rows so their order, sender labels and acknowledgement ids stay intact.
-  // The host holds the mail until the run ends. Handoff notices stay where they were sent.
+  // Unread mail goes along in order, as new items: a session passes over any older than the last it was shown.
+  // Handoff notices stay where they were sent.
+  const unread = `agent=? AND acked=0 AND kind='message' AND conversation IN
+    (SELECT p.conversation FROM participants p JOIN conversations c ON c.id=p.conversation
+     WHERE p.address=? AND c.closing=0)`;
   c.sql.exec(
-    `UPDATE inbox SET agent=?, task_id=?
-     WHERE agent=? AND acked=0 AND kind='message' AND conversation IN
-       (SELECT p.conversation FROM participants p JOIN conversations c ON c.id=p.conversation
-        WHERE p.address=? AND c.closing=0)`,
+    `INSERT INTO inbox (agent,kind,task_id,body,at,conversation)
+     SELECT ?,kind,?,body,at,conversation FROM inbox WHERE ${unread} ORDER BY id`,
     back ? h.address : t.assignee!,
     back ? null : t.id,
     from,
     from,
   );
+  c.sql.exec(`UPDATE inbox SET acked=1 WHERE ${unread}`, from, from);
   if (!back) c.notify?.(`agent:${t.assignee}`);
   // Only a session that loses its listing needs a remembered project and presence.
   c.sql.exec(
@@ -389,7 +400,8 @@ function change(c: Ctx, h: Handoff, back: boolean) {
         c.now(),
       );
   }
-  tasks.record(c, t, back ? "handed_back" : "took_over", `person:${h.owner}`, { handoff: h.id });
+  if (back) settle(c, h, "handed_back", `person:${h.owner}`);
+  else tasks.record(c, t, "took_over", `person:${h.owner}`, { handoff: h.id });
   if (back) tasks.refreshHandoff(c, h.card);
   return new Set(ids);
 }
@@ -471,8 +483,7 @@ export function back(c: Ctx, owner: string, id: string, action?: string) {
     return `Asked ${t.id} to finish. Take it back once it ends.`;
   }
   if (action === "close") {
-    close(c, h, `${h.id} · Closed. Open agreements stay with ${t.id}.`);
-    tasks.record(c, t, "handoff_closed", `person:${owner}`, { handoff: id });
+    close(c, h, `${h.id} · Closed. Open agreements stay with ${t.id}.`, undefined, `person:${owner}`);
     return "Closed without giving the work back.";
   }
   if (action === "finish") return "The task ended. Press Take back.";
@@ -597,6 +608,24 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
   body.push({ type: "context", elements: [...context, ...times.map(formatted)] });
   if (controls) body.push(controls);
   return { priority, body, choice };
+}
+
+/** The card in words, for a screen reader and a notification: Slack reads a message's text there, not its blocks. */
+export function spoken(card: Block[]) {
+  const said = card.flatMap((b: any) =>
+    b.type === "section"
+      ? [b.text.text]
+      : b.type === "rich_text"
+        ? [escape(b.elements[0].elements.map((e: { text: string }) => e.text).join(""))]
+        : [],
+  );
+  let text = "Your handoffs";
+  for (const s of said) {
+    // Slack asks for at most 4,000 characters. A part that does not fit is left to the card, never cut in two.
+    if (text.length + s.length > 3900) return text + "\nOpen the card for the rest.";
+    text += "\n" + s;
+  }
+  return text;
 }
 
 export function blocks(c: Ctx, card: string, when: When, thread: Thread) {

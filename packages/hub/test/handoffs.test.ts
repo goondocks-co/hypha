@@ -7,6 +7,7 @@ import * as slack from "../src/slack";
 import { peers } from "../src/peers";
 import { board, render } from "../src/pipeline";
 import { tick } from "../src/tasks";
+import * as handoffs from "../src/handoffs";
 import { DAY_MS, nextDue, sweep } from "../src/retention";
 import { PROJECT, world, type World } from "./sharing";
 import { cards, commit, left, others, request, successor } from "./handoff-contract";
@@ -57,7 +58,7 @@ async function setup(w: World) {
       c,
       async (method, body) => {
         posts.push(body);
-        if (body.text === "Your handoffs" || cards.has(String(body.ts))) {
+        if (String(body.text).startsWith("Your handoffs") || cards.has(String(body.ts))) {
           const ts = method === "chat.postMessage" ? `${cards.size + 10}.1` : String(body.ts);
           if (method === "chat.postMessage") expect(["U1", "D1"]).toContain(body.channel);
           else expect(cards.has(ts)).toBe(true);
@@ -664,6 +665,50 @@ it("retires a week of ended sessions and forgotten results, keeping only the ope
     expect(rows(w.c, "SELECT context_id FROM slack_threads WHERE context_id GLOB 'H-*'")).toHaveLength(1);
   }));
 
+it("keeps a task whose handoff nobody ended until its host has had time to hear of it", () =>
+  world(async (w) => {
+    const { call, end, move } = await setup(w);
+    nextDue(w.c);
+    await move();
+    await end();
+    const heard = async () => {
+      const r: any = await call("get_task", { task_id: "T-1" });
+      return r.ok && r.events.map((e: any) => e.type);
+    };
+    const later = (ms: number) => {
+      w.clock.at += ms;
+      sweep(w.c, DAY_MS, null);
+    };
+    later(DAY_MS + 1);
+    // The host clears the task's branches only once it hears that the handoff is over.
+    expect(await heard()).toContain("handoff_closed");
+    later(DAY_MS / 2);
+    expect(await heard()).toBeTruthy();
+    later(DAY_MS);
+    expect(await heard()).toBe(false);
+  }));
+
+it("says the whole card in words where Slack does not read its blocks", () => {
+  const unsafe = "Rebuild <!channel> & index.";
+  const long = Array.from({ length: 6 }, (_, i) => ({
+    type: "rich_text",
+    elements: [{ type: "rich_text_section", elements: [{ type: "text", text: `${i}`.repeat(900) }] }],
+  }));
+  const said = handoffs.spoken([
+    { type: "section", text: { type: "mrkdwn", text: "*alpha · ready to move*" } },
+    {
+      type: "rich_text",
+      elements: [{ type: "rich_text_section", elements: [{ text: "Next:" }, { text: " " + unsafe }] }],
+    },
+    { type: "divider" },
+    { type: "actions", elements: [] },
+  ]);
+  expect(said).toBe("Your handoffs\n*alpha · ready to move*\nNext: Rebuild &lt;!channel&gt; &amp; index.");
+  const cut = handoffs.spoken(long);
+  expect(cut.length).toBeLessThan(4000);
+  expect(cut.endsWith("3\nOpen the card for the rest.")).toBe(true);
+});
+
 it.each(["answer", "recovery"])("clears the question and its thread link on %s", (way) =>
   world(async (w) => {
     const { call, card } = await moved(w);
@@ -751,7 +796,7 @@ it("shows the entire handoff brief in the thread and keeps fallbacks and Slack c
       for (const b of p.blocks.slice(0, -2)) expect(readRich([b]).endsWith("\n")).toBe(true);
       expect(p.blocks.length).toBeLessThanOrEqual(50);
     }
-    expect(posts.some((p) => p.text === "Your handoffs")).toBe(true);
+    expect(posts.some((p) => p.text?.startsWith("Your handoffs"))).toBe(true);
     for (const p of [...posts, home]) {
       expect(p.text ?? "").not.toMatch(/<https:\/\/example.test\||<!channel>|<@U1>/);
       for (const b of p.blocks ?? []) {
@@ -1360,19 +1405,27 @@ it("takes unread conversation mail both ways once, in order and with the origina
     expect(await mail("alpha", [second.id])).toEqual([]);
     expect(await inbox("alpha")).toContain(left);
     expect(await inbox("desk")).not.toContain(left);
-    const onHost = (item: any) => ({ ...item, agent: "desk", taskId: "T-1" });
-    expect(await mail("desk")).toEqual([onHost(first), onHost(second)]);
-    await mail("desk", [first.id]);
+    // Everything but the id, which is new: a session passes over items older than the last it was shown.
+    const on = (agent: string, taskId: string | null, ...items: any[]) =>
+      items.map((i) => ({ ...i, id: expect.any(Number), agent, taskId }));
+    const held = await mail("desk");
+    expect(held).toEqual(on("desk", "T-1", first, second));
+    await mail("desk", [held[0].id]);
     await send("Third.");
     await call("message", { agent: "alpha", to: "desk", task_id: "T-1", text: "Task only." });
     const [, third] = await mail("desk");
     expect(third.body).toMatchObject({ from: "beta", text: "Third." });
     await end();
     expect(await mail("desk")).toEqual([]);
+    const shown = Math.max(...(await call("inbox", { agent: "alpha" })).items.map((i: any) => i.id));
     press("back", "H-1");
     press("back", "H-1");
-    expect(await mail("desk", [second.id])).toEqual([]);
-    expect(await mail("alpha")).toEqual([second, { ...third, agent: "alpha", taskId: null }]);
+    expect(await mail("desk", [held[1].id])).toEqual([]);
+    const returned = await mail("alpha");
+    expect(returned).toEqual(on("alpha", null, second, third));
+    // The takeover warning was shown after the first two were written. They must still be new to the session.
+    expect(returned[0].id).toBeGreaterThan(shown);
+    expect(returned[1].id).toBeGreaterThan(returned[0].id);
     expect(await inbox("alpha")).not.toContain("Task only.");
   }));
 
@@ -1398,7 +1451,7 @@ it("keeps Hypha's other notices at the old address and gives proposal instructio
     await call("complete", { ...task, epoch: 1, result: "Done." });
     press("back", "H-2");
     const returned = await proposal("beta");
-    expect(returned.id).toBe(held.id);
+    expect(returned.id).toBeGreaterThan(held.id);
     expect(returned.body.text).toContain('Answer with agreement({"agent":"beta"');
     expect(returned.body.text).not.toContain("as your task lead");
   }));
