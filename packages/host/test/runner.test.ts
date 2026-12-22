@@ -2246,24 +2246,30 @@ describe("a task that was cut off at work", () => {
     const again = run({ ...w.settings, hub: hub(claimed(2, here)).h }, "T-1");
     again.deliver(item("answer", { by: "person:U1", text: "Third." }, 3)); // the hub was never told of this one
     expect((await again.done).ended).toBe("completed");
-    expect(d.prompts).toHaveLength(5);
+    // It knows them before it goes on, and not only once that turn is over.
+    expect(d.prompts).toHaveLength(4);
     expect(d.prompts[3]).toStartWith("The host this task runs on stopped");
-    expect(d.prompts[4]).toContain("Second.");
-    expect(d.prompts[4]!.split("Third.")).toHaveLength(2);
-    expect(d.prompts[4]).not.toContain("First.");
+    expect(d.prompts[3]).toContain("Second.");
+    expect(d.prompts[3]!.split("Third.")).toHaveLength(2);
+    expect(d.prompts[3]).not.toContain("First.");
     expect(kept(w)).toEqual([]);
+  }, 30_000);
+
+  it("is told what had arrived in a new session too, when the one that was cut off cannot be continued", async () => {
+    const d = harness([atWork, "exit 3", say("VERDICT: done")]),
+      { w } = await cutOff(d);
+    mail.keep(w.settings, "T-1", [item("message", { from: "pat", text: "Mind the README." }, 5)]);
+    expect((await run({ ...w.settings, hub: hub(claimed(2, here)).h }, "T-1").done).ended).toBe("completed");
+    expect(d.prompts).toHaveLength(3);
+    for (const prompt of d.prompts.slice(1)) expect(prompt.split("Mind the README.")).toHaveLength(2);
+    expect(d.prompts[2]).toContain("could not be continued, so this is a new one");
   }, 30_000);
 
   it("is given a person's answer again when the turn that began with it was cut off", async () => {
     // Read as the turn begins: from then on what was written down of the wait is gone.
     let begun: number[] | undefined;
     const d = harness(
-      [
-        say("VERDICT: blocked\\nQUESTION: Tabs or spaces?"),
-        "echo begun; sleep 0.2; " + atWork,
-        say("VERDICT: done"),
-        say("VERDICT: done"),
-      ],
+      [say("VERDICT: blocked\\nQUESTION: Tabs or spaces?"), "echo begun; sleep 0.2; " + atWork, say("VERDICT: done")],
       (line) => {
         if (line === "begun") begun = kept(w);
       },
@@ -2286,14 +2292,14 @@ describe("a task that was cut off at work", () => {
     ["was last seen on another host", { ...here, host: "another-host" }],
   ])("keeps what arrived through a new copy of the project when the task %s", async (_, session) => {
     let atFirst: number[] | undefined;
-    const d = harness(["echo begun; " + say("VERDICT: done"), say("VERDICT: done")], (line) => {
+    const d = harness(["echo begun; sleep 0.2; " + say("VERDICT: done")], (line) => {
       if (line === "begun") atFirst = kept(w);
     });
     const w = world(d, hub(claimed(2, session)).h);
     mail.keep(w.settings, "T-1", [item("message", { from: "pat", text: "Before." }, 5)]);
     expect((await run(w.settings, "T-1").done).ended).toBe("completed");
     expect(atFirst).toEqual([5]);
-    expect(d.prompts[1]).toContain("Before.");
+    expect(d.prompts[0]).toContain("Before.");
     expect(kept(w)).toEqual([]);
   });
 
@@ -2324,6 +2330,15 @@ describe("a task that was cut off at work", () => {
     expect(kept(w)).toEqual([6]);
     await mail.clear({ ...w.settings, workspace: "T-other" }, { ...o, ended: async () => true });
     expect(kept(w)).toEqual([6]);
+    // One the hub does not know may have been forgotten there, or be one it will not show: a month tells.
+    const unknown = { ...o, ended: async () => "unknown" as const };
+    await mail.clear(w.settings, unknown);
+    expect(kept(w)).toEqual([6]);
+    const copy = readFileSync(mail.fileOf(w.settings, "T-1"), "utf8");
+    await mail.clear(w.settings, unknown, Date.now() + 31 * 24 * 60 * 60 * 1000);
+    expect(kept(w)).toEqual([]);
+    writeFileSync(mail.fileOf(w.settings, "T-1"), copy);
+    logs.length = 0;
     await mail.clear(w.settings, { ...o, ended: async () => true });
     expect(kept(w)).toEqual([]);
     expect(logs).toHaveLength(1);

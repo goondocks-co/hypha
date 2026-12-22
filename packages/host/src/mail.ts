@@ -8,9 +8,11 @@
 // name also says which hub and workspace the task is of: each counts its tasks from T-1, and a machine may be
 // linked to another.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxItem } from "@hypha/protocol";
+
+const KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Where the mail of one hub's workspace is kept. */
 export interface Place {
@@ -65,18 +67,26 @@ export function read(p: Place, task: string, odd: (file: string) => void = () =>
   return [];
 }
 
-/** Take away what is kept for tasks of this hub that have ended since: it is for nobody now. */
+/**
+ * Take away what is kept for tasks of this hub that have ended since: it is for nobody now. That of a task the hub
+ * does not know goes when nothing was written to it for a month.
+ */
 export async function clear(
   p: Place,
-  o: { ended(task: string): Promise<boolean | null>; here(task: string): boolean; log(text: string): void },
+  o: { ended(task: string): Promise<boolean | null | "unknown">; here(task: string): boolean; log(text: string): void },
+  now = Date.now(),
 ): Promise<void> {
   if (!existsSync(p.tasksDir)) return;
   const end = endOf(p);
   for (const name of readdirSync(p.tasksDir)) {
     if (!name.endsWith(end)) continue;
     const task = name.slice(0, -end.length);
-    if (o.here(task) || !(await o.ended(task).catch(() => null)) || o.here(task)) continue;
+    if (o.here(task)) continue;
+    const ended = await o.ended(task).catch(() => null);
+    if (!ended || o.here(task)) continue;
     try {
+      // A hub forgets a task that ended long ago, and says the same of one it will not show this machine.
+      if (ended === "unknown" && now - statSync(join(p.tasksDir, name)).mtimeMs < KEPT_MS) continue;
       drop(p, task);
     } catch (e) {
       // Tried again at the next look; the others go all the same.

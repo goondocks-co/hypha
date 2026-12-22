@@ -692,15 +692,17 @@ if (cmd === "run") {
     }
     // And the folders of tasks that were cut off at work here, once they have ended: until then one is kept
     // as it is, for the task to go on in if it comes back to this host.
+    const ended = async (task: string) => {
+      const r = await hub.call<"get_task", { task: Task }>("get_task", { task_id: task });
+      return r.ok ? isTerminal(r.task.state) : r.error === "not_found" ? "unknown" : null;
+    };
     const look = {
-      ended: async (task: string) => {
-        const r = await hub.call<"get_task", { task: Task }>("get_task", { task_id: task });
-        return r.ok ? isTerminal(r.task.state) : null;
-      },
+      // A folder is not taken away for a task the hub does not know: it may hold work nobody else has.
+      ended: async (task: string) => (await ended(task)) === true,
       here: (task: string) => h.running().includes(task) || h.waiting().includes(task) || waits(at.tasksDir, task),
       log,
     };
-    await clearMail({ tasksDir: at.tasksDir, hubUrl, workspace: signedIn!.workspace }, look).catch((e) =>
+    await clearMail({ tasksDir: at.tasksDir, hubUrl, workspace: signedIn!.workspace }, { ...look, ended }).catch((e) =>
       log(`clearing up: ${String(e).slice(0, 160)}`),
     );
     await clearLeft(at.tasksDir, {

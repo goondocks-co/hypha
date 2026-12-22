@@ -1167,7 +1167,8 @@ describe("a host", () => {
     });
     await s.h.restore();
     expect([s.started.length, s.h.running()]).toEqual([1, []]);
-    // Nobody is there to be told, and the task is still this host's: the hub keeps these.
+    // Nobody is there to be told, and the task is still this host's: the hub keeps the answer. The end of a task
+    // it opened is let go, since the hub offers no task again while that is unread, and its lead asks for it.
     const answer = answerFor("T-1", 5),
       result: InboxItem = {
         ...answer,
@@ -1176,12 +1177,12 @@ describe("a host", () => {
         taskId: "T-2",
         body: { parent: "T-1", state: "completed" },
       };
-    expect(await s.h.take([answer, result])).toEqual([]);
+    expect(await s.h.take([answer, result])).toEqual([6]);
     s.d.start = start;
     await s.h.restore();
     expect(s.started.map((x) => x.settings.again)).toEqual([4, 4]);
-    expect(await s.h.take([answer, result])).toEqual([5, 6]);
-    expect(s.started[1]!.got).toEqual([answer, result]);
+    expect(await s.h.take([answer])).toEqual([5]);
+    expect(s.started[1]!.got).toEqual([answer]);
   });
 
   it("asks for nothing a hub would not give: one that takes no claim by its epoch, a host taking no work, a full host", async () => {

@@ -697,9 +697,11 @@ export function host(d: Deps): Host {
                   void restore();
                   continue;
                 }
-                // An offer held for room, or a run yet to be recovered, can still read this. A stop is for a
-                // run alone: one that is recovered is told by the hub.
-                if (!r && item.kind !== "stop") {
+                // An offer held for room, or a run yet to be recovered, can still read what was written to it. A
+                // stop is for a run alone, and one that is recovered hears of it from the hub. The end of a task
+                // it opened is not held back either: the lead asks how those stand, and the hub offers no task
+                // again while such an end is unread.
+                if (!r && (item.kind === "message" || item.kind === "answer")) {
                   const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: about });
                   if (
                     !got.ok ? got.error !== "not_found" : !isTerminal(got.task.state) && got.task.assignee === cfg.name

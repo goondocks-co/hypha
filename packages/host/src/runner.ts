@@ -1570,6 +1570,14 @@ async function runTurns(
   let last: Finished | undefined;
   // A run taken up again by a host that had stopped begins in the wait it was left in.
   const before = t.waited && { ...(t.waited.question && { question: t.waited.question }), summary: t.waited.summary };
+  // What had arrived before the first turn is in it: a lead that goes on, or begins, knows it before it acts.
+  let first = "";
+  if (!before) {
+    const early = [];
+    for (let m; (m = next(["message", "answer"]));) early.push(note(m));
+    if (early.length)
+      first = `\n\nBefore this turn, this arrived for you:\n${early.join("\n")}\n\nTake it into account.`;
+  }
   let pending: Waited | undefined =
     before && !stopped()
       ? await (t.waited!.for === "answer" ? forAnswer(before) : forTasks(before, before.summary))
@@ -1596,7 +1604,7 @@ async function runTurns(
       whole = true;
     }
     t.going();
-    last = await lead.turn(prompt);
+    last = await lead.turn(prompt + first);
     // And one that is there but will not be continued ends the turn at once with nothing said: tried once more, anew.
     if (after && !whole && last.status === "error" && !last.text && !stopped()) {
       s.log(
@@ -1604,8 +1612,9 @@ async function runTurns(
       );
       await clear();
       lead.forget();
-      last = await lead.turn(await t.afresh(prompt, after));
+      last = await lead.turn((await t.afresh(prompt, after)) + first);
     }
+    first = "";
     after = undefined;
     await clear();
     await keep();
