@@ -698,6 +698,7 @@ if (cmd === "run") {
         return r.ok ? isTerminal(r.task.state) : null;
       },
       here: (task: string) => h.running().includes(task) || h.waiting().includes(task) || waits(at.tasksDir, task),
+      log,
     };
     await clearMail({ tasksDir: at.tasksDir, hubUrl, workspace: signedIn!.workspace }, look).catch((e) =>
       log(`clearing up: ${String(e).slice(0, 160)}`),
@@ -706,7 +707,6 @@ if (cmd === "run") {
       ...look,
       said: async (task, run, text) =>
         (await hub.call("post", { agent: cfg.name, task_id: task, epoch: run, kind: "usage", text })).ok,
-      log,
     }).catch((e) => log(`clearing up: ${String(e).slice(0, 160)}`));
   };
   const tidyAgain = () => void tidy().finally(() => setTimeout(tidyAgain, 3_600_000).unref());

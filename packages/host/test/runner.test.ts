@@ -2316,13 +2316,18 @@ describe("a task that was cut off at work", () => {
     expect(unheard).toEqual([6]);
     expect(kept(w)).toEqual([6]);
     // Once the task has ended some other way it is for nobody.
-    const o = { here: () => false };
+    const logs: string[] = [],
+      o = { here: () => false, log: (text: string) => void logs.push(text) };
+    // One that cannot be taken away does not keep the others.
+    mkdirSync(mail.fileOf(w.settings, "T-0"));
     await mail.clear(w.settings, { ...o, ended: async () => false });
     expect(kept(w)).toEqual([6]);
     await mail.clear({ ...w.settings, workspace: "T-other" }, { ...o, ended: async () => true });
     expect(kept(w)).toEqual([6]);
     await mail.clear(w.settings, { ...o, ended: async () => true });
     expect(kept(w)).toEqual([]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toStartWith("T-0 what had arrived for it could not be taken away");
   });
 
   it("keeps nothing of what a failed turn was given once the hub has the result", async () => {

@@ -26,6 +26,9 @@ const endOf = (p: Place) =>
     .slice(0, 12)}.mail.json`;
 export const fileOf = (p: Place, task: string) => join(p.tasksDir, task + endOf(p));
 
+/** Is this the name of a file of this hub's workspace? */
+export const isOf = (p: Place, name: string): boolean => name.endsWith(endOf(p));
+
 /** Write down all that is still to be dealt with, whole or not at all. It throws when it cannot be written. */
 export function keep(p: Place, task: string, items: InboxItem[]): void {
   if (!items.length) return drop(p, task);
@@ -65,13 +68,19 @@ export function read(p: Place, task: string, odd: (file: string) => void = () =>
 /** Take away what is kept for tasks of this hub that have ended since: it is for nobody now. */
 export async function clear(
   p: Place,
-  o: { ended(task: string): Promise<boolean | null>; here(task: string): boolean },
+  o: { ended(task: string): Promise<boolean | null>; here(task: string): boolean; log(text: string): void },
 ): Promise<void> {
   if (!existsSync(p.tasksDir)) return;
   const end = endOf(p);
   for (const name of readdirSync(p.tasksDir)) {
     if (!name.endsWith(end)) continue;
     const task = name.slice(0, -end.length);
-    if (!o.here(task) && (await o.ended(task).catch(() => null)) && !o.here(task)) drop(p, task);
+    if (o.here(task) || !(await o.ended(task).catch(() => null)) || o.here(task)) continue;
+    try {
+      drop(p, task);
+    } catch (e) {
+      // Tried again at the next look; the others go all the same.
+      o.log(`${task} what had arrived for it could not be taken away: ${String(e).slice(0, 160)}`);
+    }
   }
 }

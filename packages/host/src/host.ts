@@ -329,6 +329,8 @@ export function host(d: Deps): Host {
     const r = d.start(settings, taskId, waited);
     runs.set(taskId, { run: r, preview: preview(settings) });
     if (id !== null) offers.set(id, r.acknowledged);
+    // One the hub has not settled was never begun: what was cut off here is then asked for again.
+    void r.acknowledged.then((settled) => settled || lookedAt.delete(taskId));
     if (settings.checkpoint && !settings.checkpoint.taken && !waited) {
       preparing.add(taskId);
       void r.acknowledged.then(() => preparing.delete(taskId));
@@ -578,7 +580,7 @@ export function host(d: Deps): Host {
   }
 
   async function restore(): Promise<void> {
-    const old = forgetOld(d.tasksDir);
+    const old = forgetOld(d);
     if (old) d.log(`took away ${old} file${old === 1 ? "" : "s"} of tasks nothing was written about for a month`);
     // A wait first: it takes no place, and a part of it that was at work here needs one.
     await restoreWaits();
@@ -695,8 +697,9 @@ export function host(d: Deps): Host {
                   void restore();
                   continue;
                 }
-                // An offer held for room, or a run yet to be recovered, can still read this mail.
-                if (!r && item.kind === "message") {
+                // An offer held for room, or a run yet to be recovered, can still read this. A stop is for a
+                // run alone: one that is recovered is told by the hub.
+                if (!r && item.kind !== "stop") {
                   const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: about });
                   if (
                     !got.ok ? got.error !== "not_found" : !isTerminal(got.task.state) && got.task.assignee === cfg.name

@@ -1154,6 +1154,36 @@ describe("a host", () => {
     expect(s.started).toHaveLength(2);
   });
 
+  it("asks again for work it was cut off from when the run could not begin, and keeps what arrives until it does", async () => {
+    const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
+    cutOff(tasksDir, "T-1");
+    const s = setup({ tasksDir }, {}, { "T-1": { ...mine(4), assignee: "mac" } });
+    s.d.hub.takes = async () => true;
+    const start = s.d.start;
+    s.d.start = (...a) => ({
+      ...start(...a),
+      acknowledged: Promise.resolve(false),
+      done: Promise.resolve({ task: "T-1", ended: "not-claimed", detail: "its file could not be read" }),
+    });
+    await s.h.restore();
+    expect([s.started.length, s.h.running()]).toEqual([1, []]);
+    // Nobody is there to be told, and the task is still this host's: the hub keeps these.
+    const answer = answerFor("T-1", 5),
+      result: InboxItem = {
+        ...answer,
+        id: 6,
+        kind: "result",
+        taskId: "T-2",
+        body: { parent: "T-1", state: "completed" },
+      };
+    expect(await s.h.take([answer, result])).toEqual([]);
+    s.d.start = start;
+    await s.h.restore();
+    expect(s.started.map((x) => x.settings.again)).toEqual([4, 4]);
+    expect(await s.h.take([answer, result])).toEqual([5, 6]);
+    expect(s.started[1]!.got).toEqual([answer, result]);
+  });
+
   it("asks for nothing a hub would not give: one that takes no claim by its epoch, a host taking no work, a full host", async () => {
     const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
     for (const id of ["T-1", "T-2"]) cutOff(tasksDir, id);
