@@ -288,7 +288,13 @@ describe("the recorded exchanges", () => {
         await answer(
           other,
           say,
-          say === "change" ? { terms: "Wait for the release." } : say === "not_done" ? { note: "Only open." } : {},
+          say === "change"
+            ? { terms: "Wait for the release." }
+            : say === "not_done"
+              ? { report: 1, note: "Only open." }
+              : say === "confirm"
+                ? { report: 1 }
+                : {},
         );
         return;
       }

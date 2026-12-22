@@ -77,8 +77,9 @@ reply with `message` and the conversation number.
 When another lead will rely on a promise later, record it with `agreement`, the conversation number
 and the exact terms. Name the condition. Opening a pull request falls short of landing it on main.
 The other leads accept that version or decline it. After a `done` report, each checks for itself before
-saying `confirm`. Say `not_done` with a note if something is missing. In **Leads**, follow the count of
-open agreements to see who is waiting for whom. Use the thread to discuss a change.
+saying `confirm`. Say `not_done` with a note if something is missing. Give the `report` number with either answer.
+In **Leads**, follow the count of open agreements to see who is waiting for whom. Use the thread to
+discuss a change.
 
 ## Work in several parts
 

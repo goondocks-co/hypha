@@ -172,7 +172,7 @@ export async function peers(
       const waits = touched.slice(0, LIMIT).map(({ agreement: a }) => {
         const terms = a.terms;
         const first = firstLine(terms).slice(0, 120);
-        return `${a.id} v${a.version} in ${a.conversation} remains open. ${a.waiting} ${JSON.stringify(first + (first.length < terms.length ? "…" : ""))}`;
+        return `${a.id} v${a.version} in ${a.conversation} remains open. ${a.waiting}\n${quote(first + (first.length < terms.length ? "…" : ""))}`;
       });
       if (touched.length > LIMIT)
         waits.push(`${touched.length - LIMIT} more. Call agreement with agent "${me}" alone.`);

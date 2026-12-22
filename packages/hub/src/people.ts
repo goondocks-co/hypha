@@ -343,7 +343,20 @@ export function forget(c: Ctx, person: string, names: string[], visible: (name: 
     .join("\n");
 }
 
+// Save the last word of the session before the name changes hands or leaves the list.
+// A missing directory entry alone says nothing about whether the session ended.
+export function remember(c: Ctx, name: string, nextSession?: string) {
+  c.sql.exec(
+    `UPDATE participants AS p SET last_seen=d.seen_at, last_project=json_extract(d.card,'$.project'),
+      ended=CASE WHEN d.kind='session' AND NOT d.available AND json_type(d.card,'$.ended')='true' THEN 1 ELSE 0 END
+      FROM directory d WHERE d.name=? AND d.session IS NOT ? AND p.address=d.address`,
+    name,
+    nextSession ?? null,
+  );
+}
+
 function drop(c: Ctx, name: string): void {
+  remember(c, name);
   c.sql.exec("DELETE FROM agents WHERE name = ?", name);
   c.sql.exec("DELETE FROM inbox WHERE agent = ?", name);
   c.sql.exec("DELETE FROM channel_hosts WHERE host = ?", name);

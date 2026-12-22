@@ -20,7 +20,7 @@ an exchange again, including after compaction.
 
 Use `agreement` when a lead will rely on a commitment later. Keep ordinary talk in `message`.
 Name the condition in the terms. “The pull request is open” falls short of “it is on main”.
-If you are waiting, check with your own tools before `confirm`. If it falls short, say `not_done` with a note.
+Check with your own tools. Give the `report` number with `confirm` or, if it falls short, `not_done` with a note.
 
 When no name was given at the start, participation may be off, the machine is not signed in, or the
 program the hooks call (`hypha-host`) is not installed. Say so in one line when the person asks for something

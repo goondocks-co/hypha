@@ -206,7 +206,7 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     route: "inbox",
     fields: { ...mine, wait: "0" },
     status: 200,
-    body: 'app-ann-2 (yours) reported done for A-1 v1 in C-1. Terms from app-ann-2:\n> Wait for storage on main before integrating search.\nCheck the terms yourself. Use agreement with id A-1, version 1 and say "confirm" or "not_done" with a note.',
+    body: 'app-ann-2 (yours) reported done for A-1 v1 in C-1. Terms from app-ann-2:\n> Wait for storage on main before integrating search.\nCheck the terms yourself. Use agreement with id A-1, version 1, report 1 and say "confirm" or "not_done" with a note.',
     headers: { [TO_ACK]: "4" },
   },
   {

@@ -474,7 +474,7 @@ export const TOOLS = {
   agreement: {
     title: "Record or Read an Agreement",
     description:
-      "Use for a commitment another lead will rely on later. Use message for ordinary talk. Give conversation and terms to propose and accept them yourself. Give id, version and say to answer. A change needs fresh acceptance from everyone. Report done only when the agreed condition holds. Check it yourself before confirm, or say not_done with a note. Give id to read the history, or agent alone to list your open agreements.",
+      "Use for a commitment another lead will rely on later. Use message for ordinary talk. Give conversation and terms to propose and accept them yourself. Give id, version and say to answer. A change needs fresh acceptance from everyone. Report done only when the agreed condition holds. Check it yourself before confirm, or say not_done with a note. For both give the report number you checked in report. Give id to read the history, or agent alone to list your open agreements.",
     input: z.strictObject({
       agent,
       conversation: conversation.optional(),
@@ -490,6 +490,12 @@ export const TOOLS = {
         .describe("An agreement such as A-12."),
       say: z.enum(["accept", "decline", "change", "done", "confirm", "not_done", "withdraw"]).optional(),
       version: z.number().int().positive().optional().describe("The exact version you read and are answering."),
+      report: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("The done report number. Required only for confirm and not_done."),
       terms: z
         .string()
         .min(1)

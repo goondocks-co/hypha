@@ -17,7 +17,7 @@ export const useTask = "Write to a session or use create_task to send work to a 
 export function participants(c: Ctx, id: string) {
   return rows(
     c,
-    `SELECT p.member, p.address, p.name, p.owner, a.name AS current
+    `SELECT p.member, p.address, p.name, p.owner, p.last_project, p.ended, a.name AS current
     FROM participants p LEFT JOIN directory a ON a.address = p.address
     JOIN conversations c ON c.id=p.conversation AND c.closing=0 WHERE p.conversation = ? ORDER BY p.member`,
     id,
@@ -29,13 +29,14 @@ export function participants(c: Ctx, id: string) {
       address: String(r.address),
       original: String(r.name),
       tasksOnly,
+      ...(!a && { lastProject: String(r.last_project ?? "") }),
       info: {
         name: a?.name ?? String(r.name),
         owner: String(r.owner),
         working_on: a?.working_on ?? null,
         here: a?.here ?? false,
         ...(!a?.here && a && { away_since: a.seenAt }),
-        ended: !a || (a.kind === "session" && !a.available && a.card.ended === true),
+        ended: a ? a.kind === "session" && !a.available && a.card.ended === true : !!r.ended,
         available: !!a?.available && !tasksOnly,
       },
     };
@@ -51,7 +52,8 @@ export function described(c: Ctx, viewer: string, p: ReturnType<typeof participa
   const owner = people.whose(c, viewer, p.info.owner);
   // A participant keeps the name used in the exchange. Its later name and presence belong to the
   // live directory, just like its work. Never look up a replacement by the old name.
-  if (p.info.owner === viewer) return { ...p.info, owner };
+  if (p.info.owner === viewer || (p.lastProject && directory.knows(c, viewer, p.info.owner, p.lastProject)))
+    return { ...p.info, owner };
   const a = directory.visible(c, viewer, undefined, p.info.name)[0];
   if (!a || directory.address(c, a.name) !== p.address) return { name: p.original, owner };
   return { ...p.info, working_on: a.working_on ?? null, owner };
