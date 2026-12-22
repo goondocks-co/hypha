@@ -16,6 +16,7 @@ import {
 } from "@hypha/protocol";
 
 import { OWN } from "./people";
+import { quote } from "./quote";
 
 const text = (body: string, status = 200, headers: Record<string, string> = {}) =>
   new Response(body, {
@@ -28,13 +29,9 @@ const cut = (s: unknown, n = 4000) => {
 };
 
 /** One inbox item in words, for a model to read. What others wrote is quoted, not said as the hub's own. */
-function words(i: InboxItem): string {
+export function words(i: InboxItem): string {
   const b = i.body as Record<string, unknown>,
-    quoted = (s: unknown) =>
-      cut(s)
-        .split("\n")
-        .map((l) => `> ${l}`)
-        .join("\n");
+    quoted = (s: unknown) => quote(cut(s));
   switch (i.kind) {
     case "message":
       if (b.agreement) return String(b.text);
