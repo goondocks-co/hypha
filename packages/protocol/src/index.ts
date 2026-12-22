@@ -61,7 +61,7 @@ export interface Task {
     branch: string;
     commit: string;
     taken: boolean;
-    location?: "remote" | "host" | "checkpoint";
+    location?: "remote" | "host";
     helpers?: z.infer<typeof handoffHelper>[];
   };
   /**
@@ -469,9 +469,9 @@ export const TOOLS = {
       result: z.string(),
       handoff_helpers: z.array(handoffHelper).optional(),
       handoff_branch: z
-        .enum(["remote", "host", "checkpoint"])
+        .enum(["remote", "host"])
         .optional()
-        .describe("For a handoff only, where the host found the final branch, or checkpoint if it did not advance."),
+        .describe("For a handoff only, where the host found the final branch."),
     }),
   },
   decline: {

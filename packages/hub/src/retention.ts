@@ -192,7 +192,13 @@ function dropUsage(c: Ctx, cutoff: number): boolean {
 function dropTransient(c: Ctx, now: number, cutoff: number): boolean {
   const batches: [string, string, number][] = [
     ["events", "conversation GLOB 'H-*' AND at < ? AND id NOT IN (SELECT event_id FROM slack_outbox)", cutoff],
-    ["inbox", "conversation GLOB 'H-*' AND at < ?", cutoff],
+    // A lead that comes back after a week must still learn that its work moved, for as long as that is so.
+    [
+      "inbox",
+      `conversation GLOB 'H-*' AND at < ? AND NOT (acked = 0 AND EXISTS
+       (SELECT 1 FROM handoffs WHERE 'H-' || number = inbox.conversation AND closed IS NULL))`,
+      cutoff,
+    ],
     ["handoff_news", "at < ?", cutoff],
     ["peer_marks", "at < ?", Math.max(cutoff, now - 7 * DAY_MS)],
     ["events", "task_id IS NULL AND conversation IS NULL AND at < ?", cutoff],

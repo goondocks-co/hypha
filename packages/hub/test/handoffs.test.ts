@@ -22,7 +22,7 @@ const ready = {
   stays: "the sign-in",
 };
 const offer = { agent: "desk", task_id: "T-1" };
-const atCheckpoint = { ...offer, epoch: 1, result: "Done.", handoff_branch: "checkpoint" };
+const onRemote = { ...offer, epoch: 1, result: "Done.", handoff_branch: "remote" };
 const answer = { agent: "alpha", id: "A-1", say: "done", version: 1 };
 async function taskLead(w: World, call: Awaited<ReturnType<World["as"]>>) {
   const token = await call("task_token", { ...offer, epoch: 1, lead: "desk-lead" });
@@ -744,6 +744,30 @@ it("gives part of moved work only to a host that knows of handoffs", () =>
     expect(await call("claim", { agent: "older", task_id: "T-4" })).toMatchObject({ ok: true });
   }));
 
+it("keeps telling a lead that comes back late that its work moved, until it has read so or the handoff is over", () =>
+  world(async (w) => {
+    const { call, inbox, end, press } = await moved(w);
+    nextDue(w.c);
+    // The task waits for a person over a long weekend.
+    const later = () => {
+      w.clock.at += 3 * DAY_MS;
+      w.c.sql.exec("UPDATE tasks SET lease_expires=? WHERE id='T-1'", w.clock.at + DAY_MS);
+      sweep(w.c, DAY_MS, null);
+    };
+    later();
+    const { items } = await call("inbox", { agent: "alpha" });
+    const [warning] = items.filter((i: any) => i.body.text === left);
+    expect(warning).toBeDefined();
+    await call("inbox", { agent: "alpha", ack: [warning.id] });
+    later();
+    expect(rows(w.c, "SELECT id FROM inbox WHERE id=?", warning.id)).toEqual([]);
+    await end();
+    press("close", "H-1");
+    expect((await inbox("alpha")).at(-1)).toContain("H-1 is closed.");
+    later();
+    expect(await inbox("alpha")).toEqual([]);
+  }));
+
 it("does not wait for a part opened after the owner closed the handoff", () =>
   world(async (w) => {
     const { call, end, press } = await moved(w);
@@ -1084,30 +1108,22 @@ it("asks for a finish once without answering or withdrawing approval", () =>
     expect(items.some((i: any) => i.kind === "answer")).toBe(false);
   }));
 
-it.each(["remote", "host", "checkpoint", undefined])(
-  "returns only what the host knows about the branch: %s",
-  (location) =>
-    world(async (w) => {
-      const { call, inbox, card } = await moved(w);
-      await call("complete", {
-        ...offer,
-        epoch: 1,
-        result: "I pushed it.",
-        ...(location && { handoff_branch: location }),
-      });
-      const line =
-        location === "remote"
-          ? "hypha/t-1 on the remote"
-          : location === "host"
-            ? "hypha/t-1 only on desk"
-            : location === "checkpoint"
-              ? "save/storage at " + commit
-              : "not known";
-      expect(JSON.stringify(await card())).toContain(line);
-      expect(w.cmd("U1", "D1", "back H-1")).toContain(line);
-      expect((await inbox("alpha")).at(-1)).toContain(line);
-      expect(JSON.stringify(await card())).toContain(line);
-    }),
+it.each(["remote", "host", undefined])("returns only what the host knows about the branch: %s", (location) =>
+  world(async (w) => {
+    const { call, inbox, card } = await moved(w);
+    await call("complete", {
+      ...offer,
+      epoch: 1,
+      result: "I pushed it.",
+      ...(location && { handoff_branch: location }),
+    });
+    const line =
+      location === "remote" ? "hypha/t-1 on the remote" : location === "host" ? "hypha/t-1 only on desk" : "not known";
+    expect(JSON.stringify(await card())).toContain(line);
+    expect(w.cmd("U1", "D1", "back H-1")).toContain(line);
+    expect((await inbox("alpha")).at(-1)).toContain(line);
+    expect(JSON.stringify(await card())).toContain(line);
+  }),
 );
 
 it("returns all open terms including a new commitment and a revision accepted on the host", () =>
@@ -1283,14 +1299,12 @@ it("locates helper work even when the main branch has no new commit", () =>
       { branch: "hypha/t-1.one", location: "remote" },
       { branch: "hypha/t-1.two", location: "host" },
     ];
-    expect((await call("complete", { ...atCheckpoint, handoff_helpers: helpers })).ok).toBe(true);
+    expect((await call("complete", { ...onRemote, handoff_helpers: helpers })).ok).toBe(true);
     const ended = JSON.stringify(await card());
     const reply = w.cmd("U1", "D1", "back H-1");
     for (const body of [ended, reply, (await inbox("alpha")).at(-1), JSON.stringify(await card())]) {
-      expect(body).not.toContain("No new commit");
       expect(body).toContain("hypha/t-1.one on the remote");
       expect(body).toContain("hypha/t-1.two only on desk");
-      expect(body).toContain(commit);
     }
   }));
 
@@ -1317,7 +1331,7 @@ it("keeps a line separator in a branch name from introducing an instruction", ()
     press();
     const result = await take();
     expect(result.task.ask).toContain("save/one\\u2028two");
-    await call("complete", atCheckpoint);
+    await call("complete", { ...offer, epoch: 1, result: "Done." });
     press("back", "H-1");
     expect((await inbox("alpha")).at(-1)).toContain("save/one\\u2028two");
   }));
@@ -1410,7 +1424,7 @@ it("keeps a long receipt within Slack's section limit when many helpers committe
       branch: "hypha/t-1.build-part-" + i,
       location: "remote",
     }));
-    expect((await call("complete", { ...atCheckpoint, handoff_helpers: helpers })).ok).toBe(true);
+    expect((await call("complete", { ...onRemote, handoff_helpers: helpers })).ok).toBe(true);
     press("back", "H-1");
     const blocks = (await card()) as any[];
     expect(JSON.stringify(blocks)).toContain("hypha/t-1.build-part-99");

@@ -954,25 +954,29 @@ describe("a task on a host", () => {
     expect(existsSync(join(w.settings.tasksDir, "T-1"))).toBe(outcome === "unknown");
   });
 
-  it.each(["remote", "host", "checkpoint"])(
-    "reports where a handoff finished from what git saw: %s",
-    async (location) => {
-      const d = harness([location === "checkpoint" ? say("VERDICT: done") : commitAndSay("VERDICT: done")]);
-      const { h, of } = hub({
-        claim: () => ({ ok: true, epoch: 1, resume: false, task: { id: "T-1", ask: "Continue.", checkpoint } }),
-      });
-      const w = world(d, h);
-      const checkpoint = { branch: "save/storage", commit: sh(w.checkout, "rev-parse", "HEAD"), taken: false };
-      sh(w.checkout, "push", "-q", "origin", "HEAD:refs/heads/save/storage");
-      if (location !== "remote") refusing(w.remote);
-      expect((await run({ ...w.settings, checkpoint }, "T-1").done).ended).toBe("completed");
-      const fields = heldRefused();
-      expect(of("complete")[0].handoff_branch).toBe(location);
-      expect(fields).toEqual([expect.stringContaining("checkpoint"), expect.stringContaining("handoff_branch")]);
-      expect(hasBranch(w.remote)).toBe(location === "remote");
-      expect(hasBranch(w.checkout)).toBe(location !== "checkpoint");
-    },
-  );
+  it.each([
+    ["remote", "with a new commit"],
+    ["remote", "unchanged"],
+    ["host", "with a new commit"],
+    ["host", "unchanged"],
+  ])("reports where a handoff finished from what git saw: %s, %s", async (location, how) => {
+    const d = harness([how === "unchanged" ? say("VERDICT: done") : commitAndSay("VERDICT: done")]);
+    const { h, of } = hub({
+      claim: () => ({ ok: true, epoch: 1, resume: false, task: { id: "T-1", ask: "Continue.", checkpoint } }),
+    });
+    const w = world(d, h);
+    const checkpoint = { branch: "save/storage", commit: sh(w.checkout, "rev-parse", "HEAD"), taken: false };
+    sh(w.checkout, "push", "-q", "origin", "HEAD:refs/heads/save/storage");
+    if (location !== "remote") refusing(w.remote);
+    expect((await run({ ...w.settings, checkpoint }, "T-1").done).ended).toBe("completed");
+    const fields = heldRefused();
+    expect(of("complete")[0].handoff_branch).toBe(location);
+    expect(fields).toEqual([expect.stringContaining("checkpoint"), expect.stringContaining("handoff_branch")]);
+    expect(hasBranch(w.remote)).toBe(location === "remote");
+    expect(hasBranch(w.checkout)).toBe(how !== "unchanged");
+    // Nothing says that the checkpoint is still on the branch it came from, so the only copy stays.
+    expect(existsSync(join(w.settings.tasksDir, "T-1"))).toBe(location === "host" && how === "unchanged");
+  });
 
   it.each([false, true])(
     "wakes a parked lead to finish and delivers a later answer if one comes: %s",

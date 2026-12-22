@@ -465,12 +465,9 @@ function where(h: Handoff) {
     location === "remote" ? `${name} on the remote` : `${name} only on ${t.assignee}`;
   const helpers = t.checkpoint?.helpers?.map((h) => describe(identifier(h.branch), h.location)) ?? [];
   const location = t.checkpoint?.location;
-  const main =
-    location === "checkpoint"
-      ? `${helpers.length ? "" : "No new commit. "}Continue from ${checkpoint}`
-      : location
-        ? describe(branch, location)
-        : `${branch}, location not known. Check ${t.assignee} before continuing from ${checkpoint}`;
+  const main = location
+    ? describe(branch, location)
+    : `${branch}, location not known. Check ${t.assignee} before continuing from ${checkpoint}`;
   return [main, ...helpers].join(". ");
 }
 /** The tasks opened under the one that took the work, and those among them that have not ended yet. */
