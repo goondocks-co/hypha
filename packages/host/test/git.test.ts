@@ -949,3 +949,35 @@ it("takes exactly the handoff commit on the remote branch, even after a later pu
   sh(w.checkout, "push", "-q", "origin", "HEAD:refs/heads/hypha/t-1");
   await expect(take()).rejects.toThrow("already exists");
 });
+
+it("takes moved work up again from its own branch when that was rewritten without the checkpoint", async () => {
+  const w = world();
+  const start = sh(w.checkout, "rev-parse", "HEAD");
+  // Made in another checkout: this machine knows the commit only from the remote.
+  const laptop = join(w.top, "laptop");
+  sh(w.top, "clone", "-q", w.remote, laptop);
+  sh(laptop, "config", "user.name", "Ann");
+  sh(laptop, "config", "user.email", "ann@example.test");
+  sh(laptop, "switch", "-qc", "save/storage");
+  commit(laptop, "storage", "first");
+  sh(laptop, "push", "-q", "origin", "HEAD");
+  const checkpoint = { branch: "save/storage", commit: sh(laptop, "rev-parse", "HEAD"), taken: false };
+  const take = (root: string, taken = true) =>
+    prepare(w.project, "T-1", join(w.top, root), [], undefined, undefined, { ...checkpoint, taken });
+  const work = await take("here", false);
+  sh(work.dir, "reset", "-q", "--hard", start);
+  commit(work.dir, "storage", "another way");
+  await share(work);
+  const tip = sh(work.dir, "rev-parse", "HEAD");
+  const goesOn = async (root: string, from: string) => {
+    const again = await take(root);
+    expect(sh(again.dir, "rev-parse", "HEAD")).toBe(tip);
+    expect(again).toMatchObject({ baseAt: from, resumed: true, moved: true });
+    expect((await collect(again)).ahead).toBe(1);
+  };
+  await goesOn("elsewhere", checkpoint.commit);
+  // The branch it was on is gone. This host still has the commit; a machine that never had it goes on without.
+  sh(laptop, "push", "-q", "origin", "--delete", "save/storage");
+  await goesOn("here", checkpoint.commit);
+  await goesOn("third", start);
+});

@@ -41,7 +41,7 @@ export interface Work {
   base: string;
   /** The commit the work started from: the base's, or the tip of the first branch in `from`. */
   baseAt: string;
-  /** The work was moved here from another machine, and started at `baseAt` exactly. */
+  /** The work was moved here from another machine. */
   moved?: boolean;
   /** Other tasks' branches this one starts from: its own began at the first, the rest are there to merge. Empty for most. */
   from: string[];
@@ -666,6 +666,7 @@ async function copy(
   const has = async (b: string) =>
     (await tryGit(hostGit, ["rev-parse", "--verify", "--quiet", `refs/heads/${b}^{commit}`])) !== "";
   const begun = await has(branch);
+  let started = checkpoint?.commit;
   if (checkpoint) {
     if (begun) {
       if (!checkpoint.taken) {
@@ -677,7 +678,25 @@ async function copy(
         )
           throw new GitError(`The task branch ${branch} already exists. Check it before moving this work.`);
         resumed = false;
-      } else await git(hostGit, ["merge-base", "--is-ancestor", checkpoint.commit, "refs/heads/" + branch]);
+      } else {
+        // The task goes on from its own branch, which may have been rewritten since and no longer hold the
+        // checkpoint. That commit is only what its progress is counted from: look for it where it was.
+        const here = async () =>
+          (await tryGit(hostGit, ["rev-parse", "--verify", "--quiet", checkpoint.commit + "^{commit}"])) !== "";
+        if (before && !(await here()))
+          await tryGit(hostGit, [
+            "-c",
+            "protocol.file.allow=always",
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            `file://${join(before, "host.git")}`,
+            "+refs/hypha/checkpoint:refs/hypha/checkpoint",
+          ]);
+        if (!(await here())) await verify().catch(() => {});
+        // Gone everywhere: the progress is then counted from the default branch.
+        if (!(await here())) started = undefined;
+      }
     } else if (checkpoint.taken) await verify();
   }
   if (from.length) {
@@ -702,7 +721,7 @@ async function copy(
   // A task that was begun is not started again; a new one starts from the first branch it was given, or the base.
   const start = from[0] ?? base;
   if (!begun) await git(hostGit, ["branch", branch, checkpoint?.commit ?? start]);
-  const baseAt = checkpoint?.commit ?? (await git(hostGit, ["rev-parse", `refs/heads/${start}`]));
+  const baseAt = started ?? (await git(hostGit, ["rev-parse", `refs/heads/${start}`]));
 
   // The last setting for each key wins. A name can itself contain a newline, so ask git to end each
   // setting with a zero byte. No signing key is inside a task.
