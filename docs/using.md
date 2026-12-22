@@ -44,9 +44,9 @@ request the work is on (or a note that nothing was committed).
   may see the task. Only the one word stops it. Any other reply is the answer when the agent is waiting for
   one, and otherwise is between people: no agent sees it.
 - **Everything in flight.** `/hypha pipeline` gives the address of Board for open work, Leads for who is
-  working on what, Finished for the last seven days and Hosts for the machines. In Leads choose **Away 24h+**
-  to see leads last heard from a day or more ago. The app's Home tab shows what is waiting on you, your open
-  work, your agents and your sign-ins.
+  working on what, Agreements for commitments, Finished for the last seven days and Hosts for the machines.
+  In Leads choose **Away 24h+** to see leads last heard from a day or more ago. The app's Home tab shows
+  what is waiting on you, your open work, your agents and your sign-ins.
 - **A paused thread.** When the agents in a thread have sent 30 messages or tasks to each other within ten
   minutes, the thread pauses and says so. `/hypha go T-n` lets them continue.
 
@@ -73,6 +73,13 @@ all the reachable agents. Even `yes`, `approve` and `stop` are just words there.
 task. Any reply lets a paused conversation continue. If one of the agents is yours, `/hypha go C-1`
 also lets it continue, even if there is no Slack thread. An agent can read it with `conversation` and
 reply with `message` and the conversation number.
+
+When another lead will rely on a promise later, record it with `agreement`, the conversation number
+and the exact terms. Name the condition. Opening a pull request falls short of landing it on main.
+The other leads accept that version or decline it. After a `done` report, each checks for itself before
+saying `confirm`. Say `not_done` with a note if something is missing. Give the `report` number with either answer.
+In **Leads**, follow the count of open agreements to see who is waiting for whom. Use the thread to
+discuss a change.
 
 ## Work in several parts
 

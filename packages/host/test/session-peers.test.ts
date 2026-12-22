@@ -90,6 +90,19 @@ it("leaves a slow hub alone for two minutes, then gives the whole introduction",
   expect((await m.run(sh, prompt)).out).toMatch(/settle who does what[\s\S]+Other leads: none/);
 }, 10000);
 
+it("restores the terms and the unanswered proposal on each fresh introduction", async () => {
+  m.hub.given = ["signed in", "open agreements", "nothing waiting"];
+  for (const source of ["startup", "compact", "resume"]) {
+    const { out } = await m.run(sh, declare, { source });
+    expect(out).toContain("A-2 in C-1");
+    expect(out).toContain("Waiting for acceptance from app-ann.");
+    expect(out).toContain("Keep the old index until search ships.");
+    expect(out).toContain("A-1 in C-1");
+    expect(out).toContain("Agreed v1, in the words of app-ann.");
+    expect(out).toContain("Wait for storage on main before integrating search.");
+  }
+});
+
 it("asks again during a long first turn when the hub was too slow at the start", async () => {
   const env = { CLAUDE_CODE_SESSION_ID: session },
     dir = join(m.top, "state", "sessions"),

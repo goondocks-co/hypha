@@ -16,6 +16,7 @@ import {
 } from "@hypha/protocol";
 import type { Read } from "./channels";
 import type { Ctx } from "./db";
+import * as agreements from "./agreements";
 import * as conversations from "./conversations";
 import * as directory from "./directory";
 import * as messages from "./messages";
@@ -115,6 +116,7 @@ export function enter(
   // A name asked for may be one of this person's that is not a session: a host's, say. It stays that.
   if (was && was.owner === who.person && was.kind !== "session" && was.kind !== "worker")
     return no("not_yours", `The name ${name} is your ${was.kind}'s. Ask for another for this session.`);
+  if (was && was.owner === who.person) people.remember(c, name, s.session);
   const r = people.declare(c, who.person, {
     name,
     ...(s.kind && { kind: s.kind }),
@@ -153,13 +155,15 @@ export async function call(
     a = { ...rest, conversation: task_id } as ToolArgs<"message">;
   }
 
-  if (who.taskId && (tool === "conversation" || (tool === "message" && !("task_id" in a && a.task_id !== undefined))))
+  const exchange = tool === "conversation" || tool === "agreement";
+  if (who.taskId && (exchange || (tool === "message" && !("task_id" in a && a.task_id !== undefined))))
     return no("not_yours", "A task's own token may only talk in its task thread.");
   let me = "";
   if ("agent" in a && typeof a.agent === "string") {
-    if (tool === "conversation" && !people.mayActAs(c, who, a.agent.toLowerCase()))
+    if (exchange && !people.mayActAs(c, who, a.agent.toLowerCase()))
       return no("not_yours", "Use one of your own agents.");
-    const as = actAs(c, who, a.agent, heard && tool !== "conversation");
+    const writing = tool === "agreement" && ("say" in a || "terms" in a);
+    const as = actAs(c, who, a.agent, heard && (!exchange || writing));
     if (!as.ok) return as;
     me = as.agent;
   }
@@ -218,6 +222,8 @@ export async function call(
       await directory.learn(c, read, (a as ToolArgs<"agents">).project);
       if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
       return { ok: true, agents: directory.visible(c, who.person, (a as ToolArgs<"agents">).project) };
+    case "agreement":
+      return agreements.call(c, who.person, me, a as ToolArgs<"agreement">, read);
     case "conversation":
       return conversations.read(c, who.person, me, a as ToolArgs<"conversation">, read);
     case "inbox": {

@@ -179,7 +179,7 @@ export function inbox(c: Ctx, agent: string, ack: number[] = [], root?: string):
   const mine = root === undefined ? "agent IN (?, (SELECT address FROM directory WHERE name = ?))" : "agent = ?";
   const scope = root === undefined ? [agent, agent] : [agent, root];
   for (const id of ack) c.sql.exec(`UPDATE inbox SET acked = 1 WHERE id = ? AND ${mine}${subtree}`, id, ...scope);
-  return rows(c, `SELECT * FROM inbox WHERE ${mine} AND acked = 0${subtree} ORDER BY id`, ...scope).map((r) => ({
+  const items = rows(c, `SELECT * FROM inbox WHERE ${mine} AND acked = 0${subtree} ORDER BY id`, ...scope).map((r) => ({
     id: r.id as number,
     agent,
     kind: r.kind as InboxKind,
@@ -187,6 +187,13 @@ export function inbox(c: Ctx, agent: string, ack: number[] = [], root?: string):
     body: JSON.parse(r.body as string),
     at: r.at as number,
   }));
+  // The person may have resumed under a different name since the invitation was sent.
+  for (const { body } of items) {
+    if (!body.agreement || !body.answer) continue;
+    const call = JSON.stringify({ agent, id: body.agreement, version: body.version, say: "accept" });
+    body.text += `\nAnswer with agreement(${call}) or change "accept" to "decline".`;
+  }
+  return items;
 }
 
 // ---------- opening ----------

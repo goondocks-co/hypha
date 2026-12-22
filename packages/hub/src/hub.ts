@@ -2,7 +2,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { IDLE_CLOSE_MS, MAX_WAIT_MS, type Result } from "@hypha/protocol";
 import * as api from "./api";
-import * as channels from "./channels";
 import type { Read } from "./channels";
 import { RELEASE } from "./release";
 import { first, migrate, type Ctx } from "./db";
@@ -406,8 +405,7 @@ export class Hub extends DurableObject<Env> {
     const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
     if (!person) return null;
     // Who is in the channels this work was opened in, as Slack says now. Kept briefly; not learned counts as not in.
-    for (const ch of pipeline.channelsInView(this.c).slice(0, 20))
-      await channels.learn(this.c, this.read, workspace, ch, person).catch(() => {});
+    await directory.learnChannels(this.c, this.read, pipeline.channelsInView(this.c), undefined, 20);
     await directory.learn(this.c, this.read);
     return pipeline.render(pipeline.board(this.c, person, workspace), new URLSearchParams(search));
   }
