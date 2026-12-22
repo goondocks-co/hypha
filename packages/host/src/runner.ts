@@ -50,6 +50,7 @@ import { PRESETS, forProject, lend } from "./secrets";
 import { endTethered, TETHER } from "./tether";
 import { program } from "./tree";
 import * as going from "./going";
+import * as mail from "./mail";
 import type { Going } from "./going";
 import * as waiting from "./waiting";
 import type { Waiting } from "./waiting";
@@ -205,8 +206,8 @@ export interface Run {
   task: string;
   /** Whether the hub settled the claim and can drop the inbox offer. */
   acknowledged: Promise<boolean>;
-  /** Something from the inbox that is about this task. False: it would be lost if this host stopped now, so it stays unread. */
-  deliver(item: InboxItem): boolean;
+  /** Something from the inbox that is about this task. */
+  deliver(item: InboxItem): void;
   /**
    * What leads it and where: enough for its owner to take the session up by hand. The id once a turn has said
    * it; the account when the task runs on one of its owner's.
@@ -248,20 +249,23 @@ export const masked = (text: string) => text.replace(/[A-Za-z0-9_-]{2,16}\*{6,}[
  * still says so, and goes on in the folder and the session it was left in.
  */
 export function run(s: Settings, taskId: string, waited?: Waiting): Run {
-  // What had arrived for it while it waited comes first. The hub gives again what it was not told was read.
-  const inbox: InboxItem[] = [...(waited?.arrived ?? [])],
-    had = new Set(inbox.map((x) => x.id)),
-    hooks: Hooks = { had };
+  // What had arrived for it here before and was not dealt with comes first. A program before mail.ts kept that
+  // of a wait with the wait. The hub gives again what it was not told was read.
+  const owed = new Map([...(waited?.arrived ?? []), ...mail.read(s.tasksDir, taskId)].map((x) => [x.id, x])),
+    inbox: InboxItem[] = [...owed.values()],
+    had = new Set(owed.keys()),
+    hooks: Hooks = {};
   const claim = Promise.withResolvers<boolean>();
   const deliver = (item: InboxItem) => {
-    if (had.has(item.id)) return hooks.arrived?.() ?? true;
+    if (had.has(item.id)) return;
+    // Written down before anything else: when that fails, the item stays unread and comes again.
+    if (item.kind !== "stop") mail.keep(s.tasksDir, taskId, [...owed.values(), item]);
     had.add(item.id);
+    if (item.kind !== "stop") owed.set(item.id, item);
     inbox.push(item);
-    const kept = hooks.arrived?.(item) ?? true;
     hooks.wake?.();
-    return kept || item.kind === "stop";
   };
-  const done = go(s, taskId, inbox, hooks, claim.resolve, waited).catch((e) => {
+  const done = go(s, taskId, inbox, owed, hooks, claim.resolve, waited).catch((e) => {
     claim.resolve(false);
     return { task: taskId, ended: "failed" as const, detail: String(e) };
   });
@@ -289,10 +293,6 @@ interface Hooks {
   leaving?: string;
   wake?: () => void;
   abandon?: (why: string) => void;
-  /** What has been given to the run. */
-  had: Set<number>;
-  /** Write down what has been given to the run, with this. False: it cannot be yet. */
-  arrived?: (item?: InboxItem) => boolean;
   info?: () => ReturnType<Run["info"]>;
 }
 
@@ -300,6 +300,8 @@ async function go(
   s: Settings,
   taskId: string,
   inbox: InboxItem[],
+  /** All that arrived and no turn has dealt with, by its id: what `mail.ts` has of it on the disk. */
+  owed: Map<number, InboxItem>,
   hooks: Hooks,
   acknowledge: (settled: boolean) => void,
   waited?: Waiting,
@@ -310,19 +312,10 @@ async function go(
 
   const now = s.leaseNow ?? leaseNow,
     leaseMs = s.leaseMs ?? LEASE_MS;
-  // What arrives is written down before the hub is told it was read, and stays so until a turn that was given it
-  // has ended: a host that stops anywhere between has lost nothing. It is kept with the wait that is written down
-  // for this run while there is one, and else with where the work is (`mark`).
-  let standing = waited,
-    owed: InboxItem[] = [...(waited?.arrived ?? [])],
-    given: InboxItem[] = [],
-    mark = () => false; // until there is a folder to write it in
-  hooks.arrived = (item) => {
-    if (item && item.kind !== "stop") owed.push(item);
-    if (!standing) return mark();
-    waiting.keep(s.tasksDir, { ...standing, arrived: owed });
-    return true;
-  };
+  // The wait that is written down for this run now.
+  let standing = waited;
+  // What the turn that is under way, or the last one, was given.
+  let given: number[] = [];
   // A handoff changes hands at claim. Make the copy first so a missing checkpoint is a decline.
   const root = join(s.tasksDir, taskId);
   let prepared: Work | undefined;
@@ -512,18 +505,10 @@ async function go(
   let sessionId: string | undefined =
       waited?.session ?? (inPlace?.harness === s.driver.name ? inPlace.session : undefined),
     counted: Going["counted"] = inPlace?.counted;
-  // Of a run that was cut off before its lead had a session nobody else has read this either.
-  if (left?.arrived && (inPlace || !task.session))
-    for (const item of left.arrived)
-      if (!hooks.had.has(item.id)) {
-        hooks.had.add(item.id);
-        inbox.push(item);
-        owed.push(item);
-      }
   let marked: Pick<TaskLead, "account"> | undefined;
   /** Write down where the work is and what it goes on in, so that a run cut off here can be gone on with. */
-  mark = () => {
-    if (!work || !marked) return false;
+  const mark = () => {
+    if (!work || !marked) return;
     try {
       going.keep(s.tasksDir, {
         v: 1,
@@ -534,12 +519,9 @@ async function go(
         ...(marked.account && { account: marked.account }),
         work,
         ...(counted && { counted }),
-        ...(owed.length && { arrived: owed }),
       });
-      return true;
     } catch (e) {
       log(`could not write down where the work is: ${String(e).slice(0, 160)}`);
-      return false;
     }
   };
   let branchChecked = true,
@@ -622,6 +604,7 @@ async function go(
       log(`could not report the result: ${r.message}`);
       return { task: taskId, ended: "lost", detail: r.message };
     }
+    mail.drop(s.tasksDir, taskId); // the task has ended, so what it had not read is for nobody
     return { task: taskId, ended: state, detail: result.slice(0, 300) };
   };
 
@@ -917,21 +900,24 @@ async function go(
           work: kept,
           ...w,
           usage: totals(),
-          arrived: owed,
+          arrived: [],
         };
         waiting.keep(s.tasksDir, standing);
       },
       going() {
-        given = owed.filter((x) => !inbox.includes(x));
+        given = [...owed.values()].filter((x) => !inbox.includes(x)).map((x) => x.id);
         if (!standing) return;
-        mark();
         standing = undefined;
         waiting.drop(s.tasksDir, taskId);
       },
       turned() {
-        if (!given.length) return;
-        owed = owed.filter((x) => !given.includes(x));
-        mark();
+        for (const id of given.splice(0)) owed.delete(id);
+        try {
+          mail.keep(s.tasksDir, taskId, [...owed.values()]);
+        } catch (e) {
+          // Then a run after this one is told again what this one has dealt with.
+          log(`could not write down what it has read: ${String(e).slice(0, 160)}`);
+        }
       },
       afresh: async (next, before) =>
         before.cut
@@ -989,8 +975,6 @@ async function go(
     usage?.stop();
     delete hooks.wake;
     delete hooks.abandon;
-    // Nobody is left to tell of it here. Of a task that is only lost to this run, the next one is told.
-    hooks.arrived = () => over?.how !== "lost";
     const underWay = stopSharing?.();
     await running?.end();
     await running?.closeProxy();
@@ -1059,6 +1043,9 @@ export async function clearLeft(
   // wrong with another task's folder below keeps these from being tried.
   for (const task of discardLeft(tasksDir, o.here))
     o.log(`${task} the folder it was at work in can be removed now, and is gone`);
+  // What had arrived for a task that has ended since is for nobody now.
+  for (const task of mail.all(tasksDir))
+    if (!o.here(task) && (await o.ended(task).catch(() => null)) && !o.here(task)) mail.drop(tasksDir, task);
   for (const g of going.all(tasksDir)) {
     if (o.here(g.task)) continue;
     const log = (text: string) => o.log(`${g.task} ${text}`);
@@ -1402,7 +1389,7 @@ interface Turns {
   park(w: Pick<Waiting, "for" | "question" | "summary" | "told">): void;
   /** It goes on: the wait is over, and what was written down of it goes. */
   going(): void;
-  /** A turn has ended whole: what it was given is dealt with. */
+  /** A turn has ended well: what it was given is dealt with. */
   turned(): void;
   /** All a new session needs to go on with `prompt`, when the session that waited cannot be continued. */
   afresh(prompt: string, before: Before): Promise<string>;
@@ -1601,7 +1588,6 @@ async function runTurns(
     await keep();
     await used(last);
     if (stopped()) break;
-    t.turned();
     if (last.status === "error")
       return {
         outcome: await finish(
@@ -1610,6 +1596,7 @@ async function runTurns(
           where,
         ),
       };
+    t.turned();
 
     const said = read(last.text);
     // Anything sent to the lead while it worked is its next turn, whatever it concluded.

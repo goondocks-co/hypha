@@ -108,7 +108,7 @@ function setup(over: Partial<Deps> = {}, cfg: Partial<Config> = {}, tasks: Recor
       return {
         task: taskId,
         acknowledged: Promise.resolve(true),
-        deliver: (i) => got.push(i) > 0,
+        deliver: (i) => got.push(i),
         info: () => ({ harness: settings.driver.name }),
         abandon: (why) => {
           entry.abandoned = why;
@@ -222,18 +222,6 @@ describe("a host", () => {
     expect(await s.h.take([mail, offer("T-1", 2)])).toEqual([2, 1]);
     expect(await s.h.take([{ ...mail, taskId: "T-2", id: 3 }])).toEqual([3]);
     expect(s.started[0]!.got).toEqual([mail]);
-  });
-
-  it("leaves mail unread for as long as its run cannot write it down", async () => {
-    const s = setup(),
-      mail: InboxItem = { ...offer("T-1", 2), kind: "message", body: { text: "Mind the README." } };
-    const start = s.d.start;
-    let kept = false;
-    s.d.start = (...a) => ({ ...start(...a), deliver: () => kept });
-    await s.h.take([offer("T-1", 1)]);
-    expect(await s.h.take([mail])).toEqual([]);
-    kept = true;
-    expect(await s.h.take([mail])).toEqual([2]);
   });
 
   it("takes an offer for a project it has, with its default lead, confined", async () => {

@@ -707,8 +707,7 @@ export function host(d: Deps): Host {
                 // an answer told to the hub as read must be one that is written down here.
                 if (r && !(await r.acknowledged)) continue;
                 // Everything else is about a task that is running here; if it is not, there is nobody to tell.
-                // And one that cannot be written down yet, as its folder is still being made, comes again.
-                if (r && !r.deliver(item)) continue;
+                r?.deliver(item);
               }
             }
             done.push(item.id);

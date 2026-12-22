@@ -921,9 +921,9 @@ ask, the commits, the decisions posted, and that its own changes are there. The 
 on at the hub (a new epoch); it is the same piece of work to its lead.
 
 What arrives for the lead during a turn (a message, an answer) waits for the end of that turn. It is written
-into the same file before the hub is told that it was read, and goes from there once a turn that was given it
-has ended. While there is no folder to write it in, it stays unread at the hub. So a lead that was cut off may
-be given the same words twice, and never misses any.
+into `T-n.mail.json`, beside the task's folder, before the hub is told that it was read, and goes from there
+once a turn that was given it has ended well, or the hub has taken the task's result. So a lead that was cut
+off may be given the same words twice, and never misses any. What cannot be written down stays unread at the hub.
 
 **A host that starts does not wait to be offered what it still holds.** `going.json` also keeps the epoch
 the run held the task by. A host that starts and finds one for a task the hub still has as this host's by
