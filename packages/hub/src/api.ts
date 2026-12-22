@@ -149,10 +149,17 @@ export async function call(
   if (!parsed.success)
     return no("invalid", parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "));
   let a = parsed.data;
-  // A session keeps the tools it loaded when it started. One from before conversations can only answer in task_id.
+  // A session keeps the tools it loaded when it started. One from before conversations can only answer in task_id,
+  // and can only say what it is working on in its card.
   if (tool === "message" && "task_id" in a && a.task_id && isConversation(a.task_id) && !("conversation" in a)) {
     const { task_id, ...rest } = a;
     a = { ...rest, conversation: task_id } as ToolArgs<"message">;
+  }
+  if (tool === "declare" && "card" in a && a.card && "working_on" in a.card) {
+    const { working_on, ...card } = a.card;
+    const line = TOOLS.declare.input.shape.working_on.safeParse(a.working_on ?? working_on);
+    if (!line.success) return no("invalid", `working_on: ${line.error.issues.map((i) => i.message).join("; ")}`);
+    a = { ...a, card, working_on: line.data } as ToolArgs<"declare">;
   }
 
   const exchange = tool === "conversation" || tool === "agreement";

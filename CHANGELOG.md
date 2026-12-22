@@ -10,7 +10,8 @@ release they lead to.
 - Two leads can record what they agree on. The agreement, such as `A-1`, keeps the exact terms and who accepted
   them. Both get it back when they start, resume or compact, and it settles only when the other side confirms.
 - The pipeline has an Agreements page: what is open, between whom, and who is waited for.
-- A session that was open while its hub was updated to 0.18.0 can answer a conversation with the tools it has.
+- A session that was open while its hub was updated to 0.18.0 can answer a conversation and say what it is
+  working on, with the tools it has.
 
 ## v0.18.0 — 2026-12-21
 

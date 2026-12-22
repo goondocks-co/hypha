@@ -85,6 +85,23 @@ it("takes an answer from a session whose tools are from before conversations", (
     });
   }));
 
+it("takes the work line of a session whose tools are from before leads", () =>
+  world(async (w) => {
+    const ann = await pair(w);
+    const card = { project: "acme/app", working_on: "The build" };
+    expect(await ann("declare", { agent: "alpha", card })).toMatchObject({
+      agent: { working_on: "The build", card: { project: "acme/app" } },
+    });
+    const alpha = async () => (await ann("agents")).agents.find((a: any) => a.name === "alpha");
+    // Who may read the line is decided for the line, so it is not left in the card as well.
+    expect((await alpha()).card).not.toHaveProperty("working_on");
+    expect(await ann("declare", { agent: "alpha", card, working_on: "The tests" })).toMatchObject({ ok: true });
+    expect((await alpha()).working_on).toBe("The tests");
+    for (const working_on of ["a\nb", "x".repeat(201), 7])
+      expect(await ann("declare", { agent: "alpha", card: { working_on } })).toMatchObject({ error: "invalid" });
+    expect((await alpha()).working_on).toBe("The tests");
+  }));
+
 it("checks a fresh channel reading for discovery, redaction, contact and readers", () =>
   world(async (w) => {
     const ann = await w.as("U1"),
