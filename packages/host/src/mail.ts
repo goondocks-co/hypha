@@ -42,6 +42,14 @@ export function keep(p: Place, task: string, items: InboxItem[]): void {
 
 export const drop = (p: Place, task: string): void => rmSync(fileOf(p, task), { force: true });
 
+/** Has it all that is read of an item here? One without would fail the run at each try. */
+const whole = (x: InboxItem | null) =>
+  Number.isInteger(x?.id) &&
+  typeof x?.kind === "string" &&
+  typeof x.taskId === "string" &&
+  typeof x.body === "object" &&
+  x.body !== null;
+
 /**
  * What is written down for a task. It throws when there is a file and it cannot be read now. One that is read and
  * makes no sense to this program is put aside, never written over, and `odd` is told its new name.
@@ -57,7 +65,7 @@ export function read(p: Place, task: string, odd: (file: string) => void = () =>
   }
   try {
     const kept = JSON.parse(text) as { v: number; items: InboxItem[] } | null;
-    if (kept?.v === 1 && Array.isArray(kept.items)) return kept.items;
+    if (kept?.v === 1 && Array.isArray(kept.items) && kept.items.every(whole)) return kept.items;
   } catch {
     // Put aside below, as one in another shape is.
   }

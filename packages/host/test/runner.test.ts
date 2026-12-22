@@ -2483,6 +2483,22 @@ describe("a task that was cut off at work", () => {
     expect(readFileSync(join(w.settings.tasksDir, aside[0]!), "utf8")).toBe('{"v":1,"items":[{"id"');
   });
 
+  it.each([
+    ["nothing", null],
+    ["no number", { kind: "message", taskId: "T-1", body: { text: "Hello." } }],
+    ["no kind", { id: 5, taskId: "T-1", body: { text: "Hello." } }],
+    ["no task", { id: 5, kind: "message", body: { text: "Hello." } }],
+    ["no body", { id: 5, kind: "message", taskId: "T-1", body: null }],
+  ])("puts aside a file with an item that has %s", async (_, bad) => {
+    const w = world(harness([say("VERDICT: done")]), hub(claimed(1, null)).h),
+      text = JSON.stringify({ v: 1, items: [item("message", { from: "pat", text: "Before." }, 4), bad] });
+    mkdirSync(w.settings.tasksDir, { recursive: true });
+    writeFileSync(mail.fileOf(w.settings, "T-1"), text);
+    expect((await run(w.settings, "T-1").done).ended).toBe("completed");
+    const aside = readdirSync(w.settings.tasksDir).filter((n) => n.endsWith(".unread"));
+    expect(aside.map((n) => readFileSync(join(w.settings.tasksDir, n), "utf8"))).toEqual([text]);
+  });
+
   it("stands by a result the hub took when the file of what arrived cannot be taken away", async () => {
     const d = harness([say("VERDICT: done")]),
       h = hub({ ...claimed(1, null), complete: () => (mkdirSync(mail.fileOf(w.settings, "T-1")), { ok: true }) }),
