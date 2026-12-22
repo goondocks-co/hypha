@@ -13,6 +13,8 @@ release they lead to.
 - Before you leave, `/hypha away` asks your leads what can go on without this machine. A card in your direct
   messages lets you move their work to one of your own hosts, with its open agreements and conversations.
 - `/hypha back H-1` asks for the work back. You decide when it returns, and the first lead takes up the branch.
+- A session that was open while its hub was updated to 0.18.0 can answer a conversation and say what it is
+  working on, with the tools it has.
 
 ## v0.18.0 — 2026-12-21
 
