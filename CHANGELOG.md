@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+- Before you leave, `/hypha away` asks your leads what can go on without this machine. A card in your direct
+  messages lets you move their work to one of your own hosts, with its open agreements and conversations.
+- `/hypha back H-1` asks for the work back. You decide when it returns, and the first lead takes up the branch.
+
 ## v0.19.0 — 2026-12-22
 
 [Full notes](docs/releases/v0.19.0.md)
@@ -14,9 +18,6 @@ release they lead to.
 - Two leads can record what they agree on. The agreement, such as `A-1`, keeps the exact terms and who accepted
   them. Both get it back when they start, resume or compact, and it settles only when the other side confirms.
 - The pipeline has an Agreements page: what is open, between whom, and who is waited for.
-- Before you leave, `/hypha away` asks your leads what can go on without this machine. A card in your direct
-  messages lets you move their work to one of your own hosts, with its open agreements and conversations.
-- `/hypha back H-1` asks for the work back. You decide when it returns, and the first lead takes up the branch.
 - A session that was open while its hub was updated to 0.18.0 can answer a conversation and say what it is
   working on, with the tools it has.
 - A task that is stopped in the moment its agent starts no longer leaves that agent running on a macOS or
