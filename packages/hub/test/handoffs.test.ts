@@ -704,6 +704,8 @@ it("gives the work back only once all that was opened under it has ended, and na
     expect(w.cmd("U1", "D1", "back H-1")).toContain("T-2 was opened under it");
     press("back", "H-1");
     expect(w.get("T-1").state).toBe("completed");
+    // The presses above asked for the card as well. That one is shown first.
+    await card();
     await call("complete", { agent: "desk", task_id: "T-2", epoch: 1, state: "canceled", result: "Half measured." });
     // Its end alone brings the button.
     expect(JSON.stringify(await card())).toContain('"back"');
