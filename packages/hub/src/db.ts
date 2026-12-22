@@ -245,7 +245,7 @@ const MIGRATIONS: string[] = [
   ALTER TABLE tasks ADD COLUMN checkpoint TEXT;
   CREATE TABLE handoffs (
     number INTEGER PRIMARY KEY AUTOINCREMENT, card TEXT, owner TEXT NOT NULL, address TEXT NOT NULL,
-    name TEXT NOT NULL, project TEXT NOT NULL, asked INTEGER NOT NULL, prepared INTEGER, answer TEXT,
+    name TEXT NOT NULL, project TEXT NOT NULL, work TEXT, asked INTEGER NOT NULL, prepared INTEGER, answer TEXT,
     revision INTEGER NOT NULL DEFAULT 0, task TEXT UNIQUE, agreements TEXT, moved INTEGER, finishing INTEGER, closed INTEGER, notice TEXT
   );
   CREATE UNIQUE INDEX outstanding ON handoffs(address) WHERE closed IS NULL;

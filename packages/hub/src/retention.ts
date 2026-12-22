@@ -139,23 +139,29 @@ function dropConversations(c: Ctx, cutoff: number, projectingThread: string | nu
     const batch = `SELECT id FROM events WHERE conversation=? ORDER BY id LIMIT ${BATCH}`;
     c.sql.exec(`DELETE FROM slack_posts WHERE id IN (SELECT 'event:' || id FROM (${batch}))`, id!);
     c.sql.exec(`DELETE FROM slack_outbox WHERE event_id IN (${batch})`, id!);
-    const events = c.sql.exec(`DELETE FROM events WHERE id IN (${batch})`, id!).rowsWritten;
-    const mail = c.sql.exec(
-      `DELETE FROM inbox WHERE id IN (SELECT id FROM inbox WHERE conversation=? LIMIT ${BATCH})`,
-      id!,
-    ).rowsWritten;
+    c.sql.exec(`DELETE FROM events WHERE id IN (${batch})`, id!);
+    c.sql.exec(`DELETE FROM inbox WHERE id IN (SELECT id FROM inbox WHERE conversation=? LIMIT ${BATCH})`, id!);
     c.sql.exec("DELETE FROM slack_threads WHERE context_id=?", id!);
     c.sql.exec("DELETE FROM slack_posts WHERE id='root:' || ?", id!);
-    const agreements = c.sql.exec(
+    c.sql.exec(
       `DELETE FROM agreements WHERE number IN (SELECT number FROM agreements WHERE conversation=? LIMIT ${BATCH})`,
       id!,
-    ).rowsWritten;
-    const members = c.sql.exec(
+    );
+    c.sql.exec(
       `DELETE FROM participants WHERE rowid IN (SELECT rowid FROM participants WHERE conversation=? LIMIT ${BATCH})`,
       id!,
-    ).rowsWritten;
-    if (agreements === BATCH || events === BATCH || mail === BATCH || members === BATCH) more = true;
-    else c.sql.exec("DELETE FROM conversations WHERE id=?", id!);
+    );
+    // Look for what is left. The count of rows written takes in the indexes too, so it says nothing of a batch.
+    const gone = rows(
+      c,
+      `DELETE FROM conversations WHERE id=?
+      AND NOT EXISTS (SELECT 1 FROM events WHERE conversation=conversations.id)
+      AND NOT EXISTS (SELECT 1 FROM agreements WHERE conversation=conversations.id)
+      AND NOT EXISTS (SELECT 1 FROM inbox WHERE conversation=conversations.id)
+      AND NOT EXISTS (SELECT 1 FROM participants WHERE conversation=conversations.id) RETURNING id`,
+      id!,
+    );
+    if (!gone.length) more = true;
   }
   return more;
 }
@@ -176,7 +182,7 @@ function dropUsage(c: Ctx, cutoff: number): boolean {
   const keys = c.sql.exec(`DELETE FROM usage_keyed_runs WHERE rowid IN (SELECT rowid FROM usage_keyed_runs k
     WHERE NOT EXISTS (SELECT 1 FROM usage_runs WHERE task_id = k.task_id)
     AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = k.task_id) LIMIT ${BATCH})`).rowsWritten;
-  return counts === BATCH || runs === BATCH || keys === BATCH;
+  return counts >= BATCH || runs >= BATCH || keys >= BATCH;
 }
 
 function dropTransient(c: Ctx, now: number, cutoff: number): boolean {
@@ -219,7 +225,7 @@ function dropTransient(c: Ctx, now: number, cutoff: number): boolean {
       SELECT rowid FROM ${table} WHERE ${where} LIMIT ${BATCH})`,
       at,
     ).rowsWritten;
-    more = deleted === BATCH || more;
+    more = deleted >= BATCH || more;
   }
   return more;
 }

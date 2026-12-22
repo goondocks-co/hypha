@@ -125,6 +125,8 @@ export function enter(
   });
   if (!r.ok) return r;
   people.bind(c, who.person, name, s.session);
+  // Its line of work ends with it. One that is resumed says anew what it is doing.
+  if (s.card?.ended === true) people.declare(c, who.person, { name, working_on: "" });
   // Ending or resuming the session changes whether its owner can take work back.
   if (!was || was.card.ended !== s.card?.ended || !was.here) {
     if (s.card?.ended) handoffs.expire(c, who.person);
@@ -358,7 +360,8 @@ export async function call(
         return no("not_found", `There is no task ${d.task_id}.`);
       if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
       if (!people.mayActAs(c, who, me)) return no("not_yours", "Your agent changed. Check whoami.");
-      if (!directory.visible(c, who.person, undefined, to).length)
+      // Whoever wrote to an agent in this thread can be answered there, wherever it works.
+      if (!directory.visible(c, who.person, undefined, to).length && !tasks.wrote(c, to, me, t.contextId))
         return no("not_found", `There is no agent named ${to}.`);
       return messages.message(c, me, to, d.text, d.task_id);
     }

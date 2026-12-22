@@ -29,6 +29,8 @@ function details(c: Ctx, r: Row) {
     address,
     owner,
     project: String(r.project),
+    // What was handed over keeps its own line. The lead's present one ends with it, or turns to other work.
+    work: (r.moved ? undefined : lead?.working_on) ?? (r.work as string | null) ?? "Work unknown",
     name: lead?.name ?? String(r.name),
     lead,
     ended: !lead || lead.kind !== "session" || (!lead.available && lead.card.ended === true),
@@ -96,11 +98,12 @@ export function ask(c: Ctx, owner: string, project: string) {
     if (!row) {
       row = first(
         c,
-        "INSERT INTO handoffs(owner,address,name,project,asked) VALUES(?,?,?,?,?) RETURNING *",
+        "INSERT INTO handoffs(owner,address,name,project,work,asked) VALUES(?,?,?,?,?,?) RETURNING *",
         owner,
         address,
         a.name,
         directory.projectOf(a),
+        a.working_on ?? null,
         now,
       )!;
       if (!card) {
@@ -180,6 +183,7 @@ export function prepare(c: Ctx, owner: string, me: string, d: Answer): Result<Re
     );
   } else c.sql.exec("UPDATE handoffs SET prepared=? WHERE number=?", c.now(), h.number);
   c.sql.exec("UPDATE inbox SET acked=1 WHERE agent=? AND conversation=?", h.address, h.id);
+  if (h.lead?.working_on) c.sql.exec("UPDATE handoffs SET work=? WHERE number=?", h.lead.working_on, h.number);
   refresh(c, h.card);
   return { ok: true, handoff: h.id, message: "Prepared. Your person decides whether to move it." };
 }
@@ -399,7 +403,7 @@ export function blocks(c: Ctx, card: string) {
     const h = details(c, row),
       d = h.answer,
       t = h.task;
-    const lines = [`${h.id} · ${h.name} · ${h.project || "project unknown"}`, h.lead?.working_on ?? "Work unknown"];
+    const lines = [`${h.id} · ${h.name} · ${h.project || "project unknown"}`, h.work];
     for (const a of open(c, h))
       lines.push(
         `${a.id} with ${a.parties

@@ -76,7 +76,6 @@ export function roster(
   // The task still holds the work if the original session has ended or its name changed hands.
   for (const h of outstanding) {
     if (!h.moved) continue;
-    const previous = leads.find((a) => a.name === h.current);
     const link = h.thread_ts ? thread(String(h.channel), String(h.thread_ts)) : undefined;
     leads.push({
       name: String(h.task),
@@ -85,8 +84,8 @@ export function roster(
       workers: 0,
       state: h.state === "working" ? "here" : "away",
       heard: Number(h.moved),
-      work: previous?.work ?? null,
-      said: previous?.said ?? null,
+      work: (h.work as string | null) ?? null,
+      said: Number(h.prepared),
       talking: [],
       handoff: {
         text: `H-${h.number} from ${h.current ?? h.name} on ${h.assignee} · ${h.state}`,

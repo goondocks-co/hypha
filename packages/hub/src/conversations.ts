@@ -106,7 +106,7 @@ export function access(c: Ctx, viewer: string, channel: string | undefined, mine
 export async function readable(c: Ctx, person: string, me: string, id: string, address: string, slack?: channels.Read) {
   const channel = audience(c, id);
   if (slack && channels.isChannel(channel) && !participants(c, id).some((p) => p.info.owner === person))
-    await channels.learnMembers(c, slack, channel);
+    await directory.learnChannels(c, slack, [channel]);
   const all = participants(c, id);
   if (!all.length || identity(c, me) !== address) return [];
   // A new session under a participant's former name cannot use that name to recover the old exchange.
@@ -209,10 +209,21 @@ export async function send(
   const channel = id && audience(c, id);
   if (slack && to && project) await directory.learn(c, slack, project);
   else if (slack && id) await directory.learn(c, slack);
-  if (to && slack && channels.isChannel(channel)) await channels.learnMembers(c, slack, channel);
+  // Only someone new to the thread has to be found in its channel.
+  if (
+    slack &&
+    id &&
+    intended &&
+    channels.isChannel(channel) &&
+    !participants(c, id).some((p) => p.address === intended)
+  )
+    await directory.learnChannels(c, slack, [channel]);
   const from = me.startsWith("T-") ? undefined : people.agent(c, me);
   if (!me.startsWith("T-") && (!from || from.owner !== person || self !== identity(c, me)))
     return { ok: false, error: "not_yours", message: "Your agent changed. Check whoami." };
+  // The answers to a host or a task's lead would have nowhere to go.
+  if (from && takesTasksOnly(from))
+    return { ok: false, error: "invalid", message: "A host or a task's lead writes in its task. Give task_id and to." };
   const members = id ? participants(c, id) : [];
   const left = self && moved(c, self);
   if (left) return { ok: false, error: "wrong_state", message: left };
@@ -259,14 +270,24 @@ export async function send(
       };
     target = a;
     if (!id) {
-      const pair = first(
+      const about = directory.projectOf(a) || directory.projectOf(from);
+      const pair = rows(
         c,
-        `SELECT conversation FROM participants WHERE conversation IN (SELECT id FROM conversations WHERE closing=0) AND address IN (?,?) GROUP BY conversation
-        HAVING COUNT(*)=2 AND (SELECT COUNT(*) FROM participants p WHERE p.conversation=participants.conversation)=2`,
+        `SELECT p.conversation FROM participants p JOIN conversations c ON c.id=p.conversation AND c.closing=0
+        WHERE p.address IN (?,?) GROUP BY p.conversation
+        HAVING COUNT(*)=2 AND (SELECT COUNT(*) FROM participants x WHERE x.conversation=p.conversation)=2
+        ORDER BY c.last_at DESC`,
         self!,
         intended,
-      );
-      id = pair ? String(pair.conversation) : open(c, from!, a, directory.projectOf(a) || directory.projectOf(from));
+      ).find((r) => {
+        // The two may have moved to other work since. What they say of it is not for the people of the old thread.
+        const channel = audience(c, String(r.conversation));
+        return (
+          !channels.isChannel(channel) ||
+          (channels.project(c, channel, about) && [from!, a].every((x) => channels.inChannel(c, channel, x.owner)))
+        );
+      });
+      id = pair ? String(pair.conversation) : open(c, from!, a, about);
       if (!pair) opening = introduction(c, id, [from!, a]);
     }
   }

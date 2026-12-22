@@ -294,6 +294,7 @@ describe("the recorded exchanges", () => {
       }
       case "peers at the start":
       case "work in a turn":
+      case "work in a first turn":
       case "a silent arrival in a turn":
       case "a reminder alone":
       case "peers unchanged":
@@ -303,13 +304,13 @@ describe("the recorded exchanges", () => {
         await session();
         const peers = `/hook/peers?agent=app-ann&session=${SESSION_ONE}`;
         if (given === "peers at the start") return;
-        await ann.get(peers);
+        if (given !== "work in a first turn") await ann.get(peers);
         if (given === "a reminder alone") return;
         if (given === "peers unchanged")
           return void (await ann.call("declare", { agent: "app-ann", working_on: "The tests" }));
         const other = { ...listed, session: SESSION_TWO };
         await ann.post("/hook/declare", other);
-        if (given === "work in a turn")
+        if (given.startsWith("work in a"))
           await ann.call("declare", { agent: "app-ann-2", working_on: "Fixing the build" });
         if (given === "a lead ended") {
           await ann.get(peers + "&seen=1");
