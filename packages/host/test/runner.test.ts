@@ -2475,6 +2475,14 @@ describe("a task that was cut off at work", () => {
     expect(d.prompts[1]).toContain("Spaces.");
   }, 30_000);
 
+  it("ends as stopped when a person stops it while its lead is being set up", async () => {
+    const stopped = { ok: false, error: "stopped", message: "T-1 has been stopped." } as const;
+    const { h, of } = hub({ ...claimed(1, null), task_token: () => stopped });
+    const w = world(harness([]), h);
+    expect((await run(w.settings, "T-1").done).ended).toBe("canceled");
+    expect(of("complete")).toMatchObject([{ state: "canceled", result: "Stopped: T-1 has been stopped." }]);
+  });
+
   it("says a question and a result again when the hub did not answer, and takes its refusal of the second as heard", async () => {
     const heard: string[] = [],
       once = (tool: string) => () => {

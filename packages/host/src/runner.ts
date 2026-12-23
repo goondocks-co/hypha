@@ -576,7 +576,10 @@ async function go(
   const insist = async <T>(what: string, say: () => Promise<Result<T>>): Promise<Result<T>> => {
     for (let n = 0; ; n++)
       try {
-        return await say();
+        const r = await say();
+        // A person may stop the task at any moment, and the hub says so to whatever it is asked next.
+        if (!r.ok && r.error === "stopped") end("stopped", r.message);
+        return r;
       } catch (e) {
         if (!n) log(`the hub did not answer to ${what}, and is told again: ${String(e).slice(0, 160)}`);
         if (over?.how !== "lost") await wait(Math.min(AGAIN_MS, s.renewEveryMs ?? AGAIN_MS));
@@ -774,7 +777,11 @@ async function go(
       insist,
       log,
     );
-    if ("why" in ready) return await finish("failed", ready.why);
+    if ("why" in ready) {
+      if (over?.how === "lost") return { task: taskId, ended: "lost", detail: over.why };
+      if (over) return await finish("canceled", `Stopped: ${over.why}`);
+      return await finish("failed", ready.why);
+    }
     running = ready;
     // And only on the account it was begun on: a harness keeps a session in the folder of the account.
     const sameAccount =
