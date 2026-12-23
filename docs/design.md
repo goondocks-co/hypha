@@ -915,14 +915,15 @@ cut off in the middle. A push may reach the remote long after the run that began
 each commit sent is written down before its push, and stays written down until it can no longer arrive. Any of them
 found on the remote is this host's own, and the next push goes on top of it. A folder that may go is given another
 name first, in one step (`T-n.<time>.old`), and is emptied then: what has such a name can go whoever finds it, and a
-part of a folder never looks like a whole one. What a version before 0.20.2 kept in several files is made one record
-all of it or not at all (`takeover.ts`): while a file of it cannot be used, no record is begun beside it, all of it
-stays as it is, and the task is declined here with the reason. A call the task
+part of a folder never looks like a whole one. The record in memory is always the one
+on the disk: a change that could not be written has not happened, and what the hub is told of a run's use is what is
+written down. Before a turn, a wait, a push or a result the change has to be written, and is tried again for as long as a lease
+lasts. A version before 0.20.2 kept a task in several files. This one does not read them: it leaves them as they are and
+does not run that task, and one the hub still has as this host's ends as failed, with the reason. A call the task
 cannot go on without (its result, a question) is made again when the line broke before the hub's answer, and the
 hub saying that it is so already is an answer. The test for all this (`stops.test.ts`) runs a host against the
 hub's own code. It kills the host after each step it takes in turn, in the middle of a push and of a removal too,
-loses each reply of the hub in turn, fails each write in turn, once or until the host is started again, does the same
-to a host that begins with what 0.20.1 left, and wants the same end every time.
+loses each reply of the hub in turn, fails each write in turn, once or until the host is started again, and wants the same end every time.
 
 **A task's session is continued across a stop of its host, whether it was waiting or at work.** A run that is
 cut off in the middle of a turn has lost nothing that matters: the work folder is on this machine, committed

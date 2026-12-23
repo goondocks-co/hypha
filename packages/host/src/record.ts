@@ -30,7 +30,6 @@ import {
 import { join } from "node:path";
 import type { InboxItem, Task, UsageReport } from "@hypha/protocol";
 import type { Work } from "./git";
-import { Unusable, oldFiles, oldTask, readOld, settleFolder } from "./takeover";
 
 /** What a harness whose figures are totals for a session had counted for one. */
 export interface Counted {
@@ -109,7 +108,12 @@ function sense(r: Rec | null, task: string): r is Rec {
   if (r.stands === "work" || r.stands === "wait")
     if (!r.work || typeof r.harness !== "string" || typeof r.epoch !== "number") return false;
   if (r.stands === "wait")
-    return r.wait?.task?.id === task && typeof r.wait.summary === "string" && Array.isArray(r.wait.told);
+    return (
+      r.wait?.task?.id === task &&
+      ["answer", "tasks"].includes(r.wait.for) &&
+      typeof r.wait.summary === "string" &&
+      Array.isArray(r.wait.told)
+    );
   return r.stands === undefined || ["copying", "work", "over", "gone"].includes(r.stands);
 }
 
@@ -166,16 +170,18 @@ export class Kept {
     this.rec = next;
   }
   /**
-   * Change it, also when that cannot be written now: the run goes by it all the same, and the next change writes it
-   * all. Only for what has already happened, where a host that stops now finds the step before and does it again.
+   * Change it if that can be written now. When it cannot, nothing has changed, here either: what this says is always
+   * what is on the disk. Only for what has already happened, where a host that stops now finds the step before and does
+   * it again. Was it written?
    */
-  note(change: Change): void {
-    if (this.closed) return;
+  note(change: Change): boolean {
+    if (this.closed) return false;
     try {
       this.must(change);
+      return true;
     } catch (e) {
-      this.rec = this.with(change);
       this.log(`${this.task} could not write down how it stands: ${String(e).slice(0, 160)}`);
+      return false;
     }
   }
   /**
@@ -194,15 +200,24 @@ export class Kept {
   }
 }
 
+/** What is written down can be read and makes no sense to this program: trying again changes nothing. */
+export class Unusable extends Error {}
+
+/** Files a version before 0.20.2 kept of a task, in its folder and beside it. This one does not read them. */
+const BEFORE = (tasksDir: string, task: string) => [
+  join(tasksDir, `${task}.mail.json`),
+  ...["waiting.json", "going.json", "usage.json"].map((n) => join(tasksDir, task, n)),
+];
+
 /**
  * A task's record, to change it: an empty one when there is none. It throws when there is a file that cannot be read
- * now, and `Unusable` when it is read and makes no sense to this program. What a program before this one kept is taken
- * over first, and while that cannot be done it throws too. So nothing is ever begun, or written, over what says more:
- * it is left as it is, and the task is not run here (host.ts).
+ * now, and `Unusable` when it makes no sense to this program, or a version before 0.20.2 was at work on the task here.
+ * So nothing is ever begun, or written, over what says more: it is left as it is, and the task is not run here (host.ts).
  */
 export function open(tasksDir: string, task: string, log: (text: string) => void): Kept {
   const f = fileOf(tasksDir, task);
-  takeOver(tasksDir, task);
+  const before = BEFORE(tasksDir, task).find((x) => statSync(x, { throwIfNoEntry: false }));
+  if (before) throw new Unusable(`${before} is from a version of Hypha before 0.20.2`);
   let text: string;
   try {
     text = readFileSync(f, "utf8");
@@ -247,42 +262,27 @@ export const old = (tasksDir: string, task: string, now = Date.now()): boolean =
   now - statSync(fileOf(tasksDir, task)).mtimeMs >= KEPT_MS;
 
 /**
- * Make what a program before this one kept of a task its record (takeover.ts). The old files go only once the record is
- * on the disk: a record beside them is one made of them, so this may be cut off anywhere and is done again. Files newer
- * than the record are not: the older program has been at work here again since, and which of the two holds cannot be told.
+ * Look at all that is written down here, as a host that starts does. A change that a stop left half written goes. The
+ * answer is the tasks whose record cannot be used, with why.
  */
-function takeOver(tasksDir: string, task: string): void {
-  if (!existsSync(fileOf(tasksDir, task))) {
-    settleFolder(tasksDir, task);
-    const rec = readOld(tasksDir, task);
-    if (!rec) return;
-    if (!sense(rec, task)) throw new Unusable(`what is written down in ${join(tasksDir, task)} makes no sense`);
-    write(fileOf(tasksDir, task), JSON.stringify(rec));
-  }
-  const files = oldFiles(tasksDir, task);
-  if (!files.length) return;
-  const at = statSync(fileOf(tasksDir, task)).mtimeMs,
-    newer = files.find((f) => statSync(f).mtimeMs > at);
-  if (newer) throw new Unusable(`${newer} was written after ${fileOf(tasksDir, task)}`);
-  for (const f of files) rmSync(f, { force: true });
-}
-
-/**
- * Look at all that is written down here, as a host that starts does: a change that a stop left half written goes, and
- * what a program before this one kept is taken over. The tasks whose record cannot be used are the answer, with why.
- */
-export function adopt(tasksDir: string, log: (text: string) => void): { task: string; why: string }[] {
+export function unusable(tasksDir: string, log: (text: string) => void): { task: string; why: string }[] {
   if (!existsSync(tasksDir)) return [];
   const names = readdirSync(tasksDir),
-    unusable: { task: string; why: string }[] = [];
-  for (const n of names) if (/^T-\d+\.json\.tmp$/.test(n)) rmSync(join(tasksDir, n), { recursive: true, force: true });
-  for (const task of new Set(names.flatMap((n) => oldTask(n) ?? NAME.exec(n)?.[1] ?? [])))
+    found: { task: string; why: string }[] = [];
+  for (const n of names)
+    if (/^T-\d+\.json\.tmp$/.test(n))
+      try {
+        rmSync(join(tasksDir, n), { recursive: true, force: true });
+      } catch {
+        // Written over by the next change, or taken away at the next look.
+      }
+  for (const task of new Set(names.flatMap((n) => /^(T-\d+)(?:\.json|\.mail\.json)?$/.exec(n)?.[1] ?? [])))
     try {
       open(tasksDir, task, log);
     } catch (e) {
       const why = String((e as Error).message).slice(0, 300);
-      if (e instanceof Unusable) unusable.push({ task, why });
-      else log(`${task} is not run here yet: what is written down of it could not be read or taken over (${why})`);
+      if (e instanceof Unusable) found.push({ task, why });
+      else log(`${task} is not run here yet: what is written down of it could not be read (${why})`);
     }
-  return unusable;
+  return found;
 }

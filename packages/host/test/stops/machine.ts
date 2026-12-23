@@ -98,5 +98,8 @@ process.on("SIGTERM", async () => {
   await h.leave("this host was stopped");
   process.exit(0);
 });
+// It goes when the test that started it has: one that was broken off cannot stop it.
+const parent = process.ppid;
+setInterval(() => process.ppid === parent || process.kill(process.pid, "SIGKILL"), 500);
 await serve(h, { hub, cfg, log }, stop.signal);
 await new Promise(() => {});

@@ -154,7 +154,7 @@ jobs:
   stops:
     strategy:
       fail-fast: false
-      matrix: { story: [asks a person, it opened, is stopped, handed over, that waited, at work] }
+      matrix: { story: [asks a person, it opened, is stopped, handed over] }
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

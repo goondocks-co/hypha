@@ -857,9 +857,10 @@ export async function share(w: Work, mayPush = () => true, save = () => {}): Pro
             "push",
             "--quiet",
             "origin",
-            ...moved.flatMap(([b]) => [
+            // What was written down, by its own name: the branch may have moved on since.
+            ...moved.flatMap(([b, sha]) => [
               `--force-with-lease=refs/heads/${b}:${w.shared[b] ?? ""}`,
-              `refs/heads/${b}:refs/heads/${b}`,
+              `${sha}:refs/heads/${b}`,
             ]),
           ],
           600_000,

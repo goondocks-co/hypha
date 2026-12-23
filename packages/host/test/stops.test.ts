@@ -98,10 +98,13 @@ async function hub({ ask, person, checkpoint }: Story) {
     if (!made.ok) throw new Error(made.message);
   }
   const refused: string[] = [];
+  // A host that outlived a test which was broken off may ask at an address that is this hub's by now.
+  const own = `/${crypto.randomUUID()}`;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
+      if (!new URL(req.url).pathname.startsWith(own)) return new Response(null, { status: 404 });
       const { tool, args } = (await req.json()) as { tool: string; args: any },
         token = req.headers.get("token"),
         who = token ? await people.whoIs(c, token) : { person: "U1", taskId: null, label: "bench" };
@@ -122,7 +125,7 @@ async function hub({ ask, person, checkpoint }: Story) {
   }, 20);
   return {
     c,
-    url: `http://127.0.0.1:${server.port}`,
+    url: `http://127.0.0.1:${server.port}${own}`,
     refused,
     task: () => tasks.get(c, "T-1") as Task,
     asked: () => tasks.events(c, "T-1").filter((e: any) => e.type === "asked").length as number,
@@ -160,8 +163,6 @@ interface Story {
   knows: string[];
   /** Turns of the lead when nothing goes wrong. */
   turns: number;
-  /** How the task stood when a host of 0.20.1 was stopped: the one that is killed here begins with what that left. */
-  left?: "work" | "wait";
 }
 const STORIES: Record<string, Story> = {
   "a task that asks a person": {
@@ -233,9 +234,6 @@ STORIES["work that was handed over"] = {
   checkpoint: sh(join(template, "code"), "rev-parse", "HEAD").trim(),
 };
 
-STORIES["what 0.20.1 left of a task that waited"] = { ...STORIES["a task that asks a person"]!, left: "wait" };
-STORIES["what 0.20.1 left of a task at work"] = { ...STORIES["a task that asks a person"]!, left: "work" };
-
 /**
  * What befalls the host: it is killed and started again at once, or once its lease has run out; a reply is lost; the
  * disk is full until it is started again; or one change fails and the host goes on.
@@ -276,21 +274,6 @@ exit 0
 `,
 });
 
-/** Write what the record says as 0.20.1 kept it, in its four files. */
-function asBefore(tasksDir: string) {
-  const f = join(tasksDir, "T-1.json"),
-    { stands, epoch, harness, session, account, work, counted, wait, usage, unsaid, mail } = JSON.parse(
-      readFileSync(f, "utf8"),
-    ),
-    put = (name: string, x: object) => writeFileSync(join(tasksDir, name), JSON.stringify({ v: 1, ...x })),
-    both = { epoch, harness, session, account, work };
-  put("T-1/going.json", { task: "T-1", ...both, counted });
-  if (stands === "wait") put("T-1/waiting.json", { ...both, ...wait, usage: usage ?? null, arrived: [] });
-  if (mail.length) put("T-1.mail.json", { items: mail });
-  if (unsaid) writeFileSync(join(tasksDir, "T-1", "usage.json"), JSON.stringify(usage));
-  rmSync(f);
-}
-
 /** Play one story, with that befalling it after the step `at`. What was wrong at its end, and the steps taken. */
 async function play(story: Story, at?: string, how?: How) {
   const top = realpathSync(mkdtempSync(join(tmpdir(), "hypha-stop-"))),
@@ -310,7 +293,7 @@ async function play(story: Story, at?: string, how?: How) {
     writeFileSync(join(top, "acme", "app.git", "hooks", name), text, { mode: 0o755 });
   if (how === "no reply") writeFileSync(join(top, "drop"), "");
   let log = "";
-  const begin = (stopAt = "", steps = stepsFile) => {
+  const begin = (stopAt = "") => {
     writeFileSync(join(top, "stop-at"), stopAt);
     const p = Bun.spawn([process.execPath, join(import.meta.dir, "stops", "machine.ts")], {
       env: {
@@ -318,7 +301,7 @@ async function play(story: Story, at?: string, how?: How) {
         STOP_HUB: h.url,
         STOP_TOP: top,
         STOP_TASKS: tasksDir,
-        STOP_STEPS: steps,
+        STOP_STEPS: stepsFile,
         STOP_AT: stopAt,
         STOP_DROP: how === "no reply" ? "1" : "",
         STOP_FULL: how === "disk full" && stopAt ? "1" : "",
@@ -345,48 +328,23 @@ async function play(story: Story, at?: string, how?: How) {
       const f = join(tasksDir, name);
       return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : undefined;
     };
-    const kept = read("T-1.json")?.usage ?? read("T-1/usage.json") ?? read("T-1/waiting.json")?.usage,
+    const kept = read("T-1.json")?.usage,
       counted = kept ? Math.max(h.read(), h.read(kept.run) + (kept.reported?.input ?? 0)) : h.read();
     uncounted = turns() - counted / 10;
     if (uncounted < 0) wrong.push(`${counted / 10} turns were counted when ${turns()} had ended`);
   };
-  if (story.left) {
-    const first = begin("", join(top, "steps-before")),
-      stands = () => {
-        try {
-          return JSON.parse(readFileSync(join(tasksDir, "T-1.json"), "utf8"));
-        } catch {
-          return {};
-        }
-      };
-    for (const end = Date.now() + 20_000; Date.now() < end; await Bun.sleep(5)) {
-      const now = stands();
-      if (now.stands === story.left && now.session) break;
-    }
-    first.kill("SIGKILL");
-    await first.exited;
-    await cutOff();
-    if (stands().stands !== story.left) throw new Error(`it never came to ${story.left}: ${log}`);
-    if (process.env.STOPS_SHOW) log += `---- left: ${readFileSync(join(tasksDir, "T-1.json"), "utf8")}\n`;
-    asBefore(tasksDir);
-    // The steps that count are those of the host that follows.
-    rmSync(join(top, "pushes"), { force: true });
-    writeFileSync(stepsFile, "");
-  }
   let p = begin(at),
     killed = false;
-  // What could not be sent is said to be on that host only, and its folder is kept.
-  let stays = false;
   const left = () =>
     readdirSync(tasksDir, { recursive: false })
       .map(String)
-      .filter((n) => !(stays && n === "T-1"))
       .filter((n) => !/\.lead\.jsonl$|^shared$|^hub\.json$/.test(n));
   const until = async (test: () => boolean, ms: number) => {
     for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(20)) {
       if (test()) return true;
       if (p.exitCode === null && p.signalCode === null) continue;
-      if (killed || !at) {
+      // Only the kill is meant to end it: a host that ends in any other way has failed.
+      if (killed || !at || p.signalCode !== "SIGKILL") {
         wrong.push(`the host ended by itself (${p.exitCode ?? p.signalCode})`);
         return false;
       }
@@ -417,11 +375,11 @@ async function play(story: Story, at?: string, how?: How) {
       const lost = story.knows.filter((w) => !t.result?.includes(w));
       if (lost.length) wrong.push(`lost ${lost.join(", ")}: ${t.result?.split("\n")[0]}`);
       if (story.ends === "completed") {
-        stays = !kills(how) && !!t.result?.includes("on this host only");
-        const [repo, branch] = stays
-          ? [join(tasksDir, "T-1", "work"), "HEAD"]
-          : [join(top, "acme", "app.git"), "hypha/t-1"];
-        const files = sh(repo, "ls-tree", "--name-only", branch).split("\n");
+        const [repo, branch] = [join(top, "acme", "app.git"), "hypha/t-1"];
+        if (t.result?.includes("on this host only")) wrong.push("its result says that its work is on that host only");
+        const files = sh(repo, "for-each-ref", `refs/heads/${branch}`)
+          ? sh(repo, "ls-tree", "--name-only", branch).split("\n")
+          : [];
         for (const f of ["made.txt", ...(story.checkpoint ? ["saved.txt"] : [])])
           if (!files.includes(f)) wrong.push(`its branch has no ${f}`);
         const notes = files.includes("notes.txt") ? sh(repo, "show", `${branch}:notes.txt`).trim().split("\n") : [];
@@ -456,9 +414,7 @@ describe.skipIf(windows || !process.env.STOPS)("a host that is killed", () => {
       if (process.env.STOPS_SHOW) console.log(whole.steps.join("\n"), "\n", whole.log);
       expect(whole.wrong).toEqual([]);
       // A task is renewed every so often however long it takes: twice is enough of that.
-      // What comes after a takeover is as in the other stories.
-      const taken = story.left ? whole.steps.findIndex((x) => /^hub (?:claim|renew)/.test(x)) + 1 : undefined;
-      const steps = [...new Set(whole.steps.slice(0, taken))]
+      const steps = [...new Set(whole.steps)]
           .filter((x) => !/renew #(?:[3-9]|\d\d)/.test(x))
           .filter((x) => new RegExp(process.env.STOPS_STEP ?? "").test(x)),
         cases = steps.flatMap((at) =>

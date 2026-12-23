@@ -421,8 +421,9 @@ describe("a task on a host", () => {
         starts = spyOn(Bun, "spawn"),
         note = record.Kept.prototype.note,
         noted = spyOn(record.Kept.prototype, "note").mockImplementation(function (this: record.Kept, to) {
-          note.call(this, to);
+          const done = note.call(this, to);
           if (to.work && !to.work.sent) saved.resolve();
+          return done;
         });
       let saved = Promise.withResolvers<void>();
       jest.useFakeTimers();
@@ -2452,9 +2453,8 @@ describe("a task that was cut off at work", () => {
     await r.done;
   });
 
-  it("goes by what stands when the disk takes nothing, and writes it all at the next change", async () => {
-    // Nothing can be written as the lead begins to wait. The task goes on all the same, and an answer that cannot
-    // be written down stays unread at the hub until it can.
+  it("waits for the disk before it goes on, and leaves what arrives meanwhile unread at the hub", async () => {
+    // Nothing can be written as the lead begins to wait.
     const d = harness([say("VERDICT: blocked\\nQUESTION: Tabs or spaces?"), say("VERDICT: done")]);
     const asks = {
       ask_human: () => {
@@ -2465,10 +2465,11 @@ describe("a task that was cut off at work", () => {
     const w = world(d, hub({ ...claimed(1, null), ...asks }).h),
       r = run(w.settings, "T-1"),
       spaces = item("answer", { by: "person:U1", text: "Spaces." }, 4);
-    await until(() => w.logs.some((l) => l.includes("could not write down how it stands")));
+    await until(() => w.logs.some((l) => l.includes("The task waits for that")));
     expect(kept(w)?.stands).toBe("work");
     expect(() => r.deliver(spaces)).toThrow();
     rmSync(inTheWay(w), { recursive: true });
+    await until(() => kept(w)?.stands === "wait");
     r.deliver(spaces);
     expect(kept(w)).toMatchObject({ stands: "wait", wait: { question: "Tabs or spaces?" }, mail: [{ id: 4 }] });
     expect((await r.done).ended).toBe("completed");
@@ -2486,7 +2487,8 @@ describe("a task that was cut off at work", () => {
     rmSync(inTheWay(w), { recursive: true });
     const full = () => (mkdirSync(inTheWay(w)), claimed(1, null).claim({ task_id: "T-1" }));
     const d = harness([say("VERDICT: done")]);
-    const out = await run({ ...w.settings, driver: d, hub: hub({ claim: full as never }).h }, "T-1").done;
+    const short = { leaseMs: 1_000, renewEveryMs: 200 };
+    const out = await run({ ...w.settings, ...short, driver: d, hub: hub({ claim: full as never }).h }, "T-1").done;
     expect([out.ended, d.prompts.length, out.detail]).toEqual([
       "lost",
       0,
@@ -2563,6 +2565,73 @@ describe("a task that was cut off at work", () => {
     expect((await r.done).ended).toBe("completed");
     expect(heard).toEqual(["ask", "ask", "complete", "complete"]);
     expect([kept(w), existsSync(join(w.settings.tasksDir, "T-1"))]).toEqual([null, false]);
+  }, 30_000);
+
+  it("does not ask again when its question was heard and answered before it could say it a second time", async () => {
+    const events: { id: number; type: string }[] = [{ id: 3, type: "asked" }];
+    const { h, of } = hub({
+      ...claimed(1, null),
+      get_task: () => ({ ok: true, task: { id: "T-1", state: "working" }, events }) as never,
+      ask_human: () => {
+        events.push({ id: 7, type: "asked" }, { id: 8, type: "answered" });
+        r.deliver(item("answer", { by: "person:U1", text: "Spaces." }, 4));
+        throw new Error("fetch failed");
+      },
+    });
+    const d = harness([say("VERDICT: blocked\\nQUESTION: Tabs or spaces?"), say("VERDICT: done")]),
+      r = run(world(d, h, { renewEveryMs: 50 }).settings, "T-1");
+    expect((await r.done).ended).toBe("completed");
+    expect([of("ask_human").length, d.prompts[1]?.includes("Spaces.")]).toEqual([1, true]);
+  }, 30_000);
+
+  it("gives no result while the disk takes nothing, and has sent its work when it does", async () => {
+    const { h, of } = hub(claimed(1, null)),
+      d = harness([`${commitAndSay("Made it.\\nVERDICT: done")}`]),
+      w = world(d, h),
+      must = record.Kept.prototype.must;
+    let full = true;
+    const failing = spyOn(record.Kept.prototype, "must").mockImplementation(function (this: record.Kept, to) {
+      if (full && (to.usage || to.work?.sent)) throw new Error("ENOSPC");
+      must.call(this, to);
+    });
+    try {
+      const r = run(w.settings, "T-1");
+      await until(() => w.logs.some((l) => l.includes("The task waits for that")));
+      expect(of("complete")).toEqual([]);
+      full = false;
+      expect((await r.done).ended).toBe("completed");
+    } finally {
+      failing.mockRestore();
+    }
+    expect(of("complete")[0].result).toContain("1 commit ahead of `main`, on the remote");
+    expect(existsSync(join(w.settings.tasksDir, "T-1"))).toBe(false);
+  }, 30_000);
+
+  it("says no more of its use than is written down, and nothing of the remote when it is the disk that failed", async () => {
+    const pushed: unknown[] = [],
+      { h, of } = hub(claimed(1, null)),
+      d = harness([`${commitAndSay("half")} && sleep 0.4`, say("VERDICT: done")]),
+      w = world(d, h, { usageEveryMs: 20, pushed: (why) => pushed.push(why) }),
+      must = record.Kept.prototype.must;
+    let full = true;
+    const failing = spyOn(record.Kept.prototype, "must").mockImplementation(function (this: record.Kept, to) {
+      if (full && (to.usage || to.work?.sent)) throw new Error("ENOSPC");
+      must.call(this, to);
+    });
+    const used = () => of("post").filter((p) => p.kind === "usage");
+    try {
+      const r = run(w.settings, "T-1");
+      await until(() => w.logs.some((l) => l.includes("could not push the branch")));
+      await until(() => w.logs.some((l) => l.includes("The task waits for that")));
+      await Bun.sleep(100);
+      expect([used(), kept(w)?.usage, pushed]).toEqual([[], undefined, []]);
+      full = false;
+      expect((await r.done).ended).toBe("completed");
+    } finally {
+      failing.mockRestore();
+    }
+    expect(JSON.parse(used().at(-1)!.text).reported.input).toBeGreaterThan(0);
+    expect(of("post").filter((p) => /push/.test(p.text) && p.kind !== "usage")).toEqual([]);
   }, 30_000);
 
   it("begins nothing over a record that makes no sense or cannot be read", async () => {

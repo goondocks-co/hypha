@@ -1072,9 +1072,8 @@ describe("a host", () => {
       "cannot use what is written down of it there",
     );
     expect(readFileSync(old, "utf8")).toBe('{"v":1}');
-    // Nothing is wrong with what is there, and it cannot be taken over at this moment.
-    mkdirSync(join(tasksDir, "T-2.json.tmp"));
-    writeFileSync(join(tasksDir, "T-2.mail.json"), '{"v":1,"items":[]}');
+    // Nothing is known to be wrong with what is there, and it cannot be read at this moment.
+    mkdirSync(join(tasksDir, "T-2.json"));
     expect(await s.h.take([offer("T-2", 2)])).toEqual([]);
     expect([s.started.length, s.calls.filter((c) => c.tool === "decline").length]).toEqual([0, 1]);
   });
@@ -1260,6 +1259,29 @@ describe("a host", () => {
     const more = answerFor("T-1", 7);
     expect(await s.h.take([more])).toEqual([7]);
     expect(s.started[1]!.got).toEqual([more]);
+  });
+
+  it("leaves what follows something it could not take in unread with it, so that all of it comes in its order", async () => {
+    const s = setup(),
+      start = s.d.start;
+    let fails = 1;
+    s.d.start = (...a) => {
+      const r = start(...a);
+      return {
+        ...r,
+        deliver(item) {
+          if (fails && fails--) throw new Error("ENOSPC");
+          r.deliver(item);
+        },
+      };
+    };
+    await s.h.take([offer("T-1", 1), offer("T-2", 2)]);
+    const said: InboxItem = { ...answerFor("T-1", 5), kind: "message", body: { text: "And this." } },
+      other = answerFor("T-2", 6),
+      answer = answerFor("T-1", 7);
+    expect(await s.h.take([said, other, answer])).toEqual([6]);
+    expect(await s.h.take([said, answer])).toEqual([5, 7]);
+    expect(s.started.map((x) => x.got)).toEqual([[said, answer], [other]]);
   });
 
   it("asks for nothing a hub would not give: one that takes no claim by its epoch, a host taking no work, a full host", async () => {

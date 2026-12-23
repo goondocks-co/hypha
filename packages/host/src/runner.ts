@@ -341,14 +341,22 @@ async function go(
     paused = waited && record.waits(was) ? was : null;
   // What the turn that is under way, or the last one, was given.
   let given: number[] = [];
-  /** Written down before what comes next, or this run ends here: the task is offered again, and taken when there is room. */
-  const down = (change: record.Change) => {
-    try {
-      kept.must(change);
-    } catch (e) {
-      end("lost", `nothing can be written down here: ${String(e).slice(0, 160)}`);
-      throw e;
-    }
+  /**
+   * Written down before the run goes on. A disk with no room, or a file that is held, may be well again in a moment, so
+   * it is tried again for as long as a lease lasts. Then this run ends, and the task is offered again.
+   */
+  const put = async (change: record.Change) => {
+    const until = now() + leaseMs;
+    for (let n = 0; ; n++)
+      try {
+        return kept.must(change);
+      } catch (e) {
+        const why = `nothing can be written down here: ${String(e).slice(0, 160)}`;
+        if (!n) log(`${why}. The task waits for that`);
+        if (now() >= until) end("lost", why);
+        if (!over) await wait(Math.min(AGAIN_MS, s.renewEveryMs ?? AGAIN_MS));
+        if (over) throw e;
+      }
   };
   const root = join(s.tasksDir, taskId);
   // Written before the hub is asked: from the moment it says yes the task is this host's, and one that stops then
@@ -442,7 +450,10 @@ async function go(
 
   // ---- holding the lease: a stop, or the loss of the task, arrives as the answer to a renewal ----
   let over: { how: "stopped" | "lost"; why: string } | undefined;
-  let running: TaskLead | undefined, wakeNow: (() => void) | undefined;
+  let running: TaskLead | undefined;
+  // Several parts of a run may wait at once: for an answer, for the hub, for room on the disk. All look again.
+  const waiting = new Set<() => void>(),
+    wakeNow = () => [...waiting].forEach((done) => done());
   let interruptTimer: ReturnType<typeof setTimeout> | undefined,
     finished = false;
   // The hub does not answer. The work goes on here for as long as that lasts: no number of minutes ends it.
@@ -498,18 +509,18 @@ async function go(
     interruptTimer = setTimeout(() => {
       void running?.end();
     }, INTERRUPT_GRACE_MS);
-    wakeNow?.();
+    wakeNow();
   };
   watchDeadline();
   // Something arrived for this task. A stop also comes this way, sooner than the next renewal would say it.
   hooks.wake = () => {
     const i = inbox.findIndex((x) => x.kind === "stop");
     if (i > -1) end("stopped", String(inbox.splice(i, 1)[0]!.body.why ?? "asked to stop"));
-    wakeNow?.();
+    wakeNow();
   };
   hooks.abandon = (why) => {
     end("lost", why);
-    wakeNow?.();
+    wakeNow();
   };
   if (gone) end("lost", gone);
   else if (halted) end("stopped", halted);
@@ -540,7 +551,7 @@ async function go(
         unconfirmed = false;
         log("lease confirmed again");
         sharingAgain = retryShare?.();
-        wakeNow?.();
+        wakeNow();
       }
       watchDeadline();
     } catch (e) {
@@ -572,9 +583,21 @@ async function go(
     tally.size || reportedUsage
       ? { run: epoch, counted: [...tally.values()].map((t) => ({ ...t })), reported: reportedUsage }
       : null;
+  /** What was used, and what the harness has counted for its session up to there, are one change. */
+  const tallied = (counted = kept.now.counted): record.Change | null => {
+    const usage = totals() ?? undefined;
+    return JSON.stringify([usage, counted]) === JSON.stringify([kept.now.usage, kept.now.counted])
+      ? null
+      : { usage, counted, ...(usage && { unsaid: true }) };
+  };
   const saveTally = () => {
-    const usage = totals()!;
-    if (JSON.stringify(usage) !== JSON.stringify(kept.now.usage)) kept.note({ usage, unsaid: true });
+    const change = tallied();
+    if (change) kept.note(change);
+  };
+  /** Only what is written down is said to the hub: it goes by the last report, and a host that stops says that one. */
+  const written = (): UsageReport | null => {
+    if (tally.size || reportedUsage) saveTally();
+    return kept.now.usage?.run === epoch ? kept.now.usage : null;
   };
   const report = async (text: string) => {
     const result = await s.hub.call("post", { ...held, kind: "usage", text });
@@ -583,12 +606,13 @@ async function go(
   };
   const wait = (ms?: number) =>
     new Promise<void>((resolve) => {
-      const timer = ms === undefined ? undefined : setTimeout(() => wakeNow?.(), ms);
-      wakeNow = () => {
+      const done = () => {
         clearTimeout(timer);
-        wakeNow = undefined;
+        waiting.delete(done);
         resolve();
       };
+      const timer = ms === undefined ? undefined : setTimeout(done, ms);
+      waiting.add(done);
     });
   /**
    * Say something to the hub that the task cannot go on without. A line that breaks is no answer: it is said again
@@ -745,7 +769,7 @@ async function go(
         // Going on where it was cut off: the folder is as it was left, committed or not, and nothing is
         // fetched or made.
         if (inPlace) log(`goes on in the folder it was at work in when it was cut off (${inPlace.work.root})`);
-        else down({ stands: "copying" });
+        else await put({ stands: "copying" });
         // A hub before 0.7.0 says nothing of what a task starts from: it starts from the project's default branch.
         work =
           prepared ??
@@ -763,7 +787,7 @@ async function go(
         // A push of the run before may arrive yet, and is this host's own.
         if (!inPlace && was.work?.sent) work.sent = was.work.sent;
         // Written before the lead begins, so that no lead ever works in a folder nothing is known of.
-        down({
+        await put({
           stands: "work",
           epoch,
           harness: s.driver.name,
@@ -776,6 +800,7 @@ async function go(
         });
       } catch (e) {
         if (over?.how === "lost") return { task: taskId, ended: "lost", detail: over.why };
+        if (over) return await finish("canceled", `Stopped: ${over.why}`);
         return await finish(
           "failed",
           `This host could not make a copy of ${s.project.name} to work in: ${String((e as Error).message)}`,
@@ -825,7 +850,8 @@ async function go(
       !!inPlace?.account === !!ready.account && (inPlace?.account?.dir ?? null) === (ready.account?.dir ?? null);
     if (inPlace && !sameAccount) ready.lead.forget();
     sessionId = ready.lead.session;
-    kept.note({
+    // On the disk before the first turn: a session is found again only on the account it was begun on.
+    await put({
       harness: s.driver.name,
       session: sessionId,
       account: ready.account,
@@ -834,13 +860,15 @@ async function go(
 
     // The branch goes to the remote as it grows, so the work outlives this machine.
     let sharing: Promise<void> | undefined,
-      shareSkipped = false;
+      shareSkipped = false,
+      unsaved = false;
     const sendBranch = () =>
       (sharing ??= (async () => {
         if (over?.how === "lost") return;
         branchChecked = false;
         shareSkipped = false;
         // Asked only when there is something to send: a look that found nothing new says nothing of the remote.
+        unsaved = false;
         let sent = false;
         try {
           progress = await share(
@@ -851,7 +879,14 @@ async function go(
               shareSkipped = true;
               return false;
             },
-            () => kept.must({ work: work! }),
+            () => {
+              try {
+                kept.must({ work: work! });
+              } catch (e) {
+                unsaved = true;
+                throw e;
+              }
+            },
           );
           branchChecked = true;
           remember(join(s.tasksDir, "shared"), s.project, work!);
@@ -866,8 +901,11 @@ async function go(
           // so one refusal is one line in the log and on the page whichever of the two met it.
           const why = String((e as Error).message).replace(/^git push: /, "");
           log(`could not push the branch: ${why}`);
-          s.pushed?.(why);
-          sayPush(why);
+          // Nothing is wrong with the remote when what was to be sent could not be written down here.
+          if (!unsaved) {
+            s.pushed?.(why);
+            sayPush(why);
+          }
         }
         try {
           progress = await collect(work!);
@@ -881,6 +919,11 @@ async function go(
     const keep = async () => {
       if (sharing) await sharing;
       await sendBranch();
+      // Not sent because the disk took nothing: a result waits for that too, or it would leave its work on this machine.
+      while (unsaved && !over) {
+        await put({ work: work! }).catch(() => {});
+        if (!over) await sendBranch();
+      }
     };
     // When the lease is confirmed again: what was held back is sent now. One that is on its way at that
     // moment may not have come to its push yet, and so not yet be known as held back: it is waited for and
@@ -926,7 +969,7 @@ async function go(
         reported.costUsd = reportedUsage.costUsd ?? 0;
       }
     }
-    usage = meter(report, totals, usageEvery, log);
+    usage = meter(report, written, usageEvery, log);
     // A harness whose figures are totals for the session says, in a session this run goes on in, what the run
     // before had used too: that was reported by that run, and is taken off.
     const { base } = kept.now;
@@ -939,13 +982,15 @@ async function go(
         reported.costUsd = s.driver.reports.running
           ? Math.max(0, t.costUsd - (b?.costUsd ?? 0))
           : reported.costUsd + t.costUsd;
-      if (s.driver.reports.running && t.usage && t.session && t.status !== "interrupted") {
-        const counted = { session: t.session, ...t.usage, ...(t.costUsd !== undefined && { costUsd: t.costUsd }) };
-        kept.note({ counted });
-      }
+      const counted =
+        s.driver.reports.running && t.usage && t.session && t.status !== "interrupted"
+          ? { session: t.session, ...t.usage, ...(t.costUsd !== undefined && { costUsd: t.costUsd }) }
+          : undefined;
       if (t.usage) {
         reportedUsage = { harness: s.driver.name, ...reported, ...(!s.driver.reports.cost && { costUsd: null }) };
-        saveTally();
+        // The turn is over and its use is known only here: a result waits for it. This run has ended if it cannot be.
+        const change = tallied(counted);
+        if (change) await put(change).catch(() => {});
       }
       await usage!.now();
     };
@@ -978,16 +1023,16 @@ async function go(
       used,
       stopped: () => !!over,
       wait,
-      wake: () => wakeNow?.(),
+      wake: wakeNow,
       where,
       finish,
       insist,
       ...(paused && { waited: paused.wait }),
       ...(inPlace && { cut: true }),
-      park(w) {
-        kept.note({ stands: "wait", session: ready.lead.session, wait: { task, ...w } });
+      async park(w) {
+        await put({ stands: "wait", session: ready.lead.session, wait: { task, ...w } });
       },
-      going() {
+      async going() {
         const { mail, wait: w } = kept.now,
           later = new Set(inbox.map((x) => x.id));
         given = mail.filter((x) => !later.has(x.id)).map((x) => x.id);
@@ -995,7 +1040,7 @@ async function go(
         // The question goes with the wait, and a run after this one may have to be told what was answered.
         const { question } = w,
           bears = (x: InboxItem) => given.includes(x.id) && (x.kind === "answer" || x.body.finishHandoff);
-        kept.note({
+        await put({
           stands: "work",
           wait: undefined,
           ...(question && { mail: mail.map((x) => (bears(x) ? { ...x, body: { ...x.body, question } } : x)) }),
@@ -1099,9 +1144,9 @@ async function go(
           log,
           kept,
         ));
-      // The record goes last. A copy that could not be made has put the one before back, which the next clearing up
-      // looks at.
-      if (dealt && (work || !kept.now.work || !existsSync(root))) settled(kept, log);
+      // The record goes last. With no work and a folder here, a copy could not be made: what is left of it, or the one
+      // before that was put back, is for the next clearing up to look at.
+      if (dealt && (work || !existsSync(root))) settled(kept, log);
     }
   }
 }
@@ -1520,9 +1565,9 @@ interface Turns {
   insist<T>(what: string, say: () => Promise<Result<T>>): Promise<Result<T>>;
   finish(state: "completed" | "failed", text: string, details?: () => string | Promise<string>): Promise<Outcome>;
   /** The run begins to wait: what it waits for is written down, before its place is given up. */
-  park(w: Omit<Wait, "task">): void;
+  park(w: Omit<Wait, "task">): Promise<void>;
   /** It goes on: the wait is over, and what was written down of it goes. */
-  going(): void;
+  going(): Promise<void>;
   /** A turn has ended well: what it was given is dealt with. */
   turned(): void;
   /** All a new session needs to go on with `prompt`, when the session that waited cannot be continued. */
@@ -1592,7 +1637,7 @@ async function runTurns(
    * answer in half a minute or next week, and the task goes on then. A handoff's owner can also ask the lead to finish with the question still open.
    */
   const forAnswer = async (b: Before): Promise<Waited> => {
-    t.park({ for: "answer", ...(b.question && { question: b.question }), summary: b.summary, told: [...told] });
+    await t.park({ for: "answer", ...(b.question && { question: b.question }), summary: b.summary, told: [...told] });
     // Nothing runs here until a person answers, so the place is another task's meanwhile.
     s.place.leave();
     const answer = await waitFor(["answer"]);
@@ -1650,7 +1695,7 @@ async function runTurns(
     const arrived: string[] = [];
     let after: Before | undefined;
     if (!news().length) {
-      t.park({ for: "tasks", summary: b.summary, told: [...told] });
+      await t.park({ for: "tasks", summary: b.summary, told: [...told] });
       after = b;
       s.place.leave();
       while (open().length && !news().length && !arrived.length) {
@@ -1718,7 +1763,7 @@ async function runTurns(
       prompt = await t.afresh(prompt, after);
       whole = true;
     }
-    t.going();
+    await t.going();
     last = await lead.turn(prompt + first);
     // And one that is there but will not be continued ends the turn at once with nothing said: tried once more, anew.
     if (after && !whole && last.status === "error" && !last.text && !stopped()) {
@@ -1758,7 +1803,19 @@ async function runTurns(
     if (said.verdict === "blocked" && said.question) {
       let tries = 0;
       const { question } = said;
-      const asked = await insist("the question", () => (tries++, s.hub.call("ask_human", { ...held, question })));
+      /** The last question the hub has of this task. The first try may have been heard, and even answered, by the second. */
+      const lastAsked = async () => {
+        const r = await s.hub.call<"get_task", { events?: TaskEvent[] }>("get_task", { task_id: held.task_id });
+        return r.ok ? (r.events?.filter((e) => e.type === "asked").at(-1)?.id ?? 0) : null;
+      };
+      let had: number | null = null;
+      const asked = await insist("the question", async (): Promise<Result<unknown>> => {
+        const last = await lastAsked();
+        if (!tries) had = last;
+        else if (last !== null && had !== null && last > had) return { ok: true };
+        tries++;
+        return await s.hub.call("ask_human", { ...held, question });
+      });
       if (stopped()) break;
       // "Already waiting for an answer" to a second try is the first one, heard.
       if (!asked.ok && !(tries > 1 && asked.error === "wrong_state"))
