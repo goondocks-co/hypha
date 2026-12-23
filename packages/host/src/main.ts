@@ -12,7 +12,6 @@ import { found, projects, pushable, runs, sweep } from "./git";
 import { host, serve } from "./host";
 import { connect, hubSaid, releaseOf } from "./hub";
 import { ghSignedIn, remotes } from "./remotes";
-import { adopt } from "./record";
 import { run } from "./runner";
 import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
@@ -468,8 +467,6 @@ if (cmd === "run") {
     tasksDir = await giveUp(`Which hub the tasks kept here are of could not be read: ${String(e).slice(0, 200)}`);
   }
   const at = { tasksDir, secretsDir: join(home(), "secrets") };
-  // What a program before this one kept of the tasks here is made its own before anything looks at it.
-  adopt(tasksDir, log);
   for (const dir of leftElsewhere(state(), tasksDir))
     log(`unfinished tasks of a hub this machine was linked to before are kept in ${dir}, for when it is linked back`);
   const sandbox = pick(state()),

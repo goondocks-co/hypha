@@ -905,17 +905,24 @@ goes on in its session when the task is offered to this host again.)
 
 **A host keeps one record of each task, and changes it in one place.** `T-n.json`, beside the task's folder, says
 how the task stands on this host (`record.ts`): `copying` (it is being asked for, or its copy of the project is
-being made), `work`, `wait`, or `over` (the hub has its result, and what is here of it is being cleared up). With
-that go the epoch, the harness, its session and account, the work folder and what of it is on the remote, the
+being made), `work`, `wait`, `over` (the hub has its result, and what is here of it is being cleared up), or `gone`
+(its folder may go, whatever it holds). With that go the epoch, the harness, its session and account, the work folder and what of it is on the remote, the
 wait, what arrived and was not dealt with, and what was used and not yet reported. Each step from one of these to
 the next is one write of the whole file, put in place by a rename, so whenever a host is stopped the record says
 the one or the other and never half of both. It is written before the hub is asked for the task, and goes last,
-after the folder: so nothing of a task is ever here that no record speaks of. Before a push, what it sends is
-written too, so a host that was stopped before the remote's answer knows its own commits there. A call the task
+after the folder: so nothing of a task is ever here that no record speaks of. Two of its steps take long and may be
+cut off in the middle. A push may reach the remote long after the run that began it, or the whole host, has gone: so
+each commit sent is written down before its push, and stays written down until it can no longer arrive. Any of them
+found on the remote is this host's own, and the next push goes on top of it. A folder that may go is given another
+name first, in one step (`T-n.<time>.old`), and is emptied then: what has such a name can go whoever finds it, and a
+part of a folder never looks like a whole one. What a version before 0.20.2 kept in several files is made one record
+all of it or not at all (`takeover.ts`): while a file of it cannot be used, no record is begun beside it, all of it
+stays as it is, and the task is declined here with the reason. A call the task
 cannot go on without (its result, a question) is made again when the line broke before the hub's answer, and the
 hub saying that it is so already is an answer. The test for all this (`stops.test.ts`) runs a host against the
-hub's own code, kills it after each step it takes in turn, loses each reply of the hub in turn, and
-wants the same end every time.
+hub's own code. It kills the host after each step it takes in turn, in the middle of a push and of a removal too,
+loses each reply of the hub in turn, fails each write in turn, once or until the host is started again, does the same
+to a host that begins with what 0.20.1 left, and wants the same end every time.
 
 **A task's session is continued across a stop of its host, whether it was waiting or at work.** A run that is
 cut off in the middle of a turn has lost nothing that matters: the work folder is on this machine, committed
@@ -938,7 +945,9 @@ there once a turn that was given it has ended well, or the hub has taken the tas
 in its first turn, with the question it bears on. An answer to a task that has no run here at that moment is
 written down the same way, not left at the hub: the hub offers a task to nobody while an answer to it is unread.
 So a lead that was cut off may be given the same words twice, and never misses any on this host. What cannot be
-written down stays unread at the hub, and a run whose record cannot be read is not begun until it can.
+written down stays unread at the hub, and a run whose record cannot be read is not begun until it can. A record that
+makes no sense is left as it is, and nothing is begun over it: the host declines the task, or ends it as failed when
+it still holds it, and says why.
 
 **The tasks of each hub are kept apart.** Every hub, and every workspace of one, counts its tasks from T-1, so
 what a host keeps under a task's id means something only beside whose task it is. The first folder is `tasks`; a

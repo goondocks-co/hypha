@@ -160,6 +160,8 @@ interface Story {
   knows: string[];
   /** Turns of the lead when nothing goes wrong. */
   turns: number;
+  /** How the task stood when a host of 0.20.1 was stopped: the one that is killed here begins with what that left. */
+  left?: "work" | "wait";
 }
 const STORIES: Record<string, Story> = {
   "a task that asks a person": {
@@ -231,8 +233,63 @@ STORIES["work that was handed over"] = {
   checkpoint: sh(join(template, "code"), "rev-parse", "HEAD").trim(),
 };
 
-/** What befalls the host: it is killed and started again at once, or once its lease has run out, or a reply is lost. */
-type How = "back soon" | "back late" | "no reply" | "disk full";
+STORIES["what 0.20.1 left of a task that waited"] = { ...STORIES["a task that asks a person"]!, left: "wait" };
+STORIES["what 0.20.1 left of a task at work"] = { ...STORIES["a task that asks a person"]!, left: "work" };
+
+/**
+ * What befalls the host: it is killed and started again at once, or once its lease has run out; a reply is lost; the
+ * disk is full until it is started again; or one change fails and the host goes on.
+ */
+type How = "back soon" | "back late" | "no reply" | "disk full" | "fails once";
+const kills = (how?: How) => how !== "no reply" && how !== "fails once";
+
+/**
+ * The remote's side of a push, which is a step too: the host is killed as the push reaches the remote. What was sent is
+ * on its way all the same, and arrives as the next push does, after that one's look at the remote. With "no reply" the
+ * push arrives and the line breaks before the host hears so.
+ */
+const hooks = (top: string) => ({
+  "pre-receive": `#!/bin/sh
+cd '${top}' || exit 1
+n=$(($(cat pushes 2>/dev/null || echo 0) + 1)); echo $n > pushes; echo "push #$n" >> steps
+i=0
+if [ "$(cat stop-at)" = "push #$n" ] && [ ! -e drop ]; then
+  : > late; kill -9 "$(cat pid)"
+  while [ ! -e second ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
+elif [ -e late ] && [ ! -e landed ]; then
+  : > second
+  while [ ! -e landed ] && [ $i -lt 60 ]; do sleep 0.05; i=$((i + 1)); done
+fi
+exit 0
+`,
+  "post-receive": `#!/bin/sh
+cd '${top}' || exit 1
+[ -e late ] && : > landed
+if [ -e drop ] && [ "$(cat stop-at)" = "push #$(cat pushes)" ]; then
+  p=$PPID
+  while [ "$p" -gt 1 ]; do
+    case "$(ps -o command= -p "$p")" in *" push "*) kill -9 "$p"; break;; esac
+    p=$(ps -o ppid= -p "$p" | tr -d ' ')
+  done
+fi
+exit 0
+`,
+});
+
+/** Write what the record says as 0.20.1 kept it, in its four files. */
+function asBefore(tasksDir: string) {
+  const f = join(tasksDir, "T-1.json"),
+    { stands, epoch, harness, session, account, work, counted, wait, usage, unsaid, mail } = JSON.parse(
+      readFileSync(f, "utf8"),
+    ),
+    put = (name: string, x: object) => writeFileSync(join(tasksDir, name), JSON.stringify({ v: 1, ...x })),
+    both = { epoch, harness, session, account, work };
+  put("T-1/going.json", { task: "T-1", ...both, counted });
+  if (stands === "wait") put("T-1/waiting.json", { ...both, ...wait, usage: usage ?? null, arrived: [] });
+  if (mail.length) put("T-1.mail.json", { items: mail });
+  if (unsaid) writeFileSync(join(tasksDir, "T-1", "usage.json"), JSON.stringify(usage));
+  rmSync(f);
+}
 
 /** Play one story, with that befalling it after the step `at`. What was wrong at its end, and the steps taken. */
 async function play(story: Story, at?: string, how?: How) {
@@ -249,22 +306,28 @@ async function play(story: Story, at?: string, how?: How) {
     sh(join(top, "code"), "config", k!, v!);
   mkdirSync(tasksDir);
   writeFileSync(stepsFile, "");
+  for (const [name, text] of Object.entries(hooks(top)))
+    writeFileSync(join(top, "acme", "app.git", "hooks", name), text, { mode: 0o755 });
+  if (how === "no reply") writeFileSync(join(top, "drop"), "");
   let log = "";
-  const begin = (stopAt = "") => {
+  const begin = (stopAt = "", steps = stepsFile) => {
+    writeFileSync(join(top, "stop-at"), stopAt);
     const p = Bun.spawn([process.execPath, join(import.meta.dir, "stops", "machine.ts")], {
       env: {
         ...process.env,
         STOP_HUB: h.url,
         STOP_TOP: top,
         STOP_TASKS: tasksDir,
-        STOP_STEPS: stepsFile,
+        STOP_STEPS: steps,
         STOP_AT: stopAt,
         STOP_DROP: how === "no reply" ? "1" : "",
         STOP_FULL: how === "disk full" && stopAt ? "1" : "",
+        STOP_ONCE: how === "fails once" ? "1" : "",
       },
       stdout: "pipe",
       stderr: "pipe",
     });
+    writeFileSync(join(top, "pid"), String(p.pid));
     for (const s of [p.stdout, p.stderr])
       void (async () => {
         for await (const b of s) log += new TextDecoder().decode(b);
@@ -274,12 +337,50 @@ async function play(story: Story, at?: string, how?: How) {
   const wrong: string[] = [];
   const turns = () =>
     existsSync(join(top, "turns")) ? readFileSync(join(top, "turns"), "utf8").split("\n").length - 1 : 0;
+  // A turn whose end the host did not live to write down is not counted, and every other one is.
   let uncounted = 0;
+  const cutOff = async () => {
+    await Bun.sleep(150); // Its lead goes with it, a moment later.
+    const read = (name: string) => {
+      const f = join(tasksDir, name);
+      return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : undefined;
+    };
+    const kept = read("T-1.json")?.usage ?? read("T-1/usage.json") ?? read("T-1/waiting.json")?.usage,
+      counted = kept ? Math.max(h.read(), h.read(kept.run) + (kept.reported?.input ?? 0)) : h.read();
+    uncounted = turns() - counted / 10;
+    if (uncounted < 0) wrong.push(`${counted / 10} turns were counted when ${turns()} had ended`);
+  };
+  if (story.left) {
+    const first = begin("", join(top, "steps-before")),
+      stands = () => {
+        try {
+          return JSON.parse(readFileSync(join(tasksDir, "T-1.json"), "utf8"));
+        } catch {
+          return {};
+        }
+      };
+    for (const end = Date.now() + 20_000; Date.now() < end; await Bun.sleep(5)) {
+      const now = stands();
+      if (now.stands === story.left && now.session) break;
+    }
+    first.kill("SIGKILL");
+    await first.exited;
+    await cutOff();
+    if (stands().stands !== story.left) throw new Error(`it never came to ${story.left}: ${log}`);
+    if (process.env.STOPS_SHOW) log += `---- left: ${readFileSync(join(tasksDir, "T-1.json"), "utf8")}\n`;
+    asBefore(tasksDir);
+    // The steps that count are those of the host that follows.
+    rmSync(join(top, "pushes"), { force: true });
+    writeFileSync(stepsFile, "");
+  }
   let p = begin(at),
     killed = false;
+  // What could not be sent is said to be on that host only, and its folder is kept.
+  let stays = false;
   const left = () =>
     readdirSync(tasksDir, { recursive: false })
       .map(String)
+      .filter((n) => !(stays && n === "T-1"))
       .filter((n) => !/\.lead\.jsonl$|^shared$|^hub\.json$/.test(n));
   const until = async (test: () => boolean, ms: number) => {
     for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(20)) {
@@ -290,12 +391,7 @@ async function play(story: Story, at?: string, how?: How) {
         return false;
       }
       killed = true;
-      // Its lead goes with it, a moment later. A turn whose end the host did not live to write down is not counted, and
-      // every other one is.
-      await Bun.sleep(150);
-      const f = join(tasksDir, "T-1.json"),
-        kept = existsSync(f) ? JSON.parse(readFileSync(f, "utf8")).usage : undefined;
-      uncounted = turns() - (kept ? Math.max(h.read(), h.read(kept.run) + (kept.reported?.input ?? 0)) : h.read()) / 10;
+      await cutOff();
       log += `---- killed after ${at}\n`;
       if (how === "back late") h.later(LEASE_MS + 5_000);
       p = begin();
@@ -321,12 +417,19 @@ async function play(story: Story, at?: string, how?: How) {
       const lost = story.knows.filter((w) => !t.result?.includes(w));
       if (lost.length) wrong.push(`lost ${lost.join(", ")}: ${t.result?.split("\n")[0]}`);
       if (story.ends === "completed") {
-        const files = sh(join(top, "acme", "app.git"), "ls-tree", "--name-only", "hypha/t-1");
+        stays = !kills(how) && !!t.result?.includes("on this host only");
+        const [repo, branch] = stays
+          ? [join(tasksDir, "T-1", "work"), "HEAD"]
+          : [join(top, "acme", "app.git"), "hypha/t-1"];
+        const files = sh(repo, "ls-tree", "--name-only", branch).split("\n");
         for (const f of ["made.txt", ...(story.checkpoint ? ["saved.txt"] : [])])
           if (!files.includes(f)) wrong.push(`its branch has no ${f}`);
+        const notes = files.includes("notes.txt") ? sh(repo, "show", `${branch}:notes.txt`).trim().split("\n") : [];
+        if (notes.at(-1) !== readFileSync(join(top, "last"), "utf8"))
+          wrong.push("its branch has not the last turn's work");
       }
       // Killed at the very end: that it was is seen a moment later, and then it is started once more.
-      const met = () => !!at && how !== "no reply" && readFileSync(stepsFile, "utf8").split("\n").includes(at);
+      const met = () => !!at && kills(how) && readFileSync(stepsFile, "utf8").split("\n").includes(at);
       if (!(await until(() => !left().length && killed === met(), 6_000)))
         wrong.push(`left behind: ${left().join(", ")}`);
     }
@@ -353,15 +456,22 @@ describe.skipIf(windows || !process.env.STOPS)("a host that is killed", () => {
       if (process.env.STOPS_SHOW) console.log(whole.steps.join("\n"), "\n", whole.log);
       expect(whole.wrong).toEqual([]);
       // A task is renewed every so often however long it takes: twice is enough of that.
-      const steps = [...new Set(whole.steps)]
+      // What comes after a takeover is as in the other stories.
+      const taken = story.left ? whole.steps.findIndex((x) => /^hub (?:claim|renew)/.test(x)) + 1 : undefined;
+      const steps = [...new Set(whole.steps.slice(0, taken))]
           .filter((x) => !/renew #(?:[3-9]|\d\d)/.test(x))
           .filter((x) => new RegExp(process.env.STOPS_STEP ?? "").test(x)),
         cases = steps.flatMap((at) =>
-          (["back soon", "back late", "no reply", "disk full"] as How[])
-            .filter((how) => how !== "no reply" || at.startsWith("hub "))
+          (["back soon", "back late", "no reply", "disk full", "fails once"] as How[])
+            .filter((how) => how !== "no reply" || /^(?:hub|push) /.test(at))
+            .filter((how) => how !== "fails once" || /^write |^rename to .*old/.test(at))
             // A file is written beside the one it replaces: once that is there, a kill is as one before it, but for
             // what is left over. A disk is full at the writing.
-            .filter((how) => (how === "disk full" ? at.startsWith("write") : !/^write .*tmp #(?:[3-9]|\d\d)/.test(at)))
+            .filter((how) =>
+              /full|once/.test(how)
+                ? how === "fails once" || at.startsWith("write")
+                : !/^write .*tmp #(?:[3-9]|\d\d)/.test(at),
+            )
             .map((how) => ({ at, how })),
         ),
         bad: string[] = [],
@@ -373,7 +483,7 @@ describe.skipIf(windows || !process.env.STOPS)("a host that is killed", () => {
           for (let x; (x = cases.shift());) {
             let r = await play(story, x.at, x.how);
             // Not every run comes by every step (a renewal more, an inbox read in two parts): tried again then.
-            const met = () => r.steps.includes(x.at) && (x.how === "no reply" || r.killed);
+            const met = () => r.steps.includes(x.at) && (!kills(x.how) || r.killed);
             for (let n = 0; n < 3 && !met() && !r.wrong.length; n++) r = await play(story, x.at, x.how);
             if (met()) hit++;
             else missed.push(`${x.how}: ${x.at}`);

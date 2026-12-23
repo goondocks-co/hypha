@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   putBack,
-  discardLeft,
+  emptyOld,
   GitError,
   branchOf,
   collect,
@@ -616,10 +616,7 @@ describe("a task's copy", () => {
       root = join(w.top, "tasks", "T-19"),
       first = await prepare(w.project, "T-19", root);
     commit(first.dir, "unshared.txt", "x");
-    // Written down of an earlier run's folder that could not be removed: it is not to remove this one.
-    writeFileSync(`${root}.left`, "");
     const again = await prepare(w.project, "T-19", root); // the host died and the task came back
-    expect(existsSync(`${root}.left`)).toBe(false);
     expect(again.resumed).toBe(true);
     expect(existsSync(join(again.dir, "unshared.txt"))).toBe(true);
     expect((await share(again)).ahead).toBe(1);
@@ -673,12 +670,46 @@ describe("a task's copy", () => {
     await prepare(w.project, "T-3", root);
     const work = await prepare(w.project, "T-3", root); // a new copy in the place of one that was whole
     expect(readdirSync(tasks)).toEqual(["T-3"]);
-    // Stopped as the one before was going: a part of it is there, and the new one is the one that stands.
-    mkdirSync(join(tasks, "T-3.old", "host.git"), { recursive: true });
+    // Stopped as the one before was going: part of it is there, by a name of its own.
+    mkdirSync(join(tasks, "T-3.1798062575090.old", "host.git"), { recursive: true });
+    mkdirSync(join(tasks, "T-3.old"));
     putBack(root);
     expect(existsSync(join(work.dir, "README.md"))).toBe(true);
-    discardLeft(tasks, () => false);
-    expect(readdirSync(tasks)).toEqual(["T-3"]);
+    emptyOld(tasks);
+    expect(readdirSync(tasks).sort()).toEqual(["T-3", "T-3.old"]);
+  });
+
+  it("goes on top of its own push when that one arrives late, and never over another machine's", async () => {
+    for (const again of [false, true]) {
+      const w = world(),
+        root = join(w.top, "tasks", "T-3"),
+        work = await prepare(w.project, "T-3", root);
+      commit(work.dir, "a.txt", "a\n");
+      let sent = "";
+      const cut = () => {
+        sent = JSON.stringify(work);
+        throw new Error("the run has ended");
+      };
+      await expect(share(work, undefined, cut)).rejects.toThrow("has ended");
+      // The next run looks, and only then does what the one before had sent arrive.
+      let next = JSON.parse(sent) as typeof work;
+      if (again) {
+        next = await prepare(w.project, "T-3", root); // it began again in a new copy
+        next.sent = JSON.parse(sent).sent;
+      }
+      commit(next.dir, "b.txt", "b\n");
+      const [late] = next.sent!["hypha/t-3"]!;
+      let looked = 0;
+      await share(next, undefined, () => {
+        if (!looked++) sh(next.hostGit, "push", "-q", w.remote, `${late}:refs/heads/hypha/t-3`);
+      });
+      expect([next.shared, next.sent]).toEqual([(await collect(next)).heads, undefined]);
+      expect(sh(w.remote, "log", "--format=%s", "-2", "hypha/t-3").trim().split("\n")).toHaveLength(2);
+      // Another machine's is still another machine's.
+      commit(next.dir, "c.txt", "c\n");
+      sh(w.remote, "update-ref", "refs/heads/hypha/t-3", "refs/heads/main");
+      await expect(share(next)).rejects.toThrow("stale info");
+    }
   });
 
   it("pushes nothing that could not be written down first", async () => {
@@ -704,10 +735,10 @@ describe("a task's copy", () => {
     await share(work, undefined, save);
     // The host was stopped as the push had arrived: what is written down is from before it.
     const again = JSON.parse(kept) as typeof work;
-    expect([again.shared, Object.keys(again.sending!)]).toEqual([{}, ["hypha/t-3"]]);
+    expect([again.shared, Object.keys(again.sent!)]).toEqual([{}, ["hypha/t-3"]]);
     sh(again.dir, "commit", "-q", "--amend", "-m", "one, said better");
     const now = await share(again);
-    expect([again.shared, again.sending]).toEqual([now.heads, undefined]);
+    expect([again.shared, again.sent]).toEqual([now.heads, undefined]);
     expect(sh(w.remote, "log", "-1", "--format=%s", "hypha/t-3").trim()).toBe("one, said better");
     // Another machine's commit there is still never replaced.
     const late = JSON.parse(kept) as typeof work;

@@ -28,7 +28,7 @@ import {
   branchOf,
   collect,
   discard,
-  discardLeft,
+  emptyOld,
   handBack,
   prepare,
   pullRequest,
@@ -353,15 +353,17 @@ async function go(
   const root = join(s.tasksDir, taskId);
   // Written before the hub is asked: from the moment it says yes the task is this host's, and one that stops then
   // has to know that it was asked for.
-  if (!was.stands || was.stands === "over")
+  if (!was.stands || was.stands === "over" || was.stands === "gone")
     try {
+      const held = was.stands === "gone" && discard(root);
+      if (held) throw new Error(`what is left of it here cannot go yet (${held})`);
       kept.must({ stands: "copying", ...(!was.work && existsSync(join(root, "work")) && { unknown: true }) });
     } catch (e) {
       acknowledge(false);
       return {
         task: taskId,
         ended: "not-claimed",
-        detail: `nothing can be written down here: ${String(e).slice(0, 160)}`,
+        detail: `it cannot be begun here now: ${String(e).slice(0, 160)}`,
       };
     }
   /** The task did not become this host's: it stands here as it did. */
@@ -389,8 +391,7 @@ async function go(
     // The offer must stay unread so the host can start over when it returns.
     if (hooks.leaving !== undefined) {
       acknowledge(false);
-      discard(prepared);
-      undone();
+      if (!discard(prepared.root)) undone();
       return { task: taskId, ended: "not-claimed", detail: hooks.leaving };
     }
   }
@@ -428,8 +429,7 @@ async function go(
     acknowledge(offerDecided(c));
     if (!c.ok) {
       // A thrown call may have reached the hub. Only a refusal makes this unused copy disposable.
-      if (prepared) discard(prepared);
-      undone();
+      if (!prepared || !discard(prepared.root)) undone();
       return { task: taskId, ended: "not-claimed", detail: c.message };
     }
     claimed = c;
@@ -760,6 +760,8 @@ async function go(
                 (why) => log(`making its copy of ${s.project.name} did not get through (${why}): trying once more`),
                 task.checkpoint,
               ));
+        // A push of the run before may arrive yet, and is this host's own.
+        if (!inPlace && was.work?.sent) work.sent = was.work.sent;
         // Written before the lead begins, so that no lead ever works in a folder nothing is known of.
         down({
           stands: "work",
@@ -1080,16 +1082,26 @@ async function go(
           );
       }
       // A push may still be under way, and is not waited for: it can take minutes, and this host may be going. What it
-      // sends is written down. The next run has the record now, and this one changes it no more.
+      // has sent is written down. The next run has the record now, and this one changes it no more.
       kept.close();
     } else {
       // The branch is sent every so often, and a send may have begun in the run's last moment, after its
       // result was reported. Until that send ends nothing is known of the branch: so it is waited for.
       await underWay;
-      if (work)
-        await cleanWork(s.project, work, progress, branchChecked, () => over?.how !== "lost" && confirmed(), log);
-      // A copy that could not be made has put the one before back, which the next clearing up looks at.
-      if (work || !kept.now.work || !existsSync(root)) settled(kept, log);
+      const dealt =
+        !work ||
+        (await cleanWork(
+          s.project,
+          work,
+          progress,
+          branchChecked,
+          () => over?.how !== "lost" && confirmed(),
+          log,
+          kept,
+        ));
+      // The record goes last. A copy that could not be made has put the one before back, which the next clearing up
+      // looks at.
+      if (dealt && (work || !kept.now.work || !existsSync(root))) settled(kept, log);
     }
   }
 }
@@ -1139,10 +1151,7 @@ export async function clearLeft(
   now = Date.now(),
 ): Promise<string[]> {
   const cleared: string[] = [];
-  // First the folders that could not be removed when their tasks were done with them: nothing that goes
-  // wrong with another task's folder below keeps these from being tried.
-  for (const task of discardLeft(tasksDir, o.here))
-    o.log(`${task} the folder it was at work in can be removed now, and is gone`);
+  emptyOld(tasksDir);
   for (const { task } of record.all(tasksDir)) {
     const log = (text: string) => o.log(`${task} ${text}`);
     /** Its record now. The task may have come back here, and ended again, while the hub was asked. */
@@ -1160,7 +1169,8 @@ export async function clearLeft(
         if (!kept || JSON.stringify(kept.now.usage) !== text) continue;
         if (took) kept.must({ unsaid: undefined });
       }
-      const ended = kept.now.stands === "over" || (await o.ended(task).catch(() => null));
+      const done = kept.now.stands === "over" || kept.now.stands === "gone",
+        ended = done || (await o.ended(task).catch(() => null));
       kept = again();
       if (!ended || !kept) continue;
       const { work, stands, unknown } = kept.now,
@@ -1168,7 +1178,11 @@ export async function clearLeft(
       // A hub forgets a task that ended long ago, and says the same of one it will not show this machine. A folder
       // is not taken away for that: it may hold work nobody else has.
       if (ended === "unknown" && (work || unknown || !record.old(tasksDir, task, now))) continue;
-      putBack(root);
+      if (stands === "gone") {
+        if (discard(root)) continue; // Still held: tried again at the next look.
+        log("the folder it was at work in is gone");
+        cleared.push(task);
+      } else putBack(root);
       if (work && existsSync(root)) {
         await arrived(work); // when the remote cannot be asked it throws, and all stays for the next look
         let progress: Progress | undefined;
@@ -1179,7 +1193,7 @@ export async function clearLeft(
         }
         kept = again();
         if (!kept) continue;
-        await cleanWork(null, work, progress, !!progress, () => false, log);
+        if (!(await cleanWork(null, work, progress, !!progress, () => false, log, kept))) continue;
         if (!existsSync(root)) {
           log("has ended, so the folder it was at work in here is gone");
           cleared.push(task);
@@ -1187,7 +1201,7 @@ export async function clearLeft(
       } else if (unknown) log(`a folder nothing is known of is kept in ${root}`);
       // A copy that no lead had begun in: a lead begins only once `work` is written down. Any other folder here is
       // one that was kept for its commits, and stays.
-      else if (stands === "copying" && existsSync(root)) remove(root);
+      else if (stands === "copying" && discard(root)) continue;
       // The hub will not take what it used, and a month is long enough to ask.
       if (kept.now.unsaid && stands === "over" && record.old(tasksDir, task, now)) kept.must({ unsaid: undefined });
       if (!kept.now.unsaid || stands !== "over") settled(kept, log);
@@ -1199,6 +1213,10 @@ export async function clearLeft(
   return cleared;
 }
 
+/**
+ * Deal with a finished task's folder: it goes, or is kept for the commits in it. False when it may go and could not yet,
+ * or that could not be written down: the task's record stays then, and the next clearing up goes by it.
+ */
 async function cleanWork(
   project: Project | null,
   work: Work,
@@ -1206,7 +1224,8 @@ async function cleanWork(
   checked: boolean,
   mayHandBack: () => boolean,
   log: Settings["log"],
-): Promise<void> {
+  rec: Kept,
+): Promise<boolean> {
   // Give the person's own checkout the branch when there is work on it.
   const handed =
     checked && !!progress?.ahead && !!project && mayHandBack() && (await handBack(project, work).catch(() => false));
@@ -1222,19 +1241,28 @@ async function cleanWork(
   // Moved work is named where it is taken back, whether it went on, went back or stood still. Its checkpoint may be
   // gone from the branch it was on since, so nothing but a copy on the remote stands in for this one.
   const kept = !!work.moved || !!progress?.ahead;
-  if (!checked) log(`work that could not be checked is kept in ${work.root}`);
-  else if (!localWorkers && (!kept || handed || shared(work, progress))) {
-    // The task has its result either way, and this is no part of it.
-    try {
-      const held = discard(work);
-      if (held)
-        log(
-          `its folder cannot be removed yet, some program is still in it (${held.slice(0, 160)}): the host tries again at its next clearing up`,
-        );
-    } catch (e) {
-      log(`its folder could not be removed, nor written down to be tried again: ${String(e).slice(0, 160)}`);
-    }
-  } else log(`commits that reached neither the remote nor the checkout are kept in ${work.root}`);
+  if (!checked) {
+    log(`work that could not be checked is kept in ${work.root}`);
+    return true;
+  }
+  if (localWorkers || (kept && !handed && !shared(work, progress))) {
+    log(`commits that reached neither the remote nor the checkout are kept in ${work.root}`);
+    return true;
+  }
+  // The task has its result either way, and this is no part of it.
+  try {
+    // That it may go is written down first: a part of it does not say so any more.
+    rec.must({ stands: "gone" });
+  } catch (e) {
+    log(`its folder could not be removed yet: ${String(e).slice(0, 160)}`);
+    return false;
+  }
+  const held = discard(work.root);
+  if (held)
+    log(
+      `its folder cannot be removed yet, some program is still in it (${held.slice(0, 160)}): the host tries again at its next clearing up`,
+    );
+  return !held;
 }
 
 /** A secret's host that is GitHub's API: github.com's, or that of a GitHub Enterprise Cloud tenant (`api.<name>.ghe.com`). */

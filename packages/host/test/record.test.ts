@@ -1,8 +1,19 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { adopt, all, atWork, look, open, waits } from "../src/record";
+import { windows } from "./shell";
 
 const made = () => mkdtempSync(join(tmpdir(), "hypha-record-"));
 const letter = (id: number, kind = "message") => ({
@@ -86,16 +97,17 @@ test("makes one record of the files an earlier program kept, and is done again w
   // Work that was cut off, by a program before the epoch was kept, with a report the hub had not taken.
   put("T-2", "going.json", { v: 1, task: "T-2", harness: "claude", work: work("T-2") });
   put("T-2", "usage.json", { run: 1, counted: [] });
-  // A letter alone, what makes no sense, and a folder nothing is known of.
+  // A letter alone, and a folder nothing is known of.
   writeFileSync(join(dir, "T-3.mail.json"), JSON.stringify({ v: 1, items: [letter(6)] }));
-  writeFileSync(join(dir, "T-4.mail.json"), JSON.stringify({ v: 1, items: [{ id: "x" }] }));
-  // One file cut short beside a good one: the good one is taken over, and the other kept.
-  put("T-6", "going.json", { v: 1, task: "T-6", epoch: 2, harness: "codex", work: work("T-6") });
-  writeFileSync(join(dir, "T-6.mail.json"), '{"v":1,"items":[{"id":');
   mkdirSync(join(dir, "T-5"));
   // Cut off as its copy was made again: the files went aside with the folder they were in.
   put("T-7.before", "going.json", { v: 1, task: "T-7", epoch: 2, harness: "codex", work: work("T-7") });
   mkdirSync(join(dir, "T-7", "host.git"), { recursive: true });
+  // Cut off as the copy before was being removed: the new one is whole. And a folder that was done with and held.
+  put("T-8", "going.json", { v: 1, task: "T-8", epoch: 2, harness: "codex", work: work("T-8") });
+  mkdirSync(join(dir, "T-8.before", "host.git"), { recursive: true });
+  mkdirSync(join(dir, "T-10", "work"), { recursive: true });
+  writeFileSync(join(dir, "T-10.left"), "");
   const said: string[] = [];
   adopt(dir, (t) => said.push(t));
   const one = look(dir, "T-1");
@@ -116,21 +128,69 @@ test("makes one record of the files an earlier program kept, and is done again w
   expect([waits(one), atWork(look(dir, "T-2"))]).toEqual([true, true]);
   expect(look(dir, "T-2")).toMatchObject({ epoch: 0, usage: { run: 1, counted: [], reported: null }, unsaid: true });
   expect(look(dir, "T-3")).toEqual({ v: 1, task: "T-3", mail: [letter(6)] as never });
-  expect(all(dir).map((r) => r.task)).toEqual(["T-1", "T-2", "T-3", "T-6", "T-7"]);
+  expect(all(dir).map((r) => r.task)).toEqual(["T-1", "T-2", "T-3", "T-7", "T-8"]);
   expect([readdirSync(join(dir, "T-7")), existsSync(join(dir, "T-7.before"))]).toEqual([["work"], false]);
   expect(readdirSync(join(dir, "T-1"))).toEqual(["work"]);
-  const aside = readdirSync(dir)
-    .filter((n) => n.endsWith(".unread"))
-    .sort();
-  expect(aside.map((n) => n.replace(/\d{10,}/, "N"))).toEqual(["T-4.mail.json.N.unread", "T-6.mail.json.N.unread"]);
-  expect(readFileSync(join(dir, aside[1]!), "utf8")).toBe('{"v":1,"items":[{"id":');
-  expect(readdirSync(dir).filter((n) => n.endsWith(".mail.json"))).toEqual([]);
-  expect(said.map((t) => t.slice(0, 40))).toEqual([
-    "T-4 what an earlier program kept of it m",
-    "T-6 what an earlier program kept of it m",
-  ]);
+  expect(readdirSync(dir).filter((n) => /mail|before|left|old$|T-10/.test(n))).toEqual([]);
+  expect(said).toEqual([]);
   // Cut off between the record and the last of the old files: the record stands.
   put("T-1", "waiting.json", { v: 1, task, epoch: 1 });
+  utimesSync(join(dir, "T-1", "waiting.json"), 1, 1);
   adopt(dir, () => {});
   expect([look(dir, "T-1"), readdirSync(join(dir, "T-1"))]).toEqual([one, ["work"]]);
+  // Written by the earlier program after it, which was put back here meanwhile: neither is thrown away.
+  put("T-1", "waiting.json", { v: 1, task, epoch: 9 });
+  utimesSync(join(dir, "T-1.json"), 1, 1);
+  expect(adopt(dir, () => {}).map((x) => x.task)).toEqual(["T-1"]);
+  expect([existsSync(join(dir, "T-1", "waiting.json")), look(dir, "T-1")]).toEqual([true, one]);
+  expect(() => open(dir, "T-1", () => {})).toThrow("was written after");
+});
+
+test("takes over all that an earlier program kept of a task or nothing, and begins no record beside the rest", () => {
+  const work = (dir: string) => ({ task: "T-1", root: join(dir, "T-1"), dir: join(dir, "T-1", "work"), shared: {} }),
+    good = {
+      going: (dir: string) => ({ v: 1, task: "T-1", epoch: 2, harness: "codex", work: work(dir) }),
+      mail: () => ({ v: 1, items: [letter(6)] }),
+    };
+  const cases: [string, (dir: string) => void][] = [
+    ["waiting.json", (dir) => writeFileSync(join(dir, "T-1", "waiting.json"), '{"v":1}')],
+    ["going.json", (dir) => writeFileSync(join(dir, "T-1", "going.json"), '{"v":1,"task":')],
+    ["usage.json", (dir) => writeFileSync(join(dir, "T-1", "usage.json"), "[]")],
+    ["T-1.mail.json", (dir) => writeFileSync(join(dir, "T-1.mail.json"), '{"v":1,"items":[{"id":"x"}]}')],
+    [
+      "both",
+      (dir) => {
+        rmSync(join(dir, "T-1", "going.json"));
+        mkdirSync(join(dir, "T-1.before", "work"), { recursive: true });
+      },
+    ],
+  ];
+  const there = (dir: string) => (readdirSync(dir, { recursive: true }) as string[]).sort();
+  for (const [name, spoil] of cases) {
+    const dir = made();
+    mkdirSync(join(dir, "T-1", "work"), { recursive: true });
+    writeFileSync(join(dir, "T-1", "going.json"), JSON.stringify(good.going(dir)));
+    writeFileSync(join(dir, "T-1.mail.json"), JSON.stringify(good.mail()));
+    spoil(dir);
+    const before = there(dir),
+      said: string[] = [];
+    const unusable = adopt(dir, (t) => said.push(t));
+    expect([name, unusable.map((x) => x.task), said]).toEqual([name, ["T-1"], []]);
+    expect(() => open(dir, "T-1", () => {})).toThrow();
+    expect([look(dir, "T-1"), there(dir)]).toEqual([null, before]);
+  }
+  // No room: nothing is begun beside the old files, and all of it is taken over once there is.
+  if (windows) return;
+  const dir = made();
+  mkdirSync(join(dir, "T-1", "work"), { recursive: true });
+  writeFileSync(join(dir, "T-1", "going.json"), JSON.stringify(good.going(dir)));
+  writeFileSync(join(dir, "T-1.mail.json"), JSON.stringify(good.mail()));
+  chmodSync(dir, 0o500);
+  const said: string[] = [];
+  adopt(dir, (t) => said.push(t));
+  chmodSync(dir, 0o700);
+  expect([said.length, said[0]?.includes("could not be read or taken over")]).toEqual([1, true]);
+  open(dir, "T-1", () => {}).must({ stands: "copying" });
+  adopt(dir, () => {});
+  expect(look(dir, "T-1")).toMatchObject({ epoch: 2, stands: "copying", mail: [letter(6)], work: work(dir) });
 });

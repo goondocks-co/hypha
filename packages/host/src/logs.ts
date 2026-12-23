@@ -2,7 +2,8 @@
 // is what a person reads when a task went wrong, so it outlives the task's folder. Nothing took it away, and
 // a host that ran for a year held one for every task it ever had. One that has not been written to for a
 // month, and whose task has no folder here any more, goes when the host starts, which is at least as often
-// as the program is updated. So does a record of such a task (record.ts) that made no sense and was put aside.
+// as the program is updated. So does a file that
+// 0.20.1 could not read and put aside.
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 

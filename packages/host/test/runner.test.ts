@@ -422,7 +422,7 @@ describe("a task on a host", () => {
         note = record.Kept.prototype.note,
         noted = spyOn(record.Kept.prototype, "note").mockImplementation(function (this: record.Kept, to) {
           note.call(this, to);
-          if (to.work && !to.work.sending) saved.resolve();
+          if (to.work && !to.work.sent) saved.resolve();
         });
       let saved = Promise.withResolvers<void>();
       jest.useFakeTimers();
@@ -2565,7 +2565,7 @@ describe("a task that was cut off at work", () => {
     expect([kept(w), existsSync(join(w.settings.tasksDir, "T-1"))]).toEqual([null, false]);
   }, 30_000);
 
-  it("puts aside what makes no sense, and begins nothing while the file cannot be read", async () => {
+  it("begins nothing over a record that makes no sense or cannot be read", async () => {
     const d = harness([say("VERDICT: done")]),
       h = hub(claimed(1, null)),
       w = world(d, h.h),
@@ -2575,10 +2575,8 @@ describe("a task that was cut off at work", () => {
     expect([await r.acknowledged, (await r.done).ended, h.of("claim").length]).toEqual([false, "not-claimed", 0]);
     rmSync(f, { recursive: true });
     writeFileSync(f, '{"v":1,"items":[{"id"');
-    expect((await run(w.settings, "T-1").done).ended).toBe("completed");
-    const aside = readdirSync(w.settings.tasksDir).filter((n) => n.endsWith(".unread"));
-    expect(aside).toHaveLength(1);
-    expect(readFileSync(join(w.settings.tasksDir, aside[0]!), "utf8")).toBe('{"v":1,"items":[{"id"');
+    expect((await run(w.settings, "T-1").done).ended).toBe("not-claimed");
+    expect([readFileSync(f, "utf8"), h.of("claim").length, d.prompts.length]).toEqual(['{"v":1,"items":[{"id"', 0, 0]);
   });
 
   it.each([
@@ -2587,14 +2585,13 @@ describe("a task that was cut off at work", () => {
     ["no kind", { id: 5, taskId: "T-1", body: { text: "Hello." } }],
     ["no task", { id: 5, kind: "message", body: { text: "Hello." } }],
     ["no body", { id: 5, kind: "message", taskId: "T-1", body: null }],
-  ])("puts aside a record with an item that has %s", async (_, bad) => {
+  ])("begins nothing over a record with an item that has %s", async (_, bad) => {
     const w = world(harness([say("VERDICT: done")]), hub(claimed(1, null)).h),
       text = JSON.stringify({ v: 1, task: "T-1", mail: [item("message", { from: "pat", text: "Before." }, 4), bad] });
     mkdirSync(w.settings.tasksDir, { recursive: true });
     writeFileSync(record.fileOf(w.settings.tasksDir, "T-1"), text);
-    expect((await run(w.settings, "T-1").done).ended).toBe("completed");
-    const aside = readdirSync(w.settings.tasksDir).filter((n) => n.endsWith(".unread"));
-    expect(aside.map((n) => readFileSync(join(w.settings.tasksDir, n), "utf8"))).toEqual([text]);
+    expect((await run(w.settings, "T-1").done).ended).toBe("not-claimed");
+    expect(readFileSync(record.fileOf(w.settings.tasksDir, "T-1"), "utf8")).toBe(text);
   });
 
   it("stands by a result the hub took when nothing can be written down of it", async () => {
@@ -2799,59 +2796,42 @@ describe("a task that was cut off at work", () => {
     expect(await clearLeft(w.settings.tasksDir, o)).toEqual(["T-1"]);
     expect(existsSync(dirname(dir))).toBe(false);
 
-    // One that cannot be removed yet is said, written down beside it and left, and goes at a later look,
-    // when it can. On Windows that is a folder some program is still in, as a plugin's helper was when this
-    // was found: a program is put in it here. Nothing holds a folder so elsewhere, where only the later
-    // look is tried, on what `discard` would have written down.
+    // One that some program is still in cannot be moved on Windows, as a plugin's helper was when this was found: it is
+    // said, stays written down whole, and goes at a later look. Nothing holds a folder so elsewhere, where a folder
+    // that may not be written to stands in for it.
     {
-      const d3 = harness([atWork]);
-      const held = await cutOff(d3),
+      const held = await cutOff(harness([atWork])),
         tasks = held.w.settings.tasksDir,
         root3 = dirname(held.dir),
-        mark = `${root3}.left`,
         o3 = { ...o, log: held.w.settings.log },
         said = (text: string) => held.w.logs.filter((l) => l.includes(text));
-      if (windows) {
-        const inIt = Bun.spawn(["ping", "-n", "60", "127.0.0.1"], {
-          cwd: held.dir,
-          stdin: "ignore",
-          stdout: "ignore",
-          stderr: "ignore",
-          windowsHide: true,
-        });
-        try {
-          expect(await clearLeft(tasks, o3)).toEqual([]);
-          expect(existsSync(join(held.dir, "half.txt"))).toBe(false); // what could go has gone
-          expect(existsSync(root3)).toBe(true);
-          expect(existsSync(mark)).toBe(true);
-          expect(said("its folder cannot be removed yet, some program is still in it")).toHaveLength(1);
-          expect(await clearLeft(tasks, o3)).toEqual([]); // still held: it stays written down, and is said once
-          expect(existsSync(mark)).toBe(true);
-          expect(said("its folder cannot be removed yet")).toHaveLength(1);
-        } finally {
-          inIt.kill();
-          await inIt.exited;
-        }
-      } else {
-        record.open(tasks, "T-1", () => {}).end();
-        writeFileSync(mark, "");
+      const inIt = windows
+        ? Bun.spawn(["ping", "-n", "60", "127.0.0.1"], {
+            cwd: held.dir,
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "ignore",
+            windowsHide: true,
+          })
+        : null;
+      const stuck = spyOn(await import("../src/git"), "discard");
+      if (!windows) stuck.mockImplementation(() => "EBUSY");
+      try {
+        for (let n = 0; n < 2; n++) expect(await clearLeft(tasks, o3)).toEqual([]);
+        expect(existsSync(join(held.dir, "half.txt"))).toBe(true);
+        expect(kept(held.w)?.stands).toBe("gone");
+        expect(said("its folder cannot be removed yet, some program is still in it")).toHaveLength(1);
+      } finally {
+        stuck.mockRestore();
+        inIt?.kill();
+        await inIt?.exited;
       }
       expect(await clearLeft(tasks, { ...o3, here: () => true })).toEqual([]); // at work here again
       expect(existsSync(root3)).toBe(true);
-      expect(existsSync(mark)).toBe(true);
-      expect(await clearLeft(tasks, o3)).toEqual([]);
-      expect(existsSync(root3)).toBe(false);
-      expect(existsSync(mark)).toBe(false);
-      expect(said("can be removed now")).toEqual(["T-1 the folder it was at work in can be removed now, and is gone"]);
-      // A file of that name in a task's folder is the task's own, and no reason to remove anything; nor is
-      // a folder of that name beside it.
-      const d4 = harness([atWork]);
-      const mine = await cutOff(d4);
-      writeFileSync(join(dirname(mine.dir), ".left"), "");
-      writeFileSync(join(dirname(mine.dir), "T-1.left"), "");
-      mkdirSync(`${dirname(mine.dir)}.left`);
-      expect(await clearLeft(mine.w.settings.tasksDir, { ...o, ended: async () => false })).toEqual([]);
-      expect(existsSync(join(mine.dir, "half.txt"))).toBe(true);
+      // Killed as it was going: what is left of it has a name that says so.
+      mkdirSync(join(tasks, "T-1.1798062575090.old", "work"), { recursive: true });
+      expect(await clearLeft(tasks, o3)).toEqual(["T-1"]);
+      expect(readdirSync(tasks).filter((n) => /^T-1(?!\.lead)/.test(n))).toEqual([]);
     }
 
     // One that holds commits that reached nowhere else is kept, as at the end of any run, and is not looked at again.

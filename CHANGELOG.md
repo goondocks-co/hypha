@@ -14,6 +14,10 @@ release they lead to.
 - A connection that drops while a task reports its result or asks its question no longer fails the task.
 - A host that cannot write to its disk no longer takes a task, starts its agent or pushes its branch. It leaves the
   task for when there is room again.
+- A push that reaches the remote late, after its host was stopped or had lost the task for a while, no longer keeps
+  the task's later commits from the remote.
+- A task that an earlier version left unfinished is taken over whole or not at all. When what was written down of it
+  cannot be used, the host declines the task and says why, and leaves its files as they are.
 
 ## v0.20.1 — 2026-12-22
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxItem, Result } from "@hypha/protocol";
@@ -1056,6 +1056,53 @@ describe("a host", () => {
     expect(none.s.started[0]).toMatchObject({ settings: { account: on }, waited: true });
     expect(none.kept()).toMatchObject({ session: "s-9" });
     expect(none.s.calls.filter((c) => c.tool === "complete")).toEqual([]);
+  });
+
+  it("declines a task an earlier version left here in a way that cannot be used, and leaves an offer it cannot write down", async () => {
+    const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks"),
+      old = join(tasksDir, "T-1", "going.json");
+    mkdirSync(join(tasksDir, "T-1"), { recursive: true });
+    writeFileSync(old, '{"v":1}');
+    const s = setup({ tasksDir });
+    for (let n = 0; n < 2; n++) await s.h.restore();
+    expect(s.logs.filter((l) => l.includes("T-1 is not run here"))).toHaveLength(1);
+    expect(await s.h.take([offer("T-1", 1)])).toEqual([1]);
+    expect(s.started).toEqual([]);
+    expect(s.calls.find((c) => c.tool === "decline")?.args.reason).toContain(
+      "cannot use what is written down of it there",
+    );
+    expect(readFileSync(old, "utf8")).toBe('{"v":1}');
+    // Nothing is wrong with what is there, and it cannot be taken over at this moment.
+    mkdirSync(join(tasksDir, "T-2.json.tmp"));
+    writeFileSync(join(tasksDir, "T-2.mail.json"), '{"v":1,"items":[]}');
+    expect(await s.h.take([offer("T-2", 2)])).toEqual([]);
+    expect([s.started.length, s.calls.filter((c) => c.tool === "decline").length]).toEqual([0, 1]);
+  });
+
+  it("ends a task it still holds and cannot go on with, so that nobody waits for it", async () => {
+    const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
+    mkdirSync(tasksDir);
+    for (const n of [1, 2, 3]) writeFileSync(join(tasksDir, `T-${n}.json`), "{");
+    const lease = (holder: string) => ({ lease: { holder, epoch: 4 } });
+    const s = setup(
+      { tasksDir },
+      {},
+      {
+        "T-1": { state: "input-required", ...lease("mac") },
+        "T-2": { state: "working", ...lease("other") },
+        "T-3": { state: "completed", ...lease("mac") },
+      },
+    );
+    for (let n = 0; n < 2; n++) await s.h.restore();
+    expect(s.calls.filter((c) => c.tool === "complete").map((c) => c.args)).toEqual([
+      expect.objectContaining({
+        task_id: "T-1",
+        epoch: 4,
+        state: "failed",
+        result: expect.stringContaining("cannot use what is written down of it there"),
+      }),
+    ]);
+    expect([s.started.length, readFileSync(join(tasksDir, "T-1.json"), "utf8")]).toEqual([0, "{"]);
   });
 
   it("keeps all there is of a task that waited here when the hub does not say that it has ended", async () => {

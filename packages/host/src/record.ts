@@ -6,6 +6,7 @@
 //   work     Its lead is at work in the folder, in the session named here.
 //   wait     Nothing runs: its lead asked a person, or waits for tasks it opened. Its claim is kept meanwhile.
 //   over     The hub has its result. What is left here is only to be cleared up.
+//   gone     Its folder may go, whatever it holds: that has been looked into. It stays written down until it has.
 //
 // It is written before the hub is asked for the task and goes last of all, after the folder, so nothing of a task is
 // ever here without it. What arrived for the lead is in it from before the hub is told that it was read until a
@@ -28,7 +29,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { InboxItem, Task, UsageReport } from "@hypha/protocol";
-import { putBack, remove, type Work } from "./git";
+import type { Work } from "./git";
+import { Unusable, oldFiles, oldTask, readOld, settleFolder } from "./takeover";
 
 /** What a harness whose figures are totals for a session had counted for one. */
 export interface Counted {
@@ -57,7 +59,7 @@ export interface Rec {
   v: 1;
   task: string;
   /** Left out: only what arrived for it is here. */
-  stands?: "copying" | "work" | "wait" | "over";
+  stands?: "copying" | "work" | "wait" | "over" | "gone";
   /** The epoch its last run here held it by. */
   epoch?: number;
   /** The harness that leads it, and that harness's own id for the session, once a turn has said it. */
@@ -108,7 +110,7 @@ function sense(r: Rec | null, task: string): r is Rec {
     if (!r.work || typeof r.harness !== "string" || typeof r.epoch !== "number") return false;
   if (r.stands === "wait")
     return r.wait?.task?.id === task && typeof r.wait.summary === "string" && Array.isArray(r.wait.told);
-  return r.stands === undefined || ["copying", "work", "over"].includes(r.stands);
+  return r.stands === undefined || ["copying", "work", "over", "gone"].includes(r.stands);
 }
 
 const write = (f: string, text: string) => {
@@ -194,28 +196,28 @@ export class Kept {
 
 /**
  * A task's record, to change it: an empty one when there is none. It throws when there is a file that cannot be read
- * now. One that is read and makes no sense to this program is put aside, never written over.
+ * now, and `Unusable` when it is read and makes no sense to this program. What a program before this one kept is taken
+ * over first, and while that cannot be done it throws too. So nothing is ever begun, or written, over what says more:
+ * it is left as it is, and the task is not run here (host.ts).
  */
 export function open(tasksDir: string, task: string, log: (text: string) => void): Kept {
-  const f = fileOf(tasksDir, task),
-    none: Rec = { v: 1, task, mail: [] };
+  const f = fileOf(tasksDir, task);
+  takeOver(tasksDir, task);
   let text: string;
   try {
     text = readFileSync(f, "utf8");
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return new Kept(tasksDir, task, none, log);
-    throw e;
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    return new Kept(tasksDir, task, { v: 1, task, mail: [] }, log);
   }
+  let r: Rec | null = null;
   try {
-    const r = JSON.parse(text) as Rec | null;
-    if (sense(r, task)) return new Kept(tasksDir, task, r, log);
+    r = JSON.parse(text);
   } catch {
-    // Put aside below, as one in another shape is.
+    // Said below, as one in another shape is.
   }
-  const aside = `${f}.${Date.now()}.unread`;
-  renameSync(f, aside);
-  log(`${task} what was written down of it makes no sense, and is kept in ${aside}`);
-  return new Kept(tasksDir, task, none, log);
+  if (!sense(r, task)) throw new Unusable(`${f} makes no sense`);
+  return new Kept(tasksDir, task, r, log);
 }
 
 /** A look at a task's record. Null when there is none that this program can read. */
@@ -245,97 +247,42 @@ export const old = (tasksDir: string, task: string, now = Date.now()): boolean =
   now - statSync(fileOf(tasksDir, task)).mtimeMs >= KEPT_MS;
 
 /**
- * What programs before this one kept of a task in four files (`waiting.json`, `going.json` and `usage.json` in its
- * folder, `T-n.mail.json` beside it), made one record. The old files go once the record is there, so this may be
- * cut off anywhere and is done again; and with them any change that a stop left half written. One that cannot be read
- * or makes no sense is put aside, never removed, and the rest is taken over without it.
+ * Make what a program before this one kept of a task its record (takeover.ts). The old files go only once the record is
+ * on the disk: a record beside them is one made of them, so this may be cut off anywhere and is done again. Files newer
+ * than the record are not: the older program has been at work here again since, and which of the two holds cannot be told.
  */
-export function adopt(tasksDir: string, log: (text: string) => void): void {
-  if (!existsSync(tasksDir)) return;
-  const names = readdirSync(tasksDir);
+function takeOver(tasksDir: string, task: string): void {
+  if (!existsSync(fileOf(tasksDir, task))) {
+    settleFolder(tasksDir, task);
+    const rec = readOld(tasksDir, task);
+    if (!rec) return;
+    if (!sense(rec, task)) throw new Unusable(`what is written down in ${join(tasksDir, task)} makes no sense`);
+    write(fileOf(tasksDir, task), JSON.stringify(rec));
+  }
+  const files = oldFiles(tasksDir, task);
+  if (!files.length) return;
+  const at = statSync(fileOf(tasksDir, task)).mtimeMs,
+    newer = files.find((f) => statSync(f).mtimeMs > at);
+  if (newer) throw new Unusable(`${newer} was written after ${fileOf(tasksDir, task)}`);
+  for (const f of files) rmSync(f, { force: true });
+}
+
+/**
+ * Look at all that is written down here, as a host that starts does: a change that a stop left half written goes, and
+ * what a program before this one kept is taken over. The tasks whose record cannot be used are the answer, with why.
+ */
+export function adopt(tasksDir: string, log: (text: string) => void): { task: string; why: string }[] {
+  if (!existsSync(tasksDir)) return [];
+  const names = readdirSync(tasksDir),
+    unusable: { task: string; why: string }[] = [];
   for (const n of names) if (/^T-\d+\.json\.tmp$/.test(n)) rmSync(join(tasksDir, n), { recursive: true, force: true });
-  // A program before this one kept its files inside the folder, so those of a copy that was cut off went aside with
-  // it. The one that has them is the one its work is in.
-  for (const n of names) {
-    const root = join(tasksDir, n.replace(/\.before$/, ""));
-    if (!/^T-\d+\.before$/.test(n)) continue;
+  for (const task of new Set(names.flatMap((n) => oldTask(n) ?? NAME.exec(n)?.[1] ?? [])))
     try {
-      if (!existsSync(join(root, "going.json"))) putBack(root);
-      else {
-        remove(`${root}.old`);
-        renameSync(join(tasksDir, n), `${root}.old`); // and it goes at the next clearing up (git.ts)
-      }
+      open(tasksDir, task, log);
     } catch (e) {
-      log(`${n} could not be dealt with yet: ${String(e).slice(0, 160)}`);
+      const why = String((e as Error).message).slice(0, 300);
+      if (e instanceof Unusable) unusable.push({ task, why });
+      else log(`${task} is not run here yet: what is written down of it could not be read or taken over (${why})`);
     }
-  }
-  for (const task of new Set(names.flatMap((n) => /^(T-\d+)(?:\.mail\.json|\.before)?$/.exec(n)?.[1] ?? []))) {
-    const mail = join(tasksDir, `${task}.mail.json`),
-      [wait, going, usage] = ["waiting.json", "going.json", "usage.json"].map((n) => join(tasksDir, task, n)) as [
-        string,
-        string,
-        string,
-      ],
-      files = [mail, wait, going, usage].filter((f) => existsSync(f));
-    if (!files.length) continue;
-    const aside = (f: string) => {
-      const to = `${f}.${Date.now()}.unread`;
-      renameSync(f, to);
-      log(`${task} what an earlier program kept of it makes no sense or cannot be read, and is kept in ${to}`);
-    };
-    const read = (f: string) => {
-      if (!existsSync(f)) return null;
-      try {
-        const x = JSON.parse(readFileSync(f, "utf8"));
-        if (x && typeof x === "object") return x;
-      } catch {
-        // Put aside below, as one in another shape is.
-      }
-      aside(f);
-      return null;
-    };
-    try {
-      if (!existsSync(fileOf(tasksDir, task))) {
-        const w = read(wait),
-          g = read(going),
-          at = w ?? g,
-          left = read(usage) as UsageReport | null,
-          used = left ?? (w?.usage as UsageReport | null | undefined);
-        const rec: Rec = {
-          v: 1,
-          task,
-          ...(at?.work && {
-            stands: w ? "wait" : "work",
-            // A program before the epoch was kept left none: no run of the hub's has that one.
-            epoch: at.epoch ?? 0,
-            harness: at.harness,
-            ...(at.session && { session: at.session }),
-            ...(at.account && { account: at.account }),
-            work: at.work,
-            ...(g?.counted && { counted: g.counted }),
-            ...(w && {
-              wait: {
-                task: w.task,
-                for: w.for,
-                ...(w.question && { question: w.question }),
-                summary: w.summary,
-                told: w.told,
-              },
-            }),
-          }),
-          ...(used && { usage: { ...used, reported: used.reported ?? null } }),
-          ...(left && { unsaid: true as const }),
-          mail: [...new Map([...(w?.arrived ?? []), ...(read(mail)?.items ?? [])].map((x) => [x?.id, x])).values()],
-        };
-        if (!sense(rec, task)) {
-          for (const f of files) if (existsSync(f)) aside(f);
-          continue;
-        }
-        write(fileOf(tasksDir, task), JSON.stringify(rec));
-      }
-      for (const f of files) rmSync(f, { force: true });
-    } catch (e) {
-      log(`${task} what an earlier program kept of it could not be taken over yet: ${String(e).slice(0, 160)}`);
-    }
-  }
+  return unusable;
 }

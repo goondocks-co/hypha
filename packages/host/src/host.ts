@@ -11,6 +11,7 @@ import { offerDecided, type Hub } from "./hub";
 import { programs } from "./reads";
 import { forProject } from "./secrets";
 import { clearLeft, type Outcome, type Place, type Run, type Settings } from "./runner";
+import { Unusable } from "./takeover";
 import type { Sandbox } from "./sandbox";
 import { forgetOld } from "./logs";
 import * as record from "./record";
@@ -394,6 +395,15 @@ export function host(d: Deps): Host {
     // machine that happens to have no checkout.
     const noGit = d.cannot?.git();
     if (noGit) return no(`\`${cfg.name}\` cannot run git, which every task begins with: ${noGit}`);
+    // Not begun anew over what is written down of it and cannot be used.
+    try {
+      record.open(d.tasksDir, taskId, d.log);
+    } catch (e) {
+      const why = String((e as Error).message).slice(0, 300);
+      if (e instanceof Unusable) return no(cannotUse(why));
+      d.log(`${taskId} cannot be begun here yet: ${why}`);
+      return false;
+    }
     // A task that was cut off at work here, and whose session the hub still has on this host, goes on in that
     // session (runner.ts): so it is led by the harness the session is in, while that one can still lead it.
     const left = task.session?.host === cfg.name ? record.look(d.tasksDir, taskId) : null,
@@ -553,7 +563,7 @@ export function host(d: Deps): Host {
    */
   async function takeUp(rec: Rec): Promise<void> {
     const id = rec.task;
-    if (rec.stands === "over" || lookedAt.has(id) || restoring.has(id)) return;
+    if (rec.stands === "over" || rec.stands === "gone" || lookedAt.has(id) || restoring.has(id)) return;
     if (runs.has(id) || queue.some((q) => q.taskId === id) || record.waits(rec)) return;
     restoring.add(id);
     try {
@@ -588,7 +598,42 @@ export function host(d: Deps): Host {
   const here = (task: string) =>
     runs.has(task) || queue.some((q) => q.taskId === task) || record.waits(record.look(d.tasksDir, task));
 
+  const cannotUse = (why: string) =>
+    `\`${cfg.name}\` has this task's work, and cannot use what is written down of it there: ${why}. All of it is kept as it was.`;
+  /**
+   * A task whose record cannot be used is not run here. One the hub still has as this host's would wait for ever, so it
+   * is ended, and the people waiting on it are told. One that is offered is declined (`consider`).
+   */
+  async function giveUp(task: string, why: string): Promise<void> {
+    if (beyond.has(task) || runs.has(task)) return;
+    try {
+      const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: task }),
+        lease = got.ok && !isTerminal(got.task.state) ? got.task.lease : null;
+      if (lease?.holder === cfg.name) {
+        const { epoch } = lease,
+          said = await d.hub.call("complete", {
+            agent: cfg.name,
+            task_id: task,
+            epoch,
+            state: "failed",
+            result: cannotUse(why),
+          });
+        if (!said.ok && !offerDecided(said)) return;
+      }
+      beyond.add(task);
+      d.log(`${task} is not run here: ${cannotUse(why)}`);
+    } catch (e) {
+      d.log(`${task} cannot go on here, and the hub was not told yet: ${String(e).slice(0, 160)}`);
+    }
+  }
+  /** What was said of tasks whose record could not be read: once is enough. */
+  const told = new Set<string>();
   async function restore(): Promise<void> {
+    const unusable = record.adopt(d.tasksDir, (text) => {
+      if (!told.has(text)) d.log(text);
+      told.add(text);
+    });
+    for (const { task, why } of unusable) await giveUp(task, why);
     const old = forgetOld(d.tasksDir);
     if (old) d.log(`took away ${old} file${old === 1 ? "" : "s"} of tasks nothing was written about for a month`);
     // A wait first: it takes no place, and a part of it that was at work here needs one.

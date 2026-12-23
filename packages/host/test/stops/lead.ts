@@ -29,10 +29,12 @@ if (!existsSync("made.txt")) {
   writeFileSync("made.txt", "made\n");
   await Bun.sleep(150); // Long enough for what a person says meanwhile to arrive.
 }
-if (git("status", "--porcelain")) {
-  git("add", "-A");
-  git("commit", "-q", "-m", "add made.txt");
-}
+// Each turn has work of its own, so that what is done after a stop has to reach the remote too.
+const mark = `turn ${process.pid} ${Date.now()}`;
+appendFileSync("notes.txt", `${mark}\n`);
+git("add", "-A");
+git("commit", "-q", "-m", "add to it");
+writeFileSync(join(top!, "last"), mark);
 const {
   task: { ask },
   thread,
