@@ -641,7 +641,12 @@ export function host(d: Deps): Host {
           result: `This task waited on \`${cfg.name}\`, which cannot go on with it now: ${settings.no}`,
         });
         if (said.ok || offerDecided(said)) {
-          record.open(d.tasksDir, id, d.log).must({ stands: "over", wait: undefined, mail: [] });
+          // Only a task that has ended is cleared up after. One the hub gave to another, or will not show, may be
+          // going on, and what is here of it is kept until the hub says that it has ended.
+          const over = said.ok || said.error === "wrong_state";
+          record
+            .open(d.tasksDir, id, d.log)
+            .must({ stands: over ? "over" : "work", wait: undefined, ...(over && { mail: [] }) });
           d.log(`${id} waited here and cannot go on: ${settings.no} Its folder is kept: ${w.work.root}`);
         } else if (!beyond.has(id))
           d.log(`${id} waited here and cannot go on, and the hub was not told: ${said.message}`);

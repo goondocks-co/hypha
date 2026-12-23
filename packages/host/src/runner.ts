@@ -41,6 +41,7 @@ import {
   type Work,
   remember,
   remove,
+  unlock,
 } from "./git";
 import { offerDecided, type Hub } from "./hub";
 import { firstPrompt, requested, instructions, listed, read } from "./instructions";
@@ -340,11 +341,29 @@ async function go(
     paused = waited && record.waits(was) ? was : null;
   // What the turn that is under way, or the last one, was given.
   let given: number[] = [];
+  /** Written down before what comes next, or this run ends here: the task is offered again, and taken when there is room. */
+  const down = (change: record.Change) => {
+    try {
+      kept.must(change);
+    } catch (e) {
+      end("lost", `nothing can be written down here: ${String(e).slice(0, 160)}`);
+      throw e;
+    }
+  };
   const root = join(s.tasksDir, taskId);
   // Written before the hub is asked: from the moment it says yes the task is this host's, and one that stops then
   // has to know that it was asked for.
   if (!was.stands || was.stands === "over")
-    kept.note({ stands: "copying", ...(!was.work && existsSync(join(root, "work")) && { unknown: true }) });
+    try {
+      kept.must({ stands: "copying", ...(!was.work && existsSync(join(root, "work")) && { unknown: true }) });
+    } catch (e) {
+      acknowledge(false);
+      return {
+        task: taskId,
+        ended: "not-claimed",
+        detail: `nothing can be written down here: ${String(e).slice(0, 160)}`,
+      };
+    }
   /** The task did not become this host's: it stands here as it did. */
   const undone = () => {
     if (!was.stands && !kept.now.mail.length && !kept.now.usage) kept.end();
@@ -354,7 +373,7 @@ async function go(
   let prepared: Work | undefined;
   if (s.checkpoint && !s.checkpoint.taken && !waited) {
     try {
-      prepared = await prepare(s.project, taskId, root, [], undefined, log, s.checkpoint, was.stands === "copying");
+      prepared = await prepare(s.project, taskId, root, [], undefined, log, s.checkpoint);
     } catch (e) {
       if (hooks.leaving !== undefined) {
         undone();
@@ -488,7 +507,10 @@ async function go(
     if (i > -1) end("stopped", String(inbox.splice(i, 1)[0]!.body.why ?? "asked to stop"));
     wakeNow?.();
   };
-  hooks.abandon = (why) => end("lost", why);
+  hooks.abandon = (why) => {
+    end("lost", why);
+    wakeNow?.();
+  };
   if (gone) end("lost", gone);
   else if (halted) end("stopped", halted);
   if (hooks.leaving !== undefined) hooks.abandon(hooks.leaving);
@@ -581,6 +603,8 @@ async function go(
         if (!r.ok && r.error === "stopped") end("stopped", r.message);
         return r;
       } catch (e) {
+        // A host that is going away does not wait for a hub that is away. The task is as it is written down.
+        if (hooks.leaving !== undefined) over = { how: "lost", why: hooks.leaving };
         if (!n) log(`the hub did not answer to ${what}, and is told again: ${String(e).slice(0, 160)}`);
         if (over?.how !== "lost") await wait(Math.min(AGAIN_MS, s.renewEveryMs ?? AGAIN_MS));
         if (over?.how === "lost") return { ok: false, error: "stale_epoch", message: over.why };
@@ -640,6 +664,16 @@ async function go(
     }
     // What it had not read is for nobody now.
     kept.note({ stands: "over", wait: undefined, mail: [] });
+    if (!r.ok) {
+      // It may also have ended some other way meanwhile, and never have had this result.
+      const now = await insist("how it ended", () =>
+        s.hub.call<"get_task", { task: Task }>("get_task", { task_id: taskId }),
+      );
+      if (now.ok && now.task.state !== state && isTerminal(now.task.state)) {
+        log(`had ended before its result was taken: ${now.task.state}`);
+        return { task: taskId, ended: now.task.state as Outcome["ended"], detail: now.task.result ?? "" };
+      }
+    }
     return { task: taskId, ended: state, detail: result.slice(0, 300) };
   };
 
@@ -711,7 +745,7 @@ async function go(
         // Going on where it was cut off: the folder is as it was left, committed or not, and nothing is
         // fetched or made.
         if (inPlace) log(`goes on in the folder it was at work in when it was cut off (${inPlace.work.root})`);
-        else kept.note({ stands: "copying" });
+        else down({ stands: "copying" });
         // A hub before 0.7.0 says nothing of what a task starts from: it starts from the project's default branch.
         work =
           prepared ??
@@ -725,10 +759,9 @@ async function go(
                 undefined,
                 (why) => log(`making its copy of ${s.project.name} did not get through (${why}): trying once more`),
                 task.checkpoint,
-                was.stands === "copying",
               ));
         // Written before the lead begins, so that no lead ever works in a folder nothing is known of.
-        kept.note({
+        down({
           stands: "work",
           epoch,
           harness: s.driver.name,
@@ -740,12 +773,14 @@ async function go(
           ...(inPlace ? { base: inPlace.counted } : { account: undefined, counted: undefined, base: undefined }),
         });
       } catch (e) {
+        if (over?.how === "lost") return { task: taskId, ended: "lost", detail: over.why };
         return await finish(
           "failed",
           `This host could not make a copy of ${s.project.name} to work in: ${String((e as Error).message)}`,
         );
       }
     }
+    unlock(work);
     const ready = await setUpLead(
       s,
       work,
@@ -814,7 +849,7 @@ async function go(
               shareSkipped = true;
               return false;
             },
-            () => kept.note({ work: work! }),
+            () => kept.must({ work: work! }),
           );
           branchChecked = true;
           remember(join(s.tasksDir, "shared"), s.project, work!);
@@ -927,7 +962,7 @@ async function go(
     const prompt = paused
       ? ""
       : inPlace
-        ? "The host this task runs on stopped, or lost its hold on the task, while you were at work on it, and has it again now. You are in the same session and the same folder, and what you changed is here as you left it, committed or not. A command that was running then did not finish: if git finds a lock file it left, remove that, for nothing else is at work here. Carry on from where you were, and finish as before."
+        ? "The host this task runs on stopped, or lost its hold on the task, while you were at work on it, and has it again now. You are in the same session and the same folder, and what you changed is here as you left it, committed or not. A command that was running then did not finish. Carry on from where you were, and finish as before."
         : claimed.resume || work.resumed
           ? await picked()
           : firstPrompt(ask);
@@ -1044,6 +1079,9 @@ async function go(
               : `its work is kept in ${work.root}, to go on in if the task comes back to this host`,
           );
       }
+      // A push may still be under way, and is not waited for: it can take minutes, and this host may be going. What it
+      // sends is written down. The next run has the record now, and this one changes it no more.
+      kept.close();
     } else {
       // The branch is sent every so often, and a send may have begun in the run's last moment, after its
       // result was reported. Until that send ends nothing is known of the branch: so it is waited for.
@@ -1130,7 +1168,7 @@ export async function clearLeft(
       // A hub forgets a task that ended long ago, and says the same of one it will not show this machine. A folder
       // is not taken away for that: it may hold work nobody else has.
       if (ended === "unknown" && (work || unknown || !record.old(tasksDir, task, now))) continue;
-      if (stands === "copying") putBack(root);
+      putBack(root);
       if (work && existsSync(root)) {
         await arrived(work); // when the remote cannot be asked it throws, and all stays for the next look
         let progress: Progress | undefined;
@@ -1147,7 +1185,9 @@ export async function clearLeft(
           cleared.push(task);
         }
       } else if (unknown) log(`a folder nothing is known of is kept in ${root}`);
-      else if (existsSync(root)) remove(root); // a copy no lead had begun in
+      // A copy that no lead had begun in: a lead begins only once `work` is written down. Any other folder here is
+      // one that was kept for its commits, and stays.
+      else if (stands === "copying" && existsSync(root)) remove(root);
       // The hub will not take what it used, and a month is long enough to ask.
       if (kept.now.unsaid && stands === "over" && record.old(tasksDir, task, now)) kept.must({ unsaid: undefined });
       if (!kept.now.unsaid || stands !== "over") settled(kept, log);

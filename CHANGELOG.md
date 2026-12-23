@@ -12,6 +12,8 @@ release they lead to.
 - A task's later commits reach the remote again when its host was stopped just as it had pushed. They stayed on that
   machine before, though the task said it was done.
 - A connection that drops while a task reports its result or asks its question no longer fails the task.
+- A host that cannot write to its disk no longer takes a task, starts its agent or pushes its branch. It leaves the
+  task for when there is room again.
 
 ## v0.20.1 — 2026-12-22
 

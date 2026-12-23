@@ -2475,6 +2475,65 @@ describe("a task that was cut off at work", () => {
     expect(d.prompts[1]).toContain("Spaces.");
   }, 30_000);
 
+  it("does nothing a stop could not be got over when it cannot be written down first", async () => {
+    // No claim: the offer stays unread, and is there when the disk has room again.
+    const a = hub(claimed(1, null)),
+      w = world(harness([say("VERDICT: done")]), a.h);
+    mkdirSync(inTheWay(w), { recursive: true });
+    const r = run(w.settings, "T-1");
+    expect([await r.acknowledged, (await r.done).ended, a.of("claim").length]).toEqual([false, "not-claimed", 0]);
+    // No push, and no copy put in the place of another: the task is offered again.
+    rmSync(inTheWay(w), { recursive: true });
+    const full = () => (mkdirSync(inTheWay(w)), claimed(1, null).claim({ task_id: "T-1" }));
+    const d = harness([say("VERDICT: done")]);
+    const out = await run({ ...w.settings, driver: d, hub: hub({ claim: full as never }).h }, "T-1").done;
+    expect([out.ended, d.prompts.length, out.detail]).toEqual([
+      "lost",
+      0,
+      expect.stringContaining("nothing can be written down"),
+    ]);
+  }, 30_000);
+
+  it("lets the host go while the hub is away, also when a person has stopped the task", async () => {
+    const away = () => {
+      throw new Error("fetch failed");
+    };
+    const stopped = { ok: false, error: "stopped", message: "T-1 has been stopped." } as const;
+    const w = world(harness([]), hub({ ...claimed(1, null), task_token: () => stopped, complete: away }).h),
+      r = run(w.settings, "T-1");
+    await until(() => w.logs.some((l) => l.includes("did not answer to the result")));
+    r.abandon("this host was stopped");
+    expect((await r.done).ended).toBe("lost");
+    expect(kept(w)?.stands).toBe("work");
+  }, 30_000);
+
+  it("says how the task ended when its result came too late", async () => {
+    let n = 0;
+    const late = () => {
+      if (!n++) throw new Error("fetch failed");
+      return { ok: false, error: "wrong_state", message: "T-1 is canceled." } as const;
+    };
+    const ended = () =>
+      ({
+        ok: true,
+        task: { ...claimed(1, null).claim({ task_id: "T-1" }).task, state: "canceled", result: "Not needed." },
+      }) as const;
+    const w = world(harness([say("VERDICT: done")]), hub({ ...claimed(1, null), complete: late, get_task: ended }).h);
+    expect(await run(w.settings, "T-1").done).toMatchObject({ ended: "canceled", detail: "Not needed." });
+  }, 30_000);
+
+  it("keeps a folder with commits of its own when what it used is still to be said", async () => {
+    const { w, dir } = await cutOff(
+      harness([
+        "echo 'SESSION s-7'; echo made > made.txt && git add -A && git commit -q -m 'add made.txt'; echo half > half.txt; exec sleep 30",
+      ]),
+    );
+    change(w, { usage: { run: 1, counted: [], reported: null }, unsaid: true });
+    const o = { ended: async () => true, here: () => false, log: w.settings.log };
+    for (const said of [false, false, true]) await clearLeft(w.settings.tasksDir, { ...o, said: async () => said });
+    expect([sh(dir, "log", "-1", "--format=%s").trim(), kept(w)]).toEqual(["add made.txt", null]);
+  }, 30_000);
+
   it("ends as stopped when a person stops it while its lead is being set up", async () => {
     const stopped = { ok: false, error: "stopped", message: "T-1 has been stopped." } as const;
     const { h, of } = hub({ ...claimed(1, null), task_token: () => stopped });
@@ -2484,6 +2543,7 @@ describe("a task that was cut off at work", () => {
   });
 
   it("says a question and a result again when the hub did not answer, and takes its refusal of the second as heard", async () => {
+    const ended = () => ({ ok: true, task: { id: "T-1", state: "completed" } }) as const;
     const heard: string[] = [],
       once = (tool: string) => () => {
         heard.push(tool);
@@ -2492,9 +2552,13 @@ describe("a task that was cut off at work", () => {
         return { ok: false, error: "wrong_state", message: "It is so already." } as const;
       };
     const d = harness([say("VERDICT: blocked\\nQUESTION: Tabs or spaces?"), say("VERDICT: done")]);
-    const w = world(d, hub({ ...claimed(1, null), ask_human: once("ask"), complete: once("complete") }).h, {
-        renewEveryMs: 50,
-      }),
+    const w = world(
+        d,
+        hub({ ...claimed(1, null), ask_human: once("ask"), complete: once("complete"), get_task: ended }).h,
+        {
+          renewEveryMs: 50,
+        },
+      ),
       r = run(w.settings, "T-1");
     expect((await r.done).ended).toBe("completed");
     expect(heard).toEqual(["ask", "ask", "complete", "complete"]);

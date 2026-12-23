@@ -2,7 +2,7 @@
 // tasks folder is a step the host may be killed after. machine.ts puts it in place of theirs.
 import * as real from "node:fs";
 import { relative, sep } from "node:path";
-import { step } from "./step";
+import { room, step } from "./step";
 
 export * from "node:fs";
 
@@ -19,8 +19,9 @@ const named = (path: unknown): string | null => {
 const counted =
   <A extends unknown[], R>(what: string, change: (...a: A) => R, path = 0) =>
   (...a: A): R => {
-    const r = change(...a),
-      name = named(a[path]);
+    const name = named(a[path]);
+    if (name && !what.startsWith("remove")) room(`${what} ${name}`);
+    const r = change(...a);
     if (name) step(`${what} ${name}`);
     return r;
   };

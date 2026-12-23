@@ -1,9 +1,11 @@
 import type { TaskState } from "@hypha/protocol";
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  putBack,
+  discardLeft,
   GitError,
   branchOf,
   collect,
@@ -662,6 +664,33 @@ describe("a task's copy", () => {
     expect(sh(w.remote, "log", "--format=%s", "-1", "hypha/t-18")).toBe("add theirs.txt");
     commit(second.dir, "more.txt", "4");
     expect((await share(second)).ahead).toBe(3);
+  });
+
+  it("never goes back to a copy that was being removed, and removes what is left of it", async () => {
+    const w = world(),
+      tasks = join(w.top, "tasks"),
+      root = join(tasks, "T-3");
+    await prepare(w.project, "T-3", root);
+    const work = await prepare(w.project, "T-3", root); // a new copy in the place of one that was whole
+    expect(readdirSync(tasks)).toEqual(["T-3"]);
+    // Stopped as the one before was going: a part of it is there, and the new one is the one that stands.
+    mkdirSync(join(tasks, "T-3.old", "host.git"), { recursive: true });
+    putBack(root);
+    expect(existsSync(join(work.dir, "README.md"))).toBe(true);
+    discardLeft(tasks, () => false);
+    expect(readdirSync(tasks)).toEqual(["T-3"]);
+  });
+
+  it("pushes nothing that could not be written down first", async () => {
+    const w = world(),
+      work = await prepare(w.project, "T-3", join(w.top, "task"));
+    commit(work.dir, "a.txt", "a\n");
+    const full = () => {
+      throw new Error("ENOSPC");
+    };
+    await expect(share(work, undefined, full)).rejects.toThrow("ENOSPC");
+    expect(sh(w.remote, "branch", "--list", "hypha/*").trim()).toBe("");
+    expect((await share(work)).heads).toEqual(work.shared);
   });
 
   it("knows its own commits on the remote after a push whose end it did not see, and nobody else's", async () => {

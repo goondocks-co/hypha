@@ -5,9 +5,9 @@
 // The hub is the real one's own code (packages/hub/src) on a database in memory with a clock the test moves. The
 // host is the real one in a process of its own (stops/machine.ts), and the kill is a real one. The same is done with
 // each reply of the hub, which gets lost on its way instead. That is some hundreds of tasks, so it runs when it is
-// asked for (`bun run test:stops`) and in CI. STOPS_STORY names one story, STOPS_AT_ONCE says how many run side by
-// side, STOPS_SHOW prints the steps and the log of the one with no stop, and STOPS_LOGS is a folder for the logs of
-// those that went wrong.
+// asked for (`bun run test:stops`) and in CI. For looking into one: STOPS_STORY names a story, STOPS_STEP is a pattern
+// for its steps, STOPS_AT_ONCE says how many run side by side, STOPS_SHOW prints the steps and the log of the one with
+// no stop, and STOPS_LOGS is a folder for the logs of those that went wrong.
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import {
@@ -33,19 +33,20 @@ const { migrate, rows } = await from("db"),
   tasks = await from("tasks"),
   routing = await from("routing"),
   people = await from("people"),
-  handoffs = await from("handoffs"),
-  usage = await from("usage");
+  handoffs = await from("handoffs");
 
 /** A hub: the real one's rules, and the people and the other machine of the story. */
 async function hub({ ask, person, checkpoint }: Story) {
   const db = new Database(":memory:"),
     sql = {
       exec(q: string, ...args: any[]) {
-        let all: any[] = [];
+        let all: any[] = [],
+          rowsWritten = 0;
         if (!args.length && /;\s*\S/.test(q.trim())) db.exec(q);
         else if (/^\s*(?:SELECT|WITH)|RETURNING/i.test(q)) all = db.query(q).all(...args);
-        else db.query(q).run(...args);
-        return { toArray: () => all, one: () => all[0], [Symbol.iterator]: () => all[Symbol.iterator]() };
+        // What the hub goes by to know that it was the one who ended a task.
+        else rowsWritten = db.query(q).run(...args).changes;
+        return { rowsWritten, toArray: () => all, one: () => all[0], [Symbol.iterator]: () => all[Symbol.iterator]() };
       },
     };
   migrate({ sql, transactionSync: (f: () => void) => f() });
@@ -125,7 +126,9 @@ async function hub({ ask, person, checkpoint }: Story) {
     refused,
     task: () => tasks.get(c, "T-1") as Task,
     asked: () => tasks.events(c, "T-1").filter((e: any) => e.type === "asked").length as number,
-    read: () => usage.total(usage.used(c, { task: "T-1" })).input as number,
+    /** What its runs used, but for the one named. */
+    read: (but = -1) =>
+      (rows(c, "SELECT SUM(input) AS n FROM usage_runs WHERE task_id = 'T-1' AND run != ?", but)[0].n ?? 0) as number,
     unread: () => rows(c, "SELECT * FROM inbox WHERE acked = 0 AND agent LIKE 'bench%'") as any[],
     later(ms: number) {
       ahead += ms;
@@ -229,7 +232,7 @@ STORIES["work that was handed over"] = {
 };
 
 /** What befalls the host: it is killed and started again at once, or once its lease has run out, or a reply is lost. */
-type How = "back soon" | "back late" | "no reply";
+type How = "back soon" | "back late" | "no reply" | "disk full";
 
 /** Play one story, with that befalling it after the step `at`. What was wrong at its end, and the steps taken. */
 async function play(story: Story, at?: string, how?: How) {
@@ -257,6 +260,7 @@ async function play(story: Story, at?: string, how?: How) {
         STOP_STEPS: stepsFile,
         STOP_AT: stopAt,
         STOP_DROP: how === "no reply" ? "1" : "",
+        STOP_FULL: how === "disk full" && stopAt ? "1" : "",
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -268,6 +272,9 @@ async function play(story: Story, at?: string, how?: How) {
     return p;
   };
   const wrong: string[] = [];
+  const turns = () =>
+    existsSync(join(top, "turns")) ? readFileSync(join(top, "turns"), "utf8").split("\n").length - 1 : 0;
+  let uncounted = 0;
   let p = begin(at),
     killed = false;
   const left = () =>
@@ -283,6 +290,12 @@ async function play(story: Story, at?: string, how?: How) {
         return false;
       }
       killed = true;
+      // Its lead goes with it, a moment later. A turn whose end the host did not live to write down is not counted, and
+      // every other one is.
+      await Bun.sleep(150);
+      const f = join(tasksDir, "T-1.json"),
+        kept = existsSync(f) ? JSON.parse(readFileSync(f, "utf8")).usage : undefined;
+      uncounted = turns() - (kept ? Math.max(h.read(), h.read(kept.run) + (kept.reported?.input ?? 0)) : h.read()) / 10;
       log += `---- killed after ${at}\n`;
       if (how === "back late") h.later(LEASE_MS + 5_000);
       p = begin();
@@ -312,15 +325,17 @@ async function play(story: Story, at?: string, how?: How) {
         for (const f of ["made.txt", ...(story.checkpoint ? ["saved.txt"] : [])])
           if (!files.includes(f)) wrong.push(`its branch has no ${f}`);
       }
-      if (!(await until(() => !left().length, 6_000))) wrong.push(`left behind: ${left().join(", ")}`);
+      // Killed at the very end: that it was is seen a moment later, and then it is started once more.
+      const met = () => !!at && how !== "no reply" && readFileSync(stepsFile, "utf8").split("\n").includes(at);
+      if (!(await until(() => !left().length && killed === met(), 6_000)))
+        wrong.push(`left behind: ${left().join(", ")}`);
     }
-    const turns = existsSync(join(top, "turns")) ? readFileSync(join(top, "turns"), "utf8").split("\n").length - 1 : 0;
-    if (turns > story.turns + 2) wrong.push(`${turns} turns where ${story.turns} do`);
-    // A turn whose end the host did not live to write down is not counted. None is counted twice.
-    const counted = h.read() / 10;
-    if (counted > turns || counted < turns - (killed ? 1 : 0)) wrong.push(`${counted} of ${turns} turns counted`);
+    const n = turns(),
+      counted = h.read() / 10;
+    if (n > story.turns + 2) wrong.push(`${n} turns where ${story.turns} do`);
+    if (counted !== n - uncounted) wrong.push(`${counted} of ${n} turns counted, and ${uncounted} could not be`);
     if (h.asked() > (at ? 2 : 1)) wrong.push(`asked ${h.asked()} times`);
-    return { wrong, killed, steps: readFileSync(stepsFile, "utf8").trim().split("\n"), log, turns, refused: h.refused };
+    return { wrong, killed, steps: readFileSync(stepsFile, "utf8").trim().split("\n"), log, refused: h.refused };
   } finally {
     p.kill("SIGKILL");
     await p.exited;
@@ -338,27 +353,39 @@ describe.skipIf(windows || !process.env.STOPS)("a host that is killed", () => {
       if (process.env.STOPS_SHOW) console.log(whole.steps.join("\n"), "\n", whole.log);
       expect(whole.wrong).toEqual([]);
       // A task is renewed every so often however long it takes: twice is enough of that.
-      const steps = [...new Set(whole.steps)].filter((x) => !/renew #(?:[3-9]|\d\d)/.test(x)),
+      const steps = [...new Set(whole.steps)]
+          .filter((x) => !/renew #(?:[3-9]|\d\d)/.test(x))
+          .filter((x) => new RegExp(process.env.STOPS_STEP ?? "").test(x)),
         cases = steps.flatMap((at) =>
-          (["back soon", "back late", "no reply"] as How[])
+          (["back soon", "back late", "no reply", "disk full"] as How[])
             .filter((how) => how !== "no reply" || at.startsWith("hub "))
+            // A file is written beside the one it replaces: once that is there, a kill is as one before it, but for
+            // what is left over. A disk is full at the writing.
+            .filter((how) => (how === "disk full" ? at.startsWith("write") : !/^write .*tmp #(?:[3-9]|\d\d)/.test(at)))
             .map((how) => ({ at, how })),
         ),
-        bad: string[] = [];
+        bad: string[] = [],
+        missed: string[] = [];
+      const wanted = cases.length;
       let hit = 0;
       await Promise.all(
         Array.from({ length: Number(process.env.STOPS_AT_ONCE ?? 6) }, async () => {
           for (let x; (x = cases.shift());) {
-            const r = await play(story, x.at, x.how);
-            if (r.steps.includes(x.at)) hit++;
+            let r = await play(story, x.at, x.how);
+            // Not every run comes by every step (a renewal more, an inbox read in two parts): tried again then.
+            const met = () => r.steps.includes(x.at) && (x.how === "no reply" || r.killed);
+            for (let n = 0; n < 3 && !met() && !r.wrong.length; n++) r = await play(story, x.at, x.how);
+            if (met()) hit++;
+            else missed.push(`${x.how}: ${x.at}`);
             for (const w of r.wrong) bad.push(`${x.how}: ${x.at}: ${w}`);
             if (r.wrong.length && process.env.STOPS_LOGS)
               writeFileSync(join(process.env.STOPS_LOGS, `${x.at}-${x.how}`.replace(/\W+/g, "_")), r.log);
           }
         }),
       );
-      console.log(`${name}: ${hit} stops`);
+      console.log(`${name}: ${hit} of ${wanted} stops${missed.length ? `, not met: ${missed.sort().join("; ")}` : ""}`);
       expect(bad.sort()).toEqual([]);
+      expect(missed.length).toBeLessThanOrEqual(wanted / 6);
     }, 600_000);
   }
 });

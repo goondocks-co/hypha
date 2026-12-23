@@ -28,7 +28,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { InboxItem, Task, UsageReport } from "@hypha/protocol";
-import type { Work } from "./git";
+import { putBack, remove, type Work } from "./git";
 
 /** What a harness whose figures are totals for a session had counted for one. */
 export interface Counted {
@@ -122,11 +122,20 @@ const write = (f: string, text: string) => {
     closeSync(fd);
   }
   renameSync(`${f}.tmp`, f);
+  // And the name with it. Windows has no such thing to ask for: it writes a name through its own journal.
+  if (process.platform === "win32") return;
+  const dir = openSync(join(f, ".."), "r");
+  try {
+    fsyncSync(dir);
+  } finally {
+    closeSync(dir);
+  }
 };
 
 /** One task's record, held by whoever may change it. */
 export class Kept {
   private gone = false;
+  private closed = false;
   constructor(
     private readonly tasksDir: string,
     readonly task: string,
@@ -142,21 +151,37 @@ export class Kept {
     for (const k of Object.keys(next) as (keyof Rec)[]) if (next[k] === undefined) delete next[k];
     return next;
   }
-  /** Change it. It throws when that cannot be written, and nothing has changed then. */
+  /**
+   * Change it. It throws when that cannot be written, and nothing has changed then. Whatever is done next that a host
+   * which stops could not find out by itself (a claim, a push, a copy replaced, a lead begun, the hub told that
+   * something was read) is done only after this.
+   */
   must(change: Change): void {
     if (this.gone) return;
+    if (this.closed) throw new Error("the run that held it has ended");
     const next = this.with(change);
     write(fileOf(this.tasksDir, this.task), JSON.stringify(next));
     this.rec = next;
   }
-  /** Change it, also when that cannot be written now: the run goes by it all the same, and the next change writes it all. */
+  /**
+   * Change it, also when that cannot be written now: the run goes by it all the same, and the next change writes it
+   * all. Only for what has already happened, where a host that stops now finds the step before and does it again.
+   */
   note(change: Change): void {
+    if (this.closed) return;
     try {
       this.must(change);
     } catch (e) {
       this.rec = this.with(change);
       this.log(`${this.task} could not write down how it stands: ${String(e).slice(0, 160)}`);
     }
+  }
+  /**
+   * The run that held this has ended, and the next one has it now: what is still under way of this one notes nothing
+   * more, and what must be written is refused, not taken as written.
+   */
+  close(): void {
+    this.closed = true;
   }
   /** Nothing of the task is left here. */
   end(): void {
@@ -222,13 +247,29 @@ export const old = (tasksDir: string, task: string, now = Date.now()): boolean =
 /**
  * What programs before this one kept of a task in four files (`waiting.json`, `going.json` and `usage.json` in its
  * folder, `T-n.mail.json` beside it), made one record. The old files go once the record is there, so this may be
- * cut off anywhere and is done again; and with them any change that a stop left half written.
+ * cut off anywhere and is done again; and with them any change that a stop left half written. One that cannot be read
+ * or makes no sense is put aside, never removed, and the rest is taken over without it.
  */
 export function adopt(tasksDir: string, log: (text: string) => void): void {
   if (!existsSync(tasksDir)) return;
   const names = readdirSync(tasksDir);
   for (const n of names) if (/^T-\d+\.json\.tmp$/.test(n)) rmSync(join(tasksDir, n), { recursive: true, force: true });
-  for (const task of new Set(names.flatMap((n) => /^(T-\d+)(?:\.mail\.json)?$/.exec(n)?.[1] ?? []))) {
+  // A program before this one kept its files inside the folder, so those of a copy that was cut off went aside with
+  // it. The one that has them is the one its work is in.
+  for (const n of names) {
+    const root = join(tasksDir, n.replace(/\.before$/, ""));
+    if (!/^T-\d+\.before$/.test(n)) continue;
+    try {
+      if (!existsSync(join(root, "going.json"))) putBack(root);
+      else {
+        remove(`${root}.old`);
+        renameSync(join(tasksDir, n), `${root}.old`); // and it goes at the next clearing up (git.ts)
+      }
+    } catch (e) {
+      log(`${n} could not be dealt with yet: ${String(e).slice(0, 160)}`);
+    }
+  }
+  for (const task of new Set(names.flatMap((n) => /^(T-\d+)(?:\.mail\.json|\.before)?$/.exec(n)?.[1] ?? []))) {
     const mail = join(tasksDir, `${task}.mail.json`),
       [wait, going, usage] = ["waiting.json", "going.json", "usage.json"].map((n) => join(tasksDir, task, n)) as [
         string,
@@ -237,12 +278,21 @@ export function adopt(tasksDir: string, log: (text: string) => void): void {
       ],
       files = [mail, wait, going, usage].filter((f) => existsSync(f));
     if (!files.length) continue;
+    const aside = (f: string) => {
+      const to = `${f}.${Date.now()}.unread`;
+      renameSync(f, to);
+      log(`${task} what an earlier program kept of it makes no sense or cannot be read, and is kept in ${to}`);
+    };
     const read = (f: string) => {
+      if (!existsSync(f)) return null;
       try {
-        return JSON.parse(readFileSync(f, "utf8"));
+        const x = JSON.parse(readFileSync(f, "utf8"));
+        if (x && typeof x === "object") return x;
       } catch {
-        return null;
+        // Put aside below, as one in another shape is.
       }
+      aside(f);
+      return null;
     };
     try {
       if (!existsSync(fileOf(tasksDir, task))) {
@@ -278,7 +328,7 @@ export function adopt(tasksDir: string, log: (text: string) => void): void {
           mail: [...new Map([...(w?.arrived ?? []), ...(read(mail)?.items ?? [])].map((x) => [x?.id, x])).values()],
         };
         if (!sense(rec, task)) {
-          log(`${task} what an earlier program kept of it makes no sense, and is left as it is`);
+          for (const f of files) if (existsSync(f)) aside(f);
           continue;
         }
         write(fileOf(tasksDir, task), JSON.stringify(rec));

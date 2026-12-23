@@ -8,6 +8,7 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -549,7 +550,6 @@ const fetching = (refs: string[]) => ["fetch", "--quiet", "--progress", "--no-ta
  * branch begins at the first one's tip, and all of them are in the lead's copy as `origin/<branch>`.
  * What it asks of the remote is asked once more when the connection failed or went quiet, once for the whole
  * copy: `again` is told why first. A remote that said no is not asked again.
- * `cut`: a host stopped here while it made one, so what is set aside is the last that was whole.
  */
 export async function prepare(
   p: Project,
@@ -559,9 +559,8 @@ export async function prepare(
   base?: string,
   again?: (why: string) => void,
   checkpoint?: Task["checkpoint"],
-  cut = false,
 ): Promise<Work> {
-  if (cut) putBack(root);
+  putBack(root);
   // A copy left here by an earlier run of this task may hold commits that reached nowhere else. It is set
   // aside, what it has is brought into the new copy, and it is removed only when the new copy is whole.
   const before = existsSync(join(root, "work")) ? `${root}.before` : null;
@@ -585,14 +584,22 @@ export async function prepare(
     }
     throw e;
   }
-  if (before) remove(before);
+  if (before) {
+    // Set apart by its name in one step: `.before` is only ever a whole copy, one to go back to.
+    remove(root + OLD);
+    renameSync(before, root + OLD);
+    remove(root + OLD);
+  }
   // The copy here is a new one: what was written down of an earlier one that could not be removed is not
   // to have this one removed. Until here it stands, for an earlier one that was put back.
   rmSync(root + LEFT, { force: true });
   return work;
 }
 
-/** Undo a copy that was cut off as it was made: the one it was to replace is where it was again. */
+/**
+ * Undo a copy that was cut off as it was made: the one it was to replace, which `.before` always is whole, is where it
+ * was again.
+ */
 export function putBack(root: string): void {
   const before = `${root}.before`;
   if (!existsSync(before)) return;
@@ -869,6 +876,15 @@ export async function share(w: Work, mayPush = () => true, save = () => {}): Pro
   return now;
 }
 
+/**
+ * Before a lead begins in a folder that another was in: a git that was ended with that one may have left its lock on
+ * the index, and nothing else is at work there.
+ */
+export function unlock(w: Work): void {
+  const git = join(w.dir, ".git");
+  if (lstatSync(git, { throwIfNoEntry: false })?.isDirectory()) rmSync(join(git, "index.lock"), { force: true });
+}
+
 /** Look on the remote for what a push that was cut off was sending. What is there is counted as shared. */
 export async function arrived(w: Work): Promise<void> {
   if (!w.sending) return;
@@ -915,6 +931,8 @@ export async function handBack(p: Project, w: Work): Promise<boolean> {
  * can. Beside it and not in it, so that nothing a task writes in its folder is ever a reason to remove one.
  */
 const LEFT = ".left";
+/** Beside it: a copy that a new one has replaced, while it is being removed. */
+const OLD = ".old";
 
 /**
  * Remove a task's folder. A folder that some program is still in cannot go on Windows, and a helper that a
@@ -937,6 +955,13 @@ export function discard(w: Work): string | null {
 export function discardLeft(tasksDir: string, skip: (task: string) => boolean): string[] {
   if (!existsSync(tasksDir)) return [];
   const gone: string[] = [];
+  for (const n of readdirSync(tasksDir))
+    if (n.endsWith(OLD) && /^T-\d+$/.test(n.slice(0, -OLD.length)) && !skip(n.slice(0, -OLD.length)))
+      try {
+        remove(join(tasksDir, n));
+      } catch {
+        // Still held: tried again at the next look.
+      }
   for (const e of readdirSync(tasksDir, { withFileTypes: true })) {
     // Only a plain file named for a task, beside its folder, is read as one.
     const task = e.isFile() ? /^(T-\d+)\.left$/.exec(e.name)?.[1] : undefined;

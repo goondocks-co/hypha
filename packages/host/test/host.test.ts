@@ -1058,6 +1058,21 @@ describe("a host", () => {
     expect(none.s.calls.filter((c) => c.tool === "complete")).toEqual([]);
   });
 
+  it("keeps all there is of a task that waited here when the hub does not say that it has ended", async () => {
+    for (const error of ["not_yours", "not_found", "stale_epoch"] as const) {
+      const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks"),
+        mail = [{ id: 4, agent: "mac", kind: "message", taskId: "T-9", body: { text: "Hi." }, at: 0 }];
+      keepWait(tasksDir, "T-9", { mail: mail as never });
+      const s = setup({ tasksDir, leads: () => [driver("claude")] }),
+        call = s.d.hub.call.bind(s.d.hub);
+      s.d.hub.call = (async (tool: string, args: any) =>
+        tool === "complete" ? { ok: false, error, message: "no" } : call(tool as any, args)) as never;
+      await s.h.restore();
+      expect(record.look(tasksDir, "T-9")?.stands).not.toBe("over");
+      expect(record.look(tasksDir, "T-9")).toMatchObject({ work: { root: "/state/tasks/T-9" }, mail });
+    }
+  });
+
   it("says so, and keeps the folder, when a task that waited here cannot go on as the machine now is", async () => {
     const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
     keepWait(tasksDir, "T-9");

@@ -1,6 +1,6 @@
 // The stand-in harness of the stop test: one turn. Its session remembers what it was told in the turns that ended,
 // and nothing of one that was cut off, so whatever the host did not give again is not in its result.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [prompt = "", from] = process.argv.slice(2),
@@ -20,8 +20,6 @@ const hub = async (tool: string, args: object) =>
     })
   ).json() as any;
 
-// What a git that was cut off left, as the host's words to a lead that was cut off say.
-if (prompt.includes("remove that")) rmSync(".git/index.lock", { force: true });
 const git = (...a: string[]) => {
   const r = Bun.spawnSync(["git", ...a]);
   if (r.exitCode) throw new Error(r.stderr.toString());
