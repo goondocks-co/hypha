@@ -10,9 +10,9 @@ import { join } from "node:path";
 import { HOOK_EXCHANGES, PROTOCOL_VERSION, type InboxItem, type Result } from "@hypha/protocol";
 import { mover } from "../src/auto";
 import { defaults, type Config } from "../src/config";
-import * as going from "../src/going";
 import { host, serve, type Deps } from "../src/host";
 import { HUB_FROM, behind, hubSaid, releaseOf, type Hub } from "../src/hub";
+import * as record from "../src/record";
 import { run } from "../src/runner";
 import { VERSION } from "../src/version";
 import {
@@ -262,13 +262,12 @@ describe(`the hub of ${HELD}, kept as text`, () => {
       calls: { tool: string; args: any }[] = [],
       started: string[] = [];
     mkdirSync(join(root, "work"), { recursive: true });
-    going.keep(w.settings.tasksDir, {
-      v: 1,
-      task: "T-1",
+    record.open(w.settings.tasksDir, "T-1", w.settings.log).must({
+      stands: "work",
       epoch: 1,
       harness: "stand-in",
       session: "s-1",
-      work: { root, dir: join(root, "work") } as going.Going["work"],
+      work: { root, dir: join(root, "work") } as record.Rec["work"],
     });
     const hub: Hub = {
       async close() {},
@@ -298,7 +297,7 @@ describe(`the hub of ${HELD}, kept as text`, () => {
     });
     await h.restore();
     expect(calls).toEqual([{ tool: "get_task", args: { task_id: "T-1" } }]);
-    expect([started, h.running(), going.one(w.settings.tasksDir, "T-1")?.epoch]).toEqual([[], [], 1]);
+    expect([started, h.running(), record.look(w.settings.tasksDir, "T-1")?.epoch]).toEqual([[], [], 1]);
   });
 
   it("names the person a machine is signed in as, which a host asks before anything else", () => {

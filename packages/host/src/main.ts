@@ -9,12 +9,11 @@ import { harnessFacts, installed } from "./drivers";
 import { fitness } from "./fit";
 import { accounts as findAccounts, keyOf, shown as folderShown, ticked } from "./accounts";
 import { found, projects, pushable, runs, sweep } from "./git";
-import { waits } from "./waiting";
 import { host, serve } from "./host";
 import { connect, hubSaid, releaseOf } from "./hub";
 import { ghSignedIn, remotes } from "./remotes";
-import { clear as clearMail } from "./mail";
-import { clearLeft, run } from "./runner";
+import { adopt } from "./record";
+import { run } from "./runner";
 import { serve as servePage } from "./page";
 import { pick } from "./sandbox";
 import { shown as keptSecrets } from "./secrets";
@@ -469,6 +468,8 @@ if (cmd === "run") {
     tasksDir = await giveUp(`Which hub the tasks kept here are of could not be read: ${String(e).slice(0, 200)}`);
   }
   const at = { tasksDir, secretsDir: join(home(), "secrets") };
+  // What a program before this one kept of the tasks here is made its own before anything looks at it.
+  adopt(tasksDir, log);
   for (const dir of leftElsewhere(state(), tasksDir))
     log(`unfinished tasks of a hub this machine was linked to before are kept in ${dir}, for when it is linked back`);
   const sandbox = pick(state()),
@@ -685,7 +686,7 @@ if (cmd === "run") {
         return r.ok ? r.task : null;
       },
       // A task that waits here and has not been taken up again yet is one this host still has.
-      running: (task) => h.running().includes(task) || h.waiting().includes(task) || waits(at.tasksDir, task),
+      running: h.here,
       keepMs: cfg.limits.keepDays * 86_400_000,
       scratch: join(state(), "sweep"),
       log: (t) => log(`clearing up ${t}`),
@@ -698,24 +699,9 @@ if (cmd === "run") {
         `${g.task}: ${g.why === "merged" ? "merged" : `ended more than ${cfg.limits.keepDays} days ago`}, so ${g.branches.join(", ")} left ${g.project}'s remote`,
       );
     }
-    // And the folders of tasks that were cut off at work here, once they have ended: until then one is kept
-    // as it is, for the task to go on in if it comes back to this host.
-    const ended = async (task: string) => {
-      const r = await hub.call<"get_task", { task: Task }>("get_task", { task_id: task });
-      return r.ok ? isTerminal(r.task.state) : r.error === "not_found" ? "unknown" : null;
-    };
-    const look = {
-      // A folder is not taken away for a task the hub does not know: it may hold work nobody else has.
-      ended: async (task: string) => (await ended(task)) === true,
-      here: (task: string) => h.running().includes(task) || h.waiting().includes(task) || waits(at.tasksDir, task),
-      log,
-    };
-    await clearMail(at.tasksDir, { ...look, ended }).catch((e) => log(`clearing up: ${String(e).slice(0, 160)}`));
-    await clearLeft(at.tasksDir, {
-      ...look,
-      said: async (task, run, text) =>
-        (await hub.call("post", { agent: cfg.name, task_id: task, epoch: run, kind: "usage", text })).ok,
-    }).catch((e) => log(`clearing up: ${String(e).slice(0, 160)}`));
+    // And what is here of tasks that no run here will go on with, once they have ended: until then a task that was
+    // cut off here is kept as it is, to go on in if it comes back to this host.
+    await h.clearLeft().catch((e) => log(`clearing up: ${String(e).slice(0, 160)}`));
   };
   const tidyAgain = () => void tidy().finally(() => setTimeout(tidyAgain, 3_600_000).unref());
   tidyAgain();

@@ -664,6 +664,32 @@ describe("a task's copy", () => {
     expect((await share(second)).ahead).toBe(3);
   });
 
+  it("knows its own commits on the remote after a push whose end it did not see, and nobody else's", async () => {
+    const w = world(),
+      work = await prepare(w.project, "T-3", join(w.top, "task"));
+    let kept = "";
+    const save = () => void (kept = JSON.stringify(work));
+    writeFileSync(join(work.dir, "a.txt"), "a\n");
+    sh(work.dir, "add", "-A");
+    sh(work.dir, "commit", "-q", "-m", "one");
+    await share(work, undefined, save);
+    // The host was stopped as the push had arrived: what is written down is from before it.
+    const again = JSON.parse(kept) as typeof work;
+    expect([again.shared, Object.keys(again.sending!)]).toEqual([{}, ["hypha/t-3"]]);
+    sh(again.dir, "commit", "-q", "--amend", "-m", "one, said better");
+    const now = await share(again);
+    expect([again.shared, again.sending]).toEqual([now.heads, undefined]);
+    expect(sh(w.remote, "log", "-1", "--format=%s", "hypha/t-3").trim()).toBe("one, said better");
+    // Another machine's commit there is still never replaced.
+    const late = JSON.parse(kept) as typeof work;
+    sh(w.checkout, "fetch", "-q", "origin", "hypha/t-3");
+    sh(w.checkout, "checkout", "-q", "-b", "theirs", "FETCH_HEAD");
+    commit(w.checkout, "b.txt", "b\n");
+    sh(w.checkout, "push", "-q", "origin", "theirs:hypha/t-3");
+    await expect(share(late)).rejects.toThrow();
+    expect(late.shared).toEqual({});
+  });
+
   it("gives the person's checkout the branch without touching their work tree", async () => {
     const w = world(),
       work = await prepare(w.project, "T-16", join(w.top, "tasks", "T-16"));

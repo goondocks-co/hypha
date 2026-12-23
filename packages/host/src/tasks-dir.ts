@@ -1,5 +1,5 @@
 // Which folder a host keeps its tasks in. Every hub, and every workspace of one, counts its tasks from T-1, and
-// what is kept here of a task (its folder, waiting.ts, going.ts, mail.ts, its lead's log) goes by that name. A
+// what is kept here of a task (its folder, its record, its lead's log) goes by that name. A
 // machine that is linked to another hub therefore keeps the new one's tasks in a folder of their own, and finds the
 // old one's as it left them when it is linked back.
 //
@@ -77,13 +77,13 @@ export function tasksDirOf(stateDir: string, owner: Owner): string {
 }
 
 /**
- * The folders here that hold unfinished tasks of other hubs than the one `dir` is for, or what arrived for one. Only
+ * The folders here that hold unfinished tasks of other hubs than the one `dir` is for, or a record of one. Only
  * told: it never throws.
  */
 export function leftElsewhere(stateDir: string, dir: string): string[] {
   const holds = (d: string) => {
     try {
-      return readdirSync(d).some((n) => /^T-\d+(?:\.mail\.json)?$/.test(n));
+      return readdirSync(d).some((n) => /^T-\d+(?:\.(?:mail\.)?json)?$/.test(n));
     } catch {
       return false; // not a folder, or not to be read now
     }

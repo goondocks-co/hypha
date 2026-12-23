@@ -10,15 +10,12 @@ import type { Remotes } from "./remotes";
 import { offerDecided, type Hub } from "./hub";
 import { programs } from "./reads";
 import { forProject } from "./secrets";
-import type { Outcome, Place, Run, Settings } from "./runner";
+import { clearLeft, type Outcome, type Place, type Run, type Settings } from "./runner";
 import type { Sandbox } from "./sandbox";
 import { forgetOld } from "./logs";
-import * as going from "./going";
-import * as mail from "./mail";
-import type { Going } from "./going";
-import * as waiting from "./waiting";
+import * as record from "./record";
+import type { Rec } from "./record";
 import { VERSION } from "./version";
-import type { Waiting } from "./waiting";
 
 export interface Deps {
   cfg: Config;
@@ -60,7 +57,7 @@ export interface Deps {
   cannot?: Pick<Remotes, "git" | "unpushed" | "cannotPush" | "pushed" | "noPullRequest"> &
     Partial<Pick<Remotes, "sure">>;
   /** Run a task from an offer, or (`waited`) take one up again that waited here when the host stopped. */
-  start(s: Settings, taskId: string, waited?: Waiting): Run;
+  start(s: Settings, taskId: string, waited?: boolean): Run;
   /** Folders the host keeps: tasks' copies, and secrets. */
   tasksDir: string;
   secretsDir: string;
@@ -99,12 +96,15 @@ export interface Host {
   /** Offers already read here but still waiting for a place. */
   waitingTasks(): ({ task: string } & TaskPreview)[];
   /**
-   * Take up again the tasks that waited here when this host last stopped, or lost the hub: each is written
-   * down in its folder (waiting.ts). Then ask for the tasks it was cut off from at work and still holds
-   * (going.ts), without waiting for them to be offered again. Asked when the host starts and now and then
-   * after; one already taken up is left alone.
+   * Take up again the tasks that waited here when this host last stopped, or lost the hub, by what is written
+   * down of them (record.ts). Then ask for the tasks it was cut off from and still holds, without waiting for them
+   * to be offered again. Asked when the host starts and now and then after; one already taken up is left alone.
    */
   restore(): Promise<void>;
+  /** Is this task running here, held for room, or waiting to be taken up again? */
+  here(task: string): boolean;
+  /** Clear up what is here of tasks that have ended (runner.ts). Done when the host starts and each hour. */
+  clearLeft(): Promise<string[]>;
   /**
    * True when no task is at work, held for room, or being decided at this moment: a host may stop without
    * ending anything. A parked task does not count: it is written down, and is taken up again after a stop.
@@ -160,8 +160,11 @@ export function host(d: Deps): Host {
       load = (a: Account) => [...on.values()].filter((x) => x === id(a)).length;
     // A task that was cut off at work here goes on with the account its session is on, while that one may
     // still be used: a session is continued only from the folder it was begun in.
-    const left = going.one(d.tasksDir, taskId),
-      was = left?.harness === s.driver.name && left.account ? all.find((x) => keyOf(x) === keyOf(left.account!)) : null;
+    const left = record.look(d.tasksDir, taskId),
+      was =
+        record.atWork(left) && left.harness === s.driver.name && left.account
+          ? all.find((x) => keyOf(x) === keyOf(left.account!))
+          : null;
     const a =
       was ?? [...all].sort((x, y) => load(x) - load(y) || (began.get(id(x)) ?? 0) - (began.get(id(y)) ?? 0))[0]!;
     on.set(taskId, id(a));
@@ -324,7 +327,7 @@ export function host(d: Deps): Host {
       }),
   });
 
-  function begin(id: number | null, taskId: string, settings: Settings, waited?: Waiting) {
+  function begin(id: number | null, taskId: string, settings: Settings, waited = false) {
     // A task taken up again has its account already: the one its session was begun on (see `restore`).
     if (!waited) account(taskId, settings);
     const r = d.start(settings, taskId, waited);
@@ -393,8 +396,9 @@ export function host(d: Deps): Host {
     if (noGit) return no(`\`${cfg.name}\` cannot run git, which every task begins with: ${noGit}`);
     // A task that was cut off at work here, and whose session the hub still has on this host, goes on in that
     // session (runner.ts): so it is led by the harness the session is in, while that one can still lead it.
-    const left = task.session?.host === cfg.name ? going.one(d.tasksDir, taskId) : null;
-    const choose = (say = true) => fit(task, left?.harness, true, say),
+    const left = task.session?.host === cfg.name ? record.look(d.tasksDir, taskId) : null,
+      harness = record.atWork(left) ? left.harness : undefined;
+    const choose = (say = true) => fit(task, harness, true, say),
       settings = await choose();
     if ("no" in settings) return no(settings.no);
     if (busy() < cfg.limits.tasks) {
@@ -539,18 +543,18 @@ export function host(d: Deps): Host {
   }
 
   /**
-   * Work this host was cut off from (going.ts) that the hub still has as this host's, by the epoch the run
-   * that was cut off held it by: the host was killed, or stopped for a new version of itself, and is back
-   * before that run's lease has run out. It is asked for now. The hub gives it again with a new epoch, and the
-   * run goes on in the folder and the session it was in; waiting for the lease to run out and the task to be
-   * offered again took up to two minutes, with nothing at work. Asked once for each: a task the hub has
-   * offered again, given to someone else or ended is dealt with as it always was, and so is every task on
+   * A task this host was cut off from that the hub still has as this host's: the host was killed, or stopped for a
+   * new version of itself, and is back before that run's lease has run out. It is asked for now, by the epoch the hub
+   * has it by: a host may have stopped as the hub gave it the task, and not know that one. The hub gives it again
+   * with a new epoch, and the run goes on in the folder and the session it was in; waiting for the lease to run out
+   * and the task to be offered again took up to two minutes, with nothing at work. Asked once for each: a task the
+   * hub has offered again, given to someone else or ended is dealt with as it always was, and so is every task on
    * a hub that does not take a claim by its epoch.
    */
-  async function takeUp(g: Going): Promise<void> {
-    const id = g.task;
-    if (g.epoch === undefined || lookedAt.has(id) || restoring.has(id)) return;
-    if (runs.has(id) || queue.some((q) => q.taskId === id) || waiting.waits(d.tasksDir, id)) return;
+  async function takeUp(rec: Rec): Promise<void> {
+    const id = rec.task;
+    if (rec.stands === "over" || lookedAt.has(id) || restoring.has(id)) return;
+    if (runs.has(id) || queue.some((q) => q.taskId === id) || record.waits(rec)) return;
     restoring.add(id);
     try {
       const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: id });
@@ -558,52 +562,55 @@ export function host(d: Deps): Host {
       if (!got.ok) return;
       const { task } = got;
       if (isTerminal(task.state) || task.stopBy !== null) return;
-      if (task.lease?.holder !== cfg.name || task.lease.epoch !== g.epoch) return;
+      if (task.lease?.holder !== cfg.name) return;
+      const { epoch } = task.lease;
       if (!cfg.available || d.cannot?.git() || !(await d.hub.takes?.("claim", "epoch"))) return;
       // Its session is continued only on the account it was begun on, and before the accounts have been
       // looked for only the default one is known.
-      if (g.account?.dir) await d.accountsAsked?.();
-      const settings = await fit(task, g.harness, true);
+      if (rec.account?.dir) await d.accountsAsked?.();
+      const settings = await fit(task, rec.harness, true);
       // Why it cannot go on here is said when it is offered again, to the people waiting on it.
       if ("no" in settings) return;
       if (runs.has(id) || queue.some((q) => q.taskId === id)) return;
-      settings.again = g.epoch;
-      d.log(`${id} was cut off at work here and is still this host's: it is asked for now`);
+      settings.again = epoch;
+      d.log(`${id} was cut off here and is still this host's: it is asked for now`);
       if (busy() < cfg.limits.tasks) begin(null, id, settings);
       else queue.push({ id: null, taskId: id, settings });
       changed();
     } catch (e) {
       lookedAt.delete(id); // Nothing was learned: it is asked again the next time round.
-      d.log(`${id} was cut off at work here, and the hub could not be asked for it yet: ${String(e).slice(0, 160)}`);
+      d.log(`${id} was cut off here, and the hub could not be asked for it yet: ${String(e).slice(0, 160)}`);
     } finally {
       restoring.delete(id);
     }
   }
+
+  const here = (task: string) =>
+    runs.has(task) || queue.some((q) => q.taskId === task) || record.waits(record.look(d.tasksDir, task));
 
   async function restore(): Promise<void> {
     const old = forgetOld(d.tasksDir);
     if (old) d.log(`took away ${old} file${old === 1 ? "" : "s"} of tasks nothing was written about for a month`);
     // A wait first: it takes no place, and a part of it that was at work here needs one.
     await restoreWaits();
-    for (const g of going.all(d.tasksDir)) await takeUp(g);
+    for (const rec of record.all(d.tasksDir)) await takeUp(rec);
   }
 
   async function restoreWaits(): Promise<void> {
-    const kept = waiting.all(d.tasksDir).filter((w) => !runs.has(w.task.id));
+    const kept = record.all(d.tasksDir).filter(record.waits);
     if (kept.some((w) => w.account)) await d.accountsAsked?.();
     for (const w of kept) {
-      const id = w.task.id;
+      const id = w.task;
       if (runs.has(id) || restoring.has(id)) continue;
       restoring.add(id);
       try {
-        const settings = await fit(w.task, w.harness);
+        const settings = await fit(w.wait.task, w.harness);
         if (!("no" in settings)) {
           beyond.delete(id);
           // It goes on with the account it began on: a session is continued only from the folder it was begun
           // in. When the owner has unticked that account since, or it is signed out, the task goes on with
           // another in a new session, told what the old one knew. With none to go to it keeps its own, and
           // the harness says what is wrong when the turn is made.
-          let rec = w;
           if (w.account) {
             const usable = d.accounts?.(w.harness),
               same = usable?.find((a) => keyOf(a) === keyOf(w.account!));
@@ -612,8 +619,7 @@ export function host(d: Deps): Host {
               if (same) on.set(id, accountId(same));
             } else {
               account(id, settings);
-              const { session: _gone, ...rest } = w;
-              rec = rest;
+              record.open(d.tasksDir, id, d.log).must({ session: undefined, account: settings.account });
               d.log(
                 `${id} waited on ${w.harness}'s ${w.account.name} account, which is not ticked or not signed in now: it goes on in a new session on the ${settings.account?.name} account`,
               );
@@ -621,7 +627,7 @@ export function host(d: Deps): Host {
           }
           // It comes back as it stopped: parked, with no place taken until it has something to go on with.
           parked.add(id);
-          begin(null, id, settings, rec);
+          begin(null, id, settings, true);
           changed();
           continue;
         }
@@ -635,7 +641,7 @@ export function host(d: Deps): Host {
           result: `This task waited on \`${cfg.name}\`, which cannot go on with it now: ${settings.no}`,
         });
         if (said.ok || offerDecided(said)) {
-          waiting.drop(d.tasksDir, id);
+          record.open(d.tasksDir, id, d.log).must({ stands: "over", wait: undefined, mail: [] });
           d.log(`${id} waited here and cannot go on: ${settings.no} Its folder is kept: ${w.work.root}`);
         } else if (!beyond.has(id))
           d.log(`${id} waited here and cannot go on, and the hub was not told: ${said.message}`);
@@ -657,6 +663,18 @@ export function host(d: Deps): Host {
       [...runs].map(([task, { run, preview }]) => ({ task, parked: parked.has(task), ...run.info(), ...preview })),
     waitingTasks: () => queue.map(({ taskId, settings }) => ({ task: taskId, ...preview(settings) })),
     restore,
+    here,
+    clearLeft: () =>
+      clearLeft(d.tasksDir, {
+        ended: async (task) => {
+          const r = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: task });
+          return r.ok ? isTerminal(r.task.state) : r.error === "not_found" ? "unknown" : null;
+        },
+        here,
+        said: async (task, epoch, text) =>
+          (await d.hub.call("post", { agent: cfg.name, task_id: task, epoch, kind: "usage", text })).ok,
+        log: d.log,
+      }),
     // A parked run is not in the way of a stop: it is written down, and this host takes it up again.
     quiet: () => !busy() && !queue.length && !taking,
     idle: () => (runs.size || queue.length ? new Promise((r) => quiet.push(r)) : Promise.resolve()),
@@ -694,14 +712,18 @@ export function host(d: Deps): Host {
                 const r = runs.get(about)?.run;
                 // A task that waits here and has not been taken up again yet (the host has just started, or
                 // the hub could not be reached): what arrives for it stays unread at the hub until it has.
-                if (!r && waiting.waits(d.tasksDir, about)) {
+                if (!r && record.waits(record.look(d.tasksDir, about))) {
                   void restore();
                   continue;
                 }
                 // An answer to a task with no run here, as one that was cut off and is yet to go on, is written
                 // down for its next run. It is not left at the hub: while an answer is unread there, or the end
                 // of a task a lead opened, the hub offers the task to nobody. That end the lead asks for itself.
-                if (!r && item.kind === "answer") mail.add(d.tasksDir, about, item);
+                if (!r && item.kind === "answer") {
+                  const kept = record.open(d.tasksDir, about, d.log),
+                    { mail } = kept.now;
+                  if (!mail.some((x) => x.id === item.id)) kept.must({ mail: [...mail, item] });
+                }
                 // An offer held for room, or a run yet to be recovered, can still read this mail.
                 if (!r && item.kind === "message") {
                   const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: about });

@@ -7,6 +7,12 @@ release they lead to.
 
 ## Unreleased
 
+- A host that is stopped or killed at any moment goes on with its tasks where they were. It used to wait up to two
+  minutes for a task it was stopped with just as it began, and could leave a finished task's folder behind.
+- A task's later commits reach the remote again when its host was stopped just as it had pushed. They stayed on that
+  machine before, though the task said it was done.
+- A connection that drops while a task reports its result or asks its question no longer fails the task.
+
 ## v0.20.1 — 2026-12-22
 
 [Full notes](docs/releases/v0.20.1.md)

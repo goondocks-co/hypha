@@ -49,6 +49,12 @@ export interface Work {
   resumed: boolean;
   /** Where each of the task's branches was on the remote when this host last looked or pushed. */
   shared: Record<string, string>;
+  /**
+   * What a push that was begun would put there, until it is known that it did: written down before the push, so that
+   * a host that was stopped, or a line that broke, before the remote's word came does not take its own commits there
+   * for another machine's.
+   */
+  sending?: Record<string, string>;
 }
 
 export class GitError extends Error {
@@ -543,6 +549,7 @@ const fetching = (refs: string[]) => ["fetch", "--quiet", "--progress", "--no-ta
  * branch begins at the first one's tip, and all of them are in the lead's copy as `origin/<branch>`.
  * What it asks of the remote is asked once more when the connection failed or went quiet, once for the whole
  * copy: `again` is told why first. A remote that said no is not asked again.
+ * `cut`: a host stopped here while it made one, so what is set aside is the last that was whole.
  */
 export async function prepare(
   p: Project,
@@ -552,7 +559,9 @@ export async function prepare(
   base?: string,
   again?: (why: string) => void,
   checkpoint?: Task["checkpoint"],
+  cut = false,
 ): Promise<Work> {
+  if (cut) putBack(root);
   // A copy left here by an earlier run of this task may hold commits that reached nowhere else. It is set
   // aside, what it has is brought into the new copy, and it is removed only when the new copy is whole.
   const before = existsSync(join(root, "work")) ? `${root}.before` : null;
@@ -581,6 +590,14 @@ export async function prepare(
   // to have this one removed. Until here it stands, for an earlier one that was put back.
   rmSync(root + LEFT, { force: true });
   return work;
+}
+
+/** Undo a copy that was cut off as it was made: the one it was to replace is where it was again. */
+export function putBack(root: string): void {
+  const before = `${root}.before`;
+  if (!existsSync(before)) return;
+  remove(root);
+  renameSync(before, root);
 }
 
 async function copy(
@@ -821,12 +838,15 @@ export async function collect(w: Work): Promise<Progress> {
 /**
  * Put the task's branches on the remote, so the work outlives this machine. Returns what is there afterwards.
  * A branch is replaced only if the remote still has what this host last put there: if another machine has
- * taken the task over and moved it on, git refuses, and this throws.
+ * taken the task over and moved it on, git refuses, and this throws. `save` writes the work down.
  */
-export async function share(w: Work, mayPush = () => true): Promise<Progress> {
-  const now = await collect(w),
-    moved = Object.entries(now.heads).filter(([b, sha]) => w.shared[b] !== sha);
+export async function share(w: Work, mayPush = () => true, save = () => {}): Promise<Progress> {
+  const now = await collect(w);
+  await arrived(w);
+  const moved = Object.entries(now.heads).filter(([b, sha]) => w.shared[b] !== sha);
   if (moved.length && mayPush()) {
+    w.sending = Object.fromEntries(moved);
+    save();
     await during(
       await tryGit(w.hostGit, ["remote", "get-url", "origin"]),
       git(
@@ -843,9 +863,25 @@ export async function share(w: Work, mayPush = () => true): Promise<Progress> {
         600_000,
       ),
     );
-    for (const [b, sha] of moved) w.shared[b] = sha;
+    Object.assign(w.shared, w.sending);
+    delete w.sending;
   }
   return now;
+}
+
+/** Look on the remote for what a push that was cut off was sending. What is there is counted as shared. */
+export async function arrived(w: Work): Promise<void> {
+  if (!w.sending) return;
+  const there = await during(
+    await tryGit(w.hostGit, ["remote", "get-url", "origin"]),
+    git(w.hostGit, ["ls-remote", "--heads", "origin", ...Object.keys(w.sending).map((b) => `refs/heads/${b}`)], 60_000),
+  );
+  for (const l of there.split("\n").filter(Boolean)) {
+    const [sha, ref] = l.split("\t"),
+      b = ref!.replace("refs/heads/", "");
+    if (w.sending[b] === sha) w.shared[b] = sha!;
+  }
+  delete w.sending;
 }
 
 /** Is a pull request open on the remote from where the task's branch is now? Only remotes that list them as refs can say. */

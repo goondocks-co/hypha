@@ -6,6 +6,7 @@ Changes arrive as pull requests to `main`. The checks must pass on Linux, macOS 
     bun install
     bun run check          # types in every package
     bun run test           # every package's tests
+    (cd packages/host && bun run test:stops)   # after a change to how a host runs tasks: it is killed after each step
     bun run format:check   # `bun run format` rewrites what it names
 
 What you need for these is in "Working on it" in the [README](README.md). No Cloudflare or Slack account is
