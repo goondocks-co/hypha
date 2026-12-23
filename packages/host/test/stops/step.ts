@@ -3,7 +3,7 @@
 // never hears that the hub did what it was told: the line broke before the reply came.
 // With STOP_FULL the disk is full instead: the change named does not happen, nor any after it, and the kill comes at the
 // hub's next reply, so that whatever the host went on to do with nothing written down is what it wakes up to.
-// With STOP_ONCE only that one change fails, and the host goes on: a disk that had room again, a file that was held.
+// With STOP_ONCE only that one change fails, and the host goes on: a disk that had room again a moment later.
 import { appendFileSync } from "node:fs";
 
 const times = new Map<string, number>();
@@ -14,7 +14,7 @@ export function room(what: string): void {
   if (process.env.STOP_ONCE && `${what} #${n}` === process.env.STOP_AT) {
     times.set(what, n);
     appendFileSync(process.env.STOP_STEPS!, process.env.STOP_AT + "\n");
-    throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
   }
   if (!process.env.STOP_FULL) return;
   full ||= `${what} #${(times.get(what) ?? 0) + 1}` === process.env.STOP_AT;

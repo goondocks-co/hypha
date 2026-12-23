@@ -13,6 +13,9 @@
 // turn that was given it has ended well: the hub forgets an item then, and a lead reads only between its turns.
 // Given twice is better than not at all.
 //
+// A change that cannot be written is a stop like any other. The run that made it goes no further, and what is on the
+// disk is taken up again: so there is one way back from everything, and one test for it (stops.test.ts).
+//
 // While a task runs here only its run changes its record (runner.ts). Otherwise the host does (host.ts).
 import {
   closeSync,
@@ -104,7 +107,10 @@ const whole = (x: InboxItem | null) =>
 
 function sense(r: Rec | null, task: string): r is Rec {
   if (r?.v !== 1 || r.task !== task || !Array.isArray(r.mail) || !r.mail.every(whole)) return false;
-  if (r.work && (typeof r.work.dir !== "string" || typeof r.work.root !== "string")) return false;
+  const { work: w, usage: u } = r;
+  if (w && ![w.dir, w.root, w.hostGit, w.branch, w.base, w.baseAt].every((x) => typeof x === "string")) return false;
+  if (w && !(Array.isArray(w.from) && typeof w.shared === "object" && w.shared)) return false;
+  if (u ? typeof u.run !== "number" || !Array.isArray(u.counted) : r.unsaid) return false;
   if (r.stands === "work" || r.stands === "wait")
     if (!r.work || typeof r.harness !== "string" || typeof r.epoch !== "number") return false;
   if (r.stands === "wait")
@@ -117,7 +123,21 @@ function sense(r: Rec | null, task: string): r is Rec {
   return r.stands === undefined || ["copying", "work", "over", "gone"].includes(r.stands);
 }
 
-const write = (f: string, text: string) => {
+/**
+ * What a change of a name in this folder did is on the disk. Windows has no such thing to ask for: it writes a name
+ * through its own journal.
+ */
+export const syncFolder = (path: string): void => {
+  if (process.platform === "win32") return;
+  const dir = openSync(path, "r");
+  try {
+    fsyncSync(dir);
+  } finally {
+    closeSync(dir);
+  }
+};
+
+const put = (f: string, text: string) => {
   mkdirSync(join(f, ".."), { recursive: true, mode: 0o700 });
   writeFileSync(`${f}.tmp`, text, { mode: 0o600 });
   // On the disk before it takes the name, so that a machine that loses its power has the one or the other.
@@ -128,20 +148,27 @@ const write = (f: string, text: string) => {
     closeSync(fd);
   }
   renameSync(`${f}.tmp`, f);
-  // And the name with it. Windows has no such thing to ask for: it writes a name through its own journal.
-  if (process.platform === "win32") return;
-  const dir = openSync(join(f, ".."), "r");
-  try {
-    fsyncSync(dir);
-  } finally {
-    closeSync(dir);
-  }
+  syncFolder(join(f, ".."));
+};
+/** A program that looks through new files (a scanner, a backup) may hold one for a moment, on Windows above all. */
+const write = (f: string, text: string) => {
+  for (let ms = 10; ; ms *= 2)
+    try {
+      return put(f, text);
+    } catch (e) {
+      if (ms > 160 || !["EBUSY", "EPERM", "EACCES"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    }
 };
 
 /** One task's record, held by whoever may change it. */
 export class Kept {
   private gone = false;
   private closed = false;
+  /** Why the last change could not be written, when it could not. */
+  broken: string | undefined;
+  /** Told so at once: whoever goes by this record goes no further. */
+  onBroken: (() => void) | undefined;
   constructor(
     private readonly tasksDir: string,
     readonly task: string,
@@ -158,30 +185,31 @@ export class Kept {
     return next;
   }
   /**
-   * Change it. It throws when that cannot be written, and nothing has changed then. Whatever is done next that a host
-   * which stops could not find out by itself (a claim, a push, a copy replaced, a lead begun, the hub told that
-   * something was read) is done only after this.
+   * Change it. What a host that stops could not find out by itself (a claim, a push, a copy replaced, a lead begun, the
+   * hub told that something was read) is done only after this. When it cannot be written this throws, and the record
+   * takes no more changes: it says what is on the disk, and the task goes on from there in another run.
    */
   must(change: Change): void {
     if (this.gone) return;
-    if (this.closed) throw new Error("the run that held it has ended");
+    if (this.closed) throw new Error(this.broken ?? "the run that held it has ended");
     const next = this.with(change);
-    write(fileOf(this.tasksDir, this.task), JSON.stringify(next));
+    try {
+      write(fileOf(this.tasksDir, this.task), JSON.stringify(next));
+    } catch (e) {
+      this.closed = true;
+      this.broken = `nothing can be written down here: ${String(e).slice(0, 160)}`;
+      this.log(`${this.task} ${this.broken}`);
+      this.onBroken?.();
+      throw e;
+    }
     this.rec = next;
   }
-  /**
-   * Change it if that can be written now. When it cannot, nothing has changed, here either: what this says is always
-   * what is on the disk. Only for what has already happened, where a host that stops now finds the step before and does
-   * it again. Was it written?
-   */
-  note(change: Change): boolean {
-    if (this.closed) return false;
+  /** The same for what has already happened, where there is nothing to hold back: the run ends all the same. */
+  note(change: Change): void {
     try {
       this.must(change);
-      return true;
-    } catch (e) {
-      this.log(`${this.task} could not write down how it stands: ${String(e).slice(0, 160)}`);
-      return false;
+    } catch {
+      // Said above, or no run holds it any more.
     }
   }
   /**
@@ -206,7 +234,9 @@ export class Unusable extends Error {}
 /** Files a version before 0.20.2 kept of a task, in its folder and beside it. This one does not read them. */
 const BEFORE = (tasksDir: string, task: string) => [
   join(tasksDir, `${task}.mail.json`),
-  ...["waiting.json", "going.json", "usage.json"].map((n) => join(tasksDir, task, n)),
+  ...[task, `${task}.before`].flatMap((d) =>
+    ["waiting.json", "going.json", "usage.json"].map((n) => join(tasksDir, d, n)),
+  ),
 ];
 
 /**
@@ -276,7 +306,7 @@ export function unusable(tasksDir: string, log: (text: string) => void): { task:
       } catch {
         // Written over by the next change, or taken away at the next look.
       }
-  for (const task of new Set(names.flatMap((n) => /^(T-\d+)(?:\.json|\.mail\.json)?$/.exec(n)?.[1] ?? [])))
+  for (const task of new Set(names.flatMap((n) => /^(T-\d+)(?:\.json|\.mail\.json|\.before)?$/.exec(n)?.[1] ?? [])))
     try {
       open(tasksDir, task, log);
     } catch (e) {

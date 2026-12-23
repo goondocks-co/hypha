@@ -2448,14 +2448,18 @@ describe("a task that was cut off at work", () => {
     const letter = item("message", { from: "pat", text: "Mind the README." }, 8);
     expect(() => r.deliver(letter)).toThrow();
     rmSync(inTheWay(w), { recursive: true });
-    r.deliver(letter);
-    expect(letters(w)).toEqual([8]);
-    await r.done;
+    // Nor is one that comes after it taken in without it: this run has ended, and the next is given both.
+    expect(() => r.deliver({ ...letter, id: 9 })).toThrow();
+    expect((await r.done).ended).toBe("lost");
+    expect(letters(w)).toEqual([]);
   });
 
-  it("waits for the disk before it goes on, and leaves what arrives meanwhile unread at the hub", async () => {
-    // Nothing can be written as the lead begins to wait.
-    const d = harness([say("VERDICT: blocked\\nQUESTION: Tabs or spaces?"), say("VERDICT: done")]);
+  it("ends when nothing can be written down, as if its host had stopped, and the next run goes on from there", async () => {
+    // Nothing can be written as the lead begins to wait. What arrives meanwhile stays unread at the hub.
+    const d = harness([
+      `echo 'SESSION s-7'; ${say("VERDICT: blocked\\nQUESTION: Tabs or spaces?")}`,
+      say("VERDICT: done"),
+    ]);
     const asks = {
       ask_human: () => {
         mkdirSync(inTheWay(w));
@@ -2465,14 +2469,16 @@ describe("a task that was cut off at work", () => {
     const w = world(d, hub({ ...claimed(1, null), ...asks }).h),
       r = run(w.settings, "T-1"),
       spaces = item("answer", { by: "person:U1", text: "Spaces." }, 4);
-    await until(() => w.logs.some((l) => l.includes("The task waits for that")));
-    expect(kept(w)?.stands).toBe("work");
+    expect(await r.done).toMatchObject({
+      ended: "lost",
+      detail: expect.stringContaining("nothing can be written down here"),
+    });
     expect(() => r.deliver(spaces)).toThrow();
+    expect(kept(w)).toMatchObject({ stands: "work", session: "s-7", mail: [] });
     rmSync(inTheWay(w), { recursive: true });
-    await until(() => kept(w)?.stands === "wait");
-    r.deliver(spaces);
-    expect(kept(w)).toMatchObject({ stands: "wait", wait: { question: "Tabs or spaces?" }, mail: [{ id: 4 }] });
-    expect((await r.done).ended).toBe("completed");
+    const next = run({ ...w.settings, hub: hub(claimed(2, here)).h }, "T-1");
+    next.deliver(spaces);
+    expect((await next.done).ended).toBe("completed");
     expect(d.prompts[1]).toContain("Spaces.");
   }, 30_000);
 
@@ -2487,8 +2493,7 @@ describe("a task that was cut off at work", () => {
     rmSync(inTheWay(w), { recursive: true });
     const full = () => (mkdirSync(inTheWay(w)), claimed(1, null).claim({ task_id: "T-1" }));
     const d = harness([say("VERDICT: done")]);
-    const short = { leaseMs: 1_000, renewEveryMs: 200 };
-    const out = await run({ ...w.settings, ...short, driver: d, hub: hub({ claim: full as never }).h }, "T-1").done;
+    const out = await run({ ...w.settings, driver: d, hub: hub({ claim: full as never }).h }, "T-1").done;
     expect([out.ended, d.prompts.length, out.detail]).toEqual([
       "lost",
       0,
@@ -2584,54 +2589,41 @@ describe("a task that was cut off at work", () => {
     expect([of("ask_human").length, d.prompts[1]?.includes("Spaces.")]).toEqual([1, true]);
   }, 30_000);
 
-  it("gives no result while the disk takes nothing, and has sent its work when it does", async () => {
-    const { h, of } = hub(claimed(1, null)),
-      d = harness([`${commitAndSay("Made it.\\nVERDICT: done")}`]),
-      w = world(d, h),
-      must = record.Kept.prototype.must;
-    let full = true;
-    const failing = spyOn(record.Kept.prototype, "must").mockImplementation(function (this: record.Kept, to) {
-      if (full && (to.usage || to.work?.sent)) throw new Error("ENOSPC");
-      must.call(this, to);
-    });
-    try {
-      const r = run(w.settings, "T-1");
-      await until(() => w.logs.some((l) => l.includes("The task waits for that")));
+  it("tells the hub nothing that is not written down, and says nothing of the remote when it is the disk that failed", async () => {
+    for (const what of ["usage", "work"] as const) {
+      const pushed: unknown[] = [],
+        { h, of } = hub(claimed(1, null)),
+        w = world(harness([commitAndSay("Made it.\\nVERDICT: done")]), h, { pushed: (why) => pushed.push(why) }),
+        must = record.Kept.prototype.must,
+        full = spyOn(record.Kept.prototype, "must").mockImplementation(function (this: record.Kept, to) {
+          if (what === "usage" ? to.usage : to.work?.sent) mkdirSync(inTheWay(w), { recursive: true });
+          must.call(this, to);
+        });
+      try {
+        expect((await run(w.settings, "T-1").done).ended).toBe("lost");
+      } finally {
+        full.mockRestore();
+      }
       expect(of("complete")).toEqual([]);
-      full = false;
-      expect((await r.done).ended).toBe("completed");
-    } finally {
-      failing.mockRestore();
+      expect(of("post").filter((p) => p.kind === "usage" || /push/.test(p.text))).toEqual([]);
+      if (what === "work") expect([pushed, sh(w.remote, "for-each-ref", "refs/heads/hypha")]).toEqual([[], ""]);
+      // All of it is there for the next run.
+      expect(sh(join(w.settings.tasksDir, "T-1", "work"), "log", "-1", "--format=%s").trim()).toBe("add made.txt");
     }
-    expect(of("complete")[0].result).toContain("1 commit ahead of `main`, on the remote");
-    expect(existsSync(join(w.settings.tasksDir, "T-1"))).toBe(false);
   }, 30_000);
 
-  it("says no more of its use than is written down, and nothing of the remote when it is the disk that failed", async () => {
-    const pushed: unknown[] = [],
-      { h, of } = hub(claimed(1, null)),
-      d = harness([`${commitAndSay("half")} && sleep 0.4`, say("VERDICT: done")]),
-      w = world(d, h, { usageEveryMs: 20, pushed: (why) => pushed.push(why) }),
-      must = record.Kept.prototype.must;
-    let full = true;
-    const failing = spyOn(record.Kept.prototype, "must").mockImplementation(function (this: record.Kept, to) {
-      if (full && (to.usage || to.work?.sent)) throw new Error("ENOSPC");
-      must.call(this, to);
-    });
-    const used = () => of("post").filter((p) => p.kind === "usage");
-    try {
-      const r = run(w.settings, "T-1");
-      await until(() => w.logs.some((l) => l.includes("could not push the branch")));
-      await until(() => w.logs.some((l) => l.includes("The task waits for that")));
-      await Bun.sleep(100);
-      expect([used(), kept(w)?.usage, pushed]).toEqual([[], undefined, []]);
-      full = false;
-      expect((await r.done).ended).toBe("completed");
-    } finally {
-      failing.mockRestore();
-    }
-    expect(JSON.parse(used().at(-1)!.text).reported.input).toBeGreaterThan(0);
-    expect(of("post").filter((p) => /push/.test(p.text) && p.kind !== "usage")).toEqual([]);
+  it("keeps the commits of the run before when its lead cannot be set up", async () => {
+    const { w, dir } = await cutOff(
+      harness([
+        "echo made > made.txt && git add -A && git commit -q -m 'add made.txt'; echo half > half.txt; echo 'SESSION s-7'; exec sleep 30",
+      ]),
+    );
+    const no = { ok: false, error: "invalid", message: "no" } as const;
+    const out = await run({ ...w.settings, hub: hub({ ...claimed(2, here), task_token: () => no }).h }, "T-1").done;
+    expect(out.ended).toBe("failed");
+    expect(existsSync(dir) || sh(w.checkout, "log", "-1", "--format=%s", "hypha/t-1").trim() === "add made.txt").toBe(
+      true,
+    );
   }, 30_000);
 
   it("begins nothing over a record that makes no sense or cannot be read", async () => {

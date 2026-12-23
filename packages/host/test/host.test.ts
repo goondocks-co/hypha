@@ -30,6 +30,17 @@ function keys(names: string[], projects: string[] | null = null) {
 const box = { name: "seatbelt" } as Sandbox;
 const offer = (taskId: string, id = 1): InboxItem => ({ id, agent: "mac", kind: "offer", taskId, body: {}, at: 0 });
 
+/** The rest of what is written down of a copy, which these tests do not look at. */
+const copied = {
+  task: "T-1",
+  resumed: false,
+  hostGit: "h",
+  branch: "b",
+  base: "main",
+  baseAt: "c",
+  from: [],
+  shared: {},
+};
 function setup(over: Partial<Deps> = {}, cfg: Partial<Config> = {}, tasks: Record<string, object> = {}) {
   const calls: { tool: string; args: any }[] = [],
     started: {
@@ -437,7 +448,7 @@ describe("a host", () => {
             harness,
             session: "s-7",
             account: at,
-            work: { task, root, dir } as never,
+            work: { ...copied, task, root, dir } as never,
           });
       };
       const codex = (name: string, dir: string | null) => ({ ...account(name, dir), harness: "codex" });
@@ -958,7 +969,7 @@ describe("a host", () => {
         epoch: 3,
         harness: "codex",
         session: "s-9",
-        work: { root: `/state/tasks/${id}`, dir: `/state/tasks/${id}/work` } as record.Rec["work"],
+        work: { root: `/state/tasks/${id}`, dir: `/state/tasks/${id}/work`, ...copied } as record.Rec["work"],
         wait: {
           task: {
             id,
@@ -1092,6 +1103,11 @@ describe("a host", () => {
         "T-3": { state: "completed", ...lease("mac") },
       },
     );
+    // The hub that does not say how it stands is asked again.
+    const call = s.d.hub.call;
+    s.d.hub.call = (async () => ({ ok: false, error: "invalid", message: "not now" })) as never;
+    await s.h.restore();
+    s.d.hub.call = call;
     for (let n = 0; n < 2; n++) await s.h.restore();
     expect(s.calls.filter((c) => c.tool === "complete").map((c) => c.args)).toEqual([
       expect.objectContaining({
@@ -1175,7 +1191,7 @@ describe("a host", () => {
         epoch: 4,
         harness: "codex",
         session: `s-${id}`,
-        work: { root, dir } as record.Rec["work"],
+        work: { root, dir, ...copied } as record.Rec["work"],
         ...more,
       });
   };
@@ -1186,7 +1202,9 @@ describe("a host", () => {
     for (const id of ["T-1", "T-2", "T-3", "T-4", "T-6", "T-7", "T-8"]) cutOff(tasksDir, id);
     // Stopped as it asked the hub for this one, and so with no work and no epoch written down.
     record.open(tasksDir, "T-5", () => {}).must({ stands: "copying" });
-    keepWait(tasksDir, "T-6", { work: { root: join(tasksDir, "T-6"), dir: join(tasksDir, "T-6", "work") } as never });
+    keepWait(tasksDir, "T-6", {
+      work: { root: join(tasksDir, "T-6"), dir: join(tasksDir, "T-6", "work"), ...copied } as never,
+    });
     const s = setup(
       { tasksDir },
       {},
@@ -1259,29 +1277,6 @@ describe("a host", () => {
     const more = answerFor("T-1", 7);
     expect(await s.h.take([more])).toEqual([7]);
     expect(s.started[1]!.got).toEqual([more]);
-  });
-
-  it("leaves what follows something it could not take in unread with it, so that all of it comes in its order", async () => {
-    const s = setup(),
-      start = s.d.start;
-    let fails = 1;
-    s.d.start = (...a) => {
-      const r = start(...a);
-      return {
-        ...r,
-        deliver(item) {
-          if (fails && fails--) throw new Error("ENOSPC");
-          r.deliver(item);
-        },
-      };
-    };
-    await s.h.take([offer("T-1", 1), offer("T-2", 2)]);
-    const said: InboxItem = { ...answerFor("T-1", 5), kind: "message", body: { text: "And this." } },
-      other = answerFor("T-2", 6),
-      answer = answerFor("T-1", 7);
-    expect(await s.h.take([said, other, answer])).toEqual([6]);
-    expect(await s.h.take([said, answer])).toEqual([5, 7]);
-    expect(s.started.map((x) => x.got)).toEqual([[said, answer], [other]]);
   });
 
   it("asks for nothing a hub would not give: one that takes no claim by its epoch, a host taking no work, a full host", async () => {

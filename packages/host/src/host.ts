@@ -342,6 +342,8 @@ export function host(d: Deps): Host {
     void r.done.then((o: Outcome) => {
       d.log(`${taskId} ${o.ended}: ${o.detail.split("\n")[0]!.slice(0, 160)}`);
       if (o.ended === "failed") askAgain();
+      // It may still be this host's, as when nothing could be written down for a moment: the hub is asked once more.
+      if (o.ended === "lost") lookedAt.delete(taskId);
       runs.delete(taskId);
       on.delete(taskId);
       // A run can end while parked (it was stopped, or the host is going away): it is not coming back for a place.
@@ -607,8 +609,9 @@ export function host(d: Deps): Host {
     if (beyond.has(task) || runs.has(task)) return;
     try {
       const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: task }),
-        ended = got.ok && isTerminal(got.task.state),
-        lease = got.ok && !ended ? got.task.lease : null;
+        ended = got.ok && isTerminal(got.task.state);
+      if (!got.ok && got.error !== "not_found") return; // Asked again the next time round.
+      const lease = got.ok && !ended ? got.task.lease : null;
       if (lease?.holder === cfg.name) {
         const { epoch } = lease,
           said = await d.hub.call("complete", {
@@ -747,13 +750,8 @@ export function host(d: Deps): Host {
       try {
         // Mail can predate a reoffer. Start that run before giving it the earlier mail.
         const offered = new Set(items.filter((i) => i.kind === "offer").map((i) => i.taskId));
-        // What follows something that could not be taken in stays unread with it, and all of it comes again in its order:
-        // with the answer alone a lead could finish, and what was said before it would never be read.
-        const held = new Set<string>(),
-          of = (i: InboxItem) => String((i.kind === "result" && i.body.parent) || i.taskId);
         const later = (i: InboxItem) => Number(i.kind === "message" && offered.has(i.taskId));
         for (const item of [...items].sort((a, b) => later(a) - later(b))) {
-          if (held.has(of(item))) continue;
           try {
             if (item.kind === "offer" && item.taskId) {
               if (!(await consider(item.id, item.taskId))) continue;
@@ -796,7 +794,6 @@ export function host(d: Deps): Host {
             }
             done.push(item.id);
           } catch (e) {
-            held.add(of(item));
             d.log(`could not deal with ${item.kind} for ${item.taskId}: ${String(e)}`);
           }
         }

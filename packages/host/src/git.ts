@@ -19,6 +19,7 @@ import {
 import { isAbsolute, join } from "node:path";
 import type { Subprocess } from "bun";
 import { branchOf, isTerminal, type Task } from "@hypha/protocol";
+import { syncFolder } from "./record";
 import { endTree } from "./tree";
 
 export interface Project {
@@ -959,6 +960,7 @@ export function discard(root: string): string | null {
     return String((e as Error).message);
   }
   try {
+    syncFolder(join(root, "..")); // The name first: a machine that loses its power must not find a part under the old one.
     remove(old);
   } catch {
     // Emptied at the next clearing up.

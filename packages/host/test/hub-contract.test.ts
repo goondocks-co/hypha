@@ -267,7 +267,18 @@ describe(`the hub of ${HELD}, kept as text`, () => {
       epoch: 1,
       harness: "stand-in",
       session: "s-1",
-      work: { root, dir: join(root, "work") } as record.Rec["work"],
+      work: {
+        root,
+        dir: join(root, "work"),
+        task: "T-1",
+        resumed: false,
+        hostGit: "h",
+        branch: "b",
+        base: "main",
+        baseAt: "c",
+        from: [],
+        shared: {},
+      } as record.Rec["work"],
     });
     const hub: Hub = {
       async close() {},

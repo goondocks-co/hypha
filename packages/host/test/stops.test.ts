@@ -361,7 +361,12 @@ async function play(story: Story, at?: string, how?: How) {
     let passed = false;
     const ended = () => {
       const t = h.task();
-      if (killed && !passed && t.stopBy !== null && t.stopBy - STOP_GRACE_MS + 2_000 < h.c.now()) {
+      if (
+        (killed || how === "fails once") &&
+        !passed &&
+        t.stopBy !== null &&
+        t.stopBy - STOP_GRACE_MS + 2_000 < h.c.now()
+      ) {
         passed = true;
         h.later(STOP_GRACE_MS);
       }
@@ -394,6 +399,8 @@ async function play(story: Story, at?: string, how?: How) {
     const n = turns(),
       counted = h.read() / 10;
     if (n > story.turns + 2) wrong.push(`${n} turns where ${story.turns} do`);
+    // Where the run ended as nothing could be written, that may have been its use.
+    if (how === "fails once" && counted === n - 1) uncounted = 1;
     if (counted !== n - uncounted) wrong.push(`${counted} of ${n} turns counted, and ${uncounted} could not be`);
     if (h.asked() > (at ? 2 : 1)) wrong.push(`asked ${h.asked()} times`);
     return { wrong, killed, steps: readFileSync(stepsFile, "utf8").trim().split("\n"), log, refused: h.refused };
