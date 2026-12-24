@@ -4,7 +4,7 @@
 import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { sessionProcess } from "../../session/alive";
+import { owner } from "../../session/alive";
 import { VERSION } from "../../version";
 import main from "./guide/codex.md" with { type: "text" };
 import { powershell, sh } from "./hook-command";
@@ -16,18 +16,26 @@ const folder = (env: NodeJS.ProcessEnv) => env.CODEX_HOME || join(homedir(), ".c
 export const socket = (env: NodeJS.ProcessEnv) => join(folder(env), "app-server-control", "app-server-control.sock");
 
 /**
- * Codex started plainly runs the hooks of every session in one server of its own. Codex keeps that server's
- * number, and on Windows, where a hook cannot cheaply learn what started it, gives the server a variable.
- * Codex with `--no-daemon`, with settings on its command line, or led by another program has no part in it.
+ * Codex started plainly runs the hooks of every session in one server of its own, and writes down that server's
+ * number, under either of two names. The hook is that server's when the server is what started it: Codex with
+ * `--no-daemon`, with settings on its command line, or led by another program runs its own, also when it was
+ * launched from a session in the server. Windows has to be asked what started a hook, so there the variable
+ * Codex gives the server, and all that comes from it, says first whether to ask.
  */
-export function shared(env: NodeJS.ProcessEnv, platform = process.platform, mine = sessionProcess): boolean {
-  if (platform === "win32") return env.CODEX_DAEMON_SHUTDOWN_SOCKET === "1";
-  try {
-    const { pid } = JSON.parse(readFileSync(join(folder(env), "app-server-daemon", "daemon.pid"), "utf8"));
-    return typeof pid === "number" && pid === mine();
-  } catch {
-    return false; // no such server
-  }
+async function shared(env: NodeJS.ProcessEnv, ms: number): Promise<boolean> {
+  if (process.platform === "win32" && env.CODEX_DAEMON_SHUTDOWN_SOCKET !== "1") return false;
+  const servers = ["daemon.pid", "app-server.pid"].flatMap((name) => {
+    try {
+      const { pid } = JSON.parse(readFileSync(join(folder(env), "app-server-daemon", name), "utf8"));
+      return typeof pid === "number" ? [pid] : [];
+    } catch {
+      return []; // no such server
+    }
+  });
+  if (!servers.length) return false;
+  const mine = await owner(ms);
+  // Whose environment it is was not learned: then it is not taken for this session's.
+  return mine === undefined || servers.includes(mine);
 }
 
 /** Only this goes in as the turn. What arrived is quoted by the prompt hook, as context, and never as a person's words. */
@@ -164,7 +172,7 @@ export const codex: SessionDriver = {
         ) + "\n",
 
   wakes: (env) => existsSync(socket(env)),
-  shared: (env) => shared(env),
+  shared,
 
   current: (env) => ({ session: env.CODEX_THREAD_ID ?? "" }),
   wake: {

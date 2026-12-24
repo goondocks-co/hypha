@@ -20,7 +20,10 @@ type Process = { parent: number; name: string };
  * (`Get-CimInstance` was the one) has PowerShell go through its modules first: twice the time on an ordinary
  * machine, and where there are many modules and it has never listed them, longer than this waits, every time.
  */
-async function windows(first: number): Promise<{ pid: number; parent: number; born: number; name: string }[]> {
+async function windows(
+  first: number,
+  ms = 20_000,
+): Promise<{ pid: number; parent: number; born: number; name: string }[]> {
   const script = `$p=${first}; for($i=0;$i -lt 8;$i++){ try { $x=[wmi]"Win32_Process.Handle='$p'" } catch { break }; '{0} {1} {2} {3}' -f $x.ProcessId,$x.ParentProcessId,[Management.ManagementDateTimeConverter]::ToDateTime($x.CreationDate).Ticks,$x.Name; $p=$x.ParentProcessId }`;
   const p = Bun.spawn(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], {
     stdin: "ignore",
@@ -28,7 +31,7 @@ async function windows(first: number): Promise<{ pid: number; parent: number; bo
     stderr: "ignore",
     windowsHide: true,
   });
-  const late = setTimeout(() => p.kill(), 20_000);
+  const late = setTimeout(() => p.kill(), ms);
   try {
     return (await new Response(p.stdout).text()).split(/\r?\n/).flatMap((line) => {
       const m = /^(\d+) (\d+) (\d+) (.+)$/.exec(line.trim());
@@ -102,6 +105,13 @@ function chain(first: number): number[] {
  */
 export function sessionProcess(platform = process.platform): number | undefined {
   return platform === "win32" ? undefined : chain(process.ppid).at(-1);
+}
+
+/** The same on every system. Windows is given `ms` to answer. Undefined: it did not. */
+export async function owner(ms: number, platform = process.platform): Promise<number | undefined> {
+  if (platform !== "win32") return sessionProcess(platform);
+  const line = await windows(process.ppid, ms).catch(() => []);
+  return line[0]?.pid === process.ppid ? line.find((p) => !SHELL.test(p.name))?.pid : undefined;
 }
 
 /**

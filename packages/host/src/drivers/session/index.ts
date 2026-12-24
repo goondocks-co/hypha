@@ -50,9 +50,9 @@ export interface SessionDriver {
   wakes(env: NodeJS.ProcessEnv): boolean;
   /**
    * True when this runs in a server that several sessions share: its environment is then that of whichever
-   * terminal started the server, and what it says of one session may be another's (place.ts, `common`).
+   * terminal started the server, and says nothing of this session (place.ts, `common`). `ms`: how long it may take.
    */
-  shared?(env: NodeJS.ProcessEnv): boolean;
+  shared?(env: NodeJS.ProcessEnv, ms: number): Promise<boolean>;
   /** The session as a command outside the hooks can identify it. */
   current(env: NodeJS.ProcessEnv): Pick<Input, "session" | "headless">;
   /** A waiter either shows the words itself or asks for a prompt that will show them. */

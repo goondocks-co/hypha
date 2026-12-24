@@ -126,17 +126,21 @@ export function firstDefault(): boolean {
 
 // ---------- who launched this session ----------
 
-/**
- * What an environment says of one session: who launched it, the name it asks for, that it may be reached.
- * `off` and `listed` are not among them: where it is not known whose they are, the most private choice holds.
- */
-const ofOne = ([name, value]: [string, string | undefined]) =>
-  /^(BAGGAGE|ROUTR_WORKER|HYPHA_AGENT)$/i.test(name) || (/^HYPHA_MODE$/i.test(name) && value === "reachable");
+/** What an environment says of one session: who launched it, its name, its mode, the host's task it is. */
+const OF_ONE = /^(BAGGAGE|ROUTR_WORKER|HYPHA_(AGENT|MODE|TASK_ID))$/i;
+export const speaksOfOne = (env: NodeJS.ProcessEnv): boolean =>
+  Object.entries(env).some(([name, value]) => value && OF_ONE.test(name));
 
-/** The environment without what may be another session's, when `shared` says that several sessions have it. */
-export function common(env: NodeJS.ProcessEnv, shared: () => boolean): NodeJS.ProcessEnv {
-  const all = Object.entries(env);
-  return all.some(ofOne) && shared() ? Object.fromEntries(all.filter((x) => !ofOne(x))) : env;
+/**
+ * An environment that several sessions share, without what it says of one. A mode in it was somebody's wish for
+ * privacy, and it is not known whose: so it still limits what the project allows, and never adds to it.
+ */
+export function common(env: NodeJS.ProcessEnv): { env: NodeJS.ProcessEnv; atMost?: Mode } {
+  const mode = env.HYPHA_MODE;
+  return {
+    env: Object.fromEntries(Object.entries(env).filter(([name]) => !OF_ONE.test(name))),
+    ...(mode && { atMost: isMode(mode) ? mode : "off" }),
+  };
 }
 
 /** W3C Baggage members can have properties after the value. Decode only the value, once. */

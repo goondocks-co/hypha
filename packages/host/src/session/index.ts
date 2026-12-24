@@ -50,6 +50,8 @@ export interface Io {
   stdin: () => Promise<string>;
   out: (text: string) => void;
   cwd: string;
+  /** The environment is one that several sessions share, and this is the most it allows any of them. */
+  atMost?: place.Mode;
   /** All requests of one synchronous hook share the same deadline, including retries. */
   until?: number;
 }
@@ -141,6 +143,18 @@ interface Standing {
 }
 
 function standing(
+  project: string,
+  input: Pick<Input, "session" | "headless">,
+  io: Pick<Io, "env" | "atMost">,
+  before: place.Entry | null,
+): Standing {
+  const s = chosen(project, input, io.env, before);
+  return io.atMost && place.MODES.indexOf(io.atMost) > place.MODES.indexOf(s.mode)
+    ? { project, lead: s.lead, mode: io.atMost, source: "HYPHA_MODE where the server these sessions share was started" }
+    : s;
+}
+
+function chosen(
   project: string,
   input: Pick<Input, "session" | "headless">,
   env: NodeJS.ProcessEnv,
@@ -342,7 +356,7 @@ function listed(
     !!entry &&
     !entry.off &&
     // The choice itself may have changed since: a session listed under one is not kept in it under another.
-    standing(entry.project, input, io.env, entry).mode === entry.mode;
+    standing(entry.project, input, io, entry).mode === entry.mode;
   return { k, entry, at, mine, holds };
 }
 
@@ -430,7 +444,7 @@ async function peers(k: string, e: Listed, at: At, turn = false, stop?: AbortSig
 async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[]): Promise<place.Entry | null> {
   const k = place.key(d.name, input.session),
     before = place.entry(k),
-    s = standing(place.project(input.cwd).name, input, io.env, before),
+    s = standing(place.project(input.cwd).name, input, io, before),
     quiet = !!pending,
     say = (text: string) => (pending ? pending.push(text) : io.out(d.say("declare", text)));
   if (!quiet) {
@@ -927,7 +941,7 @@ async function status(d: SessionDriver, args: string[], io: Io): Promise<number>
   );
   const entry = session ? place.entry(place.key(d.name, session)) : null;
   const input = { ...d.current(io.env), session };
-  const s = standing(p.name, input, io.env, entry);
+  const s = standing(p.name, input, io, entry);
   say(`Mode: ${s.mode} (from ${s.source})`);
   if (entry && !entry.off && entry.lost)
     say(
@@ -959,7 +973,7 @@ function headers(d: SessionDriver, args: string[], io: Io): number {
   const at = place.signIn(),
     p = place.project(args[0] || io.cwd),
     input = d.current(io.env),
-    mode = standing(p.name, input, io.env, input.session ? place.entry(place.key(d.name, input.session)) : null).mode,
+    mode = standing(p.name, input, io, input.session ? place.entry(place.key(d.name, input.session)) : null).mode,
     to = d.connectsTo?.(io.env);
   if (!at || (mode !== "reachable" && mode !== "listed")) return none();
   if (to && !(to === at.hub || to.startsWith(at.hub + "/"))) return none();
@@ -1055,7 +1069,12 @@ export async function session(argv: string[], io: Io): Promise<number> {
   // A hook is never failed and never given words that are not for a model: not when its line names a
   // harness this program does not know, nor an event a newer plugin knows and this program does not.
   if (!d) return (what === "headers" && io.out("{}\n"), 0);
-  if (d.shared) io = { ...io, env: place.common(io.env, () => d.shared!(io.env)) };
+  // Count the work before the first request too. Old Claude hooks allow
+  // five seconds for news. Neither harness allows more than fifteen for a prompt.
+  const budget = what === "news" ? 1250 : what === "end" ? 1500 : what === "declare" || what === "context" ? 12000 : 0;
+  if (budget) io = { ...io, until: performance.now() + budget };
+  if (d.shared && place.speaksOfOne(io.env) && (await d.shared(io.env, budget * 0.6 || 8000)))
+    io = { ...io, ...place.common(io.env) };
   if (what === "status") return status(d, args, io);
   if (what === "guide") return guide(d, args, io);
   if (what === "hooks") return (io.out(JSON.stringify(d.hooks(), null, 2) + "\n"), 0);
@@ -1078,11 +1097,6 @@ export async function session(argv: string[], io: Io): Promise<number> {
   if (!EVENTS.includes(what as Event) || args.length) return 0;
   try {
     if (io.env.HYPHA_TASK_ID) return 0;
-    // Count the work before the first request too. Old Claude hooks allow
-    // five seconds for news. Neither harness allows more than fifteen for a prompt.
-    const budget =
-      what === "news" ? 1250 : what === "end" ? 1500 : what === "declare" || what === "context" ? 12000 : 0;
-    if (budget) io = { ...io, until: performance.now() + budget };
     const data = what === "wake" && io.env.HYPHA_SESSION_WAITER ? io.env.HYPHA_SESSION_INPUT : undefined;
     const input = d.read(what as Event, data ?? (await io.stdin()), io.env);
     if (what === "skill") return (skill(d, input, io), 0);

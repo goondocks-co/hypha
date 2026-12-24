@@ -221,46 +221,49 @@ it("takes routr's mark for a worker whose launcher is unknown, and lets a known 
   expect(inbox.calls).toHaveLength(before);
 });
 
-it("takes nothing of one session from the environment of Codex's shared server, and stays as private as it says", async () => {
+it("takes nothing of one session from the environment of Codex's shared server, and lets it only limit a project", async () => {
   const line = codex.hooks.SessionStart[0]!.hooks[0]!.command,
     home = join(m.top, "codex"),
-    projects = join(m.top, "home", "projects");
+    projects = join(m.top, "home", "projects"),
+    written = (name: string) => join(home, "app-server-daemon", name);
   mkdirSync(join(home, "app-server-daemon"), { recursive: true });
-  // What the terminal that started the server was launched with: another agent's mark, a name, a mode.
+  // What the terminal that started the server was launched with: another agent's marks, and a name.
   const other = { BAGGAGE: "hypha.agent=first,hypha.sid=1234", ROUTR_WORKER: "1", HYPHA_AGENT: "night-shift" };
   /** The process that runs the hook is this test's: it is the shared server when Codex wrote down its number. */
-  const launch = async (inServer: boolean, env: Record<string, string>) => {
-    writeFileSync(
-      join(home, "app-server-daemon", "daemon.pid"),
-      JSON.stringify({ pid: inServer ? process.pid : process.ppid }),
-    );
-    const before = inbox.calls.length;
-    await m.run(
-      shell,
-      line,
-      { session_id: "codex-" + crypto.randomUUID() },
-      {
-        CODEX_HOME: home,
-        ...(inServer && process.platform === "win32" && { CODEX_DAEMON_SHUTDOWN_SOCKET: "1" }),
-        ...env,
-      },
-    );
+  const launch = async (server: string | null, env: Record<string, string>, input = {}) => {
+    for (const name of ["daemon.pid", "app-server.pid"]) rmSync(written(name), { force: true });
+    writeFileSync(written(server ?? "daemon.pid"), JSON.stringify({ pid: server ? process.pid : process.ppid }));
+    const before = inbox.calls.length,
+      // On Windows all that a session in the server starts inherits this too, a Codex of its own included.
+      codexs = { CODEX_HOME: home, CODEX_DAEMON_SHUTDOWN_SOCKET: "1" };
+    await m.run(shell, line, { session_id: "codex-" + crypto.randomUUID(), ...input }, { ...codexs, ...env });
     return inbox.calls.slice(before);
   };
   // A Codex that runs its own hooks: what its terminal says is its own.
-  expect(await launch(false, other)).toMatchObject([{ kind: "worker", lead: "first", available: "0" }]);
-  const [lead] = await launch(true, other);
-  expect(lead).toMatchObject({ kind: "session", available: "1" });
-  expect(lead!.lead).toBeUndefined();
-  expect(lead!.agent).toBeUndefined();
+  expect(await launch(null, other)).toMatchObject([{ kind: "worker", lead: "first", available: "0" }]);
+  expect(await launch(null, { HYPHA_TASK_ID: "T-1" })).toEqual([]);
+  for (const server of ["daemon.pid", "app-server.pid"]) {
+    const [lead] = await launch(server, { ...other, HYPHA_TASK_ID: "T-1" });
+    expect(lead).toMatchObject({ kind: "session", available: "1" });
+    expect(lead!.lead).toBeUndefined();
+    expect(lead!.agent).toBeUndefined();
+  }
 
-  // Said to be private by whoever started the server: it stays so. Said to be reachable: the project decides.
-  expect(await launch(true, { HYPHA_MODE: "off" })).toEqual([]);
-  expect(await launch(true, { HYPHA_MODE: "listed" })).toMatchObject([{ available: "0" }]);
+  // A mode there limits what the project allows, and never adds to it.
+  const server = "daemon.pid";
+  expect(await launch(server, { HYPHA_MODE: "off" })).toEqual([]);
+  expect(await launch(server, { HYPHA_MODE: "listed" })).toMatchObject([{ available: "0" }]);
+  expect(await launch(server, { HYPHA_MODE: "reachable" })).toMatchObject([{ available: "1" }]);
   writeFileSync(projects, "acme/app\toff\n");
-  expect(await launch(true, { HYPHA_MODE: "reachable" })).toEqual([]);
-  expect(await launch(false, { HYPHA_MODE: "reachable" })).toMatchObject([{ available: "1" }]);
-});
+  for (const HYPHA_MODE of ["listed", "reachable"]) expect(await launch(server, { HYPHA_MODE })).toEqual([]);
+  expect(await launch(null, { HYPHA_MODE: "listed" })).toMatchObject([{ available: "0" }]);
+  // Nor does it bring in a run that nobody attends, in a project without a choice.
+  rmSync(projects);
+  const transcript_path = join(m.top, "exec.jsonl");
+  writeFileSync(transcript_path, JSON.stringify({ type: "session_meta", payload: { source: "exec" } }) + "\n");
+  expect(await launch(server, { HYPHA_MODE: "listed" }, { transcript_path })).toEqual([]);
+  expect(await launch(null, { HYPHA_MODE: "listed" }, { transcript_path })).toMatchObject([{ available: "0" }]);
+}, 60_000);
 
 const kept = (end: string) => {
   const dir = join(m.top, "state", "sessions");

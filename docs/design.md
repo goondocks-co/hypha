@@ -1011,7 +1011,7 @@ The launcher's name in baggage wins. Failing that, another conversation's id ide
 when this machine has no name for the launching session. The id stays on the machine. Failing both,
 `ROUTR_WORKER=1` says that routr started the session for an agent it could not name.
 None of this is read in a server that several Codex sessions share, whose environment is that of the
-terminal that started it. A mode there can only make sessions more private.
+terminal that started it. A mode there only limits what the project allows.
 
 Hooks declare the session, show what arrives, keep a task it claimed while it runs (up to two hours by
 default), and say when it ends. Inside a task a host is running, they do nothing. There the host speaks
