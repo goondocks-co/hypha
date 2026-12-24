@@ -2,8 +2,9 @@
 // the next poll can see an old item and a new one together, before an ack arrives.
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { PEERS_SEEN, GIVEN_NAME, TO_ACK, HOOK, HOOK_EXCHANGES } from "@hypha/protocol";
+import { trusted } from "../src/session/place";
 import { machine, SHELLS } from "./standin";
 import claude from "../../plugin/hooks/hooks.json";
 import codex from "../../codex/hooks/hooks.json";
@@ -229,6 +230,7 @@ it("takes nothing of one session from the environment of Codex's shared server, 
   mkdirSync(join(home, "app-server-daemon"), { recursive: true });
   // What the terminal that started the server was launched with: another agent's marks, and a name.
   const other = { BAGGAGE: "hypha.agent=first,hypha.sid=1234", ROUTR_WORKER: "1", HYPHA_AGENT: "night-shift" };
+  let said = "";
   /** The process that runs the hook is this test's: it is the shared server when Codex wrote down its number. */
   const launch = async (server: string | null, env: Record<string, string>, input = {}) => {
     for (const name of ["daemon.pid", "app-server.pid"]) rmSync(written(name), { force: true });
@@ -236,7 +238,8 @@ it("takes nothing of one session from the environment of Codex's shared server, 
     const before = inbox.calls.length,
       // On Windows all that a session in the server starts inherits this too, a Codex of its own included.
       codexs = { CODEX_HOME: home, CODEX_DAEMON_SHUTDOWN_SOCKET: "1" };
-    await m.run(shell, line, { session_id: "codex-" + crypto.randomUUID(), ...input }, { ...codexs, ...env });
+    said = (await m.run(shell, line, { session_id: "codex-" + crypto.randomUUID(), ...input }, { ...codexs, ...env }))
+      .out;
     return inbox.calls.slice(before);
   };
   // A Codex that runs its own hooks: what its terminal says is its own.
@@ -257,13 +260,53 @@ it("takes nothing of one session from the environment of Codex's shared server, 
   writeFileSync(projects, "acme/app\toff\n");
   for (const HYPHA_MODE of ["listed", "reachable"]) expect(await launch(server, { HYPHA_MODE })).toEqual([]);
   expect(await launch(null, { HYPHA_MODE: "listed" })).toMatchObject([{ available: "0" }]);
-  // Nor does it bring in a run that nobody attends, in a project without a choice.
+  // The machine's default was limited: the person is still told once that sessions here take part.
   rmSync(projects);
-  const transcript_path = join(m.top, "exec.jsonl");
-  writeFileSync(transcript_path, JSON.stringify({ type: "session_meta", payload: { source: "exec" } }) + "\n");
-  expect(await launch(server, { HYPHA_MODE: "listed" }, { transcript_path })).toEqual([]);
-  expect(await launch(null, { HYPHA_MODE: "listed" }, { transcript_path })).toMatchObject([{ available: "0" }]);
+  const from = (source: string) => {
+    const transcript_path = join(m.top, `${source}.jsonl`);
+    writeFileSync(transcript_path, JSON.stringify({ type: "session_meta", payload: { source } }) + "\n");
+    return { transcript_path };
+  };
+  expect(await launch(server, { HYPHA_MODE: "listed" }, from("vscode"))).toMatchObject([{ available: "0" }]);
+  expect(said).toContain("join --every off");
+  // Nor does it bring in a run that nobody attends, in a project without a choice.
+  expect(await launch(server, { HYPHA_MODE: "listed" }, from("exec"))).toEqual([]);
+  expect(await launch(null, { HYPHA_MODE: "listed" }, from("exec"))).toMatchObject([{ available: "0" }]);
 }, 60_000);
+
+it("lets an environment whose it cannot learn only hold a session back", () => {
+  const env = { PATH: "/bin", ROUTR_WORKER: "1", HYPHA_TASK_ID: "T-1", HYPHA_MODE: "reachable" };
+  expect(trusted(env, "unknown")).toEqual({
+    env: { PATH: "/bin", ROUTR_WORKER: "1", HYPHA_TASK_ID: "T-1" },
+    atMost: "reachable",
+  });
+  expect(trusted(env, true)).toEqual({ env: { PATH: "/bin" }, atMost: "reachable" });
+  expect(trusted({ HYPHA_MODE: "none of them" }, "unknown")).toEqual({ env: {}, atMost: "off" });
+});
+
+// Only here does the hook have to start a program to learn what runs it, which can be made to fail.
+it.skipIf(process.platform !== "darwin")(
+  "holds a session back when the system does not say what runs its hook",
+  async () => {
+    const home = join(m.top, "codex"),
+      broken = join(m.top, "broken");
+    mkdirSync(join(home, "app-server-daemon"), { recursive: true });
+    mkdirSync(broken);
+    writeFileSync(join(broken, "ps"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(join(home, "app-server-daemon", "daemon.pid"), JSON.stringify({ pid: process.pid }));
+    const launch = async (env: Record<string, string>) => {
+      const before = inbox.calls.length,
+        PATH = [broken, join(m.top, "bin"), process.env.PATH].join(delimiter),
+        id = { session_id: "codex-" + crypto.randomUUID() };
+      await m.run(shell, codex.hooks.SessionStart[0]!.hooks[0]!.command, id, { CODEX_HOME: home, PATH, ...env });
+      return inbox.calls.slice(before);
+    };
+    expect(await launch({ ROUTR_WORKER: "1" })).toMatchObject([{ kind: "worker", available: "0" }]);
+    expect(await launch({ HYPHA_TASK_ID: "T-1" })).toEqual([]);
+    writeFileSync(join(m.top, "home", "projects"), "acme/app\toff\n");
+    expect(await launch({ HYPHA_MODE: "reachable" })).toEqual([]);
+  },
+);
 
 const kept = (end: string) => {
   const dir = join(m.top, "state", "sessions");

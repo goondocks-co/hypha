@@ -107,11 +107,18 @@ export function sessionProcess(platform = process.platform): number | undefined 
   return platform === "win32" ? undefined : chain(process.ppid).at(-1);
 }
 
-/** The same on every system. Windows is given `ms` to answer. Undefined: it did not. */
+/**
+ * The same on every system, and only when it is known to be the session's own: undefined when the system did not
+ * say what a process above this one is, which Windows is given `ms` for.
+ */
 export async function owner(ms: number, platform = process.platform): Promise<number | undefined> {
-  if (platform !== "win32") return sessionProcess(platform);
-  const line = await windows(process.ppid, ms).catch(() => []);
-  return line[0]?.pid === process.ppid ? line.find((p) => !SHELL.test(p.name))?.pid : undefined;
+  if (platform === "win32") {
+    const line = await windows(process.ppid, ms).catch(() => []);
+    return line[0]?.pid === process.ppid ? line.find((p) => !SHELL.test(p.name))?.pid : undefined;
+  }
+  const last = chain(process.ppid).at(-1)!,
+    p = unix(last);
+  return p && !SHELL.test(p.name) ? last : undefined;
 }
 
 /**

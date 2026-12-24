@@ -150,7 +150,7 @@ function standing(
 ): Standing {
   const s = chosen(project, input, io.env, before);
   return io.atMost && place.MODES.indexOf(io.atMost) > place.MODES.indexOf(s.mode)
-    ? { project, lead: s.lead, mode: io.atMost, source: "HYPHA_MODE where the server these sessions share was started" }
+    ? { ...s, mode: io.atMost, source: "HYPHA_MODE where the server these sessions share was started" }
     : s;
 }
 
@@ -1055,6 +1055,20 @@ const USAGE = `hypha-host session <what> --harness <${Object.keys(SESSION_DRIVER
                                       what the plugin's hooks and its connection call; not for a person
 `;
 
+/** How long the hooks a harness waits for may take in all, and of that to learn whose environment they were given. */
+const BUDGET: Partial<Record<Event, [all: number, whose: number]>> = {
+  declare: [12_000, 7_000],
+  context: [12_000, 7_000],
+  news: [1250, 500],
+  end: [1500, 700],
+};
+
+/** With what counts of the environment for this session. It costs nothing where the environment says nothing of one. */
+async function whose(d: SessionDriver, io: Io, ms: number): Promise<Io> {
+  const shared = !!d.shared && place.speaksOfOne(io.env) && (await d.shared(io.env, ms));
+  return shared ? { ...io, ...place.trusted(io.env, shared) } : io;
+}
+
 /** Run it. Returns the code to end with. */
 export async function session(argv: string[], io: Io): Promise<number> {
   const at = argv.indexOf("--harness"),
@@ -1069,14 +1083,8 @@ export async function session(argv: string[], io: Io): Promise<number> {
   // A hook is never failed and never given words that are not for a model: not when its line names a
   // harness this program does not know, nor an event a newer plugin knows and this program does not.
   if (!d) return (what === "headers" && io.out("{}\n"), 0);
-  // Count the work before the first request too. Old Claude hooks allow
-  // five seconds for news. Neither harness allows more than fifteen for a prompt.
-  const budget = what === "news" ? 1250 : what === "end" ? 1500 : what === "declare" || what === "context" ? 12000 : 0;
-  if (budget) io = { ...io, until: performance.now() + budget };
-  if (d.shared && place.speaksOfOne(io.env) && (await d.shared(io.env, budget * 0.6 || 8000)))
-    io = { ...io, ...place.common(io.env) };
-  if (what === "status") return status(d, args, io);
-  if (what === "guide") return guide(d, args, io);
+  if (what === "status") return status(d, args, await whose(d, io, 8000));
+  if (what === "guide") return guide(d, args, await whose(d, io, 8000));
   if (what === "hooks") return (io.out(JSON.stringify(d.hooks(), null, 2) + "\n"), 0);
   if (what === "connector") {
     // A harness that keeps its own connection (Codex: its person adds the hub's address and signs in) has none.
@@ -1096,6 +1104,12 @@ export async function session(argv: string[], io: Io): Promise<number> {
   // the event and the harness, nothing else), is a newer plugin's: nothing is done, and nothing said.
   if (!EVENTS.includes(what as Event) || args.length) return 0;
   try {
+    // Count the work before the first request too. Old Claude hooks allow
+    // five seconds for news. Neither harness allows more than fifteen for a prompt.
+    const [budget, ms] = BUDGET[what as Event] ?? [0, 8000];
+    if (budget) io = { ...io, until: performance.now() + budget };
+    // An end is said of a session by its record: of the environment only a host's task makes a difference to it.
+    if (what !== "end" || io.env.HYPHA_TASK_ID) io = await whose(d, io, ms);
     if (io.env.HYPHA_TASK_ID) return 0;
     const data = what === "wake" && io.env.HYPHA_SESSION_WAITER ? io.env.HYPHA_SESSION_INPUT : undefined;
     const input = d.read(what as Event, data ?? (await io.stdin()), io.env);

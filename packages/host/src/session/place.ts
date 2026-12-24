@@ -132,13 +132,16 @@ export const speaksOfOne = (env: NodeJS.ProcessEnv): boolean =>
   Object.entries(env).some(([name, value]) => value && OF_ONE.test(name));
 
 /**
- * An environment that several sessions share, without what it says of one. A mode in it was somebody's wish for
- * privacy, and it is not known whose: so it still limits what the project allows, and never adds to it.
+ * What counts of an environment that is not, or may not be, this session's own. A mode in it was somebody's
+ * wish, and it is not known whose: it still limits what the project allows, and never adds to it. The rest is
+ * left out where the environment is `shared`. Where that is unknown it stays, as all it can do is hold a
+ * session back: a worker is only listed, and a host's task takes no part of its own.
  */
-export function common(env: NodeJS.ProcessEnv): { env: NodeJS.ProcessEnv; atMost?: Mode } {
-  const mode = env.HYPHA_MODE;
+export function trusted(env: NodeJS.ProcessEnv, shared: true | "unknown"): { env: NodeJS.ProcessEnv; atMost?: Mode } {
+  const mode = env.HYPHA_MODE,
+    out = shared === true ? OF_ONE : /^HYPHA_MODE$/i;
   return {
-    env: Object.fromEntries(Object.entries(env).filter(([name]) => !OF_ONE.test(name))),
+    env: Object.fromEntries(Object.entries(env).filter(([name]) => !out.test(name))),
     ...(mode && { atMost: isMode(mode) ? mode : "off" }),
   };
 }

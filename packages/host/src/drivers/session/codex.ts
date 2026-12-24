@@ -22,7 +22,7 @@ export const socket = (env: NodeJS.ProcessEnv) => join(folder(env), "app-server-
  * launched from a session in the server. Windows has to be asked what started a hook, so there the variable
  * Codex gives the server, and all that comes from it, says first whether to ask.
  */
-async function shared(env: NodeJS.ProcessEnv, ms: number): Promise<boolean> {
+async function shared(env: NodeJS.ProcessEnv, ms: number): Promise<boolean | "unknown"> {
   if (process.platform === "win32" && env.CODEX_DAEMON_SHUTDOWN_SOCKET !== "1") return false;
   const servers = ["daemon.pid", "app-server.pid"].flatMap((name) => {
     try {
@@ -34,8 +34,7 @@ async function shared(env: NodeJS.ProcessEnv, ms: number): Promise<boolean> {
   });
   if (!servers.length) return false;
   const mine = await owner(ms);
-  // Whose environment it is was not learned: then it is not taken for this session's.
-  return mine === undefined || servers.includes(mine);
+  return mine === undefined ? "unknown" : servers.includes(mine);
 }
 
 /** Only this goes in as the turn. What arrived is quoted by the prompt hook, as context, and never as a person's words. */
