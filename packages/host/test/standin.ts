@@ -135,7 +135,7 @@ export function install(dir: string): void {
 export const around = (): Record<string, string | undefined> =>
   process.platform === "win32"
     ? Object.fromEntries(
-        Object.entries(process.env).filter(([k]) => !/^(HYPHA_|CLAUDE|CODEX|BAGGAGE$|USERNAME$|PATH$)/i.test(k)),
+        Object.entries(process.env).filter(([k]) => !/^(HYPHA_|CLAUDE|ROUTR_|CODEX|BAGGAGE$|USERNAME$|PATH$)/i.test(k)),
       )
     : {};
 

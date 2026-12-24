@@ -148,8 +148,16 @@ export const short = (session: string) =>
     .replace(/[^a-z0-9]/g, "")
     .slice(0, 4);
 
-/** Null means independent. A worker can have a launcher whose name this machine never learned. */
+/**
+ * Null means independent. A worker can have a launcher whose name this machine never learned: routr's mark says
+ * only that an agent started this session, for when the baggage had no room for which one or it was not known.
+ */
 export function launcher(env: NodeJS.ProcessEnv, session: string, harnesses: string[]): string | null {
+  return carried(env, session, harnesses) ?? (env.ROUTR_WORKER === "1" ? "" : null);
+}
+
+/** The launcher as the baggage tells it. */
+function carried(env: NodeJS.ProcessEnv, session: string, harnesses: string[]): string | null {
   const agent = baggage(env, "hypha.agent");
   if (/^[a-z0-9][a-z0-9-]*$/.test(agent)) return session && baggage(env, "hypha.sid") === short(session) ? null : agent;
   const id = baggage(env, "gen_ai.conversation.id");

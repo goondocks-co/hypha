@@ -188,6 +188,39 @@ it("finds a launcher across harnesses, leaves an unknown worker unnamed by its l
   }
 });
 
+it("takes routr's mark for a worker whose launcher is unknown, and lets a known launcher and the person's choice win", async () => {
+  const mark = { ROUTR_WORKER: "1" };
+  const launch = async (env: Record<string, string>) => {
+    await m.run(shell, declare, { session_id: "marked-" + inbox.calls.length }, env);
+    return inbox.calls.at(-1)!;
+  };
+  for (const BAGGAGE of ["", "gen_ai.agent.name=writer", "gen_ai.conversation.id=bad%zz"]) {
+    const worker = await launch({ ...mark, BAGGAGE });
+    expect(worker).toMatchObject({ kind: "worker", available: "0" });
+    expect(worker.lead).toBeUndefined();
+  }
+  expect(await launch({ ...mark, BAGGAGE: "hypha.agent=first,hypha.sid=1234" })).toMatchObject({
+    kind: "worker",
+    lead: "first",
+  });
+  for (const ROUTR_WORKER of ["", "0", "true", "01", "1 "])
+    expect(await launch({ ROUTR_WORKER })).toMatchObject({ kind: "session", available: "1" });
+
+  // It is still a worker when it is resumed without the mark.
+  await m.run(shell, declare, { session_id: "back" }, mark);
+  await m.run(shell, declare, { session_id: "back", source: "resume" });
+  expect(inbox.calls.at(-1)).toMatchObject({ kind: "worker", available: "0" });
+
+  // The mark opens nothing: a project that is off, and an unattended run nobody chose, stay out.
+  const before = inbox.calls.length,
+    projects = join(m.top, "home", "projects");
+  writeFileSync(projects, "acme/app\toff\n");
+  await m.run(shell, declare, { session_id: "off" }, mark);
+  rmSync(projects);
+  await m.run(shell, declare, { session_id: "unattended" }, { ...mark, CLAUDE_CODE_SESSION_ATTENDED: "0" });
+  expect(inbox.calls).toHaveLength(before);
+});
+
 const kept = (end: string) => {
   const dir = join(m.top, "state", "sessions");
   return readdirSync(dir)
