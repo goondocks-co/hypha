@@ -287,6 +287,20 @@ type Placed = Rec & Required<Pick<Rec, "epoch" | "harness" | "work">>;
 export const waits = (r: Rec | null): r is Placed & { wait: Wait } => r?.stands === "wait";
 /** Was it cut off at work here, with its folder as it was left? */
 export const atWork = (r: Rec | null): r is Placed => r?.stands === "work" && existsSync(r.work!.dir);
+/**
+ * Was it cut off at work here, and has nobody else had it since? Its folder is then what the task goes on from.
+ * `epoch`: the one this host has the task by, or will have when it takes it up again. Left out: the task is offered and
+ * not claimed. The very next epoch after the one written down says it by itself. Otherwise the hub does, by the epoch
+ * since which nobody else had it; the last to have it is this host once it has claimed it, whatever name it goes by now.
+ * A hub before 0.20.3 does not say: there it is this host's when the hub has its session here.
+ */
+export function goesOn(r: Rec | null, task: Task, host: string, epoch?: number): r is Placed {
+  if (!atWork(r)) return false;
+  if (epoch === r.epoch + 1) return true;
+  const by = task.last ? task.last.holder : task.session?.host,
+    mine = by?.toLowerCase() === host.toLowerCase(); // the hub writes names in small letters
+  return task.last ? (epoch !== undefined || mine) && r.epoch >= task.last.since : mine;
+}
 /** Has nothing been written of it for a month? */
 export const old = (tasksDir: string, task: string, now = Date.now()): boolean =>
   now - statSync(fileOf(tasksDir, task)).mtimeMs >= KEPT_MS;

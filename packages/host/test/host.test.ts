@@ -478,6 +478,18 @@ describe("a host", () => {
       await s.h.take([offer("T-4", 4)]);
       expect(by(3)[0]).toBe("claude");
       expect(s.declined()).toEqual([]);
+      // A hub that says who had it last is gone by for that, and not by whose session it has.
+      for (const t of ["T-5", "T-6"]) left(t, "codex", { name: "spare", dir: "/Users/pat/.codex-spare" });
+      const says = setup(
+        { accounts, tasksDir },
+        { limits: { ...defaults().limits, tasks: 8 }, confine: { ...defaults().confine, on: false } },
+        {
+          "T-5": { session: null, last: { holder: "mac", since: 1 } },
+          "T-6": { ...session("mac"), last: { holder: "another-host", since: 2 } },
+        },
+      );
+      for (const [i, t] of ["T-5", "T-6"].entries()) await says.h.take([offer(t, 5 + i)]);
+      expect(says.started.map((x) => x.settings.driver.name)).toEqual(["codex", "claude"]);
       // An account that is no longer ticked is not gone back to: the task goes on with one that is.
       const fewer = setup(
         { accounts: (h) => accounts(h).slice(0, 1), tasksDir },
@@ -1210,7 +1222,8 @@ describe("a host", () => {
       {},
       {
         "T-1": mine(4),
-        "T-2": mine(5), // claimed again, and stopped before that was written down
+        // Claimed again, and stopped before that was written down.
+        "T-2": { ...mine(5), last: { holder: "mac", since: 4 } },
         "T-3": { state: "submitted", lease: null, stopBy: null }, // offered again already: the offer is on its way
         "T-4": { state: "working", lease: { holder: "vm", epoch: 4, expires: 0 }, stopBy: null },
         "T-5": mine(1),
@@ -1244,6 +1257,25 @@ describe("a host", () => {
     // And an offer for it that the hub made meanwhile is one that was taken.
     expect(await s.h.take([offer("T-1", 7)])).toEqual([7]);
     expect(s.started).toHaveLength(3);
+  });
+
+  it("is led by the harness of its session only when nobody else had the task since", async () => {
+    const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
+    for (const id of ["T-1", "T-2"]) cutOff(tasksDir, id);
+    const s = setup(
+      { tasksDir },
+      {},
+      {
+        "T-1": { ...mine(6), last: { holder: "mac", since: 3 } },
+        "T-2": { ...mine(6), last: { holder: "mac", since: 6 } }, // another had it by the fifth
+      },
+    );
+    s.d.hub.takes = async () => true;
+    await s.h.restore();
+    expect(s.started.map((x) => [x.taskId, x.settings.driver.name])).toEqual([
+      ["T-1", "codex"],
+      ["T-2", "claude"],
+    ]);
   });
 
   it("asks again for work it was cut off from when the run could not begin, and keeps what arrives until it does", async () => {

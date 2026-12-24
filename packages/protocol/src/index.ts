@@ -109,6 +109,12 @@ export interface Task {
    * that machine. Null: none has been said yet. A hub before this was kept does not say, and is not told.
    */
   session?: TaskSession | null;
+  /**
+   * Who claimed it last, and the first epoch from which nobody else has claimed it in between: what that host left of
+   * it since then is still what the task goes on from. Null: nobody has claimed it. Said by `get_task` and `claim`,
+   * by a hub from 0.20.3 on.
+   */
+  last?: { holder: string; since: number } | null;
   /** W3C Trace Context: the same trace follows the task through every system it passes. */
   traceparent: string;
   createdAt: number;

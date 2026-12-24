@@ -417,6 +417,19 @@ const heard = (c: Ctx, t: Task, agent: string) => {
     c.sql.exec("UPDATE tasks SET lease_expires = ? WHERE id = ?", c.now() + CLOUD_LEASE_MS, t.id);
 };
 
+/** Who claimed it last, and since which epoch nobody else has: its claims are written down with it, and go with it. */
+export function last(c: Ctx, taskId: string): NonNullable<Task["last"]> | null {
+  const claims = rows(
+      c,
+      "SELECT actor, json_extract(data, '$.epoch') AS epoch FROM events WHERE task_id = ? AND type = 'claimed' ORDER BY id DESC",
+      taskId,
+    ),
+    actor = claims[0]?.actor as string | undefined;
+  if (!actor) return null;
+  const other = claims.find((x) => x.actor !== actor);
+  return { holder: actor.slice("agent:".length), since: other ? (other.epoch as number) + 1 : 1 };
+}
+
 /**
  * Take a task that is offered. `again`: or take up at once a task the caller still holds by that epoch, when
  * what was working on it was cut off (a host that was killed and has started again). The lease need not run

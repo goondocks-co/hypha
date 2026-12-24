@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Unusable, look, open, unusable } from "../src/record";
+import type { Task } from "@hypha/protocol";
+import { Unusable, goesOn, look, open, unusable, type Rec } from "../src/record";
 import { windows } from "./shell";
 
 const made = () => mkdtempSync(join(tmpdir(), "hypha-record-"));
@@ -109,4 +110,29 @@ test("looks at every task although what a stop left half written cannot be taken
   } finally {
     chmodSync(join(dir, "T-1.json.tmp", "held"), 0o700);
   }
+});
+
+test("a task goes on in the folder it was cut off in only while nobody else had it since", () => {
+  const dir = made(),
+    // Held here by its second epoch when it was cut off.
+    at = { v: 1, task: "T-1", stands: "work", epoch: 2, harness: "codex", work: { dir }, mail: [] } as unknown as Rec;
+  const goes = (task: Partial<Task>, epoch?: number, host = "Mac", r: Rec | null = at) =>
+    goesOn(r, task as Task, host, epoch);
+  const mine = { holder: "mac", since: 1 },
+    other = { holder: "vm", since: 3 };
+  // Offered: the hub writes names in small letters, and this machine's file may not.
+  expect([goes({ last: mine }), goes({ last: other }), goes({ last: null })]).toEqual([true, false, false]);
+  // Claimed: more than once by this host, also by a name it was given since, and after another had it.
+  expect(goes({ last: mine }, 4)).toBe(true);
+  expect(goes({ last: { holder: "desk", since: 2 } }, 4, "desk")).toBe(true);
+  expect(goes({ last: { holder: "mac", since: 4 } }, 4)).toBe(false);
+  // By the very next epoch nobody can have had it in between, although the name it had then is another.
+  expect(goes({ last: { holder: "desk", since: 3 } }, 3, "desk")).toBe(true);
+  // A hub that does not say who had it last.
+  const session = (host: string) => ({ session: { harness: "codex", id: "s", host } });
+  expect([goes(session("mac"), 4), goes(session("vm"), 4), goes({ session: null }, 4)]).toEqual([true, false, false]);
+  expect(goes({ session: null }, 3)).toBe(true);
+  // Nothing to go on in.
+  for (const r of [null, { ...at, stands: "wait" }, { ...at, work: { dir: join(dir, "gone") } }])
+    expect(goes({ last: mine }, 3, "mac", r as Rec | null)).toBe(false);
 });
