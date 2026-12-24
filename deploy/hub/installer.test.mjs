@@ -33,7 +33,7 @@ function trial(bindings, fault) {
     active = crypto.randomUUID(),
     staged;
   let next = crypto.randomUUID();
-  const release = bindings && !["tag", "upgrade", "unreviewed"].includes(fault) ? "0.16.0" : "0.20.1";
+  const release = bindings && !["tag", "upgrade", "unreviewed"].includes(fault) ? "0.16.0" : "0.20.2";
   const bytes = Buffer.from("bundle " + release);
   const manifest = JSON.stringify({
     release,
@@ -102,11 +102,11 @@ function trial(bindings, fault) {
 
 test("plan verifies latest without writes, bootstrap uses canonical storage, repeat does nothing", async () => {
   const t = trial(null);
-  assert.match(await t.call("plan"), /Create hub at 0.20.1/);
+  assert.match(await t.call("plan"), /Create hub at 0.20.2/);
   assert.equal(t.writes.length, 0);
   assert.match(t.urls[0], /latest\/download/);
   assert.match(await t.call(), /UPDATE_TOKEN missing \(notices only\)/);
-  assert.deepEqual(t.writes, [{ ...base, main: "index.js", vars: { ...owned, HYPHA_RELEASE: "0.20.1" } }]);
+  assert.deepEqual(t.writes, [{ ...base, main: "index.js", vars: { ...owned, HYPHA_RELEASE: "0.20.2" } }]);
   t.urls.length = 0;
   assert.match(await t.call(), /Unchanged/);
   assert.equal(t.urls.length + t.writes.length, 1);
@@ -193,12 +193,12 @@ test("CLI hides Wrangler diagnostics and account", (t) => {
 test("minimumRelease upgrades only a reviewed source, never downgrades or reapplies", async () => {
   const settings = example;
   const t = trial(hub(), "upgrade");
-  assert.match(await t.call("plan", settings), /Upgrade hub from 0.16.0 to 0.20.1/);
+  assert.match(await t.call("plan", settings), /Upgrade hub from 0.16.0 to 0.20.2/);
   assert.equal(t.writes.length, 0);
   await t.call("apply", settings);
-  assert.equal(t.writes[0].vars.HYPHA_RELEASE, "0.20.1");
-  for (const minimumRelease of ["0.16.0", "0.20.1"])
-    assert.match(await t.call("apply", { ...input, minimumRelease }), /Unchanged at 0.20.1/);
+  assert.equal(t.writes[0].vars.HYPHA_RELEASE, "0.20.2");
+  for (const minimumRelease of ["0.16.0", "0.20.2"])
+    assert.match(await t.call("apply", { ...input, minimumRelease }), /Unchanged at 0.20.2/);
   assert.equal(t.writes.length, 2);
   for (const other of [trial(hub(), "unreviewed"), trial(hub(), "unpublished"), trial(null)])
     await assert.rejects(other.call("apply", { ...settings, minimumRelease: "0.21.0" }));
