@@ -1222,7 +1222,8 @@ describe("a host", () => {
       {},
       {
         "T-1": mine(4),
-        "T-2": mine(5), // claimed again, and stopped before that was written down
+        // Claimed again, and stopped before that was written down.
+        "T-2": { ...mine(5), last: { holder: "mac", since: 4 } },
         "T-3": { state: "submitted", lease: null, stopBy: null }, // offered again already: the offer is on its way
         "T-4": { state: "working", lease: { holder: "vm", epoch: 4, expires: 0 }, stopBy: null },
         "T-5": mine(1),
@@ -1256,6 +1257,25 @@ describe("a host", () => {
     // And an offer for it that the hub made meanwhile is one that was taken.
     expect(await s.h.take([offer("T-1", 7)])).toEqual([7]);
     expect(s.started).toHaveLength(3);
+  });
+
+  it("is led by the harness of its session only when nobody else had the task since", async () => {
+    const tasksDir = join(mkdtempSync(join(tmpdir(), "hypha-host-")), "tasks");
+    for (const id of ["T-1", "T-2"]) cutOff(tasksDir, id);
+    const s = setup(
+      { tasksDir },
+      {},
+      {
+        "T-1": { ...mine(6), last: { holder: "mac", since: 3 } },
+        "T-2": { ...mine(6), last: { holder: "mac", since: 6 } }, // another had it by the fifth
+      },
+    );
+    s.d.hub.takes = async () => true;
+    await s.h.restore();
+    expect(s.started.map((x) => [x.taskId, x.settings.driver.name])).toEqual([
+      ["T-1", "codex"],
+      ["T-2", "claude"],
+    ]);
   });
 
   it("asks again for work it was cut off from when the run could not begin, and keeps what arrives until it does", async () => {

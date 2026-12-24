@@ -579,7 +579,8 @@ export function host(d: Deps): Host {
       // Its session is continued only on the account it was begun on, and before the accounts have been
       // looked for only the default one is known.
       if (rec.account?.dir) await d.accountsAsked?.();
-      const settings = await fit(task, rec.harness, true);
+      const harness = record.goesOn(rec, task, cfg.name, epoch + 1) ? rec.harness : undefined,
+        settings = await fit(task, harness, true);
       // Why it cannot go on here is said when it is offered again, to the people waiting on it.
       if ("no" in settings) return;
       if (runs.has(id) || queue.some((q) => q.taskId === id)) return;
