@@ -512,7 +512,7 @@ export const TOOLS = {
         .max(600)
         .optional()
         .describe(
-          "Required when can_go is true. What the successor should do now, for your person to approve. Say so if that includes opening a pull request.",
+          "Required when can_go is true. What the successor should do now, for your person to approve. Say so if that includes opening a pull request. Name no branch to push to: a host works on a branch of its own that starts at your commit, and that branch comes back to you.",
         ),
       brief: z
         .string()

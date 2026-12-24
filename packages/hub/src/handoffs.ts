@@ -280,6 +280,7 @@ function firstWords(c: Ctx, h: Handoff) {
   return [
     "Your person saw and approved the next steps quoted below. Do them now without asking again whether to begin. This settles any earlier instruction to wait for permission to start. All conditions of your agreements still apply. You have no new permission to merge, release or use an account.",
     `Take over ${h.id} from ${h.name} at ${identifier(d.branch!)} (${d.commit}).`,
+    "Your own branch starts at that commit, and your host pushes it. Commit there, also where the steps name another branch to commit or push to: that part of them is then done, and the work goes back from your branch.",
     `Next steps in ${h.name}'s words:`,
     quote(d.next!),
     `Move approves only those steps. Here is the brief from ${h.name} for background:`,

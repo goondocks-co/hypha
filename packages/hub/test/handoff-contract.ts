@@ -126,6 +126,7 @@ export const request =
   "Your own person (verified by Slack) typed /hypha away and asks for a checkpoint. Commit unfinished work on a branch of your own and push that branch, even if you were told earlier to leave the work uncommitted. Never push to main for this. If the project forbids pushing, follow that rule and say why you cannot go. Use the handoff tool to say what can go and what stays here, or why you cannot go. Include your workers. Nothing moves until your person chooses a host and it takes the work.";
 export const successor = `Your person saw and approved the next steps quoted below. Do them now without asking again whether to begin. This settles any earlier instruction to wait for permission to start. All conditions of your agreements still apply. You have no new permission to merge, release or use an account.
 Take over H-1 from alpha at save/storage (${commit}).
+Your own branch starts at that commit, and your host pushes it. Commit there, also where the steps name another branch to commit or push to: that part of them is then done, and the work goes back from your branch.
 Next steps in alpha's words:
 > Build the index and test it.
 Move approves only those steps. Here is the brief from alpha for background:
