@@ -59,7 +59,7 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.20.2 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.20.3 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -74,7 +74,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.20.2" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.20.3" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -205,8 +205,10 @@ Only name people you trust to revoke other members’ sign-ins. You can leave th
 
 **Enable updates for one Worker.** Apply the [configuration file](#install-from-a-configuration-file)
 with `automatic` set to `true`. In Cloudflare, create an account-owned API token with
-[Editor access scoped to this Worker](https://developers.cloudflare.com/workers/authorization/).
-Check that only the intended Worker is selected. Anyone with this token can replace that Worker's
+[Editor access scoped to this Worker](https://developers.cloudflare.com/workers/authorization/): open
+**Manage account → Settings → Access management → Account API tokens**, create a token, choose
+**Specified Workers**, pick this Worker and give it **Editor**. The token page in your own profile
+cannot limit a token to one Worker. Check that only the intended Worker is selected. Anyone with this token can replace that Worker's
 code and thereby use its bindings. Keep it private.
 
 In the Worker's **Settings → Variables and Secrets**, add a **Secret** named `UPDATE_TOKEN` and
