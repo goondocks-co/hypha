@@ -211,9 +211,9 @@ export function machine(session = "0a1b2c3d-1111-2222-3333-444455556666") {
   writeFileSync(join(home, "token"), TOKEN + "\n");
   writeFileSync(join(home, "url"), hub.origin + "\n");
   writeFileSync(join(home, "projects"), "acme/app\treachable\n");
-  // A harness of a kind: a program with the command line a test gives it, which runs the shell.
+  // A Codex of a kind: a program of that name with the command line a test gives it, which runs the shell.
   writeFileSync(
-    join(top, "harness.ts"),
+    join(top, "codex"),
     `const at = process.argv.indexOf("--");
 const p = Bun.spawn(process.argv.slice(at + 1), { stdio: ["inherit", "inherit", "inherit"] });
 process.exit(await p.exited);`,
@@ -228,7 +228,7 @@ process.exit(await p.exited);`,
         ? `hypha-host() { "${process.execPath.replaceAll("\\", "/")}" "${MAIN.replaceAll("\\", "/")}" "$@"; }; `
         : "";
     const run = shell.run(direct + line);
-    const p = Bun.spawn(as ? [process.execPath, join(top, "harness.ts"), ...as, "--", ...run] : run, {
+    const p = Bun.spawn(as ? [process.execPath, join(top, "codex"), ...as, "--", ...run] : run, {
       cwd: app,
       windowsVerbatimArguments: !!shell.verbatim,
       env: {

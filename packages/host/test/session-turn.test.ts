@@ -1,9 +1,19 @@
 // Run the shipped lines against a changing inbox. Unlike a single recorded exchange,
 // the next poll can see an old item and a new one together, before an ack arrives.
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { delimiter, join } from "node:path";
 import { PEERS_SEEN, GIVEN_NAME, TO_ACK, HOOK, HOOK_EXCHANGES } from "@hypha/protocol";
+import { serves } from "../src/drivers/session/codex";
 import { trusted } from "../src/session/place";
 import { machine, SHELLS } from "./standin";
 import claude from "../../plugin/hooks/hooks.json";
@@ -140,7 +150,9 @@ it("waits for positive Codex metadata, then retries only a provisional exclusion
   // An explicit opt-in was enough to participate without a rollout. It was
   // never evidence that the machine default should also allow the session.
   const opted = { session_id: "opted" };
-  await m.run(shell, first, opted, { HYPHA_MODE: "listed" });
+  writeFileSync(projects, "acme/app\tlisted\n");
+  await m.run(shell, first, opted);
+  rmSync(projects);
   await m.run(shell, submit, opted);
   expect(inbox.calls.slice(1).map((x) => x.available)).toEqual(["0", "0"]);
   expect(inbox.calls.at(-1)?.ended).toBe("1");
@@ -257,8 +269,8 @@ it("takes nothing of one session from the environment of Codex's shared server, 
   expect(await launch(server, { HYPHA_MODE: "listed" })).toMatchObject([{ available: "0" }]);
   expect(await launch(server, { HYPHA_MODE: "reachable" })).toMatchObject([{ available: "1" }]);
   writeFileSync(projects, "acme/app\toff\n");
-  for (const HYPHA_MODE of ["listed", "reachable"]) expect(await launch(server, { HYPHA_MODE })).toEqual([]);
-  expect(await launch(own, { HYPHA_MODE: "listed" })).toMatchObject([{ available: "0" }]);
+  for (const as of [server, own])
+    for (const HYPHA_MODE of ["listed", "reachable"]) expect(await launch(as, { HYPHA_MODE })).toEqual([]);
   // The machine's default was limited: the person is still told once that sessions here take part.
   rmSync(projects);
   const from = (source: string) => {
@@ -269,15 +281,39 @@ it("takes nothing of one session from the environment of Codex's shared server, 
   expect(await launch(server, { HYPHA_MODE: "listed" }, from("vscode"))).toMatchObject([{ available: "0" }]);
   expect(said).toContain("join --every off");
   // Nor does it bring in a run that nobody attends, in a project without a choice.
-  expect(await launch(server, { HYPHA_MODE: "listed" }, from("exec"))).toEqual([]);
-  expect(await launch(own, { HYPHA_MODE: "listed" }, from("exec"))).toMatchObject([{ available: "0" }]);
+  for (const as of [server, own]) expect(await launch(as, { HYPHA_MODE: "listed" }, from("exec"))).toEqual([]);
 }, 90_000);
+
+it("tells Codex's shared server from a Codex that runs its own hooks by the command line above the hook", () => {
+  const shell = "/bin/zsh -lc hypha-host session declare --harness codex",
+    of = (line: string) => serves([shell, line, "/bin/zsh -l"]);
+  for (const line of [
+    "/Users/ann/.codex/packages/app-server-daemon/releases/0.180.0/bin/codex app-server --remote-control --listen unix:// --managed-daemon",
+    '"C:\\Program Files\\Codex\\codex.exe" app-server --listen ws://127.0.0.1:4500',
+    "codex -c a=b --enable c app-server --listen=ws://127.0.0.1:4500",
+    "/opt/codex-app-server --listen ws://127.0.0.1:4500",
+  ])
+    expect([line, of(line)]).toEqual([line, true]);
+  for (const line of [
+    "codex",
+    "/opt/homebrew/bin/codex --no-daemon Explain codex app-server --listen unix:// to me",
+    "codex resume 01a2 --yolo",
+    "/Applications/A B.app/Contents/MacOS/codex -c a=b app-server --analytics-default-enabled",
+    "codex app-server --listen stdio://",
+    "codex-app-server",
+  ])
+    expect([line, of(line)]).toEqual([line, false]);
+  // No Codex above it, a shell nobody here has heard of, no answer at all.
+  for (const lines of [[shell], ["/bin/mksh -c hypha-host session declare --harness codex"], null])
+    expect(serves(lines)).toBe("unknown");
+});
 
 it("lets an environment whose it cannot learn only hold a session back", () => {
   const held = { PATH: "/bin", ROUTR_WORKER: "1", HYPHA_TASK_ID: "T-1" },
     env = { ...held, HYPHA_AGENT: "night-shift", HYPHA_MODE: "reachable" };
   expect(trusted(env, "unknown")).toEqual({ env: held, atMost: "reachable" });
   expect(trusted(env, true)).toEqual({ env: { PATH: "/bin" }, atMost: "reachable" });
+  expect(trusted(env, false)).toEqual({ env: { ...held, HYPHA_AGENT: "night-shift" }, atMost: "reachable" });
   expect(trusted({ HYPHA_MODE: "none of them" }, "unknown")).toEqual({ env: {}, atMost: "off" });
 });
 
@@ -285,7 +321,7 @@ it("lets an environment whose it cannot learn only hold a session back", () => {
 it.skipIf(process.platform !== "darwin")("holds a session back when the system does not say in time", async () => {
   const broken = join(m.top, "broken");
   mkdirSync(broken);
-  const launch = async (event: "SessionStart" | "SessionEnd", ps: string, env: Record<string, string>) => {
+  const launch = async (event: "SessionStart", ps: string, env: Record<string, string>) => {
     writeFileSync(join(broken, "ps"), `#!/bin/sh\n${ps}\n`, { mode: 0o755 });
     const before = inbox.calls.length,
       PATH = [broken, join(m.top, "bin"), process.env.PATH].join(delimiter),
@@ -297,11 +333,44 @@ it.skipIf(process.platform !== "darwin")("holds a session back when the system d
   expect(await launch("SessionStart", "exit 1", { HYPHA_TASK_ID: "T-1" })).toEqual([]);
   writeFileSync(join(m.top, "home", "projects"), "acme/app\toff\n");
   expect(await launch("SessionStart", "exit 1", { HYPHA_MODE: "reachable" })).toEqual([]);
-  // One time for all it asks: a harness waits three seconds for this hook.
-  const began = Date.now();
-  await launch("SessionEnd", "exec sleep 20", { HYPHA_TASK_ID: "T-1" });
-  expect(Date.now() - began).toBeLessThan(2500);
 });
+
+it.skipIf(process.platform !== "darwin")(
+  "asks whose environment it is once, and goes by the session's record after that",
+  async () => {
+    const broken = join(m.top, "broken"),
+      asked = join(m.top, "asked"),
+      server = ["app-server", "--listen", "unix://", "--managed-daemon"],
+      marks = { BAGGAGE: "hypha.agent=first,hypha.sid=1234", ROUTR_WORKER: "1", HYPHA_TASK_ID: "T-1" },
+      id = { session_id: "codex-" + crypto.randomUUID() };
+    mkdirSync(broken);
+    const hook = (event: keyof typeof codex.hooks, PATH: string) =>
+      m.run(shell, codex.hooks[event][0]!.hooks[0]!.command, id, { ...marks, PATH }, server);
+    const path = [join(m.top, "bin"), process.env.PATH].join(delimiter);
+    const before = inbox.calls.length;
+    await hook("SessionStart", path);
+    // From now on the system does not say what is above a hook, and takes its time over it.
+    writeFileSync(
+      join(broken, "ps"),
+      `#!/bin/sh\n[ "$1" = -axo ] || exec /bin/ps "$@"\necho x >> "${asked}"\nexec sleep 20\n`,
+      { mode: 0o755 },
+    );
+    // A prompt that has to list the session again.
+    writeFileSync(join(m.top, "home", "projects"), "acme/app\tlisted\n");
+    await hook("UserPromptSubmit", broken + delimiter + path);
+    const began = Date.now();
+    await hook("SessionEnd", broken + delimiter + path);
+    expect(Date.now() - began).toBeLessThan(2500);
+    const calls = inbox.calls.slice(before);
+    expect(calls).toMatchObject([
+      { kind: "session", available: "1" },
+      { kind: "session", available: "0" },
+      { kind: "session", ended: "1" },
+    ]);
+    for (const c of calls) expect(c.lead).toBeUndefined();
+    expect(existsSync(asked)).toBe(false);
+  },
+);
 
 const kept = (end: string) => {
   const dir = join(m.top, "state", "sessions");

@@ -108,40 +108,35 @@ export function sessionProcess(platform = process.platform): number | undefined 
 }
 
 /**
- * The command line of the program that runs this hook: the first process above this one that is not a shell.
- * Null when the system did not say within `ms`, which is one time for all that is asked of it.
+ * The command lines of the programs above this one, the nearest first. Null when the system did not say within
+ * `ms`, which is one time for all that is asked of it.
  */
-export async function runner(ms: number): Promise<string | null> {
-  const above = new Map<number, { parent: number; shell: boolean; line: string }>();
+export async function above(ms: number): Promise<string[] | null> {
+  const all = new Map<number, { parent: number; line: string }>();
   if (process.platform === "win32") {
-    for (const p of await windows(process.ppid, ms).catch(() => []))
-      above.set(p.pid, { parent: p.parent, shell: SHELL.test(p.name), line: p.line });
+    for (const p of await windows(process.ppid, ms).catch(() => [])) all.set(p.pid, p);
   } else if (process.platform === "linux") {
     for (let pid = process.ppid, i = 0; pid > 1 && i < 10; i++) {
-      const p = unix(pid),
-        shell = !!p && SHELL.test(p.name);
-      let line = "";
+      const p = unix(pid);
+      if (!p) break;
       try {
-        line = readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+        all.set(pid, { parent: p.parent, line: readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ") });
       } catch {
-        // gone, or not ours to read
+        break; // gone, or not ours to read
       }
-      if (!p) return null;
-      if (!shell) return line || null;
       pid = p.parent;
     }
-    return null;
   } else {
     // All of them in one question: a question for each on the way up could take its time each time.
-    const r = Bun.spawnSync(["ps", "-axo", "pid=,ppid=,ucomm=,args="], { stderr: "ignore", timeout: ms });
+    const r = Bun.spawnSync(["ps", "-axo", "pid=,ppid=,args="], { stderr: "ignore", timeout: ms });
     for (const row of r.success ? r.stdout.toString().split("\n") : []) {
-      const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(row);
-      if (m) above.set(Number(m[1]), { parent: Number(m[2]), shell: SHELL.test(m[3]!), line: m[4]! });
+      const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(row);
+      if (m) all.set(Number(m[1]), { parent: Number(m[2]), line: m[3]! });
     }
   }
-  let p = above.get(process.ppid);
-  for (let i = 0; p?.shell && i < 10; i++) p = above.get(p.parent);
-  return p && !p.shell && p.line ? p.line : null;
+  const lines: string[] = [];
+  for (let p = all.get(process.ppid); p && lines.length < 10; p = all.get(p.parent)) lines.push(p.line);
+  return lines.length ? lines : null;
 }
 
 /**

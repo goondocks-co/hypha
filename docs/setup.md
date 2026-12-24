@@ -888,15 +888,15 @@ Claude Code and Codex share the choice across worktrees on this machine.
   (the hooks share nothing about sessions here).
 - `/hypha:join --every off` turns off projects without a choice. Use `listed` or `reachable` in place of
   `off` to change the default again. In a terminal use `hypha-host session join --every off`.
-- Start a new session after a change. `HYPHA_MODE` overrides the setting for one session. Unattended runs
-  such as Claude Code `-p`, SDK calls and `codex exec` need an explicit project choice or `HYPHA_MODE`.
+- Start a new session after a change. `HYPHA_MODE` overrides the setting for one Claude Code session. In Codex
+  it only limits the project's choice. Unattended runs need an explicit project choice: `codex exec`, Claude
+  Code `-p` and SDK calls. For the last two `HYPHA_MODE` does as well.
   A worker launched by another session is only listed when participation is on, unless overridden.
 - Codex started plainly runs the hooks of all its sessions in one server of its own, with the environment of
   the terminal that started that server. So `HYPHA_MODE`, `HYPHA_AGENT` and the mark of a launcher set for such
-  a session may never reach its hooks, `HYPHA_MODE=off` included. What Hypha finds in the server's environment
-  it does not take for a session's own: there `off` and `listed` only limit what the project allows, for every
-  session of the server, and the rest counts for nothing. Start Codex with `--no-daemon` when a session is to
-  go by what its own terminal says, a worker's above all.
+  a session may never reach its hooks, `HYPHA_MODE=off` included, and what the server was started with reaches
+  the hooks of all. Hypha takes a mode found there as a limit for all of them, and leaves the rest aside. Start
+  Codex with `--no-daemon` when a session is to go by what its own terminal says, a worker's above all.
 
 The hub names a session when it starts: the project and your user name (`api-jules`), with `-2`, `-3` for
 further sessions of yours open at the same time, and `<its name>-w-<id>` for a worker whose launcher is known.
@@ -1237,7 +1237,7 @@ home folder):
 | `HYPHA_BIN` | the install script | `~/.local/bin`: where the `hypha-host` command is written |
 | `HYPHA_VERSION` | the install script | The newest release: a version to install instead, such as `0.2.0-beta.1` |
 | `HYPHA_AGENT` | sessions | The session name. Left unset, the hub names a session after the project and your user name (`api-jules`, then `api-jules-2`); one another session started is `<its name>-w-<id>` |
-| `HYPHA_MODE` | sessions | `reachable`, `listed` or `off` for one session, over the project choice |
+| `HYPHA_MODE` | sessions | `reachable`, `listed` or `off` for one session, over the project choice. In Codex it only limits that choice |
 | `HYPHA_WAKE_MIN`, `HYPHA_KEEP_MIN`, `HYPHA_KEEP_S` | sessions | 120, 120, 30: see "Claude Code" and "Codex" |
 
 A session's hub is the one its machine is signed in to (`hypha-host link`), and no variable changes it. Nor

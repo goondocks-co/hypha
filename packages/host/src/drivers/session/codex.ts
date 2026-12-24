@@ -4,7 +4,7 @@
 import { closeSync, existsSync, openSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { runner } from "../../session/alive";
+import { above } from "../../session/alive";
 import { VERSION } from "../../version";
 import main from "./guide/codex.md" with { type: "text" };
 import { powershell, sh } from "./hook-command";
@@ -17,15 +17,20 @@ export const socket = (env: NodeJS.ProcessEnv) =>
 /**
  * Codex started plainly runs the hooks of every session in one server, which other programs connect to. Codex
  * with `--no-daemon` or with settings on its command line runs its own hooks, and so does a server that one
- * program talks to over its input and output. So what runs this hook says which it is. Windows is slow to say,
- * so there the variable Codex gives the server, and all that comes from it, says first whether to ask.
+ * program talks to over its input and output. The nearest Codex above a hook is what runs it, and its command
+ * line says which it is. Only what follows the program's name is read, up to the command: a prompt is words.
  */
-const SERVER = /\sapp-server\s(.*\s)?--(managed-daemon\b|listen[ =](?!stdio))/;
-async function shared(env: NodeJS.ProcessEnv, ms: number): Promise<boolean | "unknown"> {
-  if (process.platform === "win32" && env.CODEX_DAEMON_SHUTDOWN_SOCKET !== "1") return false;
-  const line = await runner(ms);
-  return line === null ? "unknown" : SERVER.test(line);
+const CODEX = /(?:^|[\\/])codex(-app-server)?(?:\.\w+)?"?(?=\s|$)(.*)$/i,
+  COMMAND = /^(?:\s+-\S+(?:\s+[^-\s]\S*)?)*?\s+app-server(?=\s|$)/,
+  CONNECTED = /\s--(?:managed-daemon\b|listen[ =]"?(?!stdio))/;
+export function serves(lines: string[] | null): boolean | "unknown" {
+  for (const line of lines ?? []) {
+    const m = CODEX.exec(line);
+    if (m) return (!!m[1] || COMMAND.test(m[2]!)) && CONNECTED.test(m[2]!);
+  }
+  return "unknown";
 }
+const shared = async (ms: number) => serves(await above(ms));
 
 /** Only this goes in as the turn. What arrived is quoted by the prompt hook, as context, and never as a person's words. */
 const NUDGE =
