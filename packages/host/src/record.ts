@@ -110,7 +110,7 @@ function sense(r: Rec | null, task: string): r is Rec {
   const { work: w, usage: u } = r;
   if (w && ![w.dir, w.root, w.hostGit, w.branch, w.base, w.baseAt].every((x) => typeof x === "string")) return false;
   if (w && !(Array.isArray(w.from) && typeof w.shared === "object" && w.shared)) return false;
-  if (u ? typeof u.run !== "number" || !Array.isArray(u.counted) : r.unsaid) return false;
+  if (u ? typeof u.run !== "number" || !Array.isArray(u.counted) || !u.counted.every((c) => c) : r.unsaid) return false;
   if (r.stands === "work" || r.stands === "wait")
     if (!r.work || typeof r.harness !== "string" || typeof r.epoch !== "number") return false;
   if (r.stands === "wait")

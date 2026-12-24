@@ -931,8 +931,8 @@ or not, and so is the harness's session. The record says before the lead begins 
 it is in, and which session as soon as a turn says it. A run that ends without one (the host was stopped or updated itself, it was killed, the
 machine restarted, a laptop was closed past the lease, the hub could not be reached and gave the claim up)
 leaves the record and the folder as they are. The hub, for its part, keeps which host the task's session is on
-(`session.host`) and gives it with the claim. So when a host claims a task whose session the hub has on that
-host, and the folder is still there, it makes no new copy and gives no first prompt: the lead's next turn
+(`session.host`) and gives it with the claim. So when a host claims a task that nobody else has had since (the hub has its session on that host, or the
+claim is the very next one after the host's own), and the folder is still there, it makes no new copy and gives no first prompt: the lead's next turn
 continues the kept session (`claude -p --resume`, `codex exec resume`) in the kept folder, on the account it
 was begun on, told only that it was cut off and to carry on. The host leads it with the harness the session
 is in, whatever it leads with first, while that harness can still lead it here. If the harness no longer has

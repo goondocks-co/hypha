@@ -556,10 +556,12 @@ async function go(
   }, s.renewEveryMs ?? RENEW_EVERY_MS);
 
   let work: Work | undefined, progress: Progress | undefined, usage: ReturnType<typeof meter> | undefined;
-  // What an earlier run of this task left here when it was cut off at work, when the hub still has
-  // the task's session on this host: nobody else has worked on it since, so this run goes on in that folder,
-  // and in that session where it can. Otherwise the task begins from what is on the remote, as on any host.
-  const inPlace = !paused && record.atWork(was) && task.session?.host === s.host ? was : null;
+  // What an earlier run of this task left here when it was cut off at work, when nobody else has worked on it since: this
+  // run goes on in that folder, and in that session where it can. The hub has the task's session on this host then, or it
+  // has given the task to nobody in between: each claim is one epoch more, and a host may stop before the hub is told of
+  // a session. Otherwise the task begins from what is on the remote, as on any host.
+  const inPlace =
+    !paused && record.atWork(was) && (task.session?.host === s.host || epoch === was.epoch + 1) ? was : null;
   // The session the lead works in, as soon as a turn says it.
   let sessionId: string | undefined =
     paused?.session ?? (inPlace?.harness === s.driver.name ? inPlace.session : undefined);
@@ -638,9 +640,14 @@ async function go(
       if (!over) checked = (await details?.()) ?? "";
     }
     if (over?.how === "lost") return { task: taskId, ended: "lost", detail: over.why };
-    const stopped = over?.how === "stopped" && state !== "canceled";
-    if (stopped) state = "canceled";
-    const result = masked((stopped ? `Stopped: ${over!.why}` : said) + checked);
+    let result = "";
+    /** A person may stop the task as late as between two tries of saying how it ended. */
+    const ending = () => {
+      const stopped = over?.how === "stopped" && state !== "canceled";
+      if (stopped) state = "canceled";
+      if (stopped || !result) result = masked((stopped ? `Stopped: ${over!.why}` : said) + checked);
+    };
+    ending();
     // The lead's own report can be truncated or mistaken. Only the host knows what it pushed.
     const { checkpoint } = task;
     const heads = branchChecked && progress?.heads;
@@ -656,6 +663,7 @@ async function go(
     let tries = 0;
     const r = await insist("the result", () => {
       tries++;
+      ending();
       return s.hub.call("complete", {
         ...held,
         state,

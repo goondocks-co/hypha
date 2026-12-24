@@ -84,6 +84,7 @@ test("does not take a record that makes no sense for one, nor one it cannot read
     { ...waiting, wait, work: { ...work, shared: undefined } },
     { stands: "over", unsaid: true },
     { stands: "over", unsaid: true, usage: { counted: [] } },
+    { ...waiting, wait, usage: { run: 1, counted: [null] } },
   ]) {
     put(1, bad);
     expect(unusable(dir, () => {}).map((x) => x.task)).toEqual(["T-1"]);

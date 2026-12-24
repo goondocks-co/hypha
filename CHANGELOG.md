@@ -11,6 +11,8 @@ release they lead to.
   minutes for a task it was stopped with just as it began, and could leave a finished task's folder behind.
 - A task's later commits reach the remote again when its host was stopped just as it had pushed. They stayed on that
   machine before, though the task said it was done.
+- What an agent had not committed is kept when its host is killed just after the agent began. The host could begin again
+  from the remote without it.
 - A task whose host was killed in the middle of a commit goes on. A lock that git left there made it fail.
 - A connection that drops while a task reports its result or asks its question no longer fails the task.
 - A host that cannot write to its disk no longer takes a task, starts its agent or pushes its branch. It leaves the

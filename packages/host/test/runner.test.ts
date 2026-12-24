@@ -2655,6 +2655,32 @@ describe("a task that was cut off at work", () => {
     expect(last(third)).toMatchObject({ run: 2, reported: { input: 70, output: 7, costUsd: expect.closeTo(0.7) } });
   }, 30_000);
 
+  it("goes on in its folder when nobody else had the task, also when the hub was never told of its session", async () => {
+    const d = harness([atWork, commitAndSay("Finished it.\\nVERDICT: done")]),
+      { w } = await cutOff(d);
+    expect((await run({ ...w.settings, hub: hub(claimed(2, null)).h }, "T-1").done).ended).toBe("completed");
+    expect(d.sessions).toEqual([undefined, "s-7"]);
+    // What it had not committed was still there.
+    expect(sh(w.remote, "show", "--name-only", "--format=", "hypha/t-1").split("\n")).toEqual(["half.txt", "made.txt"]);
+  }, 30_000);
+
+  it("ends as stopped when a person stops it between two tries of saying its result", async () => {
+    let n = 0;
+    const { h, of } = hub({
+        ...claimed(1, null),
+        complete: () => {
+          if (n++) return { ok: true };
+          r.deliver(item("stop", { why: "Not needed." }, 4));
+          throw new Error("fetch failed");
+        },
+      }),
+      w = world(harness([say("Made it.\\nVERDICT: done")]), h, { renewEveryMs: 50 }),
+      r = run(w.settings, "T-1");
+    expect((await r.done).ended).toBe("canceled");
+    expect(of("complete").map((x) => x.state)).toEqual(["completed", "canceled"]);
+    expect(of("complete")[1].result).toStartWith("Stopped: Not needed.");
+  }, 30_000);
+
   it("goes on past every lock of a git that was ended with its lead", async () => {
     const { w, dir } = await cutOff(harness([atWork, commitAndSay("Made it.\\nVERDICT: done")])),
       git = join(dir, ".git"),
@@ -2799,11 +2825,12 @@ describe("a task that was cut off at work", () => {
     expect(d2.prompts[1]).toContain("the session you worked in could not be continued");
   }, 30_000);
 
-  it("begins anew from the remote when another host has worked on the task since, or the hub has no session of this host's", async () => {
+  it("begins anew from the remote when another host has worked on the task since, and the hub has no session of this host's", async () => {
     for (const session of [{ ...here, host: "another-host" }, null]) {
       const d = harness([atWork, commitAndSay("Finished it.\\nVERDICT: done")]);
       const { w, dir } = await cutOff(d);
-      const second = hub(claimed(2, session)),
+      // The other's claim was the second.
+      const second = hub(claimed(3, session)),
         again = run({ ...w.settings, hub: second.h }, "T-1");
       expect((await again.done).ended).toBe("completed");
       expect(d.sessions).toEqual([undefined, undefined]);
