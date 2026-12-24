@@ -2612,6 +2612,66 @@ describe("a task that was cut off at work", () => {
     }
   }, 30_000);
 
+  it("counts what a harness says of its whole session once, past a cut-off and a wait", async () => {
+    // It says what its session has used in all: 100 in the run that is cut off, then 140 and 170 in the next.
+    const plain = harness([
+        `echo 'SESSION s-7'; ${say("Begun.")}`,
+        atWork,
+        say("VERDICT: blocked\\nQUESTION: Tabs or spaces?"),
+        say("VERDICT: done"),
+      ]),
+      totals = [100, 0, 140, 170],
+      d: typeof plain = {
+        ...plain,
+        reports: { cost: true, running: true },
+        read(line, turn) {
+          const events = plain.read(line, turn);
+          if (!line.startsWith("SAY ")) return events;
+          const all = totals[plain.prompts.length - 1]!;
+          turn.session = "s-7";
+          turn.usage = { input: all, cached: 0, written: 0, output: all / 10 };
+          turn.costUsd = all / 100;
+          return events;
+        },
+      };
+    const { w } = await cutOff(d);
+    const last = (h: ReturnType<typeof hub>) =>
+      JSON.parse(
+        h
+          .of("post")
+          .filter((p) => p.kind === "usage")
+          .at(-1).text,
+      );
+    const second = hub({ ...claimed(2, here), ask_human: () => ({ ok: true }) }),
+      r = run({ ...w.settings, hub: second.h }, "T-1");
+    await until(() => !!waiting(w));
+    expect(last(second)).toMatchObject({ run: 2, reported: { input: 40, output: 4, costUsd: expect.closeTo(0.4) } });
+    r.abandon("this host was stopped");
+    await r.done;
+    const third = hub(),
+      again = run({ ...w.settings, hub: third.h }, "T-1", true);
+    again.deliver(item("answer", { by: "person:U1", text: "Spaces." }, 4));
+    expect((await again.done).ended).toBe("completed");
+    expect(last(third)).toMatchObject({ run: 2, reported: { input: 70, output: 7, costUsd: expect.closeTo(0.7) } });
+  }, 30_000);
+
+  it("goes on past every lock of a git that was ended with its lead", async () => {
+    const { w, dir } = await cutOff(harness([atWork, commitAndSay("Made it.\\nVERDICT: done")])),
+      git = join(dir, ".git"),
+      host = working(w)!.work!.hostGit;
+    const locks = [
+      ...["index", "HEAD", "config", "packed-refs", "refs/heads/hypha/t-1"].map((x) => join(git, `${x}.lock`)),
+      ...["packed-refs", "refs/heads/hypha/t-1"].map((x) => join(host, `${x}.lock`)),
+    ];
+    for (const f of locks) {
+      mkdirSync(join(f, ".."), { recursive: true });
+      writeFileSync(f, "");
+    }
+    const h = hub(claimed(2, here));
+    expect((await run({ ...w.settings, hub: h.h }, "T-1").done).ended).toBe("completed");
+    expect(h.of("complete")[0].result).toContain("on the remote");
+  }, 30_000);
+
   it("keeps the commits of the run before when its lead cannot be set up", async () => {
     const { w, dir } = await cutOff(
       harness([

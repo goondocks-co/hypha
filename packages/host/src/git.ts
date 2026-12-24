@@ -886,12 +886,18 @@ export async function share(w: Work, mayPush = () => true, save = () => {}): Pro
 }
 
 /**
- * Before a lead begins in a folder that another was in: a git that was ended with that one may have left its lock on
- * the index, and nothing else is at work there.
+ * Before anything goes on in a folder that a run was cut off in: a git that was ended with it may have left its locks,
+ * on the index, a branch or HEAD, and git refuses to go past them for ever. Nothing else is at work there.
  */
 export function unlock(w: Work): void {
-  const git = join(w.dir, ".git");
-  if (lstatSync(git, { throwIfNoEntry: false })?.isDirectory()) rmSync(join(git, "index.lock"), { force: true });
+  const free = (dir: string, but?: string) => {
+    for (const x of readdirSync(dir, { withFileTypes: true }))
+      if (x.isDirectory()) x.name === but || free(join(dir, x.name));
+      else if (x.name.endsWith(".lock")) rmSync(join(dir, x.name), { force: true });
+  };
+  // Not through a link: what a lead put in its place is not this task's to clear up.
+  for (const git of [join(w.dir, ".git"), w.hostGit])
+    if (lstatSync(git, { throwIfNoEntry: false })?.isDirectory()) free(git, "objects");
 }
 
 /** Look on the remote for what this host has sent and never heard of. What is there is counted as shared. */
@@ -973,6 +979,7 @@ export function emptyOld(tasksDir: string): void {
   for (const n of existsSync(tasksDir) ? readdirSync(tasksDir) : [])
     if (OLD.test(n))
       try {
+        syncFolder(tasksDir); // As above: it may be here because that could not be done then.
         remove(join(tasksDir, n));
       } catch {
         // Something in it is still held: tried again at the next look.

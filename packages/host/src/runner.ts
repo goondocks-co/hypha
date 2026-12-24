@@ -361,7 +361,9 @@ async function go(
   }
   /** The task did not become this host's: it stands here as it did. */
   const undone = () => {
-    if (!was.stands && !kept.now.mail.length && !kept.now.usage) kept.end();
+    // What there is of a copy that could not be made, nor taken away again, may go when it can.
+    if (!was.work && !kept.now.unknown && existsSync(root)) kept.note({ stands: "gone" });
+    else if (!was.stands && !kept.now.mail.length && !kept.now.usage) kept.end();
     else kept.note({ stands: was.stands, unknown: was.unknown });
   };
   // A handoff changes hands at claim. Make the copy first so a missing checkpoint is a decline.
@@ -795,6 +797,7 @@ async function go(
     // What it had committed in this folder is known before anything can fail, so that no folder goes with it unseen.
     if (paused || inPlace) {
       branchChecked = false;
+      unlock(work);
       try {
         progress = await collect(work);
         branchChecked = true;
@@ -802,7 +805,6 @@ async function go(
         log(`could not check the branch: ${String((e as Error).message)}`);
       }
     }
-    unlock(work);
     const ready = await setUpLead(
       s,
       work,
@@ -1026,7 +1028,7 @@ async function go(
       turned() {
         const dealt = given;
         given = [];
-        if (dealt.length) kept.note({ mail: kept.now.mail.filter((x) => !dealt.includes(x.id)) });
+        if (dealt.length) kept.must({ mail: kept.now.mail.filter((x) => !dealt.includes(x.id)) });
       },
       afresh: async (next, before) =>
         before.cut
@@ -1208,6 +1210,7 @@ export async function clearLeft(
         cleared.push(task);
       } else putBack(root);
       if (work && existsSync(root)) {
+        unlock(work);
         await arrived(work); // when the remote cannot be asked it throws, and all stays for the next look
         let progress: Progress | undefined;
         try {

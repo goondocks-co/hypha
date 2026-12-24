@@ -334,7 +334,8 @@ async function play(story: Story, at?: string, how?: How) {
     if (uncounted < 0) wrong.push(`${counted / 10} turns were counted when ${turns()} had ended`);
   };
   let p = begin(at),
-    killed = false;
+    killed = false,
+    failed = false;
   const left = () =>
     readdirSync(tasksDir, { recursive: false })
       .map(String)
@@ -342,6 +343,10 @@ async function play(story: Story, at?: string, how?: How) {
   const until = async (test: () => boolean, ms: number) => {
     for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(20)) {
       if (test()) return true;
+      if (how === "fails once" && !failed && readFileSync(stepsFile, "utf8").split("\n").includes(at!)) {
+        failed = true;
+        await cutOff();
+      }
       if (p.exitCode === null && p.signalCode === null) continue;
       // Only the kill is meant to end it: a host that ends in any other way has failed.
       if (killed || !at || p.signalCode !== "SIGKILL") {
@@ -399,8 +404,8 @@ async function play(story: Story, at?: string, how?: How) {
     const n = turns(),
       counted = h.read() / 10;
     if (n > story.turns + 2) wrong.push(`${n} turns where ${story.turns} do`);
-    // Where the run ended as nothing could be written, that may have been its use.
-    if (how === "fails once" && counted === n - 1) uncounted = 1;
+    // The run that could not write may have gone on to its end all the same, when it was not the run's to write.
+    if (how === "fails once" && n - counted < uncounted) uncounted = Math.max(0, n - counted);
     if (counted !== n - uncounted) wrong.push(`${counted} of ${n} turns counted, and ${uncounted} could not be`);
     if (h.asked() > (at ? 2 : 1)) wrong.push(`asked ${h.asked()} times`);
     return { wrong, killed, steps: readFileSync(stepsFile, "utf8").trim().split("\n"), log, refused: h.refused };
