@@ -23,8 +23,8 @@ type Process = { parent: number; name: string };
 async function windows(
   first: number,
   ms = 20_000,
-): Promise<{ pid: number; parent: number; born: number; name: string }[]> {
-  const script = `$p=${first}; for($i=0;$i -lt 8;$i++){ try { $x=[wmi]"Win32_Process.Handle='$p'" } catch { break }; '{0} {1} {2} {3}' -f $x.ProcessId,$x.ParentProcessId,[Management.ManagementDateTimeConverter]::ToDateTime($x.CreationDate).Ticks,$x.Name; $p=$x.ParentProcessId }`;
+): Promise<{ pid: number; parent: number; born: number; name: string; line: string }[]> {
+  const script = `$p=${first}; for($i=0;$i -lt 8;$i++){ try { $x=[wmi]"Win32_Process.Handle='$p'" } catch { break }; '{0} {1} {2} {3}|{4}' -f $x.ProcessId,$x.ParentProcessId,[Management.ManagementDateTimeConverter]::ToDateTime($x.CreationDate).Ticks,$x.Name,$x.CommandLine; $p=$x.ParentProcessId }`;
   const p = Bun.spawn(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], {
     stdin: "ignore",
     stdout: "pipe",
@@ -34,8 +34,8 @@ async function windows(
   const late = setTimeout(() => p.kill(), ms);
   try {
     return (await new Response(p.stdout).text()).split(/\r?\n/).flatMap((line) => {
-      const m = /^(\d+) (\d+) (\d+) (.+)$/.exec(line.trim());
-      return m ? [{ pid: Number(m[1]), parent: Number(m[2]), born: Number(m[3]), name: m[4]! }] : [];
+      const m = /^(\d+) (\d+) (\d+) ([^|]+)(?:\|(.*))?$/.exec(line.trim());
+      return m ? [{ pid: Number(m[1]), parent: Number(m[2]), born: Number(m[3]), name: m[4]!, line: m[5] ?? "" }] : [];
     });
   } finally {
     clearTimeout(late);
@@ -108,17 +108,40 @@ export function sessionProcess(platform = process.platform): number | undefined 
 }
 
 /**
- * The same on every system, and only when it is known to be the session's own: undefined when the system did not
- * say what a process above this one is, which Windows is given `ms` for.
+ * The command line of the program that runs this hook: the first process above this one that is not a shell.
+ * Null when the system did not say within `ms`, which is one time for all that is asked of it.
  */
-export async function owner(ms: number, platform = process.platform): Promise<number | undefined> {
-  if (platform === "win32") {
-    const line = await windows(process.ppid, ms).catch(() => []);
-    return line[0]?.pid === process.ppid ? line.find((p) => !SHELL.test(p.name))?.pid : undefined;
+export async function runner(ms: number): Promise<string | null> {
+  const above = new Map<number, { parent: number; shell: boolean; line: string }>();
+  if (process.platform === "win32") {
+    for (const p of await windows(process.ppid, ms).catch(() => []))
+      above.set(p.pid, { parent: p.parent, shell: SHELL.test(p.name), line: p.line });
+  } else if (process.platform === "linux") {
+    for (let pid = process.ppid, i = 0; pid > 1 && i < 10; i++) {
+      const p = unix(pid),
+        shell = !!p && SHELL.test(p.name);
+      let line = "";
+      try {
+        line = readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+      } catch {
+        // gone, or not ours to read
+      }
+      if (!p) return null;
+      if (!shell) return line || null;
+      pid = p.parent;
+    }
+    return null;
+  } else {
+    // All of them in one question: a question for each on the way up could take its time each time.
+    const r = Bun.spawnSync(["ps", "-axo", "pid=,ppid=,ucomm=,args="], { stderr: "ignore", timeout: ms });
+    for (const row of r.success ? r.stdout.toString().split("\n") : []) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(row);
+      if (m) above.set(Number(m[1]), { parent: Number(m[2]), shell: SHELL.test(m[3]!), line: m[4]! });
+    }
   }
-  const last = chain(process.ppid).at(-1)!,
-    p = unix(last);
-  return p && !SHELL.test(p.name) ? last : undefined;
+  let p = above.get(process.ppid);
+  for (let i = 0; p?.shell && i < 10; i++) p = above.get(p.parent);
+  return p && !p.shell && p.line ? p.line : null;
 }
 
 /**

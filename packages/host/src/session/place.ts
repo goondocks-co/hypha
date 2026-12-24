@@ -134,12 +134,12 @@ export const speaksOfOne = (env: NodeJS.ProcessEnv): boolean =>
 /**
  * What counts of an environment that is not, or may not be, this session's own. A mode in it was somebody's
  * wish, and it is not known whose: it still limits what the project allows, and never adds to it. The rest is
- * left out where the environment is `shared`. Where that is unknown it stays, as all it can do is hold a
- * session back: a worker is only listed, and a host's task takes no part of its own.
+ * left out where the environment is `shared`. Where that is unknown, what can only hold a session back stays:
+ * a worker is only listed, and a host's task takes no part of its own.
  */
 export function trusted(env: NodeJS.ProcessEnv, shared: true | "unknown"): { env: NodeJS.ProcessEnv; atMost?: Mode } {
   const mode = env.HYPHA_MODE,
-    out = shared === true ? OF_ONE : /^HYPHA_MODE$/i;
+    out = shared === true ? OF_ONE : /^HYPHA_(AGENT|MODE)$/i;
   return {
     env: Object.fromEntries(Object.entries(env).filter(([name]) => !out.test(name))),
     ...(mode && { atMost: isMode(mode) ? mode : "off" }),

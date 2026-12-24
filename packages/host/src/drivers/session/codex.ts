@@ -1,40 +1,30 @@
 // Codex's sessions. A hook's input is one JSON object; text for the model is a JSON object on stdout; a
 // thread is nudged through its local server with a fixed notification, which carries no words of anyone
 // else's (the prompt hook of that turn shows them); and its connection to the hub's tools signs in by itself.
-import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { owner } from "../../session/alive";
+import { runner } from "../../session/alive";
 import { VERSION } from "../../version";
 import main from "./guide/codex.md" with { type: "text" };
 import { powershell, sh } from "./hook-command";
 import type { Input, SessionDriver } from "./index";
 
-const folder = (env: NodeJS.ProcessEnv) => env.CODEX_HOME || join(homedir(), ".codex");
-
 /** Codex's local server, where there is one (not on Windows, and not in every way of running Codex). */
-export const socket = (env: NodeJS.ProcessEnv) => join(folder(env), "app-server-control", "app-server-control.sock");
+export const socket = (env: NodeJS.ProcessEnv) =>
+  join(env.CODEX_HOME || join(homedir(), ".codex"), "app-server-control", "app-server-control.sock");
 
 /**
- * Codex started plainly runs the hooks of every session in one server of its own, and writes down that server's
- * number, under either of two names. The hook is that server's when the server is what started it: Codex with
- * `--no-daemon`, with settings on its command line, or led by another program runs its own, also when it was
- * launched from a session in the server. Windows has to be asked what started a hook, so there the variable
- * Codex gives the server, and all that comes from it, says first whether to ask.
+ * Codex started plainly runs the hooks of every session in one server, which other programs connect to. Codex
+ * with `--no-daemon` or with settings on its command line runs its own hooks, and so does a server that one
+ * program talks to over its input and output. So what runs this hook says which it is. Windows is slow to say,
+ * so there the variable Codex gives the server, and all that comes from it, says first whether to ask.
  */
+const SERVER = /\sapp-server\s(.*\s)?--(managed-daemon\b|listen[ =](?!stdio))/;
 async function shared(env: NodeJS.ProcessEnv, ms: number): Promise<boolean | "unknown"> {
   if (process.platform === "win32" && env.CODEX_DAEMON_SHUTDOWN_SOCKET !== "1") return false;
-  const servers = ["daemon.pid", "app-server.pid"].flatMap((name) => {
-    try {
-      const { pid } = JSON.parse(readFileSync(join(folder(env), "app-server-daemon", name), "utf8"));
-      return typeof pid === "number" ? [pid] : [];
-    } catch {
-      return []; // no such server
-    }
-  });
-  if (!servers.length) return false;
-  const mine = await owner(ms);
-  return mine === undefined ? "unknown" : servers.includes(mine);
+  const line = await runner(ms);
+  return line === null ? "unknown" : SERVER.test(line);
 }
 
 /** Only this goes in as the turn. What arrived is quoted by the prompt hook, as context, and never as a person's words. */
