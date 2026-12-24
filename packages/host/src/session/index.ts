@@ -1055,6 +1055,7 @@ export async function session(argv: string[], io: Io): Promise<number> {
   // A hook is never failed and never given words that are not for a model: not when its line names a
   // harness this program does not know, nor an event a newer plugin knows and this program does not.
   if (!d) return (what === "headers" && io.out("{}\n"), 0);
+  if (d.shared) io = { ...io, env: place.common(io.env, () => d.shared!(io.env)) };
   if (what === "status") return status(d, args, io);
   if (what === "guide") return guide(d, args, io);
   if (what === "hooks") return (io.out(JSON.stringify(d.hooks(), null, 2) + "\n"), 0);

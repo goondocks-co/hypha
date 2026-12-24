@@ -1,17 +1,34 @@
 // Codex's sessions. A hook's input is one JSON object; text for the model is a JSON object on stdout; a
 // thread is nudged through its local server with a fixed notification, which carries no words of anyone
 // else's (the prompt hook of that turn shows them); and its connection to the hub's tools signs in by itself.
-import { closeSync, existsSync, openSync, readSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { sessionProcess } from "../../session/alive";
 import { VERSION } from "../../version";
 import main from "./guide/codex.md" with { type: "text" };
 import { powershell, sh } from "./hook-command";
 import type { Input, SessionDriver } from "./index";
 
+const folder = (env: NodeJS.ProcessEnv) => env.CODEX_HOME || join(homedir(), ".codex");
+
 /** Codex's local server, where there is one (not on Windows, and not in every way of running Codex). */
-export const socket = (env: NodeJS.ProcessEnv) =>
-  join(env.CODEX_HOME || join(homedir(), ".codex"), "app-server-control", "app-server-control.sock");
+export const socket = (env: NodeJS.ProcessEnv) => join(folder(env), "app-server-control", "app-server-control.sock");
+
+/**
+ * Codex started plainly runs the hooks of every session in one server of its own. Codex keeps that server's
+ * number, and on Windows, where a hook cannot cheaply learn what started it, gives the server a variable.
+ * Codex with `--no-daemon`, with settings on its command line, or led by another program has no part in it.
+ */
+export function shared(env: NodeJS.ProcessEnv, platform = process.platform, mine = sessionProcess): boolean {
+  if (platform === "win32") return env.CODEX_DAEMON_SHUTDOWN_SOCKET === "1";
+  try {
+    const { pid } = JSON.parse(readFileSync(join(folder(env), "app-server-daemon", "daemon.pid"), "utf8"));
+    return typeof pid === "number" && pid === mine();
+  } catch {
+    return false; // no such server
+  }
+}
 
 /** Only this goes in as the turn. What arrived is quoted by the prompt hook, as context, and never as a person's words. */
 const NUDGE =
@@ -147,6 +164,7 @@ export const codex: SessionDriver = {
         ) + "\n",
 
   wakes: (env) => existsSync(socket(env)),
+  shared: (env) => shared(env),
 
   current: (env) => ({ session: env.CODEX_THREAD_ID ?? "" }),
   wake: {

@@ -221,6 +221,47 @@ it("takes routr's mark for a worker whose launcher is unknown, and lets a known 
   expect(inbox.calls).toHaveLength(before);
 });
 
+it("takes nothing of one session from the environment of Codex's shared server, and stays as private as it says", async () => {
+  const line = codex.hooks.SessionStart[0]!.hooks[0]!.command,
+    home = join(m.top, "codex"),
+    projects = join(m.top, "home", "projects");
+  mkdirSync(join(home, "app-server-daemon"), { recursive: true });
+  // What the terminal that started the server was launched with: another agent's mark, a name, a mode.
+  const other = { BAGGAGE: "hypha.agent=first,hypha.sid=1234", ROUTR_WORKER: "1", HYPHA_AGENT: "night-shift" };
+  /** The process that runs the hook is this test's: it is the shared server when Codex wrote down its number. */
+  const launch = async (inServer: boolean, env: Record<string, string>) => {
+    writeFileSync(
+      join(home, "app-server-daemon", "daemon.pid"),
+      JSON.stringify({ pid: inServer ? process.pid : process.ppid }),
+    );
+    const before = inbox.calls.length;
+    await m.run(
+      shell,
+      line,
+      { session_id: "codex-" + crypto.randomUUID() },
+      {
+        CODEX_HOME: home,
+        ...(inServer && process.platform === "win32" && { CODEX_DAEMON_SHUTDOWN_SOCKET: "1" }),
+        ...env,
+      },
+    );
+    return inbox.calls.slice(before);
+  };
+  // A Codex that runs its own hooks: what its terminal says is its own.
+  expect(await launch(false, other)).toMatchObject([{ kind: "worker", lead: "first", available: "0" }]);
+  const [lead] = await launch(true, other);
+  expect(lead).toMatchObject({ kind: "session", available: "1" });
+  expect(lead!.lead).toBeUndefined();
+  expect(lead!.agent).toBeUndefined();
+
+  // Said to be private by whoever started the server: it stays so. Said to be reachable: the project decides.
+  expect(await launch(true, { HYPHA_MODE: "off" })).toEqual([]);
+  expect(await launch(true, { HYPHA_MODE: "listed" })).toMatchObject([{ available: "0" }]);
+  writeFileSync(projects, "acme/app\toff\n");
+  expect(await launch(true, { HYPHA_MODE: "reachable" })).toEqual([]);
+  expect(await launch(false, { HYPHA_MODE: "reachable" })).toMatchObject([{ available: "1" }]);
+});
+
 const kept = (end: string) => {
   const dir = join(m.top, "state", "sessions");
   return readdirSync(dir)

@@ -1008,7 +1008,10 @@ on a signed-in machine, including in new projects. A project choice takes preced
 default. Both can be reachable, listed without delivery, or off. Unattended runs need a project choice.
 `HYPHA_MODE` overrides these settings for one session. A worker is listed when participation is on.
 The launcher's name in baggage wins. Failing that, another conversation's id identifies a worker, even
-when this machine has no name for the launching session. The id stays on the machine.
+when this machine has no name for the launching session. The id stays on the machine. Failing both,
+`ROUTR_WORKER=1` says that routr started the session for an agent it could not name.
+None of this is read in a server that several Codex sessions share, whose environment is that of the
+terminal that started it. A mode there can only make sessions more private.
 
 Hooks declare the session, show what arrives, keep a task it claimed while it runs (up to two hours by
 default), and say when it ends. Inside a task a host is running, they do nothing. There the host speaks

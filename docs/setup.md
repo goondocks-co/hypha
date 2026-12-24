@@ -891,6 +891,10 @@ Claude Code and Codex share the choice across worktrees on this machine.
 - Start a new session after a change. `HYPHA_MODE` overrides the setting for one session. Unattended runs
   such as Claude Code `-p`, SDK calls and `codex exec` need an explicit project choice or `HYPHA_MODE`.
   A worker launched by another session is only listed when participation is on, unless overridden.
+- Codex started plainly runs the hooks of all its sessions in one server of its own, with the environment of
+  the terminal that started that server. So in such a session `HYPHA_MODE=reachable`, `HYPHA_AGENT` and the
+  mark of a launcher count for nothing: the project's choice holds, and the session is one of its own. Start
+  Codex with `--no-daemon` when a session is to go by what its own terminal says, a worker's above all.
 
 The hub names a session when it starts: the project and your user name (`api-jules`), with `-2`, `-3` for
 further sessions of yours open at the same time, and `<its name>-w-<id>` for a worker whose launcher is known.

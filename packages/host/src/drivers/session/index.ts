@@ -48,6 +48,11 @@ export interface SessionDriver {
   started?(mark: { agent: string; sid: string }, env: NodeJS.ProcessEnv): void;
   /** Can an idle session be woken at all here, now? When not, no waiter runs and what arrives waits for the next prompt. */
   wakes(env: NodeJS.ProcessEnv): boolean;
+  /**
+   * True when this runs in a server that several sessions share: its environment is then that of whichever
+   * terminal started the server, and what it says of one session may be another's (place.ts, `common`).
+   */
+  shared?(env: NodeJS.ProcessEnv): boolean;
   /** The session as a command outside the hooks can identify it. */
   current(env: NodeJS.ProcessEnv): Pick<Input, "session" | "headless">;
   /** A waiter either shows the words itself or asks for a prompt that will show them. */
