@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+- Codex sessions no longer pass for a worker of another agent, or take its name, because of the terminal Codex's shared
+  server was started from. Such a session goes by the project's choice, and starts as one of its own.
+- A worker that routr starts is listed as a worker also when routr could not say which session launched it.
+
 ## v0.20.3 — 2026-12-24
 
 [Full notes](docs/releases/v0.20.3.md)
