@@ -396,6 +396,36 @@ describe("a task taken up again by its holder", () => {
     }));
 });
 
+it("says who had a task last, and since which claim nobody else has, before it is claimed and in the claim", () =>
+  world(async ({ c, as, clock }) => {
+    const ann = await as("U1");
+    await ann("declare", { agent: "host-a", kind: "host" });
+    await ann("declare", { agent: "host-b", kind: "host" });
+    await ann("create_task", { agent: "host-a", ask: "One" });
+    const last = async () => (await ann("get_task", { task_id: "T-1" })).task.last;
+    const take = async (agent: string, epoch?: number) =>
+      (await ann("claim", { agent, task_id: "T-1", ...(epoch && { epoch }) })).task.last;
+    const lapse = (to: string) => {
+      clock.at += LEASE_MS;
+      tasks.tick(c);
+      // More interruptions than a task is given again for: only who had it is looked at here.
+      c.sql.exec("UPDATE tasks SET assignee = ?, reoffers = 0 WHERE id = 'T-1'", to);
+    };
+    expect(await last()).toBeNull();
+    // Cut off twice in a row: still this host's from its first claim on.
+    expect(await take("host-a")).toEqual({ holder: "host-a", since: 1 });
+    expect(await take("host-a", 1)).toEqual({ holder: "host-a", since: 1 });
+    lapse("host-a");
+    expect(await last()).toEqual({ holder: "host-a", since: 1 });
+    expect(await take("host-a")).toEqual({ holder: "host-a", since: 1 });
+    // Another has it for a while, and says no session.
+    lapse("host-b");
+    expect(await take("host-b")).toEqual({ holder: "host-b", since: 4 });
+    lapse("host-a");
+    expect(await last()).toEqual({ holder: "host-b", since: 4 });
+    expect(await take("host-a")).toEqual({ holder: "host-a", since: 5 });
+  }));
+
 describe("the tasks of one thread", () => {
   it("are listed by get_task, oldest first and cut short, to whoever may see the task", () =>
     world(async ({ as, c }) => {

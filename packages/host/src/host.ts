@@ -405,10 +405,10 @@ export function host(d: Deps): Host {
       d.log(`${taskId} cannot be begun here yet: ${why}`);
       return false;
     }
-    // A task that was cut off at work here, and whose session the hub still has on this host, goes on in that
-    // session (runner.ts): so it is led by the harness the session is in, while that one can still lead it.
-    const left = task.session?.host === cfg.name ? record.look(d.tasksDir, taskId) : null,
-      harness = record.atWork(left) ? left.harness : undefined;
+    // A task that was cut off at work here, and that nobody else has had since, goes on in its folder and session
+    // (runner.ts): so it is led by the harness the session is in, while that one can still lead it.
+    const left = record.look(d.tasksDir, taskId),
+      harness = record.goesOn(left, task, cfg.name) ? left.harness : undefined;
     const choose = (say = true) => fit(task, harness, true, say),
       settings = await choose();
     if ("no" in settings) return no(settings.no);

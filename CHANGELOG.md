@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+- What an agent had not committed is kept when its host is killed twice in a row just after the agent began. The second
+  time, the host could begin again from the remote without it.
+- A host no longer goes on in an old folder of a task that another host had in between without starting its agent there.
+
 ## v0.20.2 — 2026-12-23
 
 [Full notes](docs/releases/v0.20.2.md)

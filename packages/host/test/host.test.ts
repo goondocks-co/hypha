@@ -478,6 +478,18 @@ describe("a host", () => {
       await s.h.take([offer("T-4", 4)]);
       expect(by(3)[0]).toBe("claude");
       expect(s.declined()).toEqual([]);
+      // A hub that says who had it last is gone by for that, and not by whose session it has.
+      for (const t of ["T-5", "T-6"]) left(t, "codex", { name: "spare", dir: "/Users/pat/.codex-spare" });
+      const says = setup(
+        { accounts, tasksDir },
+        { limits: { ...defaults().limits, tasks: 8 }, confine: { ...defaults().confine, on: false } },
+        {
+          "T-5": { session: null, last: { holder: "mac", since: 1 } },
+          "T-6": { ...session("mac"), last: { holder: "another-host", since: 2 } },
+        },
+      );
+      for (const [i, t] of ["T-5", "T-6"].entries()) await says.h.take([offer(t, 5 + i)]);
+      expect(says.started.map((x) => x.settings.driver.name)).toEqual(["codex", "claude"]);
       // An account that is no longer ticked is not gone back to: the task goes on with one that is.
       const fewer = setup(
         { accounts: (h) => accounts(h).slice(0, 1), tasksDir },

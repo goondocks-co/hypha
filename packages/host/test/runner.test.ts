@@ -13,7 +13,7 @@ import {
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { InboxItem, Result, ThreadTask } from "@hypha/protocol";
+import type { InboxItem, Result, Task, ThreadTask } from "@hypha/protocol";
 import { defaults } from "../src/config";
 import type { Driver, Narrow } from "../src/drivers";
 import { host } from "../src/host";
@@ -2192,12 +2192,12 @@ describe("a task that was cut off at work", () => {
   // says it, which is why it is said only to a hub whose task has a place for it (below). Those refusals
   // are counted here and let go.
   afterEach(() => void heldRefused());
-  const claimed = (epoch: number, session: unknown, resume = epoch > 1) => ({
+  const claimed = (epoch: number, session: unknown, last?: Task["last"]) => ({
     claim: (a: any) => ({
       ok: true,
       epoch,
-      resume,
-      task: { id: a.task_id, ask: "Add a file called made.txt", traceparent: "", session },
+      resume: epoch > 1,
+      task: { id: a.task_id, ask: "Add a file called made.txt", traceparent: "", session, ...(last && { last }) },
     }),
   });
   const atWork = "echo half > half.txt; echo 'SESSION s-7'; echo ready; exec sleep 30";
@@ -2655,14 +2655,27 @@ describe("a task that was cut off at work", () => {
     expect(last(third)).toMatchObject({ run: 2, reported: { input: 70, output: 7, costUsd: expect.closeTo(0.7) } });
   }, 30_000);
 
-  it("goes on in its folder when nobody else had the task, also when the hub was never told of its session", async () => {
-    const d = harness([atWork, commitAndSay("Finished it.\\nVERDICT: done")]),
-      { w } = await cutOff(d);
-    expect((await run({ ...w.settings, hub: hub(claimed(2, null)).h }, "T-1").done).ended).toBe("completed");
-    expect(d.sessions).toEqual([undefined, "s-7"]);
-    // What it had not committed was still there.
-    expect(sh(w.remote, "show", "--name-only", "--format=", "hypha/t-1").split("\n")).toEqual(["half.txt", "made.txt"]);
-  }, 30_000);
+  it.each([
+    ["on a hub that does not say who had it last", 2, undefined],
+    // Stopped twice in a row: the second claim was never written down here.
+    ["when it was claimed more than once since", 3, { holder: "test-host", since: 1 }],
+  ])(
+    "goes on in its folder when nobody else had the task and the hub was never told of its session, %s",
+    async (_, epoch, last) => {
+      const d = harness([atWork, commitAndSay("Finished it.\\nVERDICT: done")]),
+        { w } = await cutOff(d);
+      expect((await run({ ...w.settings, hub: hub(claimed(epoch, null, last)).h }, "T-1").done).ended).toBe(
+        "completed",
+      );
+      expect(d.sessions).toEqual([undefined, "s-7"]);
+      // What it had not committed was still there.
+      expect(sh(w.remote, "show", "--name-only", "--format=", "hypha/t-1").split("\n")).toEqual([
+        "half.txt",
+        "made.txt",
+      ]);
+    },
+    30_000,
+  );
 
   it("ends as stopped when a person stops it between two tries of saying its result", async () => {
     let n = 0;
@@ -2757,7 +2770,7 @@ describe("a task that was cut off at work", () => {
     const { w, dir } = await cutOff(d);
     // The host is back before the lease of the run that was cut off has run out, and still holds the task by
     // its epoch: it asks by that (host.ts), and this hub gives the task again at once with the next one.
-    const second = hub(claimed(2, here, true)),
+    const second = hub(claimed(2, here)),
       again = run({ ...w.settings, hub: second.h, again: 1 }, "T-1");
     expect(await again.acknowledged).toBe(true);
     expect(second.of("claim")).toEqual([{ agent: "test-host", task_id: "T-1", epoch: 1 }]);
@@ -2825,12 +2838,17 @@ describe("a task that was cut off at work", () => {
     expect(d2.prompts[1]).toContain("the session you worked in could not be continued");
   }, 30_000);
 
-  it("begins anew from the remote when another host has worked on the task since, and the hub has no session of this host's", async () => {
-    for (const session of [{ ...here, host: "another-host" }, null]) {
+  it("begins anew from the remote when another host has worked on the task since", async () => {
+    for (const [session, last] of [
+      [{ ...here, host: "another-host" }],
+      [null],
+      // The other one said no session, so the hub still has the one from before it.
+      [here, { holder: "test-host", since: 3 }],
+    ] as [unknown, Task["last"]?][]) {
       const d = harness([atWork, commitAndSay("Finished it.\\nVERDICT: done")]);
       const { w, dir } = await cutOff(d);
       // The other's claim was the second.
-      const second = hub(claimed(3, session)),
+      const second = hub(claimed(3, session, last)),
         again = run({ ...w.settings, hub: second.h }, "T-1");
       expect((await again.done).ended).toBe("completed");
       expect(d.sessions).toEqual([undefined, undefined]);

@@ -287,6 +287,16 @@ type Placed = Rec & Required<Pick<Rec, "epoch" | "harness" | "work">>;
 export const waits = (r: Rec | null): r is Placed & { wait: Wait } => r?.stands === "wait";
 /** Was it cut off at work here, with its folder as it was left? */
 export const atWork = (r: Rec | null): r is Placed => r?.stands === "work" && existsSync(r.work!.dir);
+/**
+ * Was it cut off at work here, and has nobody else had it since? Its folder is then what the task goes on from. The hub
+ * says who had it last. One before 0.20.3 does not: there it is this host's when the hub has its session here, or when
+ * it was `claimed` by the very next epoch.
+ */
+export const goesOn = (r: Rec | null, task: Task, host: string, claimed?: number): r is Placed =>
+  atWork(r) &&
+  (task.last !== undefined
+    ? task.last?.holder === host && r.epoch >= task.last.since
+    : task.session?.host === host || claimed === r.epoch + 1);
 /** Has nothing been written of it for a month? */
 export const old = (tasksDir: string, task: string, now = Date.now()): boolean =>
   now - statSync(fileOf(tasksDir, task)).mtimeMs >= KEPT_MS;

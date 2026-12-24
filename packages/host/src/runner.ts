@@ -556,12 +556,10 @@ async function go(
   }, s.renewEveryMs ?? RENEW_EVERY_MS);
 
   let work: Work | undefined, progress: Progress | undefined, usage: ReturnType<typeof meter> | undefined;
-  // What an earlier run of this task left here when it was cut off at work, when nobody else has worked on it since: this
-  // run goes on in that folder, and in that session where it can. The hub has the task's session on this host then, or it
-  // has given the task to nobody in between: each claim is one epoch more, and a host may stop before the hub is told of
-  // a session. Otherwise the task begins from what is on the remote, as on any host.
-  const inPlace =
-    !paused && record.atWork(was) && (task.session?.host === s.host || epoch === was.epoch + 1) ? was : null;
+  // What an earlier run of this task left here when it was cut off at work, when nobody else has had it since: this run
+  // goes on in that folder, and in that session where it can. Otherwise the task begins from what is on the remote, as
+  // on any host.
+  const inPlace = !paused && record.goesOn(was, task, s.host, epoch) ? was : null;
   // The session the lead works in, as soon as a turn says it.
   let sessionId: string | undefined =
     paused?.session ?? (inPlace?.harness === s.driver.name ? inPlace.session : undefined);

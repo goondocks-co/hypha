@@ -302,7 +302,7 @@ export async function call(
       if (tool === "get_task")
         return {
           ok: true,
-          task,
+          task: { ...task, last: tasks.last(c, task.id) },
           events: tasks.events(c, task.id),
           // The tasks of its thread, oldest first: who is doing what, and what waits for what.
           thread: tasks
@@ -316,9 +316,11 @@ export async function call(
         task,
       };
     }
-    case "claim":
+    case "claim": {
       if (who.taskId) return no("not_yours", "A task's own token cannot claim.");
-      return handoffs.claim(c, who.person, me, a as ToolArgs<"claim">);
+      const r = handoffs.claim(c, who.person, me, a as ToolArgs<"claim">);
+      return r.ok ? { ...r, task: { ...r.task, last: tasks.last(c, r.task.id) } } : r;
+    }
     case "renew": {
       const d = a as ToolArgs<"renew">;
       return tasks.renew(c, d.task_id, me, d.epoch);
