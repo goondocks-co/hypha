@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit -p .",
-    "test": "bun test --timeout 60000"
+    "test": "bun test --timeout 60000",
+    "test:stops": "STOPS=1 bun test test/stops.test.ts"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.15.0",

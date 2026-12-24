@@ -2,13 +2,13 @@
 // is what a person reads when a task went wrong, so it outlives the task's folder. Nothing took it away, and
 // a host that ran for a year held one for every task it ever had. One that has not been written to for a
 // month, and whose task has no folder here any more, goes when the host starts, which is at least as often
-// as the program is updated. So does a file of what had arrived for such a task (mail.ts) that made no sense and
-// was put aside.
+// as the program is updated. So does a file that
+// 0.20.1 could not read and put aside.
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const KEPT_MS = 30 * 24 * 60 * 60 * 1000,
-  LOG = /^(T-\d+)\.(?:lead\.jsonl|mail\.json\.(?:tmp|\d+\.unread))$/;
+  LOG = /^(T-\d+)\.(?:lead\.jsonl|(?:mail\.)?json\.(?:tmp|\d+\.unread))$/;
 
 /** Take away the lead logs and the files put aside that nobody has written to for a month. How many files went. Only files of that name are touched. */
 export function forgetOld(tasksDir: string, now = Date.now()): number {

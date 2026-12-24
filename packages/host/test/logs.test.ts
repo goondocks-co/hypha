@@ -18,18 +18,19 @@ test("takes away a lead log a month old whose task is gone, and nothing else", (
   aged("T-3.lead.jsonl", 40); // old, but its task still has a folder here (it waits for a person): stays
   mkdirSync(join(dir, "T-3"));
   aged("T-5.mail.json.1797940000000.unread", 40); // put aside, and nobody asked for it: goes
-  aged("T-6.mail.json", 400); // what had arrived for a task: only the hub says when that has ended
+  aged("T-6.json.1797940000000.unread", 40); // as a record is
+  aged("T-6.json", 400); // what is written down of a task: only the hub says when that has ended
   aged("notes.txt", 400); // not Hypha's lead log: never touched
   aged("T-4.lead.jsonl.bak", 400);
   mkdirSync(join(dir, "shared"));
 
-  expect(forgetOld(dir, now)).toBe(2);
+  expect(forgetOld(dir, now)).toBe(3);
   expect(readdirSync(dir).sort()).toEqual([
     "T-2.lead.jsonl",
     "T-3",
     "T-3.lead.jsonl",
     "T-4.lead.jsonl.bak",
-    "T-6.mail.json",
+    "T-6.json",
     "notes.txt",
     "shared",
   ]);

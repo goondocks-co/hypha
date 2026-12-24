@@ -1153,7 +1153,7 @@ workspace's and the project's, and stay.
 **A task that has asked a person a question** waits for the answer as long as it takes: no setting ends
 it, and only a person's stop does (`/hypha cancel`, or the button on its card). While it waits it keeps its
 work and takes no place among **Tasks at once**; when the answer comes it goes on as soon as there is room,
-ahead of tasks waiting to start. What it needs to go on is kept in `waiting.json` in its task folder, so
+ahead of tasks waiting to start. What it needs to go on is kept in `T-n.json` beside its task folder, so
 it also goes on after the host was stopped, updated itself, or the machine was off for days: the host that
 starts takes it up again in the same work folder, on the same account and in the same harness session, and
 an answer given meanwhile is waiting for it at the hub. If the harness no longer has that session, or the
@@ -1164,7 +1164,7 @@ file is saved. Against a hub of 0.8.0 or before, a question nobody answers is st
 `CLOSE_AFTER_HOURS`, and a host away for more than two minutes loses its waiting tasks to a new offer, as
 before.)
 
-**A lead that waits for tasks it opened** waits the same way, written down in `waiting.json` and with no
+**A lead that waits for tasks it opened** waits the same way, written down in the same file and with no
 place taken. The task stays this host's while any of those tasks is open, and after the last has ended until
 the host has read how it ended. So the host may be stopped, updated or off for days meanwhile: when it
 starts it takes the wait up again, and the lead is told in the session it waited in how each of its tasks
@@ -1188,7 +1188,7 @@ left out the next time the file is saved.)
 
 **A task that was at work when its host stopped** goes on where it was, as one that waited does. The host
 may have been stopped, updated or killed, or the machine restarted: the task's folder stays as it was, with
-what the lead had changed and not committed, and `going.json` in it says which harness, account and session
+what the lead had changed and not committed, and `T-n.json` beside it says which harness, account and session
 the work was in. A host that starts within the two minutes it held the task for asks the hub for it at once
 and has it within seconds; one that is back later finds it offered again (to this host, when the task named
 it or no other host may take it). Either way it goes on in the same folder and
@@ -1237,10 +1237,9 @@ does any variable or setting say where updates come from: they are this reposito
 
 **Files on a host:** `~/.config/hypha/` holds `host.json`, `token`, `url`, `secrets/` and `projects`, each
 project's choice for the sessions of every harness. `~/.local/state/hypha/` holds `host.log`, `tasks/` with
-one folder per task and `tasks/T-n.lead.jsonl`, the lead's own output (kept for a month after it was last
+one folder per task, `tasks/T-n.json`, what the host has written down of the task, and `tasks/T-n.lead.jsonl`, the lead's own output (kept for a month after it was last
 written to), and `sessions/` with a small record of
-each session that is open. A task that is waiting for a person, or for tasks its lead opened, has
-`waiting.json` in its folder; it goes when the task goes on. A machine that has been linked to another
+each session that is open. `T-n.json` and the folder go when the task has ended. A machine that has been linked to another
 hub keeps that one's tasks beside these in a folder of their own, `tasks-` and twelve letters and digits. The
 updater keeps three small files there: `update.stamp` (when it last looked), `update.json` (what it last did) and `update.lock` (while one is at work).
 

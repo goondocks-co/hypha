@@ -148,6 +148,25 @@ jobs:
             if (Test-Path "$env:HYPHA_BIN\hypha-host.exe") { throw "a file that is not the release's was installed" }
           } finally { Stop-Process -Id $server.Id -Force }
 
+  # A host killed after each step it takes, and each reply of the hub lost: some hundreds of whole tasks, so each
+  # story has a machine of its own, and `bun run test` leaves them out. On your own machine:
+  #   cd packages/host && bun run test:stops
+  stops:
+    strategy:
+      fail-fast: false
+      matrix: { story: [asks a person, it opened, is stopped, handed over] }
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version-file: package.json }
+      - run: bun install --frozen-lockfile
+      - run: bun run test:stops
+        working-directory: packages/host
+        env:
+          STOPS_STORY: ${{ matrix.story }}
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10

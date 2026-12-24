@@ -8,6 +8,7 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -18,6 +19,7 @@ import {
 import { isAbsolute, join } from "node:path";
 import type { Subprocess } from "bun";
 import { branchOf, isTerminal, type Task } from "@hypha/protocol";
+import { syncFolder } from "./record";
 import { endTree } from "./tree";
 
 export interface Project {
@@ -49,6 +51,12 @@ export interface Work {
   resumed: boolean;
   /** Where each of the task's branches was on the remote when this host last looked or pushed. */
   shared: Record<string, string>;
+  /**
+   * What this host has sent there, oldest first, and does not know the fate of: written down before each push. A push
+   * may arrive long after the run that began it, or the whole host, has gone. Any of these found on the remote is this
+   * host's own, and not another machine's.
+   */
+  sent?: Record<string, string[]>;
 }
 
 export class GitError extends Error {
@@ -553,13 +561,12 @@ export async function prepare(
   again?: (why: string) => void,
   checkpoint?: Task["checkpoint"],
 ): Promise<Work> {
+  putBack(root);
   // A copy left here by an earlier run of this task may hold commits that reached nowhere else. It is set
   // aside, what it has is brought into the new copy, and it is removed only when the new copy is whole.
   const before = existsSync(join(root, "work")) ? `${root}.before` : null;
-  if (before) {
-    remove(before);
-    renameSync(root, before);
-  } else remove(root);
+  if (before) renameSync(root, before);
+  else remove(root);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   let work: Work;
   try {
@@ -576,11 +583,21 @@ export async function prepare(
     }
     throw e;
   }
-  if (before) remove(before);
-  // The copy here is a new one: what was written down of an earlier one that could not be removed is not
-  // to have this one removed. Until here it stands, for an earlier one that was put back.
-  rmSync(root + LEFT, { force: true });
+  // `.before` is only ever a whole copy, one to go back to: it goes by a name of its own.
+  const held = before && discard(before);
+  if (held) throw new GitError(`the copy it replaces cannot be set aside: ${held}`);
   return work;
+}
+
+/**
+ * Undo a copy that was cut off as it was made: the one it was to replace, which `.before` always is whole, is where it
+ * was again.
+ */
+export function putBack(root: string): void {
+  const before = `${root}.before`;
+  if (!existsSync(before)) return;
+  remove(root);
+  renameSync(before, root);
 }
 
 async function copy(
@@ -821,31 +838,86 @@ export async function collect(w: Work): Promise<Progress> {
 /**
  * Put the task's branches on the remote, so the work outlives this machine. Returns what is there afterwards.
  * A branch is replaced only if the remote still has what this host last put there: if another machine has
- * taken the task over and moved it on, git refuses, and this throws.
+ * taken the task over and moved it on, git refuses, and this throws. `save` writes the work down.
  */
-export async function share(w: Work, mayPush = () => true): Promise<Progress> {
-  const now = await collect(w),
-    moved = Object.entries(now.heads).filter(([b, sha]) => w.shared[b] !== sha);
-  if (moved.length && mayPush()) {
-    await during(
-      await tryGit(w.hostGit, ["remote", "get-url", "origin"]),
-      git(
-        w.hostGit,
-        [
-          "push",
-          "--quiet",
-          "origin",
-          ...moved.flatMap(([b]) => [
-            `--force-with-lease=refs/heads/${b}:${w.shared[b] ?? ""}`,
-            `refs/heads/${b}:refs/heads/${b}`,
-          ]),
-        ],
-        600_000,
-      ),
-    );
-    for (const [b, sha] of moved) w.shared[b] = sha;
+export async function share(w: Work, mayPush = () => true, save = () => {}): Promise<Progress> {
+  const now = await collect(w);
+  await arrived(w);
+  for (let again = false; ; again = true) {
+    const moved = Object.entries(now.heads).filter(([b, sha]) => w.shared[b] !== sha);
+    if (!moved.length || !mayPush()) return now;
+    w.sent ??= {};
+    for (const [b, sha] of moved) w.sent[b] = [...(w.sent[b] ?? []).filter((x) => x !== sha), sha];
+    save();
+    try {
+      await during(
+        await tryGit(w.hostGit, ["remote", "get-url", "origin"]),
+        git(
+          w.hostGit,
+          [
+            "push",
+            "--quiet",
+            "origin",
+            // What was written down, by its own name: the branch may have moved on since.
+            ...moved.flatMap(([b, sha]) => [
+              `--force-with-lease=refs/heads/${b}:${w.shared[b] ?? ""}`,
+              `${sha}:refs/heads/${b}`,
+            ]),
+          ],
+          600_000,
+        ),
+      );
+    } catch (e) {
+      // One of this host's own that was still on its way may have arrived just before this one: then this one goes on
+      // top of it.
+      const had = JSON.stringify(w.shared);
+      if (!again && !(e as GitError).network) await arrived(w).catch(() => {});
+      if (JSON.stringify(w.shared) === had) throw e;
+      continue;
+    }
+    // Any sent before these can no longer arrive: the remote has not what they were to replace.
+    for (const [b, sha] of moved) {
+      w.shared[b] = sha;
+      delete w.sent[b];
+    }
+    if (!Object.keys(w.sent).length) delete w.sent;
+    return now;
   }
-  return now;
+}
+
+/**
+ * Before anything goes on in a folder that a run was cut off in: a git that was ended with it may have left its locks,
+ * on the index, a branch or HEAD, and git refuses to go past them for ever. Nothing else is at work there.
+ */
+export function unlock(w: Work): void {
+  const free = (dir: string, but?: string) => {
+    for (const x of readdirSync(dir, { withFileTypes: true }))
+      if (x.isDirectory()) x.name === but || free(join(dir, x.name));
+      else if (x.name.endsWith(".lock")) rmSync(join(dir, x.name), { force: true });
+  };
+  // Not through a link: what a lead put in its place is not this task's to clear up.
+  for (const git of [join(w.dir, ".git"), w.hostGit])
+    if (lstatSync(git, { throwIfNoEntry: false })?.isDirectory()) free(git, "objects");
+}
+
+/** Look on the remote for what this host has sent and never heard of. What is there is counted as shared. */
+export async function arrived(w: Work): Promise<void> {
+  if (!w.sent) return;
+  const there = await during(
+    await tryGit(w.hostGit, ["remote", "get-url", "origin"]),
+    git(w.hostGit, ["ls-remote", "--heads", "origin", ...Object.keys(w.sent).map((b) => `refs/heads/${b}`)], 60_000),
+  );
+  for (const l of there.split("\n").filter(Boolean)) {
+    const [sha, ref] = l.split("\t"),
+      b = ref!.replace("refs/heads/", ""),
+      at = (w.sent[b] ?? []).indexOf(sha!);
+    if (at < 0) continue;
+    w.shared[b] = sha!;
+    // Those sent before it can no longer arrive. One sent after it still may.
+    w.sent[b] = w.sent[b]!.slice(at + 1);
+    if (!w.sent[b].length) delete w.sent[b];
+  }
+  if (!Object.keys(w.sent).length) delete w.sent;
 }
 
 /** Is a pull request open on the remote from where the task's branch is now? Only remotes that list them as refs can say. */
@@ -874,46 +946,44 @@ export async function handBack(p: Project, w: Work): Promise<boolean> {
   );
 }
 
-/**
- * Beside a task's folder that could not be removed when the task was done with it: the folder goes when it
- * can. Beside it and not in it, so that nothing a task writes in its folder is ever a reason to remove one.
- */
-const LEFT = ".left";
+/** A folder that may go, by its name alone: `T-n.<time>.old`. */
+const OLD = /^T-\d+(?:\.before)?\.\d+\.old$/;
 
 /**
- * Remove a task's folder. A folder that some program is still in cannot go on Windows, and a helper that a
- * plugin of the harness leaves running for some seconds after the lead is enough: all else in it goes, the
- * folder stays. Null when it is gone. When it is not, that is written down for `discardLeft` to remove it
- * later, and why it stayed is the answer. It throws when that could not be written down either.
+ * Do away with a folder nobody needs any more. It gets a name that says so first, in one step, and is emptied then: a
+ * host that stops in between leaves something that can go whoever finds it, and never a part of a folder that looks
+ * like one still in use. A folder that some program is in cannot be moved on Windows, and a helper that a plugin of the
+ * harness leaves running for some seconds is enough: then nothing of it is touched, and why is the answer.
  */
-export function discard(w: Work): string | null {
+export function discard(root: string): string | null {
+  if (!existsSync(root)) return null;
+  let at = Date.now();
+  while (existsSync(`${root}.${at}.old`)) at++;
+  const old = `${root}.${at}.old`;
   try {
-    remove(w.root);
+    renameSync(root, old);
   } catch (e) {
-    writeFileSync(w.root + LEFT, "");
     return String((e as Error).message);
   }
-  rmSync(w.root + LEFT, { force: true });
+  try {
+    syncFolder(join(root, "..")); // The name first: a machine that loses its power must not find a part under the old one.
+    remove(old);
+  } catch {
+    // Emptied at the next clearing up.
+  }
   return null;
 }
 
-/** Remove each task's folder that `discard` could not, but those of the tasks `skip` names. The tasks whose folder went. */
-export function discardLeft(tasksDir: string, skip: (task: string) => boolean): string[] {
-  if (!existsSync(tasksDir)) return [];
-  const gone: string[] = [];
-  for (const e of readdirSync(tasksDir, { withFileTypes: true })) {
-    // Only a plain file named for a task, beside its folder, is read as one.
-    const task = e.isFile() ? /^(T-\d+)\.left$/.exec(e.name)?.[1] : undefined;
-    if (!task || skip(task)) continue;
-    try {
-      remove(join(tasksDir, task));
-      rmSync(join(tasksDir, e.name), { force: true });
-      gone.push(task);
-    } catch {
-      // Still held: tried again at the next look.
-    }
-  }
-  return gone;
+/** Remove what is left of the folders that were done away with. */
+export function emptyOld(tasksDir: string): void {
+  for (const n of existsSync(tasksDir) ? readdirSync(tasksDir) : [])
+    if (OLD.test(n))
+      try {
+        syncFolder(tasksDir); // As above: it may be here because that could not be done then.
+        remove(join(tasksDir, n));
+      } catch {
+        // Something in it is still held: tried again at the next look.
+      }
 }
 
 // ---------- clearing up ----------

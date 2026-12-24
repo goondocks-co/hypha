@@ -556,7 +556,7 @@ with the task's token in a header, sets the model, sends the one prompt, and end
 and all it started with it. An interrupted turn is cancelled (`session/cancel`), which leaves the session to
 go on in. A session that cannot be taken up fails the turn with nothing said, and the runner begins a new
 one with what was done, as for any harness. So the runner, the tether, the record of a session on the hub
-and in `going.json`, and the page are the same for every harness, and nothing is written into a harness's
+and in the host's own record of the task, and the page are the same for every harness, and nothing is written into a harness's
 own folder: the token is said to the agent and kept nowhere.
 
 The protocol carries about half of what a driver knows. The rest is a row of facts per harness, each found
@@ -698,12 +698,12 @@ answer. While the question waits, the task's place on its host is free for anoth
 until it is answered or a person stops the task: there is no time after which it fails.
 
 **A wait is written down.** When a run begins to wait, for a person or for tasks its lead opened, the host
-writes what it would need to go on to `waiting.json` in the task's folder: the task, the epoch it holds it
+writes what it would need to go on in its record of the task (`T-n.json`, below): the task, the epoch it holds it
 under, the harness, the owner's account of it the task runs on and the session id, the work folder and
 branch, the question, what the lead last said,
 what the run has used, and each inbox item that arrives for it, written before the hub is told the item
-was read. Nothing else is kept, and the file goes when the run goes on or ends. A host that stops (to
-update itself, with the machine, or because the hub was out of reach too long) leaves the file and the
+was read. Nothing else is kept. A host that stops (to
+update itself, with the machine, or because the hub was out of reach too long) leaves the record and the
 work folder as they are, and reports nothing. When it starts, before it reads its inbox, it takes each such
 task up again: it renews with the kept epoch in place of claiming, and waits as before, in no place among
 the running tasks. If the hub says the task is no longer its own, it lets the wait go; if a person stopped
@@ -903,16 +903,36 @@ opened again: its processes are as they were, and so is its claim unless someone
 (A hub of 0.10.1 or before gives no claim back once its two minutes have run out: the run is ended, and
 goes on in its session when the task is offered to this host again.)
 
+**A host keeps one record of each task, and changes it in one place.** `T-n.json`, beside the task's folder, says
+how the task stands on this host (`record.ts`): `copying` (it is being asked for, or its copy of the project is
+being made), `work`, `wait`, `over` (the hub has its result, and what is here of it is being cleared up), or `gone`
+(its folder may go, whatever it holds). With that go the epoch, the harness, its session and account, the work folder and what of it is on the remote, the
+wait, what arrived and was not dealt with, and what was used and not yet reported. Each step from one of these to
+the next is one write of the whole file, put in place by a rename, so whenever a host is stopped the record says
+the one or the other and never half of both. It is written before the hub is asked for the task, and goes last,
+after the folder: so nothing of a task is ever here that no record speaks of. Two of its steps take long and may be
+cut off in the middle. A push may reach the remote long after the run that began it, or the whole host, has gone: so
+each commit sent is written down before its push, and stays written down until it can no longer arrive. Any of them
+found on the remote is this host's own, and the next push goes on top of it. A folder that may go is given another
+name first, in one step (`T-n.<time>.old`), and is emptied then: what has such a name can go whoever finds it, and a
+part of a folder never looks like a whole one. **A change that
+cannot be written is a stop like any other**: the run that made it ends there, tells the hub nothing more, and the task
+is taken up again from what is on the disk, within a minute or when the disk has room. So there is one way back from
+everything that can go wrong here, and one test for it. A version before 0.20.2 kept a task in several files. This one does not read them: it leaves them as they are and
+does not run that task, and one the hub still has as this host's ends as failed, with the reason. A call the task
+cannot go on without (its result, a question) is made again when the line broke before the hub's answer, and the
+hub saying that it is so already is an answer. The test for all this (`stops.test.ts`) runs a host against the
+hub's own code. It kills the host after each step it takes in turn, in the middle of a push and of a removal too,
+loses each reply of the hub in turn, fails each write in turn, once with the host going on or until it is started again, and wants the same end every time.
+
 **A task's session is continued across a stop of its host, whether it was waiting or at work.** A run that is
 cut off in the middle of a turn has lost nothing that matters: the work folder is on this machine, committed
-or not, and so is the harness's session. From the moment a run's lead is set up the host keeps a few facts
-in `going.json` in the task's folder: the harness, the session id as soon as a turn says it, the owner's
-account it runs on, the work folder and what of the branch is on the remote. The file goes when the run ends
-with a result. A run that ends without one (the host was stopped or updated itself, it was killed, the
+or not, and so is the harness's session. The record says before the lead begins which harness and work folder
+it is in, and which session as soon as a turn says it. A run that ends without one (the host was stopped or updated itself, it was killed, the
 machine restarted, a laptop was closed past the lease, the hub could not be reached and gave the claim up)
-leaves the file and the folder as they are. The hub, for its part, keeps which host the task's session is on
-(`session.host`) and gives it with the claim. So when a host claims a task whose session the hub has on that
-host, and the folder is still there, it makes no new copy and gives no first prompt: the lead's next turn
+leaves the record and the folder as they are. The hub, for its part, keeps which host the task's session is on
+(`session.host`) and gives it with the claim. So when a host claims a task that nobody else has had since (the hub has its session on that host, or the
+claim is the very next one after the host's own), and the folder is still there, it makes no new copy and gives no first prompt: the lead's next turn
 continues the kept session (`claude -p --resume`, `codex exec resume`) in the kept folder, on the account it
 was begun on, told only that it was cut off and to carry on. The host leads it with the harness the session
 is in, whatever it leads with first, while that harness can still lead it here. If the harness no longer has
@@ -921,12 +941,14 @@ ask, the commits, the decisions posted, and that its own changes are there. The 
 on at the hub (a new epoch); it is the same piece of work to its lead.
 
 What arrives for the lead during a turn (a message, an answer) waits for the end of that turn. It is written
-down before the hub is told that it was read, in a file beside the task's folder (`mail.ts`), and goes from
+down in the record before the hub is told that it was read, and goes from
 there once a turn that was given it has ended well, or the hub has taken the task's result. The next run has it
 in its first turn, with the question it bears on. An answer to a task that has no run here at that moment is
 written down the same way, not left at the hub: the hub offers a task to nobody while an answer to it is unread.
 So a lead that was cut off may be given the same words twice, and never misses any on this host. What cannot be
-written down stays unread at the hub, and a run whose file cannot be read is not begun until it can.
+written down stays unread at the hub, and a run whose record cannot be read is not begun until it can. A record that
+makes no sense is left as it is, and nothing is begun over it: the host declines the task, or ends it as failed when
+it still holds it, and says why.
 
 **The tasks of each hub are kept apart.** Every hub, and every workspace of one, counts its tasks from T-1, so
 what a host keeps under a task's id means something only beside whose task it is. The first folder is `tasks`; a
@@ -935,10 +957,9 @@ folder for that one's tasks, named for it, and goes back to the first when it is
 since a work folder and a harness's session both go by their full path. Work left unfinished for another hub
 stays until then, and the host's log says at each start where it is.
 
-**A host that starts does not wait to be offered what it still holds.** `going.json` also keeps the epoch
-the run held the task by. A host that starts and finds one for a task the hub still has as this host's by
-that epoch (it was killed, or stopped for an update, and is back inside the two minutes) claims it again by
-that epoch, is given the next one at once, and goes on as above: the task is at work again within seconds of
+**A host that starts does not wait to be offered what it still holds.** A host that starts and has a record of a
+task the hub still has as this host's (it was killed, or stopped for an update, and is back inside the two
+minutes; or it was stopped just as the hub gave it the task) claims it again by the epoch the hub has it by, is given the next one at once, and goes on as above: the task is at work again within seconds of
 the host starting, where waiting for the old lease to run out and the offer to come took up to two minutes
 with nothing at work. It asks once for each task, after it has taken up the waits it kept, and only a hub
 that lists `epoch` among what `claim` takes (MCP's `tools/list`, read at that moment): a hub of 0.10.1 or

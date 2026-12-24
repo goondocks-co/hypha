@@ -7,6 +7,21 @@ release they lead to.
 
 ## Unreleased
 
+- A host that is stopped or killed at any moment goes on with its tasks where they were. It used to wait up to two
+  minutes for a task it was stopped with just as it began, and could leave a finished task's folder behind.
+- A task's later commits reach the remote again when its host was stopped just as it had pushed. They stayed on that
+  machine before, though the task said it was done.
+- What an agent had not committed is kept when its host is killed just after the agent began. The host could begin again
+  from the remote without it.
+- A task whose host was killed in the middle of a commit goes on. A lock that git left there made it fail.
+- A connection that drops while a task reports its result or asks its question no longer fails the task.
+- A host that cannot write to its disk no longer takes a task, starts its agent or pushes its branch. It leaves the
+  task for when there is room again. A task at work stops there and goes on where it was.
+- A push that reaches the remote late, after its host was stopped or had lost the task for a while, no longer keeps
+  the task's later commits from the remote.
+- Finish a host's open tasks before it updates from 0.20.1 or earlier. It does not go on with a task that waited or was
+  at work then: that task ends as failed, says why in its thread, and its folder stays.
+
 ## v0.20.1 — 2026-12-22
 
 [Full notes](docs/releases/v0.20.1.md)

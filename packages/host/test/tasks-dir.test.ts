@@ -103,6 +103,6 @@ test("tells of a saved answer to another hub's task that has no folder", () => {
   const state = made(),
     first = tasksDirOf(state, one),
     second = tasksDirOf(state, { ...one, workspace: "T2" });
-  writeFileSync(join(first, "T-1.mail.json"), "{}");
+  writeFileSync(join(first, "T-1.json"), "{}");
   expect(leftElsewhere(state, second)).toEqual([first]);
 });

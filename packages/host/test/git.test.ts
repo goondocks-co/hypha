@@ -1,9 +1,11 @@
 import type { TaskState } from "@hypha/protocol";
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  putBack,
+  emptyOld,
   GitError,
   branchOf,
   collect,
@@ -614,10 +616,7 @@ describe("a task's copy", () => {
       root = join(w.top, "tasks", "T-19"),
       first = await prepare(w.project, "T-19", root);
     commit(first.dir, "unshared.txt", "x");
-    // Written down of an earlier run's folder that could not be removed: it is not to remove this one.
-    writeFileSync(`${root}.left`, "");
     const again = await prepare(w.project, "T-19", root); // the host died and the task came back
-    expect(existsSync(`${root}.left`)).toBe(false);
     expect(again.resumed).toBe(true);
     expect(existsSync(join(again.dir, "unshared.txt"))).toBe(true);
     expect((await share(again)).ahead).toBe(1);
@@ -662,6 +661,93 @@ describe("a task's copy", () => {
     expect(sh(w.remote, "log", "--format=%s", "-1", "hypha/t-18")).toBe("add theirs.txt");
     commit(second.dir, "more.txt", "4");
     expect((await share(second)).ahead).toBe(3);
+  });
+
+  it("never goes back to a copy that was being removed, and removes what is left of it", async () => {
+    const w = world(),
+      tasks = join(w.top, "tasks"),
+      root = join(tasks, "T-3");
+    await prepare(w.project, "T-3", root);
+    const work = await prepare(w.project, "T-3", root); // a new copy in the place of one that was whole
+    expect(readdirSync(tasks)).toEqual(["T-3"]);
+    // Stopped as the one before was going: part of it is there, by a name of its own.
+    mkdirSync(join(tasks, "T-3.1798062575090.old", "host.git"), { recursive: true });
+    mkdirSync(join(tasks, "T-3.old"));
+    putBack(root);
+    expect(existsSync(join(work.dir, "README.md"))).toBe(true);
+    emptyOld(tasks);
+    expect(readdirSync(tasks).sort()).toEqual(["T-3", "T-3.old"]);
+  });
+
+  it("goes on top of its own push when that one arrives late, and never over another machine's", async () => {
+    for (const again of [false, true]) {
+      const w = world(),
+        root = join(w.top, "tasks", "T-3"),
+        work = await prepare(w.project, "T-3", root);
+      commit(work.dir, "a.txt", "a\n");
+      let sent = "";
+      const cut = () => {
+        sent = JSON.stringify(work);
+        throw new Error("the run has ended");
+      };
+      await expect(share(work, undefined, cut)).rejects.toThrow("has ended");
+      // The next run looks, and only then does what the one before had sent arrive.
+      let next = JSON.parse(sent) as typeof work;
+      if (again) {
+        next = await prepare(w.project, "T-3", root); // it began again in a new copy
+        next.sent = JSON.parse(sent).sent;
+      }
+      commit(next.dir, "b.txt", "b\n");
+      const [late] = next.sent!["hypha/t-3"]!;
+      let looked = 0;
+      await share(next, undefined, () => {
+        if (!looked++) sh(next.hostGit, "push", "-q", w.remote, `${late}:refs/heads/hypha/t-3`);
+      });
+      expect([next.shared, next.sent]).toEqual([(await collect(next)).heads, undefined]);
+      expect(sh(w.remote, "log", "--format=%s", "-2", "hypha/t-3").trim().split("\n")).toHaveLength(2);
+      // Another machine's is still another machine's.
+      commit(next.dir, "c.txt", "c\n");
+      sh(w.remote, "update-ref", "refs/heads/hypha/t-3", "refs/heads/main");
+      await expect(share(next)).rejects.toThrow("stale info");
+    }
+  });
+
+  it("pushes nothing that could not be written down first", async () => {
+    const w = world(),
+      work = await prepare(w.project, "T-3", join(w.top, "task"));
+    commit(work.dir, "a.txt", "a\n");
+    const full = () => {
+      throw new Error("ENOSPC");
+    };
+    await expect(share(work, undefined, full)).rejects.toThrow("ENOSPC");
+    expect(sh(w.remote, "branch", "--list", "hypha/*").trim()).toBe("");
+    expect((await share(work)).heads).toEqual(work.shared);
+  });
+
+  it("knows its own commits on the remote after a push whose end it did not see, and nobody else's", async () => {
+    const w = world(),
+      work = await prepare(w.project, "T-3", join(w.top, "task"));
+    let kept = "";
+    const save = () => void (kept = JSON.stringify(work));
+    writeFileSync(join(work.dir, "a.txt"), "a\n");
+    sh(work.dir, "add", "-A");
+    sh(work.dir, "commit", "-q", "-m", "one");
+    await share(work, undefined, save);
+    // The host was stopped as the push had arrived: what is written down is from before it.
+    const again = JSON.parse(kept) as typeof work;
+    expect([again.shared, Object.keys(again.sent!)]).toEqual([{}, ["hypha/t-3"]]);
+    sh(again.dir, "commit", "-q", "--amend", "-m", "one, said better");
+    const now = await share(again);
+    expect([again.shared, again.sent]).toEqual([now.heads, undefined]);
+    expect(sh(w.remote, "log", "-1", "--format=%s", "hypha/t-3").trim()).toBe("one, said better");
+    // Another machine's commit there is still never replaced.
+    const late = JSON.parse(kept) as typeof work;
+    sh(w.checkout, "fetch", "-q", "origin", "hypha/t-3");
+    sh(w.checkout, "checkout", "-q", "-b", "theirs", "FETCH_HEAD");
+    commit(w.checkout, "b.txt", "b\n");
+    sh(w.checkout, "push", "-q", "origin", "theirs:hypha/t-3");
+    await expect(share(late)).rejects.toThrow();
+    expect(late.shared).toEqual({});
   });
 
   it("gives the person's checkout the branch without touching their work tree", async () => {
