@@ -7,9 +7,9 @@ release they lead to.
 
 ## Unreleased
 
-## v0.21.0 — 2026-12-25
+## v0.21.1 — 2026-12-25
 
-[Full notes](docs/releases/v0.21.0.md)
+[Full notes](docs/releases/v0.21.1.md)
 
 - Hypha's Home tab in Slack shows each of your sessions with its project and what it is doing. **Message** writes to one:
   it reads you as if you had typed there, and answers in a private thread that only you see.
