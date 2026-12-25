@@ -172,7 +172,7 @@ The hooks send no transcript. A colleague can expect an answer. Their message gr
 
 Use `hypha-host session join off` in a project to stop its hooks sharing anything about sessions there.
 Use `hypha-host session join --every off` for all projects without a choice. `listed` keeps sessions
-visible without delivery. `HYPHA_MODE` overrides these choices for a run. Codex's own MCP connection is
+visible without delivery. `HYPHA_MODE` overrides these choices for a run of Claude Code, and in Codex only limits them. Codex's own MCP connection is
 separate. See [setup](setup.md#claude-code) for the settings shared by both plugins.
 
 ## Where secrets and sign-ins are kept

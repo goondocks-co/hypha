@@ -927,7 +927,7 @@ it("says why a session is or is not in Hypha, one line for each thing that has t
     "Sign-in: refused. The hub said: This sign-in is not valid here. Sign in again. Do that with `hypha-host link <hub address>` in a terminal.",
     "Connector: this harness signs its connection to Hypha's tools in by itself (it must be the same hub and the same person).",
     "Project: acme/app",
-    "Mode: listed (from HYPHA_MODE)",
+    "Mode: listed (from HYPHA_MODE, which here only limits the project)",
     "Name: none: this session is not listed. The lines above say why; a session is listed when it starts, and named by the hub then.",
     "Idle wake: an idle session cannot be woken here, so what arrives is shown with the next prompt",
   ]);

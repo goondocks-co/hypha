@@ -50,6 +50,10 @@ export interface Io {
   stdin: () => Promise<string>;
   out: (text: string) => void;
   cwd: string;
+  /** The most that the environment allows a session, where a mode in it only limits. */
+  atMost?: place.Mode;
+  /** The id of a host's task that the environment names and that is not this session's. */
+  aside?: string;
   /** All requests of one synchronous hook share the same deadline, including retries. */
   until?: number;
 }
@@ -143,16 +147,23 @@ interface Standing {
 function standing(
   project: string,
   input: Pick<Input, "session" | "headless">,
+  io: Pick<Io, "env" | "atMost">,
+  before: place.Entry | null,
+): Standing {
+  const s = chosen(project, input, io.env, before);
+  return io.atMost && place.MODES.indexOf(io.atMost) > place.MODES.indexOf(s.mode)
+    ? { ...s, mode: io.atMost, source: "HYPHA_MODE, which here only limits the project" }
+    : s;
+}
+
+function chosen(
+  project: string,
+  input: Pick<Input, "session" | "headless">,
   env: NodeJS.ProcessEnv,
   before: place.Entry | null,
 ): Standing {
   const choice = place.chosen(project),
-    // A record from before we kept the name still tells us this was a worker.
-    lead =
-      before?.lead ??
-      (before && !before.off && before.kind === "worker"
-        ? ""
-        : place.launcher(env, input.session, Object.keys(SESSION_DRIVERS))),
+    lead = place.origin(before) ?? place.launcher(env, input.session, Object.keys(SESSION_DRIVERS)),
     mode = choice ?? place.defaultMode();
   if (env.HYPHA_MODE)
     return { project, lead, mode: place.isMode(env.HYPHA_MODE) ? env.HYPHA_MODE : "off", source: "HYPHA_MODE" };
@@ -228,6 +239,7 @@ async function enter(
     hub: at.hub,
     as,
     harness: d.name,
+    ...(io.aside && { aside: io.aside }),
     ...(s.lead !== null && { lead: s.lead }),
     ...(typeof input.headless === "boolean"
       ? { headless: input.headless }
@@ -342,7 +354,7 @@ function listed(
     !!entry &&
     !entry.off &&
     // The choice itself may have changed since: a session listed under one is not kept in it under another.
-    standing(entry.project, input, io.env, entry).mode === entry.mode;
+    standing(entry.project, input, io, entry).mode === entry.mode;
   return { k, entry, at, mine, holds };
 }
 
@@ -430,7 +442,7 @@ async function peers(k: string, e: Listed, at: At, turn = false, stop?: AbortSig
 async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[]): Promise<place.Entry | null> {
   const k = place.key(d.name, input.session),
     before = place.entry(k),
-    s = standing(place.project(input.cwd).name, input, io.env, before),
+    s = standing(place.project(input.cwd).name, input, io, before),
     quiet = !!pending,
     say = (text: string) => (pending ? pending.push(text) : io.out(d.say("declare", text)));
   if (!quiet) {
@@ -445,10 +457,12 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
   if (s.mode !== "reachable" && s.mode !== "listed") {
     // It may have been listed until now (the person chose off in this very session): then it leaves.
     await gone(d, input, io);
+    const lead = s.provisional ? place.origin(before) : s.lead;
     const off = {
       off: true as const,
       project: s.project,
-      ...(s.lead !== null && { lead: s.lead }),
+      // What is not settled yet is worked out again: only an origin that was known before is kept.
+      ...(lead !== null && { lead }),
       ...(s.provisional && { provisional: true as const }),
       ...((input.headless === true || before?.headless) && { headless: true as const }),
     };
@@ -927,7 +941,7 @@ async function status(d: SessionDriver, args: string[], io: Io): Promise<number>
   );
   const entry = session ? place.entry(place.key(d.name, session)) : null;
   const input = { ...d.current(io.env), session };
-  const s = standing(p.name, input, io.env, entry);
+  const s = standing(p.name, input, io, entry);
   say(`Mode: ${s.mode} (from ${s.source})`);
   if (entry && !entry.off && entry.lost)
     say(
@@ -959,7 +973,7 @@ function headers(d: SessionDriver, args: string[], io: Io): number {
   const at = place.signIn(),
     p = place.project(args[0] || io.cwd),
     input = d.current(io.env),
-    mode = standing(p.name, input, io.env, input.session ? place.entry(place.key(d.name, input.session)) : null).mode,
+    mode = standing(p.name, input, io, input.session ? place.entry(place.key(d.name, input.session)) : null).mode,
     to = d.connectsTo?.(io.env);
   if (!at || (mode !== "reachable" && mode !== "listed")) return none();
   if (to && !(to === at.hub || to.startsWith(at.hub + "/"))) return none();
@@ -1041,6 +1055,25 @@ const USAGE = `hypha-host session <what> --harness <${Object.keys(SESSION_DRIVER
                                       what the plugin's hooks and its connection call; not for a person
 `;
 
+/** How long the hooks a harness waits for may take in all. */
+const BUDGET: Partial<Record<Event, number>> = { declare: 12_000, context: 12_000, news: 1250, end: 1500 };
+
+/**
+ * With what counts of the environment for this session. That is asked of the system only until the session has
+ * a record, which then answers: it says whose worker the session is, and it has its name. Without one, only a
+ * hook that may list the session (or gives it the guidance) asks. A host can go on with a session that a person
+ * had opened, so a task's id is asked about even then, unless it is the one that was found not to be its own.
+ */
+async function whose(d: SessionDriver, io: Io, session = "", what?: Event): Promise<Io> {
+  if (!d.shared || !place.speaksOfOne(io.env)) return io;
+  const e = session ? place.entry(place.key(d.name, session)) : null,
+    task = io.env.HYPHA_TASK_ID,
+    known = !!e && (e.off ? what === "context" && !e.provisional && !task : !task || e.aside === task),
+    asks = !what || what === "declare" || what === "context" || what === "skill";
+  const shared = known || (asks ? await d.shared(7000) : "unknown");
+  return { ...io, ...place.trusted(io.env, shared), ...(task && shared === true && { aside: task }) };
+}
+
 /** Run it. Returns the code to end with. */
 export async function session(argv: string[], io: Io): Promise<number> {
   const at = argv.indexOf("--harness"),
@@ -1055,8 +1088,8 @@ export async function session(argv: string[], io: Io): Promise<number> {
   // A hook is never failed and never given words that are not for a model: not when its line names a
   // harness this program does not know, nor an event a newer plugin knows and this program does not.
   if (!d) return (what === "headers" && io.out("{}\n"), 0);
-  if (what === "status") return status(d, args, io);
-  if (what === "guide") return guide(d, args, io);
+  if (what === "status") return status(d, args, await whose(d, io, d.current(io.env).session));
+  if (what === "guide") return guide(d, args, await whose(d, io, d.current(io.env).session));
   if (what === "hooks") return (io.out(JSON.stringify(d.hooks(), null, 2) + "\n"), 0);
   if (what === "connector") {
     // A harness that keeps its own connection (Codex: its person adds the hub's address and signs in) has none.
@@ -1076,14 +1109,15 @@ export async function session(argv: string[], io: Io): Promise<number> {
   // the event and the harness, nothing else), is a newer plugin's: nothing is done, and nothing said.
   if (!EVENTS.includes(what as Event) || args.length) return 0;
   try {
-    if (io.env.HYPHA_TASK_ID) return 0;
     // Count the work before the first request too. Old Claude hooks allow
     // five seconds for news. Neither harness allows more than fifteen for a prompt.
-    const budget =
-      what === "news" ? 1250 : what === "end" ? 1500 : what === "declare" || what === "context" ? 12000 : 0;
+    const budget = BUDGET[what as Event];
     if (budget) io = { ...io, until: performance.now() + budget };
+    if (io.env.HYPHA_TASK_ID && !d.shared) return 0;
     const data = what === "wake" && io.env.HYPHA_SESSION_WAITER ? io.env.HYPHA_SESSION_INPUT : undefined;
     const input = d.read(what as Event, data ?? (await io.stdin()), io.env);
+    io = await whose(d, io, input.session, what as Event);
+    if (io.env.HYPHA_TASK_ID) return 0;
     if (what === "skill") return (skill(d, input, io), 0);
     if (!input.session || input.helper) return 0;
     if (what === "declare") await declare(d, input, io);

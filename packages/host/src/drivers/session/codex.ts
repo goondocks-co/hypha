@@ -4,6 +4,7 @@
 import { closeSync, existsSync, openSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { above } from "../../session/alive";
 import { VERSION } from "../../version";
 import main from "./guide/codex.md" with { type: "text" };
 import { powershell, sh } from "./hook-command";
@@ -12,6 +13,24 @@ import type { Input, SessionDriver } from "./index";
 /** Codex's local server, where there is one (not on Windows, and not in every way of running Codex). */
 export const socket = (env: NodeJS.ProcessEnv) =>
   join(env.CODEX_HOME || join(homedir(), ".codex"), "app-server-control", "app-server-control.sock");
+
+/**
+ * Codex started plainly runs the hooks of every session in one server, which other programs connect to. Codex
+ * with `--no-daemon` or with settings on its command line runs its own hooks, and so does a server that one
+ * program talks to over its input and output. The nearest Codex above a hook is what runs it, and its command
+ * line says which it is. Only what follows the program's name is read, up to the command: a prompt is words.
+ */
+const CODEX = /(?:^|[\\/])codex(-app-server)?(?:\.\w+)?"?(?=\s|$)([\s\S]*)$/i,
+  COMMAND = /^(?:\s+-\S+(?:\s+[^-\s]\S*)?)*?\s+app-server(?=\s|$)/,
+  CONNECTED = /\s--(?:managed-daemon\b|listen[ =](?!"?stdio))/;
+export function serves(lines: string[] | null): boolean | "unknown" {
+  for (const line of lines ?? []) {
+    const m = CODEX.exec(line);
+    if (m) return (!!m[1] || COMMAND.test(m[2]!)) && CONNECTED.test(m[2]!);
+  }
+  return "unknown";
+}
+const shared = async (ms: number) => serves(await above(ms));
 
 /** Only this goes in as the turn. What arrived is quoted by the prompt hook, as context, and never as a person's words. */
 const NUDGE =
@@ -147,6 +166,7 @@ export const codex: SessionDriver = {
         ) + "\n",
 
   wakes: (env) => existsSync(socket(env)),
+  shared,
 
   current: (env) => ({ session: env.CODEX_THREAD_ID ?? "" }),
   wake: {

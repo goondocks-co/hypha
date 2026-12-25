@@ -1006,9 +1006,14 @@ own fallback.
 Any MCP client can take part through the tools. Installing a plugin makes interactive sessions reachable
 on a signed-in machine, including in new projects. A project choice takes precedence over the machine
 default. Both can be reachable, listed without delivery, or off. Unattended runs need a project choice.
-`HYPHA_MODE` overrides these settings for one session. A worker is listed when participation is on.
+`HYPHA_MODE` overrides these settings for one session of Claude Code. A worker is listed when participation is on.
 The launcher's name in baggage wins. Failing that, another conversation's id identifies a worker, even
-when this machine has no name for the launching session. The id stays on the machine.
+when this machine has no name for the launching session. The id stays on the machine. Failing both,
+`ROUTR_WORKER=1` says that routr started the session for an agent it could not name.
+Codex can run the hooks of many sessions in one server, whose environment is that of the terminal that started
+it. The marks and the name are not read there. Whose environment it is gets asked once, when a session is first
+listed, and its record answers after that. `HYPHA_MODE` in Codex only ever limits what the project allows, so
+that no mistake about it can show a session that its project keeps private.
 
 Hooks declare the session, show what arrives, keep a task it claimed while it runs (up to two hours by
 default), and say when it ends. Inside a task a host is running, they do nothing. There the host speaks

@@ -126,6 +126,30 @@ export function firstDefault(): boolean {
 
 // ---------- who launched this session ----------
 
+/** What an environment says of one session: who launched it, its name, its mode, the host's task it is. */
+const OF_ONE = /^(BAGGAGE|ROUTR_WORKER|HYPHA_(AGENT|MODE|TASK_ID))$/i;
+export const speaksOfOne = (env: NodeJS.ProcessEnv): boolean =>
+  Object.entries(env).some(([name, value]) => value && OF_ONE.test(name));
+
+/**
+ * What counts of the environment of a harness that may run many sessions in one server, whose environment is
+ * then that of the terminal it was started from. A mode there only limits what the project allows, whoever's it
+ * is: so no mistake about that ever shows a session its project keeps private. The rest is left out where the
+ * environment is `shared`. Where that is unknown, what can only hold a session back stays: a worker is only
+ * listed, and a host's task takes no part of its own.
+ */
+export function trusted(
+  env: NodeJS.ProcessEnv,
+  shared: boolean | "unknown",
+): { env: NodeJS.ProcessEnv; atMost?: Mode } {
+  const mode = env.HYPHA_MODE,
+    out = shared === true ? OF_ONE : shared ? /^HYPHA_(AGENT|MODE)$/i : /^HYPHA_MODE$/i;
+  return {
+    env: Object.fromEntries(Object.entries(env).filter(([name]) => !out.test(name))),
+    ...(mode && { atMost: isMode(mode) ? mode : "off" }),
+  };
+}
+
 /** W3C Baggage members can have properties after the value. Decode only the value, once. */
 function baggage(env: NodeJS.ProcessEnv, key: string): string {
   for (const member of (env.BAGGAGE ?? "").split(",")) {
@@ -148,8 +172,16 @@ export const short = (session: string) =>
     .replace(/[^a-z0-9]/g, "")
     .slice(0, 4);
 
-/** Null means independent. A worker can have a launcher whose name this machine never learned. */
+/**
+ * Null means independent. A worker can have a launcher whose name this machine never learned: routr's mark says
+ * only that an agent started this session, for when the baggage had no room for which one or it was not known.
+ */
 export function launcher(env: NodeJS.ProcessEnv, session: string, harnesses: string[]): string | null {
+  return carried(env, session, harnesses) ?? (env.ROUTR_WORKER === "1" ? "" : null);
+}
+
+/** The launcher as the baggage tells it. */
+function carried(env: NodeJS.ProcessEnv, session: string, harnesses: string[]): string | null {
   const agent = baggage(env, "hypha.agent");
   if (/^[a-z0-9][a-z0-9-]*$/.test(agent)) return session && baggage(env, "hypha.sid") === short(session) ? null : agent;
   const id = baggage(env, "gen_ai.conversation.id");
@@ -196,6 +228,8 @@ export type Entry = {
       hub: string;
       /** What it was listed as: the hub, the sign-in and the choice, hashed. When any changes, this no longer holds. */
       as: string;
+      /** The task's id in the environment of the server it runs in, which is not its own (index.ts, `whose`). */
+      aside?: string;
       /** The harness it runs in, as `--harness` names it. */
       harness?: string;
       /**
@@ -243,6 +277,9 @@ export function record(k: string, e: Entry): void {
   write(file(k), JSON.stringify(e));
 }
 
+/** Whose worker its record says a session is. A record from before the name was kept still says that it was one. */
+export const origin = (e: Entry | null): string | null => e?.lead ?? (e && !e.off && e.kind === "worker" ? "" : null);
+
 /** Every session this machine has a record of. */
 export function entries(): { k: string; entry: Entry }[] {
   try {
@@ -266,7 +303,7 @@ export function forget(k: string): void {
 export function finish(k: string, e: Entry | null) {
   forget(k);
   if (e && (e.lead !== undefined || (!e.off && e.kind === "worker")))
-    record(k, { off: true, project: e.project, lead: e.lead ?? "" });
+    record(k, { off: true, project: e.project, lead: origin(e) ?? "" });
 }
 
 /** Records of sessions that never said they ended (a crash, a closed terminal) leave after a week. */

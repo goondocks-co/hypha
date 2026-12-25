@@ -20,19 +20,22 @@ type Process = { parent: number; name: string };
  * (`Get-CimInstance` was the one) has PowerShell go through its modules first: twice the time on an ordinary
  * machine, and where there are many modules and it has never listed them, longer than this waits, every time.
  */
-async function windows(first: number): Promise<{ pid: number; parent: number; born: number; name: string }[]> {
-  const script = `$p=${first}; for($i=0;$i -lt 8;$i++){ try { $x=[wmi]"Win32_Process.Handle='$p'" } catch { break }; '{0} {1} {2} {3}' -f $x.ProcessId,$x.ParentProcessId,[Management.ManagementDateTimeConverter]::ToDateTime($x.CreationDate).Ticks,$x.Name; $p=$x.ParentProcessId }`;
+async function windows(
+  first: number,
+  ms = 20_000,
+): Promise<{ pid: number; parent: number; born: number; name: string; line: string }[]> {
+  const script = `$p=${first}; for($i=0;$i -lt 8;$i++){ try { $x=[wmi]"Win32_Process.Handle='$p'" } catch { break }; '{0} {1} {2} {3}|{4}' -f $x.ProcessId,$x.ParentProcessId,[Management.ManagementDateTimeConverter]::ToDateTime($x.CreationDate).Ticks,$x.Name,$x.CommandLine; $p=$x.ParentProcessId }`;
   const p = Bun.spawn(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "ignore",
     windowsHide: true,
   });
-  const late = setTimeout(() => p.kill(), 20_000);
+  const late = setTimeout(() => p.kill(), ms);
   try {
     return (await new Response(p.stdout).text()).split(/\r?\n/).flatMap((line) => {
-      const m = /^(\d+) (\d+) (\d+) (.+)$/.exec(line.trim());
-      return m ? [{ pid: Number(m[1]), parent: Number(m[2]), born: Number(m[3]), name: m[4]! }] : [];
+      const m = /^(\d+) (\d+) (\d+) ([^|]+)(?:\|(.*))?$/.exec(line.trim());
+      return m ? [{ pid: Number(m[1]), parent: Number(m[2]), born: Number(m[3]), name: m[4]!, line: m[5] ?? "" }] : [];
     });
   } finally {
     clearTimeout(late);
@@ -102,6 +105,38 @@ function chain(first: number): number[] {
  */
 export function sessionProcess(platform = process.platform): number | undefined {
   return platform === "win32" ? undefined : chain(process.ppid).at(-1);
+}
+
+/**
+ * The command lines of the programs above this one, the nearest first. Null when the system did not say within
+ * `ms`, which is one time for all that is asked of it.
+ */
+export async function above(ms: number): Promise<string[] | null> {
+  const all = new Map<number, { parent: number; line: string }>();
+  if (process.platform === "win32") {
+    for (const p of await windows(process.ppid, ms).catch(() => [])) all.set(p.pid, p);
+  } else if (process.platform === "linux") {
+    for (let pid = process.ppid, i = 0; pid > 1 && i < 10; i++) {
+      const p = unix(pid);
+      if (!p) break;
+      try {
+        all.set(pid, { parent: p.parent, line: readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ") });
+      } catch {
+        break; // gone, or not ours to read
+      }
+      pid = p.parent;
+    }
+  } else {
+    // All of them in one question: a question for each on the way up could take its time each time.
+    const r = Bun.spawnSync(["ps", "-axo", "pid=,ppid=,args="], { stderr: "ignore", timeout: ms });
+    for (const row of r.success ? r.stdout.toString().split("\n") : []) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(row);
+      if (m) all.set(Number(m[1]), { parent: Number(m[2]), line: m[3]! });
+    }
+  }
+  const lines: string[] = [];
+  for (let p = all.get(process.ppid); p && lines.length < 10; p = all.get(p.parent)) lines.push(p.line);
+  return lines.length ? lines : null;
 }
 
 /**
