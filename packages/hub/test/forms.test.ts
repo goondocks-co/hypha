@@ -647,7 +647,9 @@ describe("over the wire", () => {
       }
       if (method.startsWith("views.") && method !== "views.publish")
         views.push({ method, params: new URLSearchParams(String(init.body)) });
-      return Response.json({ ok: takes, ts: "1.0", members: [], error: "expired_trigger_id" });
+      if (method === "views.update" && given) hash = `${given}+`;
+      const view = { id: new URLSearchParams(String(init?.body)).get("view_id"), hash };
+      return Response.json({ ok: takes, ts: "1.0", members: [], error: "expired_trigger_id", view });
     });
     const command = async () =>
       (
@@ -713,10 +715,11 @@ describe("over the wire", () => {
       .toBe("acme/app");
     expect(list(last(), "who")).toContain("studio");
 
-    // Changed by an earlier press of ours since: made all the same.
-    hash = "h2";
+    // Changed by an earlier press of ours since, as Slack said then: made all the same, to the form as it is now.
+    const left = hash;
+    expect(left).not.toBe("h1");
     await choose("acme/app");
-    await expect.poll(() => views.at(-1)!.params.has("hash")).toBe(false);
+    await expect.poll(() => views.at(-1)!.params.get("hash")).toBe(left);
 
     // Sent while a change is on its way to Slack: the change does not come over the result.
     let go = () => {};
@@ -742,6 +745,12 @@ describe("over the wire", () => {
     );
     hash = "sent";
     go();
+    await new Promise((done) => setTimeout(done, 100));
+    expect(views.length).toBe(before);
+    // Nor does a press that Slack delivers only now.
+    hold = undefined;
+    hash = "h1";
+    await choose("acme/app");
     await new Promise((done) => setTimeout(done, 100));
     expect(views.length).toBe(before);
 

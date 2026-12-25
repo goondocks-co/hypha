@@ -435,6 +435,8 @@ export class Hub extends DurableObject<Env> {
       .learn(this.c, read, workspace, user, action, typed, sent)
       .catch((e) => console.error("form", String(e)));
   }
+  /** What Slack called each open form after our last change to it. */
+  private hashes = new Map<string, string>();
   /** Open a form, or put it in place of the one that is open. Answers Slack's error, and nothing when it took the form. */
   private async showForm(
     view: object,
@@ -446,6 +448,13 @@ export class Hub extends DurableObject<Env> {
     try {
       const r = await this.readSlack("view_id" in at ? "views.update" : "views.open", params, AbortSignal.timeout(ms));
       if (!r.ok) console.error("form", String(r.error));
+      const now = (r.view as { id?: string; hash?: string } | undefined) ?? {};
+      if (r.ok && now.id && now.hash) {
+        this.hashes.delete(now.id);
+        this.hashes.set(now.id, now.hash);
+        // Slack does not say when a form is closed.
+        if (this.hashes.size > 200) this.hashes.delete(this.hashes.keys().next().value!);
+      }
       return r.ok ? undefined : String(r.error);
     } catch (e) {
       console.error("form", String(e));
@@ -488,11 +497,14 @@ export class Hub extends DurableObject<Env> {
       };
       const change = async (id: string, last: () => boolean) => {
         const view = await form();
-        if (!view || !last()) return;
+        if (!view || !last() || forms.done(this.c, id)) return;
         // Slack refuses this when the form is no longer the one that was pressed in. After an earlier change of ours it
-        // still has to be made. After the form was sent it must not be: it would take the place of the result.
+        // still has to be made, to the form as that left it. After the form was sent it must not be: it would take the
+        // place of the result. So it always says which form it is for.
         const error = await this.showForm(view, { view_id: id, hash: at?.hash });
-        if (error === "hash_conflict" && last()) await this.showForm(view, { view_id: id });
+        const now = this.hashes.get(id);
+        if (error === "hash_conflict" && now && now !== at?.hash && last())
+          await this.showForm(view, { view_id: id, hash: now });
       };
       this.ctx.waitUntil(at?.id ? this.inTurn(at.id, (last) => change(at.id!, last)) : open());
       return;

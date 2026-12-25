@@ -269,7 +269,13 @@ const MIGRATIONS: string[] = [
   // The host a person picked when they asked. It is only what the card offers first: Move still decides.
   `ALTER TABLE handoffs ADD COLUMN host TEXT;
   -- What people typed was kept as Slack encodes it. It is kept as typed now, and encoded where Slack shows it.
-  UPDATE tasks SET ask = replace(replace(replace(ask, '&lt;', '<'), '&gt;', '>'), '&amp;', '&') WHERE created_by LIKE 'person:%';`,
+  -- Work that was moved has its words from an agent, which were never encoded. An offer holds a copy of the words.
+  UPDATE inbox SET body = json_set(body, '$.ask',
+    replace(replace(replace(json_extract(body, '$.ask'), '&lt;', '<'), '&gt;', '>'), '&amp;', '&'))
+    WHERE kind = 'offer' AND json_extract(body, '$.ask') IS NOT NULL
+    AND task_id IN (SELECT id FROM tasks WHERE created_by LIKE 'person:%' AND checkpoint IS NULL);
+  UPDATE tasks SET ask = replace(replace(replace(ask, '&lt;', '<'), '&gt;', '>'), '&amp;', '&')
+    WHERE created_by LIKE 'person:%' AND checkpoint IS NULL;`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

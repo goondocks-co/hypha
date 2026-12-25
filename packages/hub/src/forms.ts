@@ -516,10 +516,12 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
   }
 }
 
+/** Was this form sent, and did what it says? */
+export const done = (c: Ctx, view: string) => !!first(c, "SELECT 1 FROM slack_seen WHERE event_id = ?", `form:${view}`);
 /** A form that was sent. Someone who sees no reply sends it again: what was done once is not done twice. */
 export function sent(c: Ctx, person: string, view: Shown): Reply {
   const key = view.id && `form:${view.id}`;
-  if (key && first(c, "SELECT 1 FROM slack_seen WHERE event_id = ?", key))
+  if (view.id && done(c, view.id))
     return { response_action: "update", view: note("Hypha", "This was already sent, and was done once.") };
   const reply = take(c, person, view);
   if (key && reply?.response_action !== "errors") seen(c, key);
