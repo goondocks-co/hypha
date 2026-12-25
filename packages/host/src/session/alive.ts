@@ -69,23 +69,28 @@ export const exists = (pid: number) => {
 };
 
 /**
+ * Which file is at a path: another once it is replaced, and null while there is none. Its number is read exactly:
+ * Windows gives numbers beyond what a JavaScript number holds, and rounded, two files side by side have the same one.
+ */
+export function fileAt(path: string, stat: typeof statSync = statSync): string | null {
+  try {
+    const s = stat(path, { bigint: true });
+    return `${s.ino}:${s.size}:${s.mtimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Is the program this hook was started from still the one at its path? `hypha-host update` puts a new file
  * there while hooks of the old one may be running for hours (a waiter, a keeper). Returns a test that is
  * false once the file at the path is another: such a hook ends, and the next one the session starts is the
  * new program. A path that cannot be read just now (an update is between its two steps) says nothing.
  */
 export function program(path = process.execPath): () => boolean {
-  const which = () => {
-    try {
-      const s = statSync(path);
-      return `${s.ino}:${s.size}:${s.mtimeMs}`;
-    } catch {
-      return null;
-    }
-  };
-  const first = which();
+  const first = fileAt(path);
   return () => {
-    const now = which();
+    const now = fileAt(path);
     return first === null || now === null || now === first;
   };
 }
