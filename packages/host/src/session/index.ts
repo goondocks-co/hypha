@@ -1130,6 +1130,9 @@ export async function session(argv: string[], io: Io): Promise<number> {
         if ("show" in d.wake) place.flag("news", input.session, false);
       }
       if ("show" in d.wake && !place.flag("rearm", input.session, false) && what === "rearm") return 0;
+      // The harness would wait for this hook before it lets such a run end. The waiter there was sees its turn
+      // taken and ends, and what arrives from now on stays unread, for whoever is there next.
+      if (input.stop && input.once) return (place.turn(place.key(d.name, input.session), "wait").take(), 0);
       return await wake(d, input, io);
     } else if (what === "keep") await keep(d, input, io);
     else await end(d, input, io);
