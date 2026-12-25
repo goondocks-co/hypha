@@ -104,6 +104,18 @@ test("the signed rollback review is specific to the tested release pairs", () =>
     "0.20.2",
     "0.20.3",
   ]);
+  expect(sources("0.21.0")).toEqual([
+    "0.16.0",
+    "0.17.0",
+    "0.17.1",
+    "0.18.0",
+    "0.19.0",
+    "0.20.0",
+    "0.20.1",
+    "0.20.2",
+    "0.20.3",
+    "0.20.4",
+  ]);
   expect(sources("0.17.1")).toEqual(["0.16.0", "0.17.0"]);
   expect(sources("0.17.0")).toEqual(["0.16.0"]);
   expect(sources("0.16.0")).toEqual([]);
