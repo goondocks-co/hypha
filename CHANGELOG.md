@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.20.4 — 2026-12-24
+
+[Full notes](docs/releases/v0.20.4.md)
+
 - Codex sessions no longer pass for a worker of another agent, or take its name, because of the terminal Codex's shared
   server was started from. Such a session goes by the project's choice, and starts as one of its own.
 - `HYPHA_MODE` in Codex only limits what the project allows. It no longer brings in a session of a project that is off,
