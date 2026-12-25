@@ -162,8 +162,9 @@ function machine(setup: Partial<Setup> = {}, o: { claude?: boolean; folder?: boo
   const calls = () =>
     existsSync(join(dir, "calls"))
       ? readFileSync(join(dir, "calls"), "utf8")
-          .trim()
+          // The last line may still be on its way to the file.
           .split("\n")
+          .slice(0, -1)
           .map(
             (l) =>
               JSON.parse(l) as { said: string; cwd: string; in: string[]; set: string[]; env: Record<string, string> },
