@@ -240,3 +240,14 @@ function dropTransient(c: Ctx, now: number, cutoff: number): boolean {
   }
   return more;
 }
+
+/** Note a delivery from Slack for one day. True when it was noted before, also when a retry arrives ahead of the sweep. */
+export function seen(c: Ctx, id: string): boolean {
+  return !c.sql.exec(
+    `INSERT INTO slack_seen (event_id, at) VALUES (?, ?)
+    ON CONFLICT (event_id) DO UPDATE SET at = excluded.at WHERE slack_seen.at < ?`,
+    id,
+    c.now(),
+    c.now() - DAY_MS,
+  ).rowsWritten;
+}

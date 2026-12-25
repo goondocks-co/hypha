@@ -266,6 +266,8 @@ const MIGRATIONS: string[] = [
   CREATE TABLE handoff_news (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
   CREATE INDEX news_for ON handoff_news(address,id);
   `,
+  // The host a person picked when they asked. It is only what the card offers first: Move still decides.
+  `ALTER TABLE handoffs ADD COLUMN host TEXT;`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

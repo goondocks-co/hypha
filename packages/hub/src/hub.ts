@@ -17,7 +17,7 @@ import * as tasks from "./tasks";
 import * as wake from "./wake";
 
 type SlackEvent = Parameters<typeof slack.onEvent>[1] & { team_id?: string };
-type SlackAction = Parameters<typeof slack.onAction>[1] & { trigger_id?: string };
+type SlackAction = Parameters<typeof slack.onAction>[1] & { trigger_id?: string; view?: forms.Shown };
 type SlackInput = { event: SlackEvent } | { action: SlackAction };
 const INGRESS_RETRY_MS = 30_000;
 const HOUR_MS = 3_600_000;
@@ -427,19 +427,39 @@ export class Hub extends DurableObject<Env> {
     else this.ctx.waitUntil(work);
   }
 
-  async slackAction(payload: SlackAction, delivery: string) {
+  /** What a form's lists depend on, as far as Slack says it in time. */
+  private learnForm(workspace: string, user: string, action: string, typed?: string) {
+    const signal = AbortSignal.timeout(1_200);
+    const read: Read = (method, params) => this.readSlack(method, params, signal);
+    return forms.learn(this.c, read, workspace, user, action, typed).catch((e) => console.error("form", String(e)));
+  }
+  /** Open a form, or put it in place of the one that is open. False when Slack did not take it. */
+  private async showForm(view: object, at: { trigger_id: string } | { view_id: string }, ms = 3_000) {
+    const params = { ...at, view: slack.renamed(JSON.stringify(view), this.env.SLASH_COMMAND) };
+    try {
+      const r = await this.readSlack("view_id" in at ? "views.update" : "views.open", params, AbortSignal.timeout(ms));
+      if (!r.ok) console.error("form", String(r.error));
+      return r.ok === true;
+    } catch (e) {
+      console.error("form", String(e));
+      return false;
+    }
+  }
+
+  async slackAction(payload: SlackAction, delivery: string, workspace = "") {
     await this.begin();
     // A form has to be opened within three seconds of the press, so it does not wait its turn.
     const [a] = payload.actions ?? [],
-      view = payload.user?.id && a?.action_id && forms.opens(this.c, payload.user.id, a.action_id, a.value ?? "");
-    if (view) {
-      const params = { trigger_id: payload.trigger_id ?? "", view: JSON.stringify(view) };
-      this.ctx.waitUntil(
-        this.readSlack("views.open", params, AbortSignal.timeout(3_000)).then(
-          (r) => r.ok || console.error("form", String(r.error)),
-          (e) => console.error("form", String(e)),
-        ),
-      );
+      user = payload.user?.id,
+      action = a?.action_id ?? "";
+    if (user && forms.isForm(action)) {
+      const at = payload.view;
+      const open = async () => {
+        await this.learnForm(workspace, user, action, at?.private_metadata || a?.value);
+        const view = forms.opens(this.c, user, action, a?.value ?? "", at);
+        if (view) await this.showForm(view, at?.id ? { view_id: at.id } : { trigger_id: payload.trigger_id ?? "" });
+      };
+      this.ctx.waitUntil(open());
       return;
     }
     await this.acceptSlack(`action:${delivery}`, { action: payload });
@@ -447,13 +467,15 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** A form that was sent. Slack shows the person what this answers, so it is done here and not queued. */
-  async slackForm(user: string, view: Parameters<typeof forms.sent>[2]) {
+  async slackForm(user: string, view: forms.Shown, workspace = "") {
     await this.begin();
+    await this.learnForm(workspace, user, view.callback_id ?? "", view.private_metadata);
     const reply = this.ctx.storage.transactionSync(() => {
       people.sawPerson(this.c, user);
       return forms.sent(this.c, user, view);
     });
-    return this.finish(reply);
+    const renamed = JSON.parse(slack.renamed(JSON.stringify(reply), this.env.SLASH_COMMAND)) as forms.Reply;
+    return this.finish(renamed);
   }
 
   /** `workspace` is this object's own name. */
@@ -466,6 +488,13 @@ export class Hub extends DurableObject<Env> {
     const result = this.ctx.storage.transactionSync(() =>
       slack.onCommand(this.c, user, text, channel, operators, delivery),
     );
+    // The command is answered within Slack's three seconds: in words, when the menu has not opened by then.
+    if (
+      result.menu &&
+      delivery &&
+      (await this.showForm(forms.menu(channel, result.menu), { trigger_id: delivery }, 1_000))
+    )
+      result.text = "";
     return this.finish(result);
   }
 

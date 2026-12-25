@@ -1,43 +1,105 @@
 // The forms Hypha opens in Slack. Slack gives an app three seconds from a press to open one, so a form is made
 // from what the hub already knows, and what is typed into it is checked when it comes back.
+import * as channels from "./channels";
 import * as conversations from "./conversations";
-import { first, type Ctx } from "./db";
+import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
+import * as handoffs from "./handoffs";
+import * as leads from "./leads";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
-import { escape } from "./slack-text";
+import { seen } from "./retention";
+import * as routing from "./routing";
+import { escape, when } from "./slack-text";
 import * as tasks from "./tasks";
 
 const plain = (text: string) => ({ type: "plain_text", text, emoji: false });
+const short = (text: string, most = 75) => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
+const section = (text: string) => ({ type: "section", text: { type: "mrkdwn", text: text.slice(0, 3000) } });
+const context = (text: string) => ({ type: "context", elements: [{ type: "mrkdwn", text }] });
+const button = (label: string, action_id: string, value: string, primary = false) => ({
+  type: "button",
+  text: plain(label),
+  action_id,
+  value,
+  ...(primary && { style: "primary" }),
+});
+const option = (text: string, value: string) => ({ text: plain(short(text)), value });
+type Option = ReturnType<typeof option>;
+const select = (action_id: string, options: Option[], initial?: Option, placeholder = "Choose") => ({
+  type: "static_select",
+  action_id,
+  placeholder: plain(placeholder),
+  // Slack takes a hundred in one list, and a hundred groups of a hundred.
+  ...(options.length > 100 ? { option_groups: grouped(options) } : { options }),
+  ...(initial && { initial_option: initial }),
+});
+/** Projects by their owner. Slack's list can be typed into, so a long one is still quick to search. */
+function grouped(options: Option[]) {
+  const by = new Map<string, Option[]>();
+  for (const o of options) {
+    const owner = o.value.split("/")[0]!;
+    by.set(owner, [...(by.get(owner) ?? []), o]);
+  }
+  return [...by]
+    .flatMap(([owner, all]) =>
+      Array.from({ length: Math.ceil(all.length / 100) }, (_, i) => ({
+        label: plain(short(owner)),
+        options: all.slice(i * 100, (i + 1) * 100),
+      })),
+    )
+    .slice(0, 100);
+}
+const input = (block_id: string, label: string, element: object, hint = "", tells = false) => ({
+  type: "input",
+  block_id,
+  label: plain(label),
+  element,
+  ...(hint && { hint: plain(hint) }),
+  ...(tells && { dispatch_action: true }),
+});
+const writing = (label: string) =>
+  input(FIELD, label, { type: "plain_text_input", action_id: FIELD, multiline: true, max_length: 3000 });
+
 const FIELD = "text";
 type View = Record<string, unknown>;
+type Chosen = { value?: string | null; selected_option?: { value?: string } | null };
+/** A form as Slack sends it back, when it is sent and when something in it is pressed. */
+export type Shown = {
+  id?: string;
+  type?: string;
+  callback_id?: string;
+  private_metadata?: string;
+  state?: { values?: Record<string, Record<string, Chosen>> };
+};
 /** What Slack does with a form that was sent: close it, show what is wrong under a field, or show something else. */
 export type Reply =
   { response_action: "errors"; errors: Record<string, string> } | { response_action: "update"; view: View } | null;
 
-const form = (callback_id: string, about: string, title: string, intro: string, label: string): View => ({
-  type: "modal",
-  callback_id,
-  private_metadata: about,
-  title: plain(title),
-  submit: plain("Send"),
-  close: plain("Cancel"),
-  blocks: [
-    { type: "section", text: { type: "mrkdwn", text: intro } },
-    {
-      type: "input",
-      block_id: FIELD,
-      label: plain(label),
-      element: { type: "plain_text_input", action_id: FIELD, multiline: true, max_length: 3000 },
-    },
-  ],
-});
-const note = (title: string, text: string): View => ({
+const modal = (title: string, blocks: object[], more: View = {}): View => ({
   type: "modal",
   title: plain(title),
-  close: plain("Close"),
-  blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
+  close: plain(more.submit ? "Cancel" : "Close"),
+  ...more,
+  blocks,
 });
+const form = (callback_id: string, about: string, title: string, intro: string, label: string): View =>
+  modal(title, [section(intro), writing(label)], { callback_id, private_metadata: about, submit: plain("Send") });
+const note = (title: string, text: string): View => modal(title, [section(text)]);
+
+/** What stands in a form's fields, by the name of the field. */
+const filled = (view: Shown): Record<string, string> =>
+  Object.fromEntries(
+    Object.values(view.state?.values ?? {})
+      .flatMap((block) => Object.entries(block))
+      .map(([name, v]) => [name, v.selected_option?.value ?? v.value?.trim() ?? ""]),
+  );
+/** Under a field Slack shows plain text: no mentions, and no marks around a name. */
+const bare = (c: Ctx, text: string) =>
+  text
+    .replace(/<@([A-Z0-9]+)>/g, (_, id) => people.nameOf(c, id))
+    .replace(/<#([A-Z0-9]+)>/g, (_, id) => (channels.named(c, id) ? `#${channels.named(c, id)!.name}` : "that channel"))
+    .replaceAll("`", "");
 
 /** The question a task last asked a person, as the event that asked it. */
 export const asking = (c: Ctx, taskId: string): { id: number; choices: string[] } => {
@@ -60,8 +122,332 @@ const byAddress = (c: Ctx, address: string) => {
   return name ? people.agent(c, String(name)) : undefined;
 };
 
-/** The form a press asks for. Nothing when the button is not one that opens a form. */
-export function opens(c: Ctx, person: string, action: string, value: string): View | undefined {
+// ---------- Start work ----------
+
+const ONLY_ME = "me",
+  ANY = "any";
+/** How many channels a form asks Slack about. It has to be open within three seconds. */
+const PLACES = 20;
+
+/** Channels this person's work could show in, likeliest first: where they typed, where they opened work before, those
+ * of the projects they have, and then the others with something attached. */
+function near(c: Ctx, person: string, typed: string): string[] {
+  const own = rows(
+    c,
+    "SELECT channel FROM tasks WHERE created_by = ? AND channel IS NOT NULL GROUP BY channel ORDER BY MAX(created_at) DESC LIMIT ?",
+    `person:${person}`,
+    PLACES / 2,
+  );
+  const have = new Set(carried(people.agentsOf(c, person).map((n) => people.agent(c, n))).map((p) => p.toLowerCase()));
+  const attached = rows(c, "SELECT channel, project FROM channel_projects ORDER BY at, rowid"),
+    mine = attached.filter((r) => have.has(String(r.project).toLowerCase()));
+  const offered = rows(c, "SELECT DISTINCT channel FROM channel_hosts ORDER BY channel");
+  return [...new Set([typed, ...[...own, ...mine, ...attached, ...offered].map((r) => String(r.channel))])]
+    .filter(channels.isChannel)
+    .slice(0, PLACES);
+}
+/** The projects these hosts carry and these sessions are in. */
+const carried = (list: (people.Agent | undefined)[]) =>
+  list
+    .flatMap((a) =>
+      a?.kind === "host" && Array.isArray(a.card.projects) ? a.card.projects.map(String) : [directory.projectOf(a)],
+    )
+    .filter(Boolean);
+/** Of those, the ones both the person and Hypha are in. */
+const places = (c: Ctx, person: string, typed: string) =>
+  near(c, person, typed).filter((ch) => channels.named(c, ch)?.member && channels.inChannel(c, ch, person));
+
+/** Projects there is a machine or a session of theirs for, or that a channel of theirs brings. */
+function projects(c: Ctx, person: string, open: string[]): Option[] {
+  const hosts = open.flatMap((ch) => channels.offered(c, ch).map((o) => people.agent(c, o.host)));
+  const all = carried([...people.agentsOf(c, person).map((n) => people.agent(c, n)), ...hosts]);
+  const by = new Map([...open.flatMap((ch) => channels.projects(c, ch)), ...all].map((p) => [p.toLowerCase(), p]));
+  return [...by.values()]
+    .filter((p) => p.length <= 150)
+    .sort((a, b) => a.localeCompare(b))
+    .map((p) => option(p, p));
+}
+
+/** Who may take this work now: machines first, then open sessions in the project. */
+function takers(c: Ctx, person: string, project: string, channel: string | null): Option[] {
+  const whose = (a: people.Agent) => (a.owner === person ? "" : ` · ${people.nameOf(c, a.owner)}’s`);
+  const machines = routing
+    .candidates(c, { person, channel }, project, [])
+    .map((x) => option(`${x.host.name}${x.gate ? `${whose(x.host)}, who is asked first` : ""}`, x.host.name));
+  const sessions = directory
+    .leads(directory.visible(c, person, project))
+    .filter((a) => a.here && a.available && directory.projectOf(a).toLowerCase() === project.toLowerCase())
+    .sort((a, b) => Number(b.owner === person) - Number(a.owner === person))
+    .map((a) => option(`${a.name} (${a.owner === person ? "your open session" : `open session${whose(a)}`})`, a.name));
+  return [...machines, ...sessions];
+}
+
+function startForm(c: Ctx, person: string, typed: string, now: Record<string, string> = {}): View {
+  const open = places(c, person, typed),
+    all = projects(c, person, open);
+  if (!all.length)
+    return note(
+      "Start work",
+      "None of your machines has a project yet. Once `hypha-host` runs on a machine with a sign-in of yours, its projects are listed here.",
+    );
+  const here = [option("Only to me", ONLY_ME), ...open.map((ch) => option(`#${channels.named(c, ch)!.name}`, ch))];
+  const attached = channels.projects(c, typed);
+  const project = all.find((o) => o.value === (now.project ?? (attached.length === 1 ? attached[0] : "")));
+  const place = here.find((o) => o.value === (now.place ?? typed)) ?? here[0]!;
+  const channel = place.value === ONLY_ME ? null : place.value;
+  const who = [option("Let Hypha choose", ANY), ...(project ? takers(c, person, project.value, channel) : [])].slice(
+    0,
+    100,
+  );
+  return modal(
+    "Start work",
+    [
+      writing("What do you want done?"),
+      input("project", "Project", select("project", all, project, "Choose a project"), "", true),
+      // A new block for each project and place, so that a choice which no longer applies is not kept.
+      input(
+        `who ${project?.value ?? ""} ${place.value}`,
+        "Who does it",
+        select("who", who, who[0]),
+        project
+          ? "A session is offered the work and can say no."
+          : "Choose a project to see its machines and sessions.",
+      ),
+      input("place", "Where it shows", select("place", here, place), "", true),
+    ],
+    { callback_id: "start", private_metadata: typed, submit: plain("Start") },
+  );
+}
+
+function start(c: Ctx, person: string, view: Shown): Reply {
+  const typed = view.private_metadata ?? "",
+    { text = "", project = "", who = ANY, place = ONLY_ME } = filled(view);
+  const wrong = (field: string, why: string): Reply => ({
+    response_action: "errors",
+    errors: { [Object.entries(view.state?.values ?? {}).find(([, v]) => field in v)?.[0] ?? FIELD]: bare(c, why) },
+  });
+  if (!text) return wrong(FIELD, "Write what you want done.");
+  if (!project) return wrong("project", "Choose a project.");
+  if (place !== ONLY_ME && !places(c, person, typed).includes(place))
+    return wrong("place", "Slack did not confirm that you and Hypha are both in that channel. Nothing was started.");
+  const channel = place === ONLY_ME ? null : place,
+    // Written the way a mention arrives, so that the card shows the words and nobody is called by them.
+    made = routing.open(c, {
+      ask: escape(text),
+      createdBy: `person:${person}`,
+      channel,
+      assignee: who === ANY ? null : who,
+      project,
+    });
+  if (!made.ok) return wrong("who", `${made.message} Nothing was started.`);
+  const t = made.task;
+  if (channel)
+    c.sql.exec(
+      "INSERT INTO slack_threads (context_id, channel, opened_by) VALUES (?, ?, ?)",
+      t.id,
+      channel,
+      `person:${person}`,
+    );
+  const stands = t.gate
+    ? `waits for a yes from <@${people.agent(c, t.gate)?.owner}>, whose machine \`${t.gate}\` is`
+    : t.assignee
+      ? `is offered to \`${t.assignee}\``
+      : "waits to be taken";
+  return {
+    response_action: "update",
+    view: note(
+      "Start work",
+      `*${t.id}* ${stands}. Follow it ${channel ? `in <#${channel}>` : "in your messages with Hypha"}. You are mentioned when it needs you and when it has ended.`,
+    ),
+  };
+}
+
+// ---------- I'm stepping away ----------
+
+const STAY = "-";
+const AWAY = "I’m stepping away";
+/** Slack takes a hundred blocks in a form. */
+const MOST = 90;
+
+function awayForm(c: Ctx, person: string): View {
+  const all = handoffs.movable(c, person),
+    can = all.filter((s) => s.hosts.length);
+  if (!all.length) return note(AWAY, "None of your sessions is open and can be reached. There is nothing to prepare.");
+  if (!can.length)
+    return note(
+      AWAY,
+      "None of your machines that is here can take over a session of yours. A machine can when it takes work and has the session’s project.",
+    );
+  const none = all.filter((s) => !s.hosts.length).map((s) => `*${s.lead.name}*`);
+  return modal(
+    AWAY,
+    [
+      section("Each session pushes its work and says what comes next. Nothing moves until you press Move."),
+      ...can.slice(0, MOST).map(({ lead, address, project, hosts }) => {
+        const options = [
+          ...hosts.slice(0, 98).map((h) => option(h.same ? `${h.name} (the same machine)` : h.name, h.name)),
+          option("Leave it where it is", STAY),
+        ];
+        return input(
+          address,
+          `${lead.name} · ${project}`,
+          select("host", options, hosts[0]!.same ? options.at(-1) : options[0]),
+          short(lead.working_on ?? "", 150),
+        );
+      }),
+      ...(can.length > MOST
+        ? [context(`and ${can.length - MOST} more. \`/hypha away owner/name\` asks all those in one project.`)]
+        : []),
+      ...(none.length
+        ? [context(short(`No machine of yours that is here can take over ${none.join(", ")}.`, 2000))]
+        : []),
+    ],
+    { callback_id: "away", submit: plain("Prepare") },
+  );
+}
+
+function away(c: Ctx, person: string, view: Shown): Reply {
+  const picked = new Map(
+    Object.entries(view.state?.values ?? {}).flatMap(([address, block]) => {
+      const host = block.host?.selected_option?.value;
+      return host && host !== STAY ? [[address, host] as const] : [];
+    }),
+  );
+  if (!picked.size)
+    return {
+      response_action: "errors",
+      errors: {
+        [Object.keys(view.state?.values ?? {})[0] ?? FIELD]: "Choose a machine for at least one session, or cancel.",
+      },
+    };
+  return { response_action: "update", view: note(AWAY, handoffs.ask(c, person, "", picked)) };
+}
+
+// ---------- Who's working on what ----------
+
+const TEAM = "Who’s working on what";
+const TEAM_SHOWN = 45;
+function team(c: Ctx, person: string, project = ""): View {
+  const seen = directory.visible(c, person),
+    owners = new Map(seen.map((a) => [a.name, a.owner]));
+  const all = leads.roster(c, person, seen, () => "").filter((a) => a.state !== "quiet" && a.project);
+  const names = new Map(all.map((a) => [a.project.toLowerCase(), a.project]));
+  const options = [
+    option("All projects", ANY),
+    ...[...names.values()].sort((a, b) => a.localeCompare(b)).map((p) => option(p, p)),
+  ];
+  const chosen = options.find((o) => o.value.toLowerCase() === project.toLowerCase()) ?? options[0]!;
+  const list = all
+    .filter((a) => chosen.value === ANY || a.project.toLowerCase() === chosen.value.toLowerCase())
+    .sort(
+      (a, b) =>
+        Number(b.state === "here") - Number(a.state === "here") ||
+        a.project.localeCompare(b.project) ||
+        byName(a.name, b.name),
+    );
+  return modal(
+    TEAM,
+    [
+      ...(names.size > 1
+        ? [{ type: "actions", block_id: "team", elements: [select("team-project", options, chosen)] }]
+        : []),
+      ...list
+        .slice(0, TEAM_SHOWN)
+        .map((a) =>
+          section(
+            `*${a.name}* · ${a.whose === "yours" ? "yours" : `<@${owners.get(a.name)}>`} · ${escape(a.project)}${a.state === "here" ? "" : ` · away, last heard from ${when(a.heard)}`}\n${a.work ? escape(a.work) : "_Has not said what it is doing yet._"}`,
+          ),
+        ),
+      ...(list.length
+        ? []
+        : [
+            section(
+              "_No session is open that you can see. You see your own, and those of people in a project’s channel._",
+            ),
+          ]),
+      ...(list.length > TEAM_SHOWN
+        ? [context(`and ${list.length - TEAM_SHOWN} more. Choose a project above, or open \`/hypha pipeline\`.`)]
+        : []),
+    ],
+    { callback_id: "team" },
+  );
+}
+/** Names in the order a person reads them: web-2 before web-10. */
+export const byName = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
+
+// ---------- the menu, and a person's sign-ins ----------
+
+/** The three things to begin with, on Home and in the menu. `from` is the channel they were asked for in. */
+export const begin = (from = "") => ({
+  type: "actions",
+  elements: [
+    button("Start work", "start", from || "home", true),
+    button("I’m stepping away…", "away", "home"),
+    button(TEAM, "team", "home"),
+  ],
+});
+/** What `/hypha` alone opens. `now` is what the command has to say: trouble showing things, and who is here. */
+export const menu = (from: string, now: string): View =>
+  modal("Hypha", [
+    begin(from),
+    { type: "divider" },
+    section(now.length > 2900 ? `${now.slice(0, now.lastIndexOf("\n", 2900))}\n…` : now),
+    context("`/hypha help` lists every command."),
+  ]);
+
+function signIns(c: Ctx, person: string): View {
+  const lines = people
+    .signIns(c, person)
+    .map(
+      (s) =>
+        `• \`${s.label}\` · ${s.usedAt ? `last used ${when(s.usedAt)}` : "not used yet"} · \`/hypha unlink ${s.label}\` takes it back`,
+    );
+  const blocks = [];
+  for (let i = 0; i < lines.length && blocks.length < 98; i += 10)
+    blocks.push(section(lines.slice(i, i + 10).join("\n")));
+  return modal("Your sign-ins", blocks.length ? blocks : [section("_None._")]);
+}
+
+// ---------- opening, changing and taking a form ----------
+
+const OPENS = new Set(["write", "answer", "start", "away", "team", "signins"]);
+const CHANGES = new Set(["project", "place", "team-project"]);
+/** Whether a press is one that a form answers. */
+export const isForm = (action: string) => OPENS.has(action) || CHANGES.has(action);
+
+/** Ask Slack what a form's lists depend on: who is in the channels, and what those are called. What it does not say in time is left out. */
+export async function learn(
+  c: Ctx,
+  read: channels.Read,
+  workspace: string,
+  person: string,
+  action: string,
+  typed = "",
+): Promise<void> {
+  const ms = 1_200;
+  if (action === "team" || action === "team-project") return directory.learn(c, read, undefined, ms);
+  if (!["start", "project", "place"].includes(action)) return;
+  const wanted = near(c, person, typed);
+  // Those whose machines are offered there, by name: a list shows plain text, where Slack writes no names itself.
+  const owners = wanted.flatMap((ch) => channels.offered(c, ch).map((o) => people.agent(c, o.host)?.owner));
+  const sharing = directory.leads(people.agents(c)).flatMap((a) => (a.here && a.available ? [a.owner] : []));
+  const named = [...new Set([person, ...owners, ...sharing])].filter((p): p is string => !!p).slice(0, PLACES);
+  await Promise.all([
+    directory.learnChannels(c, read, [...wanted], ms),
+    ...wanted.map((ch) => channels.learnName(c, read, ch)),
+    ...named.map((p) => channels.learnPerson(c, read, workspace, p)),
+  ]);
+}
+
+/** The form a press asks for, or the open form as it is after a choice in it. Nothing when the press is not about a form. */
+export function opens(c: Ctx, person: string, action: string, value: string, view?: Shown): View | undefined {
+  if (action === "start") return startForm(c, person, channels.isChannel(value) ? value : "");
+  if ((action === "project" || action === "place") && view)
+    return startForm(c, person, view.private_metadata ?? "", filled(view));
+  if (action === "away") return awayForm(c, person);
+  if (action === "team") return team(c, person);
+  if (action === "team-project" && view) return team(c, person, filled(view)["team-project"]);
+  if (action === "signins") return signIns(c, person);
   if (action === "write") {
     const a = byAddress(c, value);
     if (!a || a.owner !== person || !conversations.reachable(a))
@@ -91,18 +477,21 @@ export function opens(c: Ctx, person: string, action: string, value: string): Vi
   }
 }
 
-/** A form that was sent. */
-export function sent(
-  c: Ctx,
-  person: string,
-  view: {
-    callback_id?: string;
-    private_metadata?: string;
-    state?: { values?: Record<string, Record<string, { value?: string | null }>> };
-  },
-): Reply {
+/** A form that was sent. Someone who sees no reply sends it again: what was done once is not done twice. */
+export function sent(c: Ctx, person: string, view: Shown): Reply {
+  const key = view.id && `form:${view.id}`;
+  if (key && first(c, "SELECT 1 FROM slack_seen WHERE event_id = ?", key))
+    return { response_action: "update", view: note("Hypha", "This was already sent, and was done once.") };
+  const reply = take(c, person, view);
+  if (key && reply?.response_action !== "errors") seen(c, key);
+  return reply;
+}
+
+function take(c: Ctx, person: string, view: Shown): Reply {
+  if (view.callback_id === "start") return start(c, person, view);
+  if (view.callback_id === "away") return away(c, person, view);
   const about = view.private_metadata ?? "",
-    text = view.state?.values?.[FIELD]?.[FIELD]?.value?.trim() ?? "";
+    { text = "" } = filled(view);
   const wrong = (why: string): Reply => ({ response_action: "errors", errors: { [FIELD]: why } });
   if (!text) return wrong("Write something first.");
   if (view.callback_id === "write") {

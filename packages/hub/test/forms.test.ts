@@ -1,0 +1,458 @@
+// The forms that start work, prepare to leave and show the team, as Slack sends them back when they are used.
+import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as channels from "../src/channels";
+import type { Ctx } from "../src/db";
+import * as forms from "../src/forms";
+import * as handoffs from "../src/handoffs";
+import * as people from "../src/people";
+import * as slack from "../src/slack";
+import * as tasks from "../src/tasks";
+import { used } from "./used";
+
+const NOW = 1_800_000_000_000;
+const HOUR = 3_600_000;
+let n = 0;
+async function world<T>(fn: (c: Ctx, at: { now: number }) => Promise<T> | T): Promise<T> {
+  const stub = await used(env.HUB.getByName(`forms-${++n}`));
+  return runInDurableObject(stub, (_obj, state) => {
+    const at = { now: NOW };
+    return fn({ sql: state.storage.sql, now: () => at.now }, at);
+  });
+}
+/** Slack, as far as a form asks it: C1 and C2 hold U1, U2 is only in C1, and Hypha is not in C3. */
+const members: Record<string, string[]> = { C1: ["U1", "U2"], C2: ["U1"], C3: ["U1"], C4: ["U2"] };
+const read: channels.Read = async (method, p) => {
+  if (method === "conversations.members") return { ok: true, members: members[p.channel!] ?? [] };
+  if (method === "conversations.info")
+    return { ok: true, channel: { name: `name-${p.channel!.toLowerCase()}`, is_member: p.channel !== "C3" } };
+  return { ok: true, user: { id: p.user, team_id: "T0", profile: { display_name: p.user === "U2" ? "Ben" : "Ann" } } };
+};
+const host = (c: Ctx, name: string, projects: string[], owner = "U1", card: object = {}) =>
+  people.declare(c, owner, {
+    name,
+    kind: "host",
+    available: true,
+    card: { projects, checkpoint: true, tasks: { limit: 2 }, ...card },
+  });
+const session = (c: Ctx, name: string, project = "acme/app", owner = "U1", more: object = {}) =>
+  people.declare(c, owner, {
+    name,
+    kind: "session",
+    available: true,
+    card: { project, description: "Claude Code on Laptop" },
+    working_on: `Work of ${name}`,
+    ...more,
+  });
+const open = async (c: Ctx, action: string, value = "home", view?: forms.Shown, person = "U1") => {
+  await forms.learn(c, read, "T0", person, action, view?.private_metadata || value);
+  return forms.opens(c, person, action, value, view) as any;
+};
+const field = (view: any, name: string) =>
+  view.blocks.find((b: any) => (b.element ?? b.elements?.[0])?.action_id === name);
+const list = (view: any, name: string) => {
+  const e = field(view, name).element ?? field(view, name).elements[0];
+  return (e.options ?? e.option_groups.flatMap((g: any) => g.options)).map((o: any) => o.text.text);
+};
+const initial = (view: any, name: string) =>
+  (field(view, name).element ?? field(view, name).elements[0]).initial_option?.value;
+let sentForms = 0;
+/** The form as Slack sends it back: what it was opened with, and what the person changed. */
+const filled = (view: any, changes: Record<string, string> = {}): forms.Shown => ({
+  id: `V${++sentForms}`,
+  type: "modal",
+  callback_id: view.callback_id,
+  private_metadata: view.private_metadata,
+  state: {
+    values: Object.fromEntries(
+      view.blocks
+        .filter((b: any) => b.type === "input")
+        .map((b: any) => {
+          const name = b.element.action_id,
+            v = changes[`${b.block_id}/${name}`] ?? changes[name] ?? b.element.initial_option?.value;
+          return [
+            b.block_id,
+            {
+              [name]:
+                b.element.type === "plain_text_input" ? { value: v } : { selected_option: v ? { value: v } : null },
+            },
+          ];
+        }),
+    ),
+  },
+});
+const errors = (r: forms.Reply) => (r?.response_action === "errors" ? Object.entries(r.errors)[0]! : []);
+const told = (r: forms.Reply) => (r?.response_action === "update" ? (r.view as any).blocks[0].text.text : r);
+
+describe("Start work", () => {
+  it("offers what can take the project, and opens the task where the person said", () =>
+    world(async (c) => {
+      host(c, "studio", ["acme/app", "acme/site"]);
+      host(c, "tower", ["acme/site"]);
+      session(c, "web-lead");
+      session(c, "site-lead", "acme/site");
+      channels.command(c, "U1", "C2", "project", "add acme/app");
+      let view = await open(c, "start");
+      expect(view).toMatchObject({ type: "modal", callback_id: "start", submit: { text: "Start" } });
+      expect(list(view, "project")).toEqual(["acme/app", "acme/site"]);
+      expect([initial(view, "project"), initial(view, "who"), initial(view, "place")]).toEqual([
+        undefined,
+        "any",
+        "me",
+      ]);
+      expect(list(view, "place")).toEqual(["Only to me", "#name-c2"]);
+      expect(list(view, "who")).toEqual(["Let Hypha choose"]);
+
+      const before = field(view, "who").block_id;
+      view = await open(c, "project", "", filled(view, { project: "acme/app", text: "Half" }));
+      expect(list(view, "who")).toEqual(["Let Hypha choose", "studio", "web-lead (your open session)"]);
+      expect(initial(view, "project")).toBe("acme/app");
+      expect(field(view, "who").block_id).not.toBe(before); // what was chosen for another project is not kept
+      expect(field(view, "text").block_id).toBe("text"); // what was typed is
+
+      expect(errors(forms.sent(c, "U1", filled(view, { text: " " })))[0]).toBe("text");
+      const form = filled(view, { text: "Fix <!channel> & go", place: "C2", who: "studio" });
+      expect(told(forms.sent(c, "U1", form))).toBe(
+        "*T-1* is offered to `studio`. Follow it in <#C2>. You are mentioned when it needs you and when it has ended.",
+      );
+      expect(tasks.get(c, "T-1")).toMatchObject({
+        ask: "Fix &lt;!channel&gt; &amp; go",
+        project: "acme/app",
+        assignee: "studio",
+        channel: "C2",
+        createdBy: "person:U1",
+      });
+      expect(told(forms.sent(c, "U1", form))).toBe("This was already sent, and was done once.");
+      expect(tasks.get(c, "T-2")).toBeUndefined();
+
+      const posted: any[] = [];
+      const send: slack.Send = async (method, body) => (posted.push({ method, ...body }), { ok: true, ts: "1.0" });
+      expect(told(forms.sent(c, "U1", filled(view, { text: "And this", who: "web-lead" })))).toContain(
+        "is offered to `web-lead`. Follow it in your messages with Hypha.",
+      );
+      await slack.project(c, send);
+      expect(
+        posted.filter((x) => x.method === "chat.postMessage" && /^T-\d/.test(x.text)).map((x) => [x.text, x.channel]),
+      ).toEqual([
+        ["T-1: Fix &lt;!channel&gt; &amp; go", "C2"],
+        ["T-2: And this", "U1"],
+      ]);
+    }));
+
+  it("starts from the channel it was typed in, and leaves out those that Hypha or the person is not in", () =>
+    world(async (c) => {
+      host(c, "studio", ["acme/app"]);
+      channels.command(c, "U1", "C1", "project", "add acme/app");
+      channels.command(c, "U1", "C3", "project", "add acme/app");
+      channels.command(c, "U2", "C4", "project", "add acme/app");
+      const view = await open(c, "start", "C1");
+      expect(list(view, "place")).toEqual(["Only to me", "#name-c1"]);
+      expect([initial(view, "project"), initial(view, "place")]).toEqual(["acme/app", "C1"]);
+      expect(errors(forms.sent(c, "U1", filled(view, { text: "x", place: "C4" })))).toEqual([
+        "place",
+        "Slack did not confirm that you and Hypha are both in that channel. Nothing was started.",
+      ]);
+      expect(initial(await open(c, "start", "C3"), "place")).toBe("me");
+      // The channel of a project they have is asked about before those of other people's, however many there are.
+      channels.command(c, "U1", "C1", "project", "remove acme/app");
+      for (let i = 0; i < 40; i++) channels.command(c, "U2", `C9${i}`, "project", `add other/p${i}`);
+      channels.command(c, "U1", "C2", "project", "add acme/app");
+      expect(list(await open(c, "start"), "place")).toEqual(["Only to me", "#name-c2"]);
+    }));
+
+  it("asks the owner of a machine offered in the channel, and only there", () =>
+    world(async (c) => {
+      host(c, "bens", ["acme/app"], "U2");
+      channels.command(c, "U2", "C1", "project", "add acme/app");
+      channels.command(c, "U2", "C1", "offer", "bens");
+      let view = await open(c, "start", "C1");
+      expect(list(view, "who")).toEqual(["Let Hypha choose", "bens · Ben’s, who is asked first"]);
+      view = await open(c, "place", "", filled(view, { place: "me" }));
+      expect(list(view, "who")).toEqual(["Let Hypha choose"]);
+      const [block, why] = errors(forms.sent(c, "U1", filled(view, { text: "Run it" })));
+      expect(block).toBe(field(view, "who").block_id);
+      expect(why).toMatch(/^No host that may take Ann's work on acme\/app is here right now.* Nothing was started\.$/);
+      expect(tasks.get(c, "T-1")).toBeUndefined();
+      view = await open(c, "place", "", filled(view, { place: "C1" }));
+      expect(told(forms.sent(c, "U1", filled(view, { text: "Run it" })))).toContain(
+        "waits for a yes from <@U2>, whose machine `bens` is",
+      );
+    }));
+
+  it("says what is missing when no project is known, and holds a thousand", () =>
+    world(async (c) => {
+      expect(await open(c, "start")).not.toHaveProperty("callback_id");
+      host(
+        c,
+        "studio",
+        Array.from({ length: 1000 }, (_, i) => `org-${i % 7}/project-${i}`),
+      );
+      const view = await open(c, "start"),
+        groups = field(view, "project").element.option_groups;
+      expect(list(view, "project")).toHaveLength(1000);
+      expect(groups.length).toBeLessThanOrEqual(100);
+      for (const g of groups) expect(g.options.length).toBeLessThanOrEqual(100);
+      expect(JSON.stringify(view).length).toBeLessThan(250_000);
+    }));
+});
+
+describe("I’m stepping away", () => {
+  it("lists each session with where it could go, and asks only those that are to go", () =>
+    world(async (c, at) => {
+      host(c, "laptop", ["acme/app", "acme/site"]);
+      host(c, "studio", ["acme/app"]);
+      session(c, "web-lead");
+      session(c, "docs-lead");
+      session(c, "site-lead", "acme/site");
+      session(c, "other", "acme/none");
+      session(c, "theirs", "acme/app", "U2");
+      const view = await open(c, "away");
+      const inputs = view.blocks.filter((b: any) => b.type === "input");
+      const shown = Object.fromEntries(
+        inputs.map((b: any) => [
+          b.label.text,
+          [b.element.initial_option.value, ...b.element.options.map((o: any) => o.text.text)],
+        ]),
+      );
+      expect(shown).toEqual({
+        "docs-lead · acme/app": ["studio", "studio", "laptop (the same machine)", "Leave it where it is"],
+        "web-lead · acme/app": ["studio", "studio", "laptop (the same machine)", "Leave it where it is"],
+        "site-lead · acme/site": ["-", "laptop (the same machine)", "Leave it where it is"],
+      });
+      expect(view.blocks.at(-1).elements[0].text).toBe("No machine of yours that is here can take over *other*.");
+
+      const web = inputs.find((b: any) => b.label.text.startsWith("web"))!.block_id,
+        docs = inputs.find((b: any) => b.label.text.startsWith("docs"))!.block_id;
+      expect(errors(forms.sent(c, "U1", filled(view, { host: "-" })))[1]).toContain("Choose a machine");
+      expect(told(forms.sent(c, "U1", filled(view, { [`${docs}/host`]: "-" })))).toBe(
+        "Asked 1 session. See your handoffs in your direct messages. Nothing moves without your say.",
+      );
+      expect(tasks.inbox(c, "web-lead")).toHaveLength(1);
+      expect(tasks.inbox(c, "docs-lead")).toHaveLength(0);
+      expect(c.sql.exec("SELECT address, host FROM handoffs").toArray()).toEqual([{ address: web, host: "studio" }]);
+
+      const ready = {
+        agent: "web-lead",
+        next: "Go on.",
+        brief: "All.",
+        branch: "b",
+        commit: "a".repeat(40),
+        stays: "-",
+      };
+      expect(handoffs.prepare(c, "U1", "web-lead", { ...ready, can_go: true } as any)).toMatchObject({ ok: true });
+      const chooser = () =>
+        handoffs
+          .blocks(c, "H-1", String, () => "")
+          .flatMap((b: any) => (b.type === "actions" ? b.elements : []))
+          .find((e: any) => e.type === "static_select");
+      expect(chooser()).toMatchObject({ initial_option: { value: "studio" } });
+      people.declare(c, "U1", { name: "studio", available: false });
+      expect(chooser()).not.toHaveProperty("initial_option"); // no longer there to be chosen
+      at.now += 1;
+    }));
+
+  it("says why there is nothing to prepare", () =>
+    world(async (c) => {
+      expect(JSON.stringify(await open(c, "away"))).toContain("None of your sessions is open");
+      session(c, "web-lead");
+      const view = await open(c, "away");
+      expect(view).not.toHaveProperty("callback_id");
+      expect(JSON.stringify(view)).toContain("None of your machines that is here can take over");
+    }));
+
+  it("lets a request that brought nothing to move end after a day, and keeps one that is ready", () =>
+    world(async (c, at) => {
+      host(c, "studio", ["acme/app"]);
+      for (const name of ["silent", "stays", "ready"]) session(c, name);
+      handoffs.ask(c, "U1", "");
+      const all = { next: "Go on.", brief: "All.", branch: "b", commit: "a".repeat(40), stays: "-" };
+      handoffs.prepare(c, "U1", "stays", { agent: "stays", can_go: false, why: "Half done." } as any);
+      handoffs.prepare(c, "U1", "ready", { agent: "ready", can_go: true, ...all } as any);
+      const left = () =>
+        c.sql
+          .exec("SELECT name FROM handoffs WHERE closed IS NULL")
+          .toArray()
+          .map((r) => r.name);
+      at.now += 23 * HOUR;
+      handoffs.expire(c, "U1");
+      expect(left()).toHaveLength(3);
+      at.now += 2 * HOUR;
+      handoffs.expire(c, "U1");
+      expect(left()).toEqual(["ready"]);
+    }));
+});
+
+describe("Who’s working on what", () => {
+  it("shows the sessions a person may see, in one project when they choose it", () =>
+    world(async (c) => {
+      session(c, "web-10");
+      session(c, "web-2");
+      session(c, "site-lead", "acme/site");
+      session(c, "bens", "acme/app", "U2", { working_on: "Carts & <!here>" });
+      session(c, "hidden", "acme/secret", "U2");
+      channels.command(c, "U1", "C1", "project", "add acme/app");
+      let view = await open(c, "team");
+      const text = () => view.blocks.filter((b: any) => b.type === "section").map((b: any) => b.text.text);
+      expect(list(view, "team-project")).toEqual(["All projects", "acme/app", "acme/site"]);
+      expect(text()).toEqual([
+        "*bens* · <@U2> · acme/app\nCarts &amp; &lt;!here&gt;",
+        "*web-2* · yours · acme/app\nWork of web-2",
+        "*web-10* · yours · acme/app\nWork of web-10",
+        "*site-lead* · yours · acme/site\nWork of site-lead",
+      ]);
+      const chosen = { state: { values: { team: { "team-project": { selected_option: { value: "acme/site" } } } } } };
+      view = await open(c, "team-project", "", chosen);
+      expect(text()).toEqual(["*site-lead* · yours · acme/site\nWork of site-lead"]);
+      expect(initial(view, "team-project")).toBe("acme/site");
+    }));
+
+  it("keeps every form within what Slack takes, however many sessions there are", () =>
+    world(async (c) => {
+      host(c, "studio", ["acme/app"]);
+      for (let i = 0; i < 120; i++) session(c, `lead-${i}`, "acme/app", "U1", { working_on: "&".repeat(200) });
+      for (const action of ["team", "away", "start"]) {
+        const view = await open(c, action);
+        expect(view.blocks.length).toBeLessThanOrEqual(100);
+        for (const b of view.blocks)
+          expect((b.text ?? b.elements?.[0]?.text ?? "").text?.length ?? 0).toBeLessThan(3001);
+      }
+    }));
+});
+
+describe("Home", () => {
+  it("keeps sessions and tasks where they are while things happen, and shows a host once", () =>
+    world((c, at) => {
+      for (const name of ["web-10", "web-2", "api"]) session(c, name);
+      host(c, "studio", ["acme/app"]);
+      people.declare(c, "U1", { name: "studio-lead", kind: "lead", available: true });
+      for (const ask of ["One", "Two"]) tasks.create(c, { ask, createdBy: "person:U1", assignee: "studio" });
+      const shown = () =>
+        slack
+          .homeView(c, "U1")
+          .blocks.map((b) => b.text?.text ?? "")
+          .join("\n");
+      const order = () => shown().match(/\*(web-\d+|api|T-\d)\*/g);
+      expect(order()).toEqual(["*T-2*", "*T-1*", "*api*", "*web-2*", "*web-10*"]);
+      at.now += 1000;
+      session(c, "web-10");
+      expect(tasks.claim(c, "T-1", "studio")).toMatchObject({ ok: true });
+      expect(order()).toEqual(["*T-2*", "*T-1*", "*api*", "*web-2*", "*web-10*"]);
+      expect(shown()).toContain("`studio` (host)");
+      expect(shown()).not.toContain("studio-lead");
+    }));
+});
+
+describe("a stop in the thread", () => {
+  it("is said once, whoever held the task", () =>
+    world(async (c) => {
+      const texts: string[] = [];
+      const send: slack.Send = async (method, body) => {
+        if (method === "chat.postMessage") texts.push(String(body.text));
+        return { ok: true, ts: `${texts.length}.0` };
+      };
+      const stop = (id: string, user = "U1") =>
+        slack.onAction(c, { user: { id: user }, actions: [{ action_id: "stop", value: id }] });
+      for (const ask of ["One", "Two"]) tasks.create(c, { ask, createdBy: "person:U1" });
+      expect(stop("T-1")).toBe(true);
+      const { epoch } = tasks.claim(c, "T-2", "studio") as any;
+      stop("T-2");
+      tasks.complete(
+        c,
+        "T-2",
+        "studio",
+        epoch,
+        "canceled",
+        "Stopped: Stopped by <@U1>.\n\nThe lead's last message:\nHalf",
+      );
+      await slack.project(c, send);
+      expect(texts.filter((x) => /^(<@U1> )?[Ss]topped/.test(x))).toEqual([
+        "Stopped by <@U1>.",
+        expect.stringMatching(/^Stopped by <@U1>\. The lead's last message:\nHalf$/),
+      ]);
+    }));
+});
+
+describe("over the wire", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const signed = async (path: string, body: URLSearchParams) => {
+    const ts = String(Math.floor(Date.now() / 1000)),
+      key = await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode("made-up-signing-secret"),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"],
+      );
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`v0:${ts}:${body}`)));
+    return SELF.fetch(`https://hub.test${path}`, {
+      method: "POST",
+      body: body.toString(),
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "x-slack-request-timestamp": ts,
+        "x-slack-signature": `v0=${[...mac].map((b) => b.toString(16).padStart(2, "0")).join("")}`,
+      },
+    });
+  };
+
+  it("opens the menu for /hypha, puts a form in its place, and answers in words when Slack does not take it", async () => {
+    const team = "T0MENU",
+      hub = await used(env.HUB.getByName(team));
+    await runInDurableObject(hub, (obj, state) => {
+      const o = obj as any;
+      o.env = { ...o.env, SLACK_BOT_TOKEN: "xoxb-made-up", SLACK_API: "https://slack.test/api", SLASH_COMMAND: "/hy" };
+      host({ sql: state.storage.sql, now: Date.now }, "studio", ["acme/app"]);
+    });
+    const views: { method: string; params: URLSearchParams }[] = [];
+    let takes = true;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const method = String(url).split("/").at(-1)!;
+      if (method.startsWith("views.") && method !== "views.publish")
+        views.push({ method, params: new URLSearchParams(String(init.body)) });
+      return Response.json({ ok: takes, ts: "1.0", members: [], error: "expired_trigger_id" });
+    });
+    const command = async () =>
+      (
+        await signed(
+          "/slack/commands",
+          new URLSearchParams({ team_id: team, user_id: "U1", channel_id: "C1", text: "", trigger_id: "t1" }),
+        )
+      ).text();
+    expect(await command()).toBe("");
+    expect(views[0]!.method).toBe("views.open");
+    expect(views[0]!.params.get("trigger_id")).toBe("t1");
+    const menu = JSON.parse(views[0]!.params.get("view")!);
+    expect(menu.blocks[0].elements.map((b: any) => [b.action_id, b.value])).toEqual([
+      ["start", "C1"],
+      ["away", "home"],
+      ["team", "home"],
+    ]);
+    expect(JSON.stringify(menu)).toContain("`studio` (host");
+    expect(JSON.stringify(menu)).toContain("`/hy help`");
+
+    const press = (view: object) =>
+      signed(
+        "/slack/interactive",
+        new URLSearchParams({
+          payload: JSON.stringify({
+            type: "block_actions",
+            team: { id: team },
+            user: { id: "U1" },
+            trigger_id: "t2",
+            container: { type: "view" },
+            actions: [{ action_id: "start", value: "C1" }],
+            view,
+          }),
+        }),
+      );
+    await press({ type: "modal", id: "V1", private_metadata: "" });
+    await expect.poll(() => views.length).toBe(2);
+    expect([views[1]!.method, views[1]!.params.get("view_id")]).toEqual(["views.update", "V1"]);
+    await press({ type: "home", id: "V2" });
+    await expect.poll(() => views.length).toBe(3);
+    expect([views[2]!.method, views[2]!.params.get("trigger_id")]).toEqual(["views.open", "t2"]);
+
+    takes = false;
+    expect(JSON.parse(await command()).text).toContain("*Here now*");
+  });
+});

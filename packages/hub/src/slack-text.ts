@@ -2,6 +2,10 @@
 // element it displays them literally, so an ampersand there must stay an ampersand.
 export const escape = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
+/** A time as Slack shows it to each reader, in their own time zone. */
+export const when = (ms: number) =>
+  `<!date^${Math.floor(ms / 1000)}^{date_short_pretty} at {time}|${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC>`;
+
 export type Line = string | [label: string, value: string];
 type Word = { type: "text"; text: string; style?: { bold: true } };
 

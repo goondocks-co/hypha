@@ -476,8 +476,11 @@ describe("controls", () => {
   });
   const press = (c: Ctx, action_id: string, value: string, id = "U1") =>
     slack.onAction(c, { user: { id }, actions: [{ action_id, value }] });
+  /** The buttons under what is listed. Home begins with three that are always there. */
   const buttons = (blocks: any[]) =>
-    blocks.flatMap((b) => [...(b.type === "actions" ? b.elements : []), ...(b.accessory ? [b.accessory] : [])]);
+    blocks
+      .flatMap((b) => [...(b.type === "actions" ? b.elements : []), ...(b.accessory ? [b.accessory] : [])])
+      .filter((b) => !["start", "away", "team"].includes(b.action_id));
 
   it("shows each session on Home with what it does, and a message starts one private thread both can write in", () =>
     world(async ({ c, calls, send }) => {
@@ -630,15 +633,15 @@ describe("controls", () => {
         return { ok: true };
       };
       await slack.project(c, flaky);
-      const said = () => texts(calls).filter((x) => x === "<@U1> answered: One").length;
-      expect([edits.length, said()]).toEqual([0, 1]);
+      const said = () => texts(calls).filter((x) => x.includes("answered")).length;
+      expect([edits.length, said()]).toEqual([0, 0]); // it is written under the question, and not said again
       tasks.complete(c, "T-1", "host-a", epoch, "completed", "Done.");
       error = null;
       await slack.project(later(c, 60_000), flaky);
       expect(edits).toHaveLength(1);
       expect(buttons(edits[0].blocks)).toEqual([]);
       expect(edits[0].blocks.at(-1).elements[0].text).toBe("<@U1>: One"); // not "ended before an answer"
-      expect(said()).toBe(1);
+      expect(said()).toBe(0);
       expect(texts(calls).at(-1)).toBe("<@U1> done (`host-a`): Done.");
 
       // The holder lost its place and took the task again: nobody will read an answer to what it asked before.
@@ -779,7 +782,10 @@ describe("out: a person's Home", () => {
       expect(shown).not.toContain("T-2");
       expect(shown).toContain("• `host-a` (host) · here · taking work");
       expect(shown).not.toContain("host-b");
-      expect(shown).toContain("• `mac` · not used yet · `/hypha unlink mac` takes it back");
+      expect(shown).toContain("1 in use: `mac`");
+      expect(JSON.stringify(forms.opens(c, "U1", "signins", "home"))).toContain(
+        "• `mac` · not used yet · `/hypha unlink mac` takes it back",
+      );
     }));
 
   it("shows beside each host the release it says it runs, marked when it is older than the hub, and nothing for one that says none", () =>
@@ -845,9 +851,9 @@ describe("out: a person's Home", () => {
       const lines = text(slack.homeView(now, "U1"))
         .split("\n")
         .filter((l: string) => /^(\*ann-w-|• `)/.test(l));
-      // Of the sessions away, the one heard from last comes first.
+      // Of the sessions away, those heard from last are shown, by name: a list in order of time would keep moving.
       expect(lines.slice(0, 15)).toEqual(
-        Array.from({ length: 15 }, (_, i) => `*ann-w-${20 - i}*`.replace(/-(\d)\*/, "-0$1*")),
+        Array.from({ length: 15 }, (_, i) => `*ann-w-${6 + i}*`.replace(/-(\d)\*/, "-0$1*")),
       );
       expect(lines[15]).toBe(`• \`zed\` (host ${RELEASE}) · here · taking work`);
       expect(lines[16]).toContain("• `amy` (host) · away");
@@ -872,7 +878,7 @@ describe("out: a person's Home", () => {
         theirs = published(calls, "U2").at(-1)!.body.view;
       expect(text(mine)).toContain("*T-1* · waiting for approval\n>Delete the old branch?");
       expect(
-        mine.blocks.find((b: any) => b.type === "actions").elements.map((b: any) => [b.action_id, b.value]),
+        mine.blocks.filter((b: any) => b.type === "actions")[1].elements.map((b: any) => [b.action_id, b.value]),
       ).toEqual([
         ["approve", `T-1 ${asking(c, "T-1")}`],
         ["decline", `T-1 ${asking(c, "T-1")}`],

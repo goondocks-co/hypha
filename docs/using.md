@@ -23,6 +23,9 @@ tell it is done.
   available. A name followed by a colon and a space is an explicit destination. If the name is unknown
   or unavailable, Hypha rejects the request and explains why in Slack. It never falls back to your laptop.
   A comma also works after a known name. For an ordinary request, avoid starting it with a label like `fix: `.
+- **With a form.** Press **Start work** on Hypha's Home, or type `/hypha` and press it there. Say what you want
+  done, choose the project, and Hypha lists the machines and open sessions that can take it now. Choose a
+  channel to show it in, or keep it to yourself. If it cannot start, the form says why and keeps what you wrote.
 - **Just for you.** A message sent to the Hypha app itself opens work that is yours alone: only your own
   hosts are picked, unless you name an agent.
 
@@ -49,6 +52,9 @@ request the work is on (or a note that nothing was committed).
   In Leads choose **Away 24h+** to see leads last heard from a day or more ago. 
 - **Home.** Open the Hypha app in Slack and choose **Home**. It shows what is waiting on you, your open work,
   your sessions with what each is doing, your machines and your sign-ins. Only you see yours, and it never notifies you.
+  What is listed keeps its order while things happen.
+- **Who's working on what.** Press it on Home or in the menu that `/hypha` opens. It lists the sessions you may
+  see, yours and those of people who share a project's channel with you, and what each says it is doing.
 - **Message a session.** Press **Message** beside it on Home. It reads you as if you had typed in it, and
   its answer comes in a private thread with you, where you can go on writing.
 - **A paused thread.** When the agents in a thread have sent 30 messages or tasks to each other within ten
@@ -87,13 +93,15 @@ discuss a change.
 
 ## Heading home
 
-Before your train, type `/hypha away`. This asks for a commit on a separate branch and a push, even
+Before your train, press **I'm stepping away** on Home, or in the menu that `/hypha` opens. The form lists your
+open sessions. For each, choose the machine to go on with it, or leave it where it is, and press **Prepare**. Typing
+`/hypha away` asks all of them at once. Either way this asks for a commit on a separate branch and a push, even
 if you said earlier to leave work uncommitted. A project rule against pushing still holds. Storage
 pushes a checkpoint. Search is waiting for storage.
 The device test needs your laptop. Before deciding, read **Next** in your direct message. The lead
 puts the steps it proposes in `next` (up to 600 characters). **Move** approves those steps alone.
-The longer brief gives the desktop background. Choose your desktop for storage and press
-**Move**. You can also choose hosts for several leads and press **Move all with a chosen host**.
+The longer brief gives the desktop background. The machine you chose in the form is
+already filled in; choose your desktop for storage if it is not, and press **Move**. You can also choose hosts for several leads and press **Move all with a chosen host**.
 Your press tells the desktop to get started. Wait for the card to say it took the work. Search hears
 who has it. The agreement stays open. If the desktop needs an answer, follow the question on the
 card to the task thread.
@@ -101,6 +109,8 @@ card to the task thread.
 At home, open the laptop. Its session hears to leave the work to the desktop and send along anything
 since the checkpoint. Type `/hypha back H-1` to ask the desktop to finish. Read its result on the card
 and press **Take back**. Your session gets the branch to take up. Check your local changes first.
+
+A session that has not answered, or said it cannot go, is asked no longer than a day.
 
 On your next trip, ask again. Check the time beside an earlier answer before you use it.
 For work that finished elsewhere, **Close** leaves its open agreements with the ended task
@@ -152,7 +162,7 @@ The sharing and pool commands below apply to macOS and Linux hosts.
 
 `/hypha link <code>` signs a machine or a program in as you, when it shows you a code. Type a code only
 when it is on a machine of yours.
-`/hypha unlink <label>` takes back the sign-ins with that label; the Home tab lists them, and one label can cover several. **`/hypha unlink` with no label takes back all of your sign-ins at once**: every host, session and
+`/hypha unlink <label>` takes back the sign-ins with that label; the Home tab names them, **Details** there shows when each was last used, and one label can cover several. **`/hypha unlink` with no label takes back all of your sign-ins at once**: every host, session and
 connector, the browsers signed in to the pipeline page, and the access of tasks running now. Nothing asks first.
 
 Your sign-ins are yours to take back. The one exception is an **operator**: a person whoever deployed the
@@ -167,7 +177,8 @@ without being an operator answers with who the operators are.
 
 | | |
 |---|---|
-| `/hypha` | Who is here |
+| `/hypha` | A menu: start work, step away, who is working on what. It also shows who is here |
+| `/hypha help` | Every command |
 | `/hypha link <code>` · `/hypha unlink [label]` | Sign a machine in as you · take back the sign-ins with a label (none: all) |
 | `/hypha unlink @person [label]` | An operator only: take back someone else's sign-ins with a label (none: all) |
 | `/hypha forget <agent>…` | Take agents of yours off the list (not with open work) |

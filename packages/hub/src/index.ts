@@ -52,14 +52,17 @@ export default {
       if (url.pathname === "/slack/interactive") {
         const p = JSON.parse(form.get("payload") ?? "{}");
         if (p.type === "view_submission" && p.team?.id && p.user?.id && p.view) {
-          const reply = await env.HUB.getByName(p.team.id).slackForm(p.user.id, p.view);
+          const reply = await env.HUB.getByName(p.team.id).slackForm(p.user.id, p.view, p.team.id);
           return reply ? Response.json(reply) : new Response("");
         }
         if (p.type === "block_actions" && p.team?.id) {
-          const { user, actions, state, trigger_id, container } = p;
+          const { user, actions, state, trigger_id, container } = p,
+            // Home is a view as well. Only a form that is open can be changed by what is pressed in it.
+            view = p.view?.type === "modal" ? p.view : undefined;
           await env.HUB.getByName(p.team.id).slackAction(
-            { user, actions, state, trigger_id, container: { type: container?.type } },
+            { user, actions, state, trigger_id, container: { type: container?.type }, ...(view && { view }) },
             p.trigger_id || (await sha256(body)),
+            p.team.id,
           );
         }
         return new Response("");
@@ -82,6 +85,7 @@ export default {
           const a = await links.approve(r.link, team, user);
           text = a.ok ? `Signed in \`${a.label}\` as you. \`/hypha unlink ${a.label}\` takes it back.` : a.message;
         }
+        if (!text) return new Response(""); // the menu is open
         return Response.json({ response_type: "ephemeral", text: renamed(text, env.SLASH_COMMAND) });
       }
       return new Response("Not found", { status: 404 });

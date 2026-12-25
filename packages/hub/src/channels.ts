@@ -102,6 +102,10 @@ export async function learnMembers(c: Ctx, read: Read, channel: string): Promise
 
 export async function learn(c: Ctx, read: Read, workspace: string, channel: string, person: string): Promise<void> {
   await learnMembers(c, read, channel);
+  await learnPerson(c, read, workspace, person);
+}
+/** What kind of person this is, and what they are called. */
+export async function learnPerson(c: Ctx, read: Read, workspace: string, person: string): Promise<void> {
   const u = first(c, "SELECT read_at FROM slack_users WHERE person = ?", person);
   if (!u || c.now() - (u.read_at as number) > PERSON_FRESH_MS) {
     const r = await read("users.info", { user: person }).catch(() => ({ ok: false }) as Record<string, any>);
@@ -124,6 +128,22 @@ export async function learn(c: Ctx, read: Read, workspace: string, channel: stri
     }
   }
 }
+
+/** What a channel is called and whether Hypha is in it, kept in memory: only a form's list of channels needs it. */
+const looked = new WeakMap<Ctx, Map<string, { at: number; name: string; member: boolean }>>();
+export async function learnName(c: Ctx, read: Read, channel: string): Promise<void> {
+  const kept = looked.get(c) ?? new Map();
+  looked.set(c, kept);
+  if (c.now() - (kept.get(channel)?.at ?? -Infinity) <= PERSON_FRESH_MS) return;
+  const r = await read("conversations.info", { channel }).catch(() => ({ ok: false }) as Record<string, any>);
+  if (r.ok && r.channel)
+    kept.set(channel, {
+      at: c.now(),
+      name: String(r.channel.name ?? channel),
+      member: r.channel.is_member === true && !r.channel.is_archived,
+    });
+}
+export const named = (c: Ctx, channel: string) => looked.get(c)?.get(channel);
 
 /** Is this person in the channel, by a reading that is still fresh? Not known counts as no. */
 export function inChannel(c: Ctx, channel: string, person: string): boolean {

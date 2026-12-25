@@ -7,6 +7,17 @@ release they lead to.
 
 ## Unreleased
 
+- `/hypha` opens a menu in Slack instead of a list of commands. Its three buttons are also at the top of Home.
+- **Start work** is a form: what you want done, the project, who does it, and where it shows. It lists only the machines
+  and open sessions that can take that project now.
+- **I'm stepping away** lists your open sessions, so you can choose a machine for each, or leave it. Nothing moves until
+  you press Move, and the machine you chose is already filled in there.
+- **Who's working on what** lists the sessions you may see and what each is doing, in one project if you like.
+- Home keeps its order while things happen, so a button no longer moves as you reach for it. It shows each machine once,
+  and your sign-ins in one line with their details behind a button.
+- A thread says an answer and a stop once, not twice.
+- A session that never answered a request to move is not shown as waiting for longer than a day.
+
 ## v0.21.1 — 2026-12-25
 
 [Full notes](docs/releases/v0.21.1.md)

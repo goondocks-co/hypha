@@ -250,6 +250,8 @@ gives the session its twelve newest open agreements with the terms in full and w
 `/hypha away` asks the owner's reachable sessions here to prepare a handoff (`H-1` and so on). A project
 after the command narrows the request. Asking again skips unread requests, answers less than ten
 minutes old and work already moved. The previous answer stays usable with its time until replaced.
+The form for it names the sessions to ask and a host for each, which the card then has filled in. That
+choice moves nothing. A request that brought nothing to move ends after a day.
 After ten minutes between requests a new card replaces the old one in the owner's direct messages.
 A button names the preparation the owner saw. Pressing it opens one personal task on the chosen
 host. A change to the checkpoint or the proposed next steps needs another press.
@@ -399,11 +401,15 @@ its answer is the reply the person sees.
   named two to four answers. A button answers only the question it stands under. However the question is settled,
   by a button, a reply, Home or the end of the task, the hub then takes the buttons away. **Stop** stands on the
   card of a task that is not over, and Slack asks before it sends the press.
-- **Forms** open from Home: one writes to a session of the person's own, one answers a question in words. A
-  form opens straight from the press, because Slack allows three seconds for it. What was sent is answered at once,
-  so a refusal shows in the form with the text still there. A message to a session goes to one private
-  thread that the person and that session keep.
-- **`/hypha`** and its subcommands do the rest. The full list is in [using.md](using.md).
+- **Forms** open from Home and from the menu that `/hypha` opens. They start work, ask sessions to prepare to
+  move, show who is working on what, write to a session of the person's own, and answer a question in words. A
+  form opens straight from the press, because Slack allows three seconds for it. Before it opens, the hub asks Slack
+  who is in the channels it could list and what they are called, for 1.2 seconds at most. A channel Slack has not
+  confirmed by then is left out. Pressing something inside an open form changes that form, which needs no such hurry.
+  What was sent is answered at once, so a refusal shows in the form with the text still there, and the same form sent
+  twice acts once. A message to a session goes to one private thread that the person and that session keep.
+- **`/hypha`** alone opens the menu. If Slack does not open it within a second, the command answers in words.
+  Its subcommands do the rest. The full list is in [using.md](using.md).
 
 The hub ignores its own posts and those of other apps by their ids: Slack does send an app its own posts.
 Agents post milestones, not streams, since Slack allows about one post a second in a channel.
