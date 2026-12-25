@@ -1,6 +1,6 @@
 // Sharing with a second person, tried on this machine with nobody real: a hub (`wrangler dev`), a real host
 // process, made-up people, and a stand-in for Slack's Web API (scripts/slack-standin.ts). Everything a person
-// does in Slack arrives as Slack would send it, signed with the signing secret in .dev.vars; everything the
+// does in Slack arrives as Slack would send it, signed with a made-up signing secret; everything the
 // hub shows goes to the stand-in, which keeps it, so each case can say what was shown to whom.
 //
 //   bun scripts/second-person.ts            every case, one line each, and a count at the end
@@ -8,12 +8,12 @@
 //   bun scripts/second-person.ts --only <words>   only the cases whose line has these words · --debug   what Slack was asked, under a failure
 //   bun scripts/second-person.ts --keep     leave the scratch folder (logs, the hub's data) in place
 //
-// Needs: SLACK_SIGNING_SECRET=<anything> in packages/hub/.dev.vars, ports 8787 and 7990 free, git, and for the
+// Needs: ports 8787 and 7990 free (or HUB_PORT and PAGE_PORT), git, and for the
 // harness case Claude Code or Codex installed: it makes one request to a model provider with a made-up key,
 // which the provider refuses. Nothing here touches a real Slack workspace or this machine's own Hypha: the
 // host keeps its files in the scratch folder and runs with that folder as its home.
 import { createHmac } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, type Hub } from "../../host/src/hub";
@@ -26,8 +26,7 @@ const flags = process.argv.slice(2),
 const hubDir = join(import.meta.dir, ".."),
   hostMain = join(hubDir, "..", "host", "src", "main.ts"),
   HUB = `http://127.0.0.1:${HUB_PORT}`;
-const secret = readFileSync(join(hubDir, ".dev.vars"), "utf8").match(/^SLACK_SIGNING_SECRET=(.+)$/m)?.[1];
-if (!secret) throw new Error("Put SLACK_SIGNING_SECRET=<anything> in packages/hub/.dev.vars first.");
+const secret = "made-up-signing-secret";
 if (
   await fetch(`${HUB}/health`).then(
     () => true,
@@ -76,7 +75,8 @@ async function until<T>(
     if (Date.now() > end) throw new Error(`waited ${Math.round(ms / 1000)} s for ${what}`);
   }
 }
-function end(code: number): never {
+// However the script ends, also when it fails before the first case, nothing it started stays behind.
+process.on("exit", () => {
   for (const p of started)
     try {
       p.kill();
@@ -86,9 +86,9 @@ function end(code: number): never {
   slack.stop();
   if (flags.includes("--keep")) console.log(`Kept: ${tmp}`);
   else rmSync(tmp, { recursive: true, force: true });
-  process.exit(code);
-}
-process.on("SIGINT", () => end(130));
+});
+process.on("SIGINT", () => process.exit(130));
+process.on("SIGTERM", () => process.exit(143));
 
 // ---------- what Slack would send ----------
 
@@ -102,7 +102,7 @@ async function signed(path: string, body: string, type: string): Promise<Respons
     headers: {
       "content-type": type,
       "x-slack-request-timestamp": ts,
-      "x-slack-signature": `v0=${createHmac("sha256", secret!).update(`v0:${ts}:${body}`).digest("hex")}`,
+      "x-slack-signature": `v0=${createHmac("sha256", secret).update(`v0:${ts}:${body}`).digest("hex")}`,
     },
   });
   if (!r.ok) throw new Error(`${path}: the hub answered ${r.status}`);
@@ -190,20 +190,40 @@ async function press(user: string, k: Card, action: "approve" | "decline"): Prom
   const button = asked.params.blocks
     .find((b: any) => b.type === "actions")
     .elements.find((e: any) => e.action_id === action);
-  const payload = {
-    type: "block_actions",
-    team: { id: TEAM },
-    user: { id: user },
-    channel: { id: k.channel },
-    actions: [{ action_id: action, value: button.value, type: "button" }],
-    message: { ts: asked.answer.ts, text: asked.params.text, blocks: asked.params.blocks },
-  };
-  await signed(
+  await interact(user, { type: "block_actions", actions: [button] });
+}
+/** What Slack sends when someone presses a button or sends a form. Returns what the hub has Slack do with it. */
+const interact = async (user: string, payload: Record<string, unknown>): Promise<any> => {
+  const body = { team: { id: TEAM }, user: { id: user }, trigger_id: `press.${++n}`, ...payload };
+  const r = await signed(
     "/slack/interactive",
-    new URLSearchParams({ payload: JSON.stringify(payload) }).toString(),
+    new URLSearchParams({ payload: JSON.stringify(body) }).toString(),
     "application/x-www-form-urlencoded",
   );
+  const said = await r.text();
+  return said ? JSON.parse(said) : null;
+};
+const click = (user: string, button: any, on: "message" | "view" = "message") =>
+  interact(user, { type: "block_actions", actions: [button], container: { type: on } });
+/** Every button in what Slack was given to show, whether in a row or beside a line. */
+const buttons = (blocks: any[]): any[] =>
+  blocks.flatMap((x) => [...(x.type === "actions" ? x.elements : []), ...(x.accessory ? [x.accessory] : [])]);
+/** Open the form behind a button, write in it and send it, as a person does. */
+async function fill(user: string, button: any, text: string): Promise<any> {
+  const from = slack.calls.length;
+  await click(user, button, "view");
+  const opened = await until(`the form behind ${button.text.text}`, () =>
+    slack.calls.slice(from).find((x) => x.method === "views.open"),
+  );
+  const view = JSON.parse(String(opened.params.view)),
+    field = view.blocks.find((x: any) => x.type === "input");
+  if (!field) throw new Error(`the form says: ${JSON.stringify(view.blocks)}`);
+  const values = { [field.block_id]: { [field.element.action_id]: { value: text } } };
+  return interact(user, { type: "view_submission", view: { ...view, state: { values } } });
 }
+/** A person's Home as it is now. */
+const homeOf = (user: string): any[] =>
+  slack.calls.filter((x) => x.method === "views.publish" && x.params.user_id === user).at(-1)?.params.view.blocks ?? [];
 
 // ---------- the pieces ----------
 
@@ -247,6 +267,10 @@ started.push(
       `SLACK_API:http://127.0.0.1:${slack.port}/api`,
       "--var",
       "SLACK_BOT_TOKEN:xoxb-standin",
+      "--var",
+      `SLACK_SIGNING_SECRET:${secret}`,
+      "--env-file",
+      "/dev/null", // not this checkout's own .dev.vars
       "--show-interactive-dev-session=false",
     ],
     { cwd: hubDir, stdout: hubLog, stderr: hubLog, stdin: "ignore" },
@@ -298,10 +322,16 @@ writeFileSync(
 writeFileSync(join(home, "token"), `${await signIn(A, HOST)}\n`, { mode: 0o600 });
 chmodSync(join(home, "token"), 0o600);
 writeFileSync(join(home, "url"), `${HUB}\n`, { mode: 0o600 });
+// Without the case that starts one, no harness is needed, but the host only takes work when it finds one. So it
+// finds a stand-in, and the cases go the same way on a machine that has none.
+const bin = join(tmp, "bin");
+mkdirSync(bin);
+if (flags.includes("--no-run"))
+  writeFileSync(join(bin, "claude"), '#!/bin/sh\necho "2.1.0 (Claude Code)"\n', { mode: 0o755 });
 const hostLog = Bun.file(join(tmp, "host.log"));
 const hostProcess = Bun.spawn([process.execPath, hostMain, "run"], {
   env: {
-    PATH: process.env.PATH ?? "",
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
     HOME: process.env.HOME ?? "",
     USER: process.env.USER ?? "",
     LANG: process.env.LANG ?? "",
@@ -322,11 +352,14 @@ const agents = async () => {
   );
   return r.ok ? r.agents : [];
 };
-const harnesses = (
-  await until("the host to be listed", async () => (await agents()).find((x) => x.name === HOST && x.here), 60_000)
-).card.harnesses as string[];
-const task = async (id: string) => {
-  const r = await a.call<
+// A host is listed as soon as it starts, and says which harnesses it can lead with once it has tried them.
+const harnesses = await until(
+  "the host to say what it can lead with",
+  async () => (await agents()).find((x) => x.name === HOST && x.here)?.card.harnesses as string[] | undefined,
+  60_000,
+);
+const task = async (id: string, as: Hub = a) => {
+  const r = await as.call<
     "get_task",
     { task: Record<string, any>; events: { type: string; actor: string; data: Record<string, any> }[] }
   >("get_task", { task_id: id });
@@ -587,16 +620,19 @@ await check(
         .some((x) => x.method === "conversations.members" && x.answer.error === "channel_not_found"),
       "the members were not asked for",
     );
-    const t = await task(refused.params.metadata.event_payload.task_id);
+    const id = refused.params.metadata.event_payload.task_id;
+    const t = await task(id, b);
     expect(
       t.task.state === "rejected" && String(t.task.result).includes("Slack did not confirm"),
       `state ${t.task.state}: ${short(String(t.task.result))}`,
     );
+    // Slack did not say that A is in that channel, so to A the task is not there.
+    expect((await task(id).catch(String)) === `Error: There is no task ${id}.`, "A was shown the task");
     // One conversation Slack will not take posts in does not hold the others up.
     const k = await asked(B, await channel([A, B]));
     await cmd(A, k.channel, `cancel ${k.id}`);
     expect(
-      (await cmd(A, "", "")).includes("could not be shown"),
+      (await cmd(B, "", "")).includes("could not be shown"),
       "the bare command does not say a thread could not be shown",
     );
   },
@@ -651,6 +687,87 @@ await check(
     // With the host not offered here, B's mention finds nowhere to run.
     const k = await mention(B, ch, "add a line to the README");
     await until("the card to say declined", () => shows(k).includes("declined"));
+  },
+);
+
+// A's own session, played by this script through A's sign-in.
+const SESSION = "ada-web";
+const heard = async () => {
+  const r = await a.call<"inbox", { items: { kind: string; body: Record<string, any> }[] }>("inbox", {
+    agent: SESSION,
+  });
+  return r.ok ? r.items : [];
+};
+const sessionHere = () =>
+  a.call("declare", {
+    agent: SESSION,
+    kind: "session",
+    available: true,
+    working_on: "The sign-in page",
+    card: { project: PROJECT },
+  });
+const openHome = (user: string) => event({ type: "app_home_opened", user, tab: "home", channel: `D${user.slice(1)}` });
+await check(
+  "A's session shows on A's Home by itself with what it does; Message writes to it, and its answer names A in a private thread",
+  async () => {
+    await event({ type: "app_home_opened", user: A, tab: "home", channel: `D${A.slice(1)}` });
+    await sessionHere();
+    const row = await until("the session on A's Home", () =>
+      homeOf(A).find((x) => String(x.text?.text).includes(`*${SESSION}* · ${PROJECT}\nThe sign-in page`)),
+    );
+    const answer = await fill(A, row.accessory, "Is it <done>?");
+    expect(answer?.response_action === "update", `the form was answered ${JSON.stringify(answer)}`);
+    const got = (await heard()).find((i) => i.kind === "message")?.body;
+    expect(got?.text === "Is it <done>?" && got.own === true, `the session heard ${JSON.stringify(got)}`);
+    await a.call("message", { agent: SESSION, conversation: got!.conversation, text: "Nearly." });
+    const post = await until("the answer in Slack", () =>
+      posts().find((x) => String(x.params.text) === `<@${A}> \`${SESSION}\` Nearly.`),
+    );
+    expect(post.params.thread_ts && String(post.answer.channel).startsWith("D"), "it is not in a private thread");
+  },
+);
+
+await check(
+  "A question with choices shows them as buttons; one pressed on Home answers it and the thread's buttons go; Stop on the card stops the task",
+  async () => {
+    await sessionHere();
+    await openHome(A);
+    const k = await mention(A, await channel([A, B]), `${SESSION}: fix the build`);
+    const claimed = await a.call<"claim", { epoch: number }>("claim", { agent: SESSION, task_id: k.id });
+    if (!claimed.ok) throw new Error(claimed.message);
+    const held = { agent: SESSION, task_id: k.id, epoch: claimed.epoch };
+    const r = await a.call("ask_human", { ...held, question: "Rebase or merge?", choices: ["Rebase", "Merge"] });
+    expect(r.ok, `ask_human answered ${JSON.stringify(r)}`);
+    const question = await until("the question in the thread", () =>
+      lines(k).find((x) => String(x.params.text).startsWith(`<@${A}> \`${SESSION}\` asks: Rebase or merge?`)),
+    );
+    const names = (blocks: any[]) => buttons(blocks).map((x) => x.text.text);
+    expect(names(question.params.blocks).join() === "Rebase,Merge", `it shows ${names(question.params.blocks)}`);
+    const merge = await until("the same choice on Home", () =>
+      buttons(homeOf(A)).find((x) => x.text.text === "Merge" && x.value.startsWith(`${k.id} `)),
+    );
+    await click(A, merge, "view");
+    await until("the answer to arrive", async () =>
+      (await heard()).some((i) => i.kind === "answer" && i.body.text === "Merge"),
+    );
+    const now = await until("the thread's question to be settled", () =>
+      slack.calls.find((x) => x.method === "chat.update" && x.params.ts === question.answer.ts),
+    );
+    expect(!names(now.params.blocks).length, "its buttons are still there");
+
+    const stop = buttons(slack.calls.find((x) => x.answer.ts === k.ts)!.params.blocks).find(
+      (x) => x.action_id === "stop",
+    );
+    expect(stop?.confirm, "Stop does not ask first");
+    await click(OUTSIDE, stop);
+    await sleep(800);
+    expect((await a.call("renew", held)).ok, "someone who may not see the task stopped it");
+    await click(A, stop);
+    await until("the card to say stopping", () => shows(k).includes("stopping"));
+    const renewed = await a.call("renew", held);
+    expect(!renewed.ok && renewed.error === "stopped", `renew answered ${JSON.stringify(renewed)}`);
+    await a.call("complete", { ...held, state: "canceled", result: "Stopped." });
+    await until("the card to say stopped", () => shows(k).includes("stopped"));
   },
 );
 
@@ -849,4 +966,4 @@ if (unknown.length) {
 console.log(`\n${passed} passed, ${failed} failed. The hub made ${slack.calls.length} calls to the stand-in.`);
 await a.close().catch(() => {});
 await b.close().catch(() => {});
-end(failed ? 1 : 0);
+process.exit(failed ? 1 : 0);

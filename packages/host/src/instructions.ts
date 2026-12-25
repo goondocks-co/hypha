@@ -91,7 +91,7 @@ Working with other tasks
 - Hand a part to another machine only when the ask says to, or when the work plainly splits into long parts that do not overlap. The agents tool lists who is there; only hosts of the person whose work this is take work from you. Open each part with create_task: an assignee, and an ask that stands on its own. "from" names tasks whose branches the part builds on, "after" tasks it must only follow; it starts once they are completed. Open a last task "from" all the parts to bring them together, then end your message with "VERDICT: waiting": you are told how each ends, and go on from there. Their branches are not in your copy: what each reports is what you know of its work.
 
 How to finish
-- If you need a decision that belongs to a person, stop and ask rather than guess: end your message with "VERDICT: blocked" and one line starting "QUESTION: " that can be answered in a sentence. The answer is sent to you and you continue from there.
+- If you need a decision that belongs to a person, stop and ask rather than guess: end your message with "VERDICT: blocked" and one line starting "QUESTION: " that can be answered in a sentence. If the answer is one of two to four, add a line starting "CHOICES: " with them, each a few words and separated by " | ": the person can press one. The answer is sent to you and you continue from there.
 - Otherwise end your message with a short summary for the thread (what changed, what you checked, what is left), then a last line "VERDICT: done" or, if part of the ask is not done, "VERDICT: partial".`;
 
 export interface Before {
@@ -119,6 +119,8 @@ export interface Verdict {
   /** `waiting`: the lead opened other tasks and waits for them to end. */
   verdict: "done" | "partial" | "blocked" | "waiting" | null;
   question?: string;
+  /** Answers the person can press, when the lead named two to four. */
+  choices?: string[];
   pullRequest?: string;
   /** The message without the lines that were for the host. */
   summary: string;
@@ -136,9 +138,25 @@ export function read(text: string): Verdict {
     Verdict["verdict"] | undefined;
   const question = last(/^\**QUESTION:\**\s*(.+)$/i),
     pullRequest = last(/^\**PR:\**\s*(https?:\/\/\S+)/i);
+  // A line that Slack could not show as buttons costs only the buttons.
+  const choices = [
+    ...new Set(
+      (last(/^\**CHOICES:\**\s*(.+)$/i) ?? "")
+        .split("|")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ];
+  const pressed = choices.length >= 2 && choices.length <= 4 && choices.every((s) => s.length <= 75);
   const summary = lines
-    .filter((l) => !/^\**(VERDICT|QUESTION):/i.test(l.trim()))
+    .filter((l) => !/^\**(VERDICT|QUESTION|CHOICES):/i.test(l.trim()))
     .join("\n")
     .trim();
-  return { verdict: v ?? null, ...(question && { question }), ...(pullRequest && { pullRequest }), summary };
+  return {
+    verdict: v ?? null,
+    ...(question && { question }),
+    ...(question && pressed && { choices }),
+    ...(pullRequest && { pullRequest }),
+    summary,
+  };
 }

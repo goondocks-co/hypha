@@ -386,7 +386,7 @@ Open the page, `http://127.0.0.1:7878`. There:
   To limit this host, choose **Only the ones I pick**, find each project, click **Add** and save again;
 - leave the rest until you need it. "Reference" below lists every setting.
 
-`/hypha` in Slack now lists the machine, and the app's Home tab shows it under "Your agents". Both say
+`/hypha` in Slack now lists the machine, and the app's Home tab shows it under "Your machines". Both say
 beside a host which release of `hypha-host` it runs, as in `(host 0.11.1)`, and so does Hosts
 in the pipeline: a machine that has moved itself to a release shows it there within a minute of
 starting again. One that reads "older than the hub" has not moved yet. One that reads "newer than the hub"

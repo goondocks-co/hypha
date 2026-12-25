@@ -626,11 +626,13 @@ export function ask(
   epoch: number,
   question: string,
   approval = false,
+  choices?: string[],
 ): Result<{ task: Task }> {
   const h = held(c, taskId, agent, epoch);
   if (!h.ok) return h;
   if (h.task.state !== "working") return fail("wrong_state", `${taskId} is already waiting for an answer.`);
   if (!question.trim()) return fail("invalid", "A question needs words.");
+  if (approval && choices) return fail("invalid", "Give choices or approval, not both: approval is a yes or a no.");
   const state: TaskState = approval ? "auth-required" : "input-required";
   c.sql.exec(
     "UPDATE tasks SET state = ?, question = ?, updated_at = ? WHERE id = ?",
@@ -640,7 +642,7 @@ export function ask(
     taskId,
   );
   const task = get(c, taskId)!;
-  record(c, task, "asked", `agent:${agent}`, { question: task.question, approval });
+  record(c, task, "asked", `agent:${agent}`, { question: task.question, approval, ...(choices && { choices }) });
   return { ok: true, task };
 }
 

@@ -208,11 +208,16 @@ function join(c: Ctx, id: string, a: people.Agent) {
   if (added.rowsWritten) refreshFor(c, [address]);
 }
 
-function open(c: Ctx, from: people.Agent, to: people.Agent, project: string) {
+function create(c: Ctx, project: string) {
   const n = Number(first(c, "SELECT v FROM meta WHERE k='next_conversation'")?.v ?? 1),
     id = `C-${n}`;
   c.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES('next_conversation',?)", String(n + 1));
   c.sql.exec("INSERT INTO conversations(id,project,last_at) VALUES(?,?,?)", id, project || null, c.now());
+  return id;
+}
+
+function open(c: Ctx, from: people.Agent, to: people.Agent, project: string) {
+  const id = create(c, project);
   join(c, id, from);
 
   const channel = directory.shared(c, project, [from.owner, to.owner]) ?? (from.owner === to.owner ? from.owner : null);
@@ -399,10 +404,43 @@ function introduction(c: Ctx, id: string, agents: people.Agent[]) {
   );
 }
 
-/** Slack already shows this reply. Keep it for readers, but never post it back or interpret its words. */
-export function reply(c: Ctx, id: string, person: string, text: string) {
+export const reachable = (a: people.Agent) => a.available && !takesTasksOnly(a);
+
+/** A person writes to one session of theirs from a form. The two keep one thread, in the person's own messages. */
+export function write(c: Ctx, person: string, to: people.Agent, text: string): string {
+  const address = directory.address(c, to.name)!;
+  const kept = rows(
+    c,
+    `SELECT c.id, t.channel FROM conversations c JOIN participants p ON p.conversation=c.id
+    JOIN slack_threads t ON t.context_id=c.id
+    WHERE c.closing=0 AND p.address=? AND (SELECT COUNT(*) FROM participants x WHERE x.conversation=c.id)=1
+    ORDER BY c.last_at DESC`,
+    address,
+  ).find((r) => !channels.isChannel(String(r.channel)));
+  let id = kept && String(kept.id);
+  if (!id) {
+    id = create(c, directory.projectOf(to));
+    join(c, id, to);
+    c.sql.exec("INSERT INTO slack_threads(context_id,channel) VALUES(?,?)", id, person);
+  }
+  reply(c, id, person, text, {
+    form: true,
+    ...(!kept && { introduction: `${id} · You and ${to.name}. Write here and it reads it. Only you see this.` }),
+  });
+  return id;
+}
+
+/** Slack already shows a reply typed in the thread: keep it for readers, but never post it back. What came from a
+ * form (`form`) is not there yet. Neither has its words interpreted. */
+export function reply(
+  c: Ctx,
+  id: string,
+  person: string,
+  text: string,
+  from: { form?: true; introduction?: string } = {},
+) {
   record(c, null, "breaker_reset", `person:${person}`, {}, id);
-  record(c, null, "message", `person:${person}`, { text }, id);
+  record(c, null, "message", `person:${person}`, { text, ...from }, id);
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
   for (const p of participants(c, id))
     if (!p.info.ended && keepsMail(p))

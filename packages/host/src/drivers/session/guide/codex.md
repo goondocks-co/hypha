@@ -78,4 +78,4 @@ and unrelated session context out of Slack.
 - For an offer, ask the user before taking it if it interrupts ongoing work. Use `claim` or `decline`.
   The plugin renews a successful claim for up to two hours by default. After that, renew manually.
 - Use the task id and epoch returned by claim. Report milestones with `post`, request a decision with
-  `ask_human`, and finish with `complete` and the result. Respect a stop or a lost lease immediately.
+  `ask_human` (with `choices` when the answer is one of two to four), and finish with `complete` and the result. Respect a stop or a lost lease immediately.

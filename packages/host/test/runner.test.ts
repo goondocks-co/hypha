@@ -514,6 +514,30 @@ describe("a task on a host", () => {
     expect(d.prompts[1]).toContain("Spaces.");
   });
 
+  it.each([
+    ["offers a question's answers where the hub takes them", true],
+    ["names them in the question where the hub takes none", false],
+  ])("%s", async (_, knows) => {
+    const d = harness([
+      "printf '%s\\n' 'SAY VERDICT: blocked\\nQUESTION: Tabs or spaces?\\nCHOICES: Tabs | Spaces'",
+      "printf '%s\\n' 'SAY Used spaces.\\nVERDICT: done'",
+    ]);
+    const { h, of } = hub({
+      ask_human: () => {
+        r.deliver(item("answer", { by: "person:U1", text: "Spaces" }));
+        return { ok: true };
+      },
+    });
+    h.takes = async (tool, field) => knows && tool === "ask_human" && field === "choices";
+    const w = world(d, h);
+    const r = run(w.settings, "T-1");
+    expect((await r.done).ended).toBe("completed");
+    expect(of("ask_human").map((a) => [a.question, a.choices])).toEqual([
+      knows ? ["Tabs or spaces?", ["Tabs", "Spaces"]] : ["Tabs or spaces?\nTabs / Spaces", undefined],
+    ]);
+    expect(heldRefused()).toHaveLength(knows ? 1 : 0); // the oldest hub is never sent them
+  });
+
   it("waits for the answer as long as it takes: nothing ends a question but its answer, or a stop", async () => {
     const d = harness([
         "printf '%s\\n' 'SAY VERDICT: blocked\\nQUESTION: Which one?'",
@@ -3174,5 +3198,18 @@ describe("what a lead is told", () => {
       summary: "Opened T-13 and T-14 for the two halves.",
     });
     expect(read("**VERDICT:** Waiting").verdict).toBe("waiting");
+  });
+
+  it("reads the answers a question offers, and keeps the question when they cannot be buttons", () => {
+    const asked = (choices: string) => read(`Two ways.\nVERDICT: blocked\nQUESTION: Which?\nCHOICES: ${choices}`);
+    expect(asked("Tabs | Spaces|Tabs | ")).toEqual({
+      verdict: "blocked",
+      question: "Which?",
+      choices: ["Tabs", "Spaces"],
+      summary: "Two ways.",
+    });
+    for (const no of ["Tabs", "a | b | c | d | e", `Tabs | ${"x".repeat(76)}`])
+      expect(asked(no)).toEqual({ verdict: "blocked", question: "Which?", summary: "Two ways." });
+    expect(read("CHOICES: a | b\nVERDICT: done")).toEqual({ verdict: "done", summary: "" });
   });
 });

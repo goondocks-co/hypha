@@ -51,10 +51,14 @@ export default {
       const form = new URLSearchParams(body);
       if (url.pathname === "/slack/interactive") {
         const p = JSON.parse(form.get("payload") ?? "{}");
+        if (p.type === "view_submission" && p.team?.id && p.user?.id && p.view) {
+          const reply = await env.HUB.getByName(p.team.id).slackForm(p.user.id, p.view);
+          return reply ? Response.json(reply) : new Response("");
+        }
         if (p.type === "block_actions" && p.team?.id) {
-          const { user, actions, response_url, message } = p;
+          const { user, actions, state, trigger_id, container } = p;
           await env.HUB.getByName(p.team.id).slackAction(
-            { user, actions, response_url, message, state: p.state },
+            { user, actions, state, trigger_id, container: { type: container?.type } },
             p.trigger_id || (await sha256(body)),
           );
         }

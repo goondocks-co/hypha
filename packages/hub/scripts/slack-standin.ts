@@ -134,6 +134,8 @@ export function standin(port: number, world: World) {
         Object.assign(m, { text: p.text ?? m.text, ...(p.blocks && { blocks: p.blocks }) });
         return { ok: true, channel: p.channel, ts: p.ts, text: m.text, message: m };
       }
+      case "views.open":
+        return p.trigger_id ? { ok: true, view: { id: "V0", type: "modal" } } : no("invalid_trigger_id");
       case "views.publish":
         if (!world.users[p.user_id]) return no("not_found");
         return {

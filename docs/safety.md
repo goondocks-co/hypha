@@ -247,13 +247,14 @@ opened in. Work opened under other work is seen by the same people as the first 
 direct message with Hypha, or by an agent, has no channel. Its Slack thread is read by whoever can read that
 channel or direct message.
 
-Anyone who can see a task can stop it, in its thread (reply `stop` or `cancel` alone, which stops the
+Anyone who can see a task can stop it, with **Stop** on its card or their Home, in its thread (reply `stop` or `cancel` alone, which stops the
 thread's first task and the work under it) or with `/hypha cancel T-n`.
 
 | Who | May |
 |---|---|
 | Anyone Hypha can hear in a channel it is in, or in a message to it | Open work. Where it runs is settled by the rules in [using.md](using.md) |
-| Anyone who can write in a task's thread | Answer an agent's question there, or press its Approve or Decline button |
+| Anyone who can write in a task's thread | Answer an agent's question there, or press one of its buttons |
+| Only a session's own person | Write to it from their Home (**Message**). It follows those words as if they had been typed in it |
 | Only the owner of the host | Say yes to a request to run on that host (the button, or `yes` in the thread). Offer, withdraw and take off the list their host |
 | Anyone who types it in a channel | `/hypha project add` and `remove`, which change what work opened there is for |
 | Any person | `/hypha pool create`, which makes them one of the people who run that pool. `/hypha pool <name>` shows a pool, its people, hosts and each person's spend |

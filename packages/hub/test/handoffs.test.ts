@@ -940,12 +940,14 @@ it("shows the entire handoff brief in the thread and keeps fallbacks and Slack c
     expect(roots.length).toBeGreaterThan(0);
     for (const p of roots) {
       expect(readRich(p.blocks)).toContain(w.get("T-1").ask);
-      for (const b of p.blocks.slice(0, -2)) expect(readRich([b]).endsWith("\n")).toBe(true);
+      for (const b of p.blocks.filter((b: any) => b.type === "rich_text").slice(0, -1))
+        expect(readRich([b]).endsWith("\n")).toBe(true);
       expect(p.blocks.length).toBeLessThanOrEqual(50);
     }
     expect(posts.some((p) => p.text?.startsWith("Your handoffs"))).toBe(true);
     for (const p of [...posts, home]) {
-      expect(p.text ?? "").not.toMatch(/<https:\/\/example.test\||<!channel>|<@U1>/);
+      // Hypha itself names the person a question or a result is for, and only at the start.
+      expect((p.text ?? "").replace(/^<@U1> /, "")).not.toMatch(/<https:\/\/example.test\||<!channel>|<@U1>/);
       for (const b of p.blocks ?? []) {
         if (b.type === "rich_text") continue;
         expect(JSON.stringify(b)).not.toMatch(/<https:\/\/example.test\||<!channel>/);

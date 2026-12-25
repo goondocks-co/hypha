@@ -6,6 +6,7 @@ import type { Read } from "./channels";
 import { RELEASE } from "./release";
 import { first, migrate, type Ctx } from "./db";
 import * as directory from "./directory";
+import * as forms from "./forms";
 import { peers } from "./peers";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
@@ -16,10 +17,7 @@ import * as tasks from "./tasks";
 import * as wake from "./wake";
 
 type SlackEvent = Parameters<typeof slack.onEvent>[1] & { team_id?: string };
-type SlackAction = Parameters<typeof slack.onAction>[1] & {
-  response_url?: string;
-  message?: { text?: string; blocks?: { type?: string }[] };
-};
+type SlackAction = Parameters<typeof slack.onAction>[1] & { trigger_id?: string };
 type SlackInput = { event: SlackEvent } | { action: SlackAction };
 const INGRESS_RETRY_MS = 30_000;
 const HOUR_MS = 3_600_000;
@@ -431,8 +429,31 @@ export class Hub extends DurableObject<Env> {
 
   async slackAction(payload: SlackAction, delivery: string) {
     await this.begin();
+    // A form has to be opened within three seconds of the press, so it does not wait its turn.
+    const [a] = payload.actions ?? [],
+      view = payload.user?.id && a?.action_id && forms.opens(this.c, payload.user.id, a.action_id, a.value ?? "");
+    if (view) {
+      const params = { trigger_id: payload.trigger_id ?? "", view: JSON.stringify(view) };
+      this.ctx.waitUntil(
+        this.readSlack("views.open", params, AbortSignal.timeout(3_000)).then(
+          (r) => r.ok || console.error("form", String(r.error)),
+          (e) => console.error("form", String(e)),
+        ),
+      );
+      return;
+    }
     await this.acceptSlack(`action:${delivery}`, { action: payload });
     this.ctx.waitUntil(this.drainSlack());
+  }
+
+  /** A form that was sent. Slack shows the person what this answers, so it is done here and not queued. */
+  async slackForm(user: string, view: Parameters<typeof forms.sent>[2]) {
+    await this.begin();
+    const reply = this.ctx.storage.transactionSync(() => {
+      people.sawPerson(this.c, user);
+      return forms.sent(this.c, user, view);
+    });
+    return this.finish(reply);
   }
 
   /** `workspace` is this object's own name. */
@@ -496,28 +517,17 @@ export class Hub extends DurableObject<Env> {
         .before(this.c, (method, params) => this.readSlack(method, params, signal), input.event)
         .catch((e) => console.error("slack read", String(e))); // not learned: counts as no
     }
-    const settled = this.ctx.storage.transactionSync(() => {
-      if ("event" in input) slack.onEvent(this.c, input.event);
-      const settled = "action" in input && slack.onAction(this.c, input.action);
-      this.c.sql.exec("UPDATE slack_inbox SET input = NULL, at = ? WHERE id = ?", this.c.now(), id);
-      return settled;
-    });
-    // The buttons are cosmetic once the question has been settled.
-    const action = "action" in input ? input.action : undefined;
-    if (settled && action?.response_url?.startsWith("https://hooks.slack.com/") && action.message?.blocks) {
-      this.ctx.waitUntil(
-        fetch(action.response_url, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            replace_original: true,
-            text: action.message.text ?? "",
-            blocks: action.message.blocks.filter((b) => b.type !== "actions"),
-          }),
-          signal: AbortSignal.timeout(15_000),
-        }).catch((e) => console.error("buttons", String(e))),
-      );
+    if ("action" in input) {
+      const signal = AbortSignal.timeout(15_000);
+      await slack
+        .beforeAction(this.c, (method, params) => this.readSlack(method, params, signal), input.action)
+        .catch((e) => console.error("slack read", String(e))); // not learned: counts as no
     }
+    this.ctx.storage.transactionSync(() => {
+      if ("event" in input) slack.onEvent(this.c, input.event);
+      else slack.onAction(this.c, input.action);
+      this.c.sql.exec("UPDATE slack_inbox SET input = NULL, at = ? WHERE id = ?", this.c.now(), id);
+    });
     return this.finish(undefined);
   }
 }

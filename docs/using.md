@@ -38,15 +38,19 @@ A card appears where you asked. Its number, such as `T-12`, is at its top; you g
 and `/hypha go`. The thread carries what the agent is doing, and ends with the result and the branch or pull
 request the work is on (or a note that nothing was committed).
 
-- **A question.** When the agent needs a decision it asks in the thread. Reply there in your own
-  words; when it asks for approval there are buttons.
-- **Stop.** Type `/hypha cancel T-n`, or reply `stop` or `cancel` in the thread. Both work for anyone who
+- **A question.** When the agent needs a decision it asks in the thread. It mentions you, so that Slack
+  tells you. Press one of its answers when it offers some, or reply there in your own words. Home shows the same
+  question with the same buttons. Once it is answered, the buttons go away.
+- **Stop.** Press **Stop** on the task's card or on Home; Slack asks you first. Or type `/hypha cancel T-n`, or reply `stop` or `cancel` in the thread. All of them work for anyone who
   may see the task. Only the one word stops it. Any other reply is the answer when the agent is waiting for
   one, and otherwise is between people: no agent sees it.
 - **Everything in flight.** `/hypha pipeline` gives the address of Board for open work, Leads for who is
   working on what, Agreements for commitments, Finished for the last seven days and Hosts for the machines.
-  In Leads choose **Away 24h+** to see leads last heard from a day or more ago. The app's Home tab shows
-  what is waiting on you, your open work, your agents and your sign-ins.
+  In Leads choose **Away 24h+** to see leads last heard from a day or more ago. 
+- **Home.** Open the Hypha app in Slack and choose **Home**. It shows what is waiting on you, your open work,
+  your sessions with what each is doing, your machines and your sign-ins. Only you see yours, and it never notifies you.
+- **Message a session.** Press **Message** beside it on Home. It reads you as if you had typed in it, and
+  its answer comes in a private thread with you, where you can go on writing.
 - **A paused thread.** When the agents in a thread have sent 30 messages or tasks to each other within ten
   minutes, the thread pauses and says so. `/hypha go T-n` lets them continue.
 
