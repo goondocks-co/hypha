@@ -554,13 +554,11 @@ function rememberDM(c: Ctx, person: string, channel: string): void {
   }
 }
 
-/** What ends the wait for an answer. */
-const SETTLES = ["answered", "gate_answered", "completed", "failed", "canceled", "rejected"];
 /** Slack will never take this edit: the message is gone, or can no longer be changed. */
 const NO_EDIT = /message_not_found|cant_update_message|edit_window_closed|is_inactive/;
 /**
- * The buttons under a question go once it is settled. They would do nothing, and look as if they did. The question
- * is kept until Slack has taken the edit, and a refusal goes to the thread's own retries (project).
+ * The buttons under a question go once it is no longer the one its task waits on, whatever ended the wait. They would
+ * do nothing, and look as if they did. The question is kept until Slack has taken the edit, and a refusal goes to the thread's own retries (project).
  */
 async function settle(c: Ctx, send: Send, t: Task): Promise<void> {
   const kept = first(c, "SELECT v FROM meta WHERE k = ?", "asked:" + t.id);
@@ -569,27 +567,28 @@ async function settle(c: Ctx, send: Send, t: Task): Promise<void> {
     asked: number;
     blocks: Record<string, unknown>[];
   };
+  if ((t.state === "input-required" || t.state === "auth-required") && asking(c, t.id).id === asked) return;
   // By what settled this question, which a retry may come to only after later events.
   const e = first(
     c,
     `SELECT type, actor, data FROM events WHERE task_id = ? AND id > ?
-    AND type IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT 1`,
+    AND type IN ('answered', 'gate_answered', 'claimed', 'completed', 'failed', 'canceled', 'rejected') ORDER BY id LIMIT 1`,
     t.id,
     asked,
-    JSON.stringify(SETTLES),
   );
-  if (!e) return;
-  const d = JSON.parse(String(e.data)),
-    by = who(e.actor as Actor);
+  const d = JSON.parse(String(e?.data ?? "{}")),
+    by = who((e?.actor ?? "hub") as Actor);
   const how =
-    e.type === "answered"
-      ? // What came from the thread is in Slack's own writing already.
-        `${by}: ${d.inThread ? String(d.text).slice(0, 300) : escape(String(d.text).slice(0, 300))}`
-      : e.type === "gate_answered"
-        ? `${by} said yes.`
-        : e.type === "rejected"
-          ? String(d.result ?? "").slice(0, 300)
-          : `${t.id} ended before an answer.`;
+    !e || e.type === "claimed"
+      ? "This question no longer waits: the work was taken up again without an answer."
+      : e.type === "answered"
+        ? // What came from the thread is in Slack's own writing already.
+          `${by}: ${d.inThread ? String(d.text).slice(0, 300) : escape(String(d.text).slice(0, 300))}`
+        : e.type === "gate_answered"
+          ? `${by} said yes.`
+          : e.type === "rejected"
+            ? String(d.result ?? "").slice(0, 300)
+            : `${t.id} ended before an answer.`;
   try {
     await call(send, "chat.update", {
       ...message,
@@ -721,7 +720,7 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
       console.error("card", String(err));
     });
   }
-  if (t && SETTLES.includes(e.type)) await settle(c, send, t);
+  if (t) await settle(c, send, t);
 }
 
 // ---------- out: a person's Home tab ----------

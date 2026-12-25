@@ -641,13 +641,23 @@ describe("controls", () => {
       expect(said()).toBe(1);
       expect(texts(calls).at(-1)).toBe("<@U1> done (`host-a`): Done.");
 
+      // The holder lost its place and took the task again: nobody will read an answer to what it asked before.
+      slack.onEvent(c, mention("E3", "and that", { ts: "52.0" }));
+      const first = (tasks.claim(c, "T-2", "host-a") as any).epoch;
+      tasks.ask(c, "T-2", "host-a", first, "Which?", false, ["One", "Two"]);
+      await slack.project(later(c, 60_000), send);
+      expect(tasks.claim(c, "T-2", "host-a", first)).toMatchObject({ ok: true });
+      await slack.project(later(c, 60_000), flaky);
+      expect(edits).toHaveLength(2);
+      expect(edits[1].blocks.at(-1).elements[0].text).toContain("taken up again without an answer");
+
       // A question somebody deleted holds nothing up.
       slack.onEvent(c, mention("E2", "and this", { ts: "51.0" }));
-      const again = (tasks.claim(c, "T-2", "host-a") as any).epoch;
-      tasks.ask(c, "T-2", "host-a", again, "Which?", false, ["One", "Two"]);
+      const again = (tasks.claim(c, "T-3", "host-a") as any).epoch;
+      tasks.ask(c, "T-3", "host-a", again, "Which?", false, ["One", "Two"]);
       await slack.project(later(c, 60_000), send);
-      expect(c.sql.exec("SELECT k FROM meta WHERE k LIKE 'asked:%'").toArray()).toEqual([{ k: "asked:T-2" }]);
-      expect(press(c, "choose-1", `T-2 ${asking(c, "T-2")} 1`)).toBe(true);
+      expect(c.sql.exec("SELECT k FROM meta WHERE k LIKE 'asked:%'").toArray()).toEqual([{ k: "asked:T-3" }]);
+      expect(press(c, "choose-1", `T-3 ${asking(c, "T-3")} 1`)).toBe(true);
       error = "message_not_found";
       await slack.project(later(c, 60_000), flaky);
       expect(c.sql.exec("SELECT k FROM meta WHERE k LIKE 'asked:%'").toArray()).toEqual([]);

@@ -698,17 +698,20 @@ const heard = async () => {
   });
   return r.ok ? r.items : [];
 };
+const sessionHere = () =>
+  a.call("declare", {
+    agent: SESSION,
+    kind: "session",
+    available: true,
+    working_on: "The sign-in page",
+    card: { project: PROJECT },
+  });
+const openHome = (user: string) => event({ type: "app_home_opened", user, tab: "home", channel: `D${user.slice(1)}` });
 await check(
   "A's session shows on A's Home by itself with what it does; Message writes to it, and its answer names A in a private thread",
   async () => {
     await event({ type: "app_home_opened", user: A, tab: "home", channel: `D${A.slice(1)}` });
-    await a.call("declare", {
-      agent: SESSION,
-      kind: "session",
-      available: true,
-      working_on: "The sign-in page",
-      card: { project: PROJECT },
-    });
+    await sessionHere();
     const row = await until("the session on A's Home", () =>
       homeOf(A).find((x) => String(x.text?.text).includes(`*${SESSION}* · ${PROJECT}\nThe sign-in page`)),
     );
@@ -727,6 +730,8 @@ await check(
 await check(
   "A question with choices shows them as buttons; one pressed on Home answers it and the thread's buttons go; Stop on the card stops the task",
   async () => {
+    await sessionHere();
+    await openHome(A);
     const k = await mention(A, await channel([A, B]), `${SESSION}: fix the build`);
     const claimed = await a.call<"claim", { epoch: number }>("claim", { agent: SESSION, task_id: k.id });
     if (!claimed.ok) throw new Error(claimed.message);
