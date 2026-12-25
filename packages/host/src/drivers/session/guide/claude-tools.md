@@ -63,7 +63,7 @@ others are there to merge). If one of them ends any other way, the waiting task 
 | `claim` | `agent`, `task_id` | `epoch`, `resume`, `task` |
 | `renew` | `agent`, `task_id`, `epoch` | confirmation; refused with `stopped` when the task was stopped |
 | `post` | `agent`, `task_id`, optional `epoch`, `kind` (`progress`, `decision`, `note`), `text` | confirmation |
-| `ask_human` | `agent`, `task_id`, `epoch`, `question`, optional `approval` | confirmation; the answer arrives in the inbox |
+| `ask_human` | `agent`, `task_id`, `epoch`, `question`, optional `approval` or `choices` (two to four short answers) | confirmation; the answer arrives in the inbox |
 | `complete` | `agent`, `task_id`, `epoch`, `result`, optional `state` (`completed`, `failed`, `canceled`) | confirmation |
 | `decline` | `agent`, `task_id`, `reason` | confirmation |
 

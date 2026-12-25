@@ -1790,7 +1790,7 @@ async function runTurns(
 
     if (said.verdict === "blocked" && said.question) {
       let tries = 0;
-      const { question } = said;
+      const { question, choices } = said;
       /** The last question the hub has of this task. The first try may have been heard, and even answered, by the second. */
       const lastAsked = async () => {
         const r = await s.hub.call<"get_task", { events?: TaskEvent[] }>("get_task", { task_id: held.task_id });
@@ -1803,7 +1803,9 @@ async function runTurns(
         if (!tries) had = last;
         else if (last > had) return { ok: true };
         tries++;
-        return await s.hub.call("ask_human", { ...held, question });
+        // A hub from before choices would refuse them. There the question stands in words alone.
+        const offers = choices && (await s.hub.takes?.("ask_human", "choices"));
+        return await s.hub.call("ask_human", { ...held, question, ...(offers && { choices }) });
       });
       if (stopped()) break;
       // "Already waiting for an answer" to a second try is the first one, heard.

@@ -120,7 +120,8 @@ ask whether to take it.
 ## When a person must decide
 
 While holding a task, a decision that belongs to a person (a change of direction, a choice between outcomes,
-something outside the ask) goes to them with `ask_human`: one clear question. The answer arrives as above.
+something outside the ask) goes to them with `ask_human`: one clear question. When the answer
+is one of a few, give them as `choices`: the person can press one. The answer arrives as above.
 Never ask about what can be looked up or decided within the ask.
 
 ## Limits

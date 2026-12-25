@@ -113,6 +113,7 @@ function dropTasks(c: Ctx, cutoff: number, projectingThread: string | null): boo
     c.sql.exec("DELETE FROM slack_posts WHERE id = 'root:' || ?", context);
   }
   const gone = JSON.stringify(deleted.map((r) => r.id));
+  c.sql.exec("DELETE FROM meta WHERE k IN (SELECT 'asked:' || value FROM json_each(?))", gone);
   c.sql.exec(`DELETE FROM meta WHERE k = 'slack_skipped' AND json_extract(v, '$.task') IN (${selected})`, gone);
   return deferred || candidates.length === BATCH || deleted.length < candidates.length;
 }

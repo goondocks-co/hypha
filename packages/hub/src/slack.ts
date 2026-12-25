@@ -6,9 +6,11 @@ import { hex, isTerminal, type Actor, type Task, type TaskEvent } from "@hypha/p
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
 import { richText, escape } from "./slack-text";
+import { asking } from "./forms";
 import * as handoffs from "./handoffs";
 import * as conversations from "./conversations";
 import * as directory from "./directory";
+import * as leads from "./leads";
 import * as messages from "./messages";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
@@ -75,7 +77,11 @@ const STATE_WORDS: Record<Task["state"], string> = {
 
 /** What a task's state is called. One held back for other tasks says which: nobody has been offered it yet. */
 const stateWords = (c: Ctx, t: Task) =>
-  t.waiting && t.state === "submitted" ? `waiting for ${tasks.listed(tasks.waitsFor(c, t))}` : STATE_WORDS[t.state];
+  t.stopBy !== null && !isTerminal(t.state)
+    ? "stopping"
+    : t.waiting && t.state === "submitted"
+      ? `waiting for ${tasks.listed(tasks.waitsFor(c, t))}`
+      : STATE_WORDS[t.state];
 const are = (ids: unknown[]) => (ids.length === 1 ? "is" : "are");
 
 /** The release a host says it runs, after what kind of agent it is: ` 0.11.1`. Nothing when it names none. */
@@ -89,10 +95,37 @@ function preview(t: Task, length: number) {
   return t.checkpoint ? escape(text) : text;
 }
 
+const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
+  type: "button",
+  text: { type: "plain_text", text: label },
+  action_id,
+  value,
+  ...(style && { style }),
+});
+/** Slack itself asks "sure?" before it tells the hub of this press. */
+const stopButton = (t: Task) => ({
+  ...press("Stop", "stop", t.id, "danger"),
+  confirm: {
+    title: { type: "plain_text", text: `Stop ${t.id}?` },
+    text: {
+      type: "plain_text",
+      text: "Its agent gets a minute to wrap up. Every task opened under it stops too.",
+    },
+    confirm: { type: "plain_text", text: "Stop it" },
+    deny: { type: "plain_text", text: "Leave it running" },
+    style: "danger",
+  },
+});
+const choose = (about: string, choices: string[]) => ({
+  type: "actions",
+  elements: choices.map((text, i) => ({ ...press(text, `choose-${i}`, `${about} ${i}`) })),
+});
+const stoppable = (t: Task) => !isTerminal(t.state) && t.stopBy === null;
+
 function card(c: Ctx, t: Task): Record<string, unknown>[] {
-  // Reserve one of the fifty blocks for the context. The task itself always keeps the full ask.
+  // Reserve two of the fifty blocks for the context and the button. The task itself always keeps the full ask.
   const body = t.checkpoint
-    ? richText([`${t.id} · ${stateWords(c, t)}`, t.ask]).slice(0, 49)
+    ? richText([`${t.id} · ${stateWords(c, t)}`, t.ask]).slice(0, 48)
     : [{ type: "section", text: { type: "mrkdwn", text: `*${t.id}* · ${stateWords(c, t)}\n${t.ask.slice(0, 2800)}` } }];
   return [
     ...body,
@@ -105,6 +138,7 @@ function card(c: Ctx, t: Task): Record<string, unknown>[] {
         },
       ],
     },
+    ...(stoppable(t) ? [{ type: "actions", elements: [stopButton(t)] }] : []),
   ];
 }
 
@@ -132,22 +166,19 @@ function said(
 }
 
 /** What one event looks like in the thread, or null when it is not shown. */
-function line(e: TaskEvent, t: Task): { text: string; blocks?: Record<string, unknown>[] } | null {
+function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<string, unknown>[] } | null {
   const d = e.data as Record<string, any>,
     child = t.id !== t.contextId,
     sub = child ? `*${t.id}* ` : "";
   // A button answers the question it stands under and no later one: its value names that question.
-  const button = (label: string, action_id: string, style: string) => ({
-    type: "button",
-    text: { type: "plain_text", text: label },
-    action_id,
-    value: `${t.id} ${e.id}`,
-    style,
-  });
+  const about = `${t.id} ${e.id}`;
   const buttons = {
     type: "actions",
-    elements: [button("Approve", "approve", "primary"), button("Decline", "decline", "danger")],
+    elements: [press("Approve", "approve", about, "primary"), press("Decline", "decline", about, "danger")],
   };
+  // Slack tells people of a thread only when it names them. This names whoever has to act, and nobody else.
+  const whose = routing.asker(c, t).person,
+    you = whose ? `<@${whose}> ` : "";
   const yesNo = (text: string) => ({
     text,
     blocks: [{ type: "section", text: { type: "mrkdwn", text } }, buttons],
@@ -175,18 +206,23 @@ function line(e: TaskEvent, t: Task): { text: string; blocks?: Record<string, un
     case "message":
       return said(`${sub}${who(e.actor)} to \`${d.to}\`:`, String(d.text), 2900, !!t.checkpoint);
     case "asked": {
+      const choices: string[] = d.choices ?? [];
+      const lead = `${you}${sub}${who(e.actor)} ${d.approval ? "needs a yes or no" : "asks"}:`,
+        how = d.approval
+          ? ""
+          : choices.length
+            ? "\nPress one, or reply in this thread in your own words."
+            : "\nReply in this thread to answer.";
+      const row = d.approval ? buttons : choices.length ? choose(about, choices) : undefined;
       if (t.checkpoint) {
-        const question = said(
-          `${who(e.actor)} ${d.approval ? "needs a yes or no" : "asks"}:`,
-          d.question + (d.approval ? "" : "\nReply in this thread to answer."),
-          12000,
-          true,
-        );
-        if (d.approval) (question.blocks ??= []).push(buttons);
+        const question = said(lead, d.question + how, 12000, true);
+        if (row) (question.blocks ??= []).push(row);
         return question;
       }
-      const text = `${sub}${who(e.actor)} ${d.approval ? "needs a yes or no" : "asks"}: ${d.question}`;
-      return d.approval ? yesNo(text) : { text: `${text}\nReply in this thread to answer.` };
+      const text = `${lead} ${d.question}${how}`;
+      return row
+        ? { text, blocks: [{ type: "section", text: { type: "mrkdwn", text: text.slice(0, 3000) } }, row] }
+        : { text };
     }
     // Whether work may run on someone's host is that person's to say: a button, or "approve" or "decline" typed here.
     case "gate_asked":
@@ -210,7 +246,7 @@ function line(e: TaskEvent, t: Task): { text: string; blocks?: Record<string, un
       };
     // An answer typed in the thread is already there to read.
     case "answered":
-      return d.inThread ? null : { text: `${sub}${who(e.actor)} answered: ${String(d.text).slice(0, 2900)}` };
+      return d.inThread ? null : { text: `${sub}${who(e.actor)} answered: ${escape(String(d.text).slice(0, 2900))}` };
     case "stop_requested":
       return {
         text: `${sub}${who(e.actor)} asked for this to stop${e.actor === "hub" && d.why ? `: ${String(d.why).slice(0, 1500)}` : "."} The holder has a minute to report.`,
@@ -228,16 +264,16 @@ function line(e: TaskEvent, t: Task): { text: string; blocks?: Record<string, un
     case "completed":
     case "failed":
     case "canceled":
-    case "rejected":
+    case "rejected": {
+      // Whoever asked for the work is told that it is over, unless they ended it.
+      const news = t.id === t.contextId && t.createdBy.startsWith("person:") && e.type !== "canceled";
+      const named = String(d.result ?? "").includes(you.trim());
+      const lead = `${news && !named && e.actor !== t.createdBy ? you : ""}${sub}${STATE_WORDS[e.type]}`;
       // The hub's own reasons are short and name people the way Slack does. A result is an agent's, and may be long.
       return e.actor === "hub"
-        ? { text: `${sub}${STATE_WORDS[e.type]}: ${String(d.result ?? "").slice(0, 2900)}` }
-        : said(
-            `${sub}${STATE_WORDS[e.type]} (${who(e.actor)}):`,
-            String(d.result ?? ""),
-            t.checkpoint ? 12000 : 11_000,
-            !!t.checkpoint,
-          );
+        ? { text: `${lead}: ${String(d.result ?? "").slice(0, 2900)}` }
+        : said(`${lead} (${who(e.actor)}):`, String(d.result ?? ""), t.checkpoint ? 12000 : 11_000, !!t.checkpoint);
+    }
     default:
       return null;
   }
@@ -270,7 +306,7 @@ export function nextDue(c: Ctx): number | null {
     `SELECT MIN(due) AS at FROM (
     SELECT due FROM (${HEADS})
     UNION ALL SELECT retry_at FROM slack_home WHERE stale = 1
-    UNION ALL SELECT 0 WHERE EXISTS (SELECT 1 FROM events WHERE id > ? AND (task_id IS NOT NULL OR (conversation IS NOT NULL AND actor NOT LIKE 'person:%')))
+    UNION ALL SELECT 0 WHERE EXISTS (SELECT 1 FROM events WHERE id > ? AND (task_id IS NOT NULL OR (conversation IS NOT NULL AND (actor NOT LIKE 'person:%' OR json_extract(data, '$.form')))))
   )`,
     cursor(c),
   )!.at as number | null;
@@ -326,7 +362,7 @@ export async function project(
     c.sql.exec(
       `INSERT OR IGNORE INTO slack_outbox (event_id, context_id)
       SELECT e.id, COALESCE(t.context_id,e.conversation) FROM events e LEFT JOIN tasks t ON t.id = e.task_id WHERE e.id > ? AND e.id <= ?
-      AND (t.id IS NOT NULL OR (e.conversation IS NOT NULL AND e.actor NOT LIKE 'person:%'))`,
+      AND (t.id IS NOT NULL OR (e.conversation IS NOT NULL AND (e.actor NOT LIKE 'person:%' OR json_extract(e.data, '$.form'))))`,
       from,
       to,
     );
@@ -398,7 +434,7 @@ export async function project(
     c.sql.exec("DELETE FROM slack_outbox WHERE event_id = ?", e.id);
     c.sql.exec("DELETE FROM slack_posts WHERE id = ?", `event:${e.id}`);
   }
-  await homes(c, send, operators);
+  await homes(c, send, operators, workspace);
   if (!first(c, "SELECT 1 FROM slack_outbox WHERE failure_deadline IS NOT NULL LIMIT 1")) {
     c.sql.exec("DELETE FROM meta WHERE k = 'slack_error'");
   }
@@ -503,6 +539,43 @@ function rememberDM(c: Ctx, person: string, channel: string): void {
   }
 }
 
+/** What ends the wait for an answer. */
+const SETTLES = new Set(["answered", "gate_answered", "completed", "failed", "canceled", "rejected"]);
+/** The buttons under a question go once it is settled. They would do nothing, and look as if they did. */
+async function settle(c: Ctx, send: Send, t: Task, e: TaskEvent): Promise<void> {
+  const kept = first(c, "SELECT v FROM meta WHERE k = ?", "asked:" + t.id);
+  if (!kept) return;
+  const { blocks, ...message } = JSON.parse(String(kept.v)) as { blocks: Record<string, unknown>[] };
+  const how =
+    e.type === "answered"
+      ? // What came from the thread is in Slack's own writing already.
+        `${who(e.actor)}: ${e.data.inThread ? String(e.data.text).slice(0, 300) : escape(String(e.data.text).slice(0, 300))}`
+      : e.type === "gate_answered"
+        ? `${who(e.actor)} said yes.`
+        : e.type === "rejected"
+          ? String(e.data.result ?? "").slice(0, 300)
+          : `${t.id} ended before an answer.`;
+  c.sql.exec("DELETE FROM meta WHERE k = ?", "asked:" + t.id);
+  await call(send, "chat.update", {
+    ...message,
+    blocks: [
+      ...blocks.filter((b) => b.type !== "actions"),
+      { type: "context", elements: [{ type: "mrkdwn", text: how }] },
+    ],
+  }).catch((err) => {
+    holdThread(c, t.contextId, err);
+    console.error("question", String(err));
+  });
+}
+
+/** In a thread that a person keeps with one session of theirs, what the session writes is for that person. */
+function alone(c: Ctx, id: string, e: TaskEvent): string {
+  if (!e.actor.startsWith("agent:")) return "";
+  const all = conversations.participants(c, id),
+    channel = first(c, "SELECT channel FROM slack_threads WHERE context_id = ?", id)?.channel;
+  return all.length === 1 && !channels.isChannel(channel as string) ? `<@${all[0]!.info.owner}> ` : "";
+}
+
 async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace: string, t?: Task): Promise<void> {
   const front = t && (tasks.get(c, context) ?? t);
   let th = first(c, "SELECT * FROM slack_threads WHERE context_id = ?", context);
@@ -572,17 +645,31 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
   }
   if (handoff) return;
   const l = t
-    ? line(e, t)
+    ? line(c, e, t)
     : e.type === "breaker_tripped"
       ? { text: "This conversation is paused. Reply here to let the agents continue." }
-      : said(who(e.actor), String(e.data.text), 2900, e.actor.startsWith("agent:T-"));
-  if (l)
-    await post(
+      : said(
+          `${alone(c, context, e)}${who(e.actor)}`,
+          String(e.data.text),
+          2900,
+          e.actor.startsWith("agent:T-") || !!e.data.form,
+        );
+  if (t && SETTLES.has(e.type)) await settle(c, send, t, e);
+  const posted =
+    l &&
+    (await post(
       c,
       send,
       `event:${e.id}`,
       { channel: th.channel as string, thread_ts: th.thread_ts as string, ...l },
       meta,
+    ));
+  // Kept until the question is settled, wherever that happens: here, on Home or by the task's end.
+  if (t && posted && (e.type === "asked" || e.type === "gate_asked") && l.blocks?.some((b) => b.type === "actions"))
+    c.sql.exec(
+      "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
+      "asked:" + t.id,
+      JSON.stringify({ channel: posted.channel, ts: posted.ts, ...l }),
     );
   // The card follows the root task's state. A failure here is not worth holding the thread up for.
   if (t && t.id === context && e.type !== "post" && e.type !== "message") {
@@ -638,6 +725,7 @@ export function homeView(
   c: Ctx,
   person: string,
   operators: string[] = [],
+  workspace = "",
 ): { type: "home"; blocks: Record<string, any>[] } {
   const names = new Set(people.agentsOf(c, person));
   const mine = (a: string | null | undefined) =>
@@ -653,13 +741,11 @@ export function homeView(
   };
   const header = (text: string) => ({ type: "header", text: { type: "plain_text", text } });
   const section = (text: string) => ({ type: "section", text: { type: "mrkdwn", text: text.slice(0, 2950) } });
-  const button = (label: string, action_id: string, style: string, value: string) => ({
-    type: "button",
-    text: { type: "plain_text", text: label },
-    action_id,
-    value,
-    style,
-  });
+  const link = pipeline.threadLink(workspace);
+  const opens = (t: Task) => {
+    const th = first(c, "SELECT channel, thread_ts FROM slack_threads WHERE context_id = ?", t.contextId);
+    return th?.thread_ts ? `<${link(String(th.channel), String(th.thread_ts))}|Open its thread>` : "";
+  };
 
   // A question is for whoever the work is for: the person who opened the task or its thread. Whether work
   // may run on a host is a question for that host's owner.
@@ -678,17 +764,26 @@ export function homeView(
       blocks.push(
         section(`*${t.id}* · ${STATE_WORDS[t.state]}\n>${(t.question ?? "").slice(0, 1500).replace(/\n/g, "\n>")}`),
       );
+    const { id, choices } = asking(c, t.id),
+      about = `${t.id} ${id}`;
     blocks.push(
       t.state === "auth-required"
         ? {
             type: "actions",
-            elements: [
-              button("Approve", "approve", "primary", `${t.id} ${asking(c, t.id)}`),
-              button("Decline", "decline", "danger", `${t.id} ${asking(c, t.id)}`),
-            ],
+            elements: [press("Approve", "approve", about, "primary"), press("Decline", "decline", about, "danger")],
           }
-        : { type: "context", elements: [{ type: "mrkdwn", text: `Reply in its thread ${where(t)} to answer.` }] },
+        : {
+            type: "actions",
+            elements: [
+              ...choose(about, choices).elements,
+              press(choices.length ? "Answer in words" : "Answer", "answer", about),
+            ],
+          },
     );
+    blocks.push({
+      type: "context",
+      elements: [{ type: "mrkdwn", text: [opens(t), where(t)].filter(Boolean).join(" · ") }],
+    });
   }
   if (waiting.length > HOME_LIST) blocks.push(section(`and ${waiting.length - HOME_LIST} more`));
 
@@ -697,19 +792,16 @@ export function homeView(
       (mine(t.createdBy) || mine(thread(t)?.createdBy) || mine(t.assignee) || mine(t.lease?.holder)) &&
       pipeline.sees(c, person, t),
   );
-  blocks.push(
-    { type: "divider" },
-    header("Open work"),
-    section(
-      listed(
-        work.map(
-          (t) =>
-            `• *${t.id}* · ${stateWords(c, t)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""} · ${preview(t, 120).replace(/\s+/g, " ")}`,
-        ),
-        "_Nothing open._",
+  blocks.push({ type: "divider" }, header("Open work"));
+  for (const t of work.slice(0, HOME_LIST))
+    blocks.push({
+      ...section(
+        `*${t.id}* · ${stateWords(c, t)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""}\n${preview(t, 200).replace(/\s+/g, " ")}\n${opens(t)}`,
       ),
-    ),
-  );
+      ...(stoppable(t) && { accessory: stopButton(t) }),
+    });
+  if (!work.length) blocks.push(section("_Nothing open._"));
+  if (work.length > HOME_LIST) blocks.push(section(`and ${work.length - HOME_LIST} more`));
 
   // Only so many are listed. Those here now come first, then those started when something arrives, then the
   // ones away, the one heard from last first: a host that is here is not left out behind names that are not.
@@ -729,16 +821,47 @@ export function homeView(
       ),
     );
   }
+  const list = leads.roster(c, person, agents, link),
+    quiet = list.filter((a) => a.state === "quiet"),
+    sessions = list.filter((a) => a.state !== "quiet");
+  blocks.push({ type: "divider" }, header("Your sessions"));
+  for (const a of sessions.slice(0, HOME_LIST)) {
+    const agent = agents.find((x) => x.name === a.name);
+    const facts = [
+      a.state === "here" ? "here" : `away, last heard from ${when(a.heard)}`,
+      a.workers && `${a.workers} worker${a.workers === 1 ? "" : "s"}`,
+      a.work && a.said && `said ${when(a.said)}`,
+      a.handoff?.text.startsWith("H-") && escape(a.handoff.text),
+    ].filter(Boolean);
+    blocks.push({
+      ...section(
+        `*${a.name}*${a.project ? ` · ${escape(a.project)}` : ""}\n${a.work ? escape(a.work) : "_Has not said what it is doing yet._"}\n${facts.join(" · ")}`,
+      ),
+      ...(agent &&
+        conversations.reachable(agent) && {
+          accessory: press("Message", "write", directory.address(c, agent.name)!),
+        }),
+    });
+  }
+  if (!sessions.length)
+    blocks.push(section("_None open. A session shows here as soon as it starts in a project that takes part._"));
+  const more = [
+    sessions.length > HOME_LIST && `${sessions.length - HOME_LIST} more`,
+    quiet.length && `${quiet.length} not heard from for a day or longer`,
+  ].filter(Boolean);
+  if (more.length) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: `and ${more.join(", ")}` }] });
+
+  const machines = agents.filter((a) => a.kind !== "session" && a.kind !== "worker");
   blocks.push(
     { type: "divider" },
-    header("Your agents"),
+    header("Your machines"),
     section(
       listed(
-        agents.map(
+        machines.map(
           (a) =>
             `• \`${a.name}\` (${a.kind}${runs(a)}) · ${a.here ? "here" : a.woken ? wake.state(a.woken) : `away, last heard from ${when(a.seenAt)}`}${a.available ? " · taking work" : ""}`,
         ),
-        "_None yet. An agent appears here the first time it connects with one of your sign-ins._",
+        "_None yet. A machine appears here once `hypha-host` runs on it with one of your sign-ins._",
       ),
     ),
   );
@@ -779,7 +902,7 @@ export function homeView(
 }
 
 /** Retry each Home independently. Publishing replaces the view, and a change during a call is still due. */
-async function homes(c: Ctx, send: Send, operators: string[]): Promise<void> {
+async function homes(c: Ctx, send: Send, operators: string[], workspace: string): Promise<void> {
   for (const r of rows(c, "SELECT person FROM slack_home WHERE stale = 1 AND retry_at <= ?", c.now())) {
     const person = r.person as string;
     const current = first(
@@ -789,7 +912,7 @@ async function homes(c: Ctx, send: Send, operators: string[]): Promise<void> {
     )!;
     let hold = 0;
     try {
-      await call(send, "views.publish", { user_id: person, view: homeView(c, person, operators) });
+      await call(send, "views.publish", { user_id: person, view: homeView(c, person, operators, workspace) });
     } catch (err) {
       const next = retry(c, current, err);
       if (next) {
@@ -975,27 +1098,35 @@ export async function before(
   await channels.learn(c, read, envelope.team_id ?? "", ev.channel, ev.user);
 }
 
-/** The question a task last asked a person, as the id of the event that asked it. */
-const asking = (c: Ctx, taskId: string): number =>
-  Number(
-    first(c, "SELECT MAX(id) AS id FROM events WHERE task_id = ? AND type IN ('asked', 'gate_asked')", taskId)?.id ?? 0,
-  );
-
-/** A button on something Hypha posted. True when the press settled the question, so its buttons can be taken away. */
-export function onAction(
-  c: Ctx,
-  p: { state?: handoffs.Selections; user?: { id?: string }; actions?: { action_id?: string; value?: string }[] },
-): boolean {
+type Press = {
+  state?: handoffs.Selections;
+  user?: { id?: string };
+  actions?: { action_id?: string; value?: string }[];
+};
+/** Whether someone may stop a task can depend on who is in its channel. */
+export async function beforeAction(c: Ctx, read: channels.Read, p: Press): Promise<void> {
   const a = p.actions?.[0],
-    user = p.user?.id,
-    [id = "", asked = ""] = (a?.value ?? "").split(" ");
-  if (user && a?.value && a.action_id) handoffs.press(c, user, a.action_id, a.value, p.state);
-  if (!a || !id || !user || (a.action_id !== "approve" && a.action_id !== "decline")) return false;
-  // Buttons stay in the thread after they are used. Only those under the question now waiting count.
-  if (asking(c, id) !== Number(asked)) return false;
+    task = a?.action_id === "stop" ? tasks.get(c, a.value ?? "") : undefined;
+  if (task && p.user?.id) await pipeline.learnVisibility(c, read, p.user.id, task);
+}
+
+/** A button on something Hypha posted, or on a person's Home. True when the press settled a question or stopped a task. */
+export function onAction(c: Ctx, p: Press): boolean {
+  const a = p.actions?.[0],
+    user = p.user?.id;
+  if (!user || !a?.value || !a.action_id) return false;
+  handoffs.press(c, user, a.action_id, a.value, p.state);
+  if (a.action_id === "stop") return stopTask(c, user, tasks.get(c, a.value), `Stopped by <@${user}>.`).ok;
+  const chosen = a.action_id.startsWith("choose-");
+  if (a.action_id !== "approve" && a.action_id !== "decline" && !chosen) return false;
+  const [id = "", asked = "", n = ""] = a.value.split(" "),
+    question = asking(c, id);
+  // Buttons can stay in view after they are used. Only those under the question now waiting count.
+  if (question.id !== Number(asked)) return false;
   // The same two buttons ask an owner whether work may run on their host. There, only the owner's press counts.
-  if (tasks.get(c, id)?.gate) return routing.settle(c, id, user, a.action_id === "approve").ok;
-  return tasks.answer(c, id, `person:${user}`, a.action_id === "approve" ? "Approved." : "Declined.").ok;
+  if (tasks.get(c, id)?.gate) return !chosen && routing.settle(c, id, user, a.action_id === "approve").ok;
+  const text = chosen ? question.choices[Number(n)] : a.action_id === "approve" ? "Approved." : "Declined.";
+  return !!text && tasks.answer(c, id, `person:${user}`, text).ok;
 }
 
 /** A workspace may give the command another name (a second install beside the first). Text is written with `/hypha` and renamed on the way out. */

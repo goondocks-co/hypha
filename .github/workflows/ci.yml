@@ -167,6 +167,20 @@ jobs:
         env:
           STOPS_STORY: ${{ matrix.story }}
 
+  # A hub, a real host process and made-up people in a stand-in for Slack: what each presses and types, and what
+  # each is shown. It starts no harness. On your own machine:
+  #   cd packages/hub && bun scripts/second-person.ts
+  walks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version-file: package.json }
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/second-person.ts --no-run --debug
+        working-directory: packages/hub
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -351,7 +351,7 @@ export async function call(
     }
     case "ask_human": {
       const d = a as ToolArgs<"ask_human">;
-      return tasks.ask(c, d.task_id, me, d.epoch, d.question, d.approval ?? false);
+      return tasks.ask(c, d.task_id, me, d.epoch, d.question, d.approval ?? false, d.choices);
     }
     case "complete": {
       const d = a as ToolArgs<"complete">;

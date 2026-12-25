@@ -461,8 +461,20 @@ export const TOOLS = {
   ask_human: {
     title: "Ask a Person",
     description:
-      "Ask a person a question in the task's thread and wait for the answer in your inbox. Set approval when you need a yes before doing something.",
-    input: z.strictObject({ agent, task_id, epoch, question: z.string().min(1), approval: z.boolean().optional() }),
+      "Ask a person a question in the task's thread and wait for the answer in your inbox. Set approval when you need a yes before doing something. When the answer is one of a few, give them as choices: the person can press one, and its words are the answer.",
+    input: z.strictObject({
+      agent,
+      task_id,
+      epoch,
+      question: z.string().min(1),
+      approval: z.boolean().optional(),
+      choices: z
+        .array(z.string().trim().min(1).max(75))
+        .min(2)
+        .max(4)
+        .optional()
+        .describe("Two to four short answers, each saying by itself what it means."),
+    }),
   },
   complete: {
     title: "Complete Task",

@@ -395,8 +395,14 @@ its answer is the reply the person sees.
 - **A reply** in a task's thread answers the question it is waiting on, if there is one; the one word `stop`
   or `cancel` stops the task, waiting or not. With no question waiting, anything else is people talking to each
   other, which no agent sees.
-- **Buttons**, Approve and Decline, stand under a question that needs a yes or a no. A button answers only the
-  question it stands under; once one has settled it, the hub has Slack take the buttons away.
+- **Buttons** stand under a question that needs a yes or a no (Approve and Decline), and under one whose asker
+  named two to four answers. A button answers only the question it stands under. However the question is settled,
+  by a button, a reply, Home or the end of the task, the hub then takes the buttons away. **Stop** stands on the
+  card of a task that is not over, and Slack asks before it sends the press.
+- **Forms** open from Home: one writes to a session of the person's own, one answers a question in words. A
+  form opens straight from the press, because Slack allows three seconds for it. What was sent is answered at once,
+  so a refusal shows in the form with the text still there. A message to a session goes to one private
+  thread that the person and that session keep.
 - **`/hypha`** and its subcommands do the rest. The full list is in [using.md](using.md).
 
 The hub ignores its own posts and those of other apps by their ids: Slack does send an app its own posts.
@@ -415,8 +421,10 @@ line, and asks with ordinary buttons.
 
 ### Where a person sees everything
 
-The **Home tab** shows what is waiting on you (with the buttons for anything that needs your yes), your open
-work, your agents, and your sign-ins.
+The **Home tab** shows what is waiting on you (with its buttons), your open work, your sessions and what each is
+doing, your machines, and your sign-ins. It never notifies. In a thread, Slack tells people of a post only when it
+names them, so the hub names a person when a question is theirs to answer, when work they asked for has ended,
+and when a session answers them in their private thread. It names nobody for anything else.
 
 The **pipeline** (`/hypha pipeline` gives its address) has five read-only pages, each with a project
 picker. Board shows what needs a person, what is queued and what is working. Finished shows the last
