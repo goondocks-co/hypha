@@ -34,21 +34,24 @@ const select = (action_id: string, options: Option[], initial?: Option, placehol
   ...(options.length > 100 ? { option_groups: grouped(options) } : { options }),
   ...(initial && { initial_option: initial }),
 });
-/** Projects by their owner. Slack's list can be typed into, so a long one is still quick to search. */
+/** Projects by their owner, or in plain hundreds when there are too many owners. The list can be typed into. */
 function grouped(options: Option[]) {
+  const pages = Array.from({ length: Math.ceil(options.length / 100) }, (_, i) =>
+    options.slice(i * 100, (i + 1) * 100),
+  );
   const by = new Map<string, Option[]>();
   for (const o of options) {
     const owner = o.value.split("/")[0]!;
     by.set(owner, [...(by.get(owner) ?? []), o]);
   }
-  return [...by]
-    .flatMap(([owner, all]) =>
-      Array.from({ length: Math.ceil(all.length / 100) }, (_, i) => ({
-        label: plain(short(owner)),
-        options: all.slice(i * 100, (i + 1) * 100),
-      })),
-    )
-    .slice(0, 100);
+  const groups = [...by].flatMap(([owner, all]) =>
+    Array.from({ length: Math.ceil(all.length / 100) }, (_, i) => ({
+      label: plain(short(owner)),
+      options: all.slice(i * 100, (i + 1) * 100),
+    })),
+  );
+  if (groups.length <= 100) return groups;
+  return pages.slice(0, 100).map((all) => ({ label: plain(short(`From ${all[0]!.value}`)), options: all }));
 }
 const input = (block_id: string, label: string, element: object, hint = "", tells = false) => ({
   type: "input",
@@ -124,8 +127,9 @@ const byAddress = (c: Ctx, address: string) => {
 
 // ---------- Start work ----------
 
-const ONLY_ME = "me",
-  ANY = "any";
+// No agent, project or channel can have these names.
+const ONLY_ME = "-me",
+  ANY = "-any";
 /** How many channels a form asks Slack about. It has to be open within three seconds. */
 const PLACES = 20;
 
@@ -141,7 +145,7 @@ function near(c: Ctx, person: string, typed: string): string[] {
   const have = new Set(carried(people.agentsOf(c, person).map((n) => people.agent(c, n))).map((p) => p.toLowerCase()));
   const attached = rows(c, "SELECT channel, project FROM channel_projects ORDER BY at, rowid"),
     mine = attached.filter((r) => have.has(String(r.project).toLowerCase()));
-  const offered = rows(c, "SELECT DISTINCT channel FROM channel_hosts ORDER BY channel");
+  const offered = rows(c, "SELECT channel FROM channel_hosts UNION SELECT channel FROM channel_pools ORDER BY channel");
   return [...new Set([typed, ...[...own, ...mine, ...attached, ...offered].map((r) => String(r.channel))])]
     .filter(channels.isChannel)
     .slice(0, PLACES);
@@ -159,7 +163,10 @@ const places = (c: Ctx, person: string, typed: string) =>
 
 /** Projects there is a machine or a session of theirs for, or that a channel of theirs brings. */
 function projects(c: Ctx, person: string, open: string[]): Option[] {
-  const hosts = open.flatMap((ch) => channels.offered(c, ch).map((o) => people.agent(c, o.host)));
+  // Someone else's machine is offered to the channel, not all it carries: `visible` leaves out what is not shared.
+  const hosts = open.flatMap((ch) =>
+    channels.offered(c, ch).map((o) => directory.visible(c, person, undefined, o.host)[0]),
+  );
   const all = carried([...people.agentsOf(c, person).map((n) => people.agent(c, n)), ...hosts]);
   const by = new Map([...open.flatMap((ch) => channels.projects(c, ch)), ...all].map((p) => [p.toLowerCase(), p]));
   return [...by.values()]
@@ -230,15 +237,17 @@ function start(c: Ctx, person: string, view: Shown): Reply {
   if (!project) return wrong("project", "Choose a project.");
   if (place !== ONLY_ME && !places(c, person, typed).includes(place))
     return wrong("place", "Slack did not confirm that you and Hypha are both in that channel. Nothing was started.");
-  const channel = place === ONLY_ME ? null : place,
-    // Written the way a mention arrives, so that the card shows the words and nobody is called by them.
-    made = routing.open(c, {
-      ask: escape(text),
-      createdBy: `person:${person}`,
-      channel,
-      assignee: who === ANY ? null : who,
-      project,
-    });
+  const channel = place === ONLY_ME ? null : place;
+  // The list can be older than what is chosen beside it, and than the machine's own word.
+  if (who !== ANY && !takers(c, person, project, channel).some((o) => o.value === who))
+    return wrong("who", `${who} cannot take work on ${project} there now. Choose again. Nothing was started.`);
+  const made = routing.open(c, {
+    ask: text,
+    createdBy: `person:${person}`,
+    channel,
+    assignee: who === ANY ? null : who,
+    project,
+  });
   if (!made.ok) return wrong("who", `${made.message} Nothing was started.`);
   const t = made.task;
   if (channel)

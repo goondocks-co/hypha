@@ -97,8 +97,8 @@ describe("Start work", () => {
       expect(list(view, "project")).toEqual(["acme/app", "acme/site"]);
       expect([initial(view, "project"), initial(view, "who"), initial(view, "place")]).toEqual([
         undefined,
-        "any",
-        "me",
+        "-any",
+        "-me",
       ]);
       expect(list(view, "place")).toEqual(["Only to me", "#name-c2"]);
       expect(list(view, "who")).toEqual(["Let Hypha choose"]);
@@ -116,12 +116,23 @@ describe("Start work", () => {
         "*T-1* is offered to `studio`. Follow it in <#C2>. You are mentioned when it needs you and when it has ended.",
       );
       expect(tasks.get(c, "T-1")).toMatchObject({
-        ask: "Fix &lt;!channel&gt; &amp; go",
+        ask: "Fix <!channel> & go", // the agent gets what was typed
         project: "acme/app",
         assignee: "studio",
         channel: "C2",
         createdBy: "person:U1",
       });
+      // The list of machines may be older than the project beside it, or than the machine's own word.
+      const other = filled(view, { text: "x", project: "acme/site", who: "web-lead" });
+      expect(errors(forms.sent(c, "U1", other))).toEqual([
+        field(view, "who").block_id,
+        "web-lead cannot take work on acme/site there now. Choose again. Nothing was started.",
+      ]);
+      people.declare(c, "U1", { name: "studio", available: false });
+      expect(errors(forms.sent(c, "U1", filled(view, { text: "x", who: "studio" })))[1]).toContain(
+        "studio cannot take",
+      );
+      host(c, "studio", ["acme/app", "acme/site"]);
       expect(told(forms.sent(c, "U1", form))).toBe("This was already sent, and was done once.");
       expect(tasks.get(c, "T-2")).toBeUndefined();
 
@@ -152,7 +163,7 @@ describe("Start work", () => {
         "place",
         "Slack did not confirm that you and Hypha are both in that channel. Nothing was started.",
       ]);
-      expect(initial(await open(c, "start", "C3"), "place")).toBe("me");
+      expect(initial(await open(c, "start", "C3"), "place")).toBe("-me");
       // The channel of a project they have is asked about before those of other people's, however many there are.
       channels.command(c, "U1", "C1", "project", "remove acme/app");
       for (let i = 0; i < 40; i++) channels.command(c, "U2", `C9${i}`, "project", `add other/p${i}`);
@@ -162,12 +173,13 @@ describe("Start work", () => {
 
   it("asks the owner of a machine offered in the channel, and only there", () =>
     world(async (c) => {
-      host(c, "bens", ["acme/app"], "U2");
+      host(c, "bens", ["acme/app", "ben/private"], "U2");
       channels.command(c, "U2", "C1", "project", "add acme/app");
       channels.command(c, "U2", "C1", "offer", "bens");
       let view = await open(c, "start", "C1");
+      expect(list(view, "project")).toEqual(["acme/app"]); // what else it carries is Ben's own to know
       expect(list(view, "who")).toEqual(["Let Hypha choose", "bens · Ben’s, who is asked first"]);
-      view = await open(c, "place", "", filled(view, { place: "me" }));
+      view = await open(c, "place", "", filled(view, { place: "-me" }));
       expect(list(view, "who")).toEqual(["Let Hypha choose"]);
       const [block, why] = errors(forms.sent(c, "U1", filled(view, { text: "Run it" })));
       expect(block).toBe(field(view, "who").block_id);
@@ -193,6 +205,26 @@ describe("Start work", () => {
       expect(groups.length).toBeLessThanOrEqual(100);
       for (const g of groups) expect(g.options.length).toBeLessThanOrEqual(100);
       expect(JSON.stringify(view).length).toBeLessThan(250_000);
+      host(
+        c,
+        "studio",
+        Array.from({ length: 150 }, (_, i) => `org-${i}/app`),
+      );
+      const many = field(await open(c, "start"), "project").element.option_groups;
+      expect(many.map((g: any) => g.options.length)).toEqual([100, 50]);
+    }));
+
+  it("lists a channel that only has a pool, and one that Hypha has left no longer", () =>
+    world(async (c, at) => {
+      host(c, "studio", ["acme/app"]);
+      c.sql.exec("INSERT INTO channel_pools (channel, pool, added_by, at) VALUES ('C2', 'builders', 'U1', 0)");
+      const view = await open(c, "start");
+      expect(list(view, "place")).toEqual(["Only to me", "#name-c2"]);
+      at.now += 6 * 60_000; // Slack does not answer now, and what it said before is too old
+      await forms.learn(c, async () => ({ ok: false }), "T0", "U1", "start");
+      expect(errors(forms.sent(c, "U1", filled(view, { text: "x", project: "acme/app", place: "C2" })))[0]).toBe(
+        "place",
+      );
     }));
 });
 
@@ -326,19 +358,77 @@ describe("Home", () => {
       host(c, "studio", ["acme/app"]);
       people.declare(c, "U1", { name: "studio-lead", kind: "lead", available: true });
       for (const ask of ["One", "Two"]) tasks.create(c, { ask, createdBy: "person:U1", assignee: "studio" });
-      const shown = () =>
+      const home = () =>
         slack
           .homeView(c, "U1")
           .blocks.map((b) => b.text?.text ?? "")
           .join("\n");
-      const order = () => shown().match(/\*(web-\d+|api|T-\d)\*/g);
+      const order = () => home().match(/\*(web-\d+|api|T-\d)\*/g);
       expect(order()).toEqual(["*T-2*", "*T-1*", "*api*", "*web-2*", "*web-10*"]);
       at.now += 1000;
       session(c, "web-10");
       expect(tasks.claim(c, "T-1", "studio")).toMatchObject({ ok: true });
       expect(order()).toEqual(["*T-2*", "*T-1*", "*api*", "*web-2*", "*web-10*"]);
-      expect(shown()).toContain("`studio` (host)");
-      expect(shown()).not.toContain("studio-lead");
+      expect(home()).toContain("`studio` (host)");
+      expect(home()).not.toContain("studio-lead");
+
+      // With more than fit, what is heard of later does not push out what is listed.
+      for (let i = 0; i < 20; i++) {
+        session(c, `lead-${i}`);
+        tasks.create(c, { ask: `More ${i}`, createdBy: "person:U1", assignee: "studio" });
+      }
+      const before = order();
+      at.now += 1000;
+      session(c, "lead-19");
+      expect(tasks.claim(c, "T-2", "studio")).toMatchObject({ ok: true });
+      expect(order()).toEqual(before);
+    }));
+});
+
+describe("what a person typed", () => {
+  it("reaches the agent as it was typed, and Slack as text that calls nobody", () =>
+    world(async (c) => {
+      const texts: string[] = [];
+      const send: slack.Send = async (method, body) => {
+        if (method === "chat.postMessage") texts.push(String(body.text));
+        return { ok: true, ts: `${texts.length}.0` };
+      };
+      const say = (event: object) =>
+        slack.onEvent(c, { event_id: `E${texts.length}${Math.random()}`, api_app_id: "A1", event } as any);
+      say({
+        type: "app_mention",
+        user: "U1",
+        channel: "C1",
+        ts: "5.0",
+        text: "<@UBOT> run a &amp;&amp; b &lt; c, see <https://x.test/?a=1&amp;b=2|this> &lt;!channel&gt;",
+      });
+      expect(tasks.get(c, "T-1")!.ask).toBe("run a && b < c, see <https://x.test/?a=1&b=2|this> <!channel>");
+      const { epoch } = tasks.claim(c, "T-1", "studio") as any;
+      await slack.project(c, send);
+      expect(texts[0]).toBe("T-1: run a &amp;&amp; b &lt; c, see <https://x.test/?a=1&amp;b=2|this> &lt;!channel&gt;");
+      tasks.ask(c, "T-1", "studio", epoch, "Which?");
+      say({ type: "message", user: "U1", channel: "C1", ts: "6.0", thread_ts: "1.0", text: "x &lt; y" });
+      expect(tasks.inbox(c, "studio").at(-1)).toMatchObject({ kind: "answer", body: { text: "x < y" } });
+    }));
+
+  it("says an answer in the thread after all when its question is gone", () =>
+    world(async (c) => {
+      const texts: string[] = [];
+      const send: slack.Send = async (method, body) => {
+        if (method === "chat.update" && String(body.text).includes("asks:"))
+          return { ok: false, error: "message_not_found" };
+        if (method === "chat.postMessage") texts.push(String(body.text));
+        return { ok: true, ts: `${texts.length}.0` };
+      };
+      tasks.create(c, { ask: "One", createdBy: "person:U1" });
+      const { epoch } = tasks.claim(c, "T-1", "studio") as any;
+      tasks.ask(c, "T-1", "studio", epoch, "Which?", false, ["A", "B"]);
+      await slack.project(c, send);
+      const id = c.sql.exec("SELECT MAX(id) AS id FROM events WHERE type = 'asked'").one().id;
+      slack.onAction(c, { user: { id: "U1" }, actions: [{ action_id: "choose-0", value: `T-1 ${id} 0` }] });
+      await slack.project(c, send);
+      await slack.project(c, send);
+      expect(texts.filter((x) => x.includes("answered"))).toEqual(["<@U1> answered: A"]);
     }));
 });
 
@@ -451,6 +541,29 @@ describe("over the wire", () => {
     await press({ type: "home", id: "V2" });
     await expect.poll(() => views.length).toBe(3);
     expect([views[2]!.method, views[2]!.params.get("trigger_id")]).toEqual(["views.open", "t2"]);
+
+    // Choices made quickly after each other: whatever Slack takes last is what was chosen last.
+    const choose = (project: string) =>
+      signed(
+        "/slack/interactive",
+        new URLSearchParams({
+          payload: JSON.stringify({
+            type: "block_actions",
+            team: { id: team },
+            user: { id: "U1" },
+            container: { type: "view" },
+            actions: [{ action_id: "project" }],
+            state: { values: { project: { project: { selected_option: { value: project } } } } },
+            view: { type: "modal", id: "V3", callback_id: "start", private_metadata: "" },
+          }),
+        }),
+      );
+    for (const project of ["acme/site", "acme/docs", "acme/app"]) await choose(project);
+    const last = () => JSON.parse(views.at(-1)!.params.get("view")!);
+    await expect
+      .poll(() => views.at(-1)!.params.get("view_id") === "V3" && initial(last(), "project"))
+      .toBe("acme/app");
+    expect(list(last(), "who")).toContain("studio");
 
     takes = false;
     expect(JSON.parse(await command()).text).toContain("*Here now*");

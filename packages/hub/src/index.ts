@@ -58,7 +58,9 @@ export default {
         if (p.type === "block_actions" && p.team?.id) {
           const { user, actions, state, trigger_id, container } = p,
             // Home is a view as well. Only a form that is open can be changed by what is pressed in it.
-            view = p.view?.type === "modal" ? p.view : undefined;
+            // What stands in it comes in the view, and in a newer payload beside it.
+            values = { ...p.view?.state?.values, ...state?.values },
+            view = p.view?.type === "modal" ? { ...p.view, state: { values } } : undefined;
           await env.HUB.getByName(p.team.id).slackAction(
             { user, actions, state, trigger_id, container: { type: container?.type }, ...(view && { view }) },
             p.trigger_id || (await sha256(body)),

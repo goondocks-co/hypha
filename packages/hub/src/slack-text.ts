@@ -2,6 +2,24 @@
 // element it displays them literally, so an ampersand there must stay an ampersand.
 export const escape = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
+/** What a person typed. Slack sends `<`, `>` and `&` encoded, and an agent has to get the characters themselves. */
+export const typed = (s: string) => s.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+const LINK = /<(?:(?:https?|mailto|tel):[^<>\s|]+|[@#][A-Z][A-Z0-9]+)(?:\|[^<>]*)?>/g;
+/** Someone's words in a Slack message: links, people and channels stay what they are, and nothing else is a command. */
+export function shown(s: string) {
+  // Work from before this was kept as typed has its characters encoded already.
+  const safe = (part: string) => escape(typed(part));
+  let out = "",
+    at = 0;
+  for (const m of s.matchAll(LINK)) {
+    out += safe(s.slice(at, m.index)) + `<${safe(m[0].slice(1, -1))}>`;
+    at = m.index + m[0].length;
+  }
+  return out + safe(s.slice(at));
+}
+/** Cut to what a block takes, and not through an encoded character. */
+export const cut = (s: string, most: number) => (s.length > most ? s.slice(0, most).replace(/&[a-z]{0,3}$/, "") : s);
+
 /** A time as Slack shows it to each reader, in their own time zone. */
 export const when = (ms: number) =>
   `<!date^${Math.floor(ms / 1000)}^{date_short_pretty} at {time}|${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC>`;

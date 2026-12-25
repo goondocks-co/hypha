@@ -5,7 +5,7 @@
 import { hex, isTerminal, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
-import { richText, escape, when } from "./slack-text";
+import { cut, richText, escape, shown as words, typed, when } from "./slack-text";
 import { asking, begin, byName } from "./forms";
 import * as handoffs from "./handoffs";
 import * as conversations from "./conversations";
@@ -92,7 +92,7 @@ const runs = (a: people.Agent): string => {
 
 function preview(t: Task, length: number) {
   const text = t.ask.slice(0, length);
-  return t.checkpoint ? escape(text) : text;
+  return t.checkpoint ? escape(text) : words(text);
 }
 
 const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
@@ -126,7 +126,12 @@ function card(c: Ctx, t: Task): Record<string, unknown>[] {
   // Reserve two of the fifty blocks for the context and the button. The task itself always keeps the full ask.
   const body = t.checkpoint
     ? richText([`${t.id} · ${stateWords(c, t)}`, t.ask]).slice(0, 48)
-    : [{ type: "section", text: { type: "mrkdwn", text: `*${t.id}* · ${stateWords(c, t)}\n${t.ask.slice(0, 2800)}` } }];
+    : [
+        {
+          type: "section",
+          text: { type: "mrkdwn", text: `*${t.id}* · ${stateWords(c, t)}\n${cut(words(t.ask), 2800)}` },
+        },
+      ];
   return [
     ...body,
     {
@@ -607,8 +612,7 @@ async function settle(c: Ctx, send: Send, t: Task): Promise<void> {
     !e || e.type === "claimed"
       ? "This question no longer waits: the work was taken up again without an answer."
       : e.type === "answered"
-        ? // What came from the thread is in Slack's own writing already.
-          `${by}: ${d.inThread ? String(d.text).slice(0, ANSWER_SHOWN) : escape(String(d.text).slice(0, ANSWER_SHOWN))}`
+        ? `${by}: ${(d.inThread ? words : escape)(String(d.text).slice(0, ANSWER_SHOWN))}`
         : e.type === "gate_answered"
           ? `${by} said yes.`
           : e.type === "rejected"
@@ -624,6 +628,16 @@ async function settle(c: Ctx, send: Send, t: Task): Promise<void> {
     });
   } catch (err) {
     if (!NO_EDIT.test(String(err))) throw err;
+    // The answer was to stand under the question (line). With no question to write under, it gets its own message.
+    const th = first(c, "SELECT channel, thread_ts FROM slack_threads WHERE context_id = ?", t.contextId);
+    if (e?.type === "answered" && !d.inThread && String(d.text).length <= ANSWER_SHOWN && th?.thread_ts)
+      await call(send, "chat.postMessage", {
+        channel: th.channel,
+        thread_ts: th.thread_ts,
+        text: `${t.id === t.contextId ? "" : `*${t.id}* `}${by} answered: ${escape(String(d.text))}`,
+      }).catch((again) => {
+        if (!GONE.test(String(again))) throw again;
+      });
   }
   c.sql.exec("DELETE FROM meta WHERE k = ?", "asked:" + t.id);
 }
@@ -858,7 +872,7 @@ export function homeView(
       pipeline.sees(c, person, t),
   );
   blocks.push({ type: "divider" }, header("Open work"));
-  for (const t of work.slice(0, HOME_LIST).sort((a, b) => byName(b.id, a.id)))
+  for (const t of work.sort((a, b) => byName(b.id, a.id)).slice(0, HOME_LIST))
     blocks.push({
       ...section(
         `*${t.id}* · ${stateWords(c, t)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""}\n${preview(t, 200).replace(/\s+/g, " ")}\n${opens(t)}`,
@@ -888,7 +902,8 @@ export function homeView(
   }
   const list = leads.roster(c, person, agents, link),
     quiet = list.filter((a) => a.state === "quiet"),
-    sessions = list.filter((a) => a.state !== "quiet");
+    here = list.filter((a) => a.state === "here").sort((a, b) => byName(a.name, b.name)),
+    sessions = [...here, ...list.filter((a) => a.state === "away")];
   blocks.push({ type: "divider" }, header("Your sessions"));
   for (const a of sessions.slice(0, HOME_LIST).sort((a, b) => byName(a.name, b.name))) {
     const agent = agents.find((x) => x.name === a.name);
@@ -1024,10 +1039,7 @@ const threadTask = (c: Ctx, channel: string, threadTs: string): Task | undefined
   return tasks.get(c, (waiting?.id ?? th.context_id) as string);
 };
 
-const requestText = (ev: Record<string, any>) =>
-  String(ev.text ?? "")
-    .replace(/<@[A-Z0-9]+>/g, "")
-    .trim();
+const requestText = (ev: Record<string, any>) => typed(String(ev.text ?? "").replace(/<@[A-Z0-9]+>/g, "")).trim();
 const destination = (text: string) => text.match(/^([a-z][a-z0-9-]{1,39})\s*([:,])\s+([\s\S]+)$/i);
 
 /** One delivery from Slack's Events API. Slack sends again when it gets no quick answer, so each is handled once. */
@@ -1067,7 +1079,7 @@ export function onEvent(
       // A reply that mentions the app can arrive as both a message and a mention.
       if (ev.ts && seen(c, `reply:${ev.channel}:${ev.ts}`)) return;
       if (String(ev.text ?? "").trim())
-        conversations.reply(c, String(conversation.context_id), ev.user, String(ev.text));
+        conversations.reply(c, String(conversation.context_id), ev.user, typed(String(ev.text)));
       return;
     }
     const t = threadTask(c, ev.channel, ev.thread_ts);

@@ -16,6 +16,7 @@ release they lead to.
 - Home keeps its order while things happen, so a button no longer moves as you reach for it. It shows each machine once,
   and your sign-ins in one line with their details behind a button.
 - A thread says an answer and a stop once, not twice.
+- An agent gets what you typed in Slack as you typed it: `&&` and `<` no longer arrive as `&amp;&amp;` and `&lt;`.
 - A session that never answered a request to move is not shown as waiting for longer than a day.
 
 ## v0.21.1 — 2026-12-25

@@ -446,6 +446,21 @@ export class Hub extends DurableObject<Env> {
     }
   }
 
+  /** Presses inside one open form, one after another. Each carries all that stands in the form, so only the last counts. */
+  private pressed = new Map<string, { last: object; before: Promise<void> }>();
+  private inTurn(id: string, change: () => Promise<void>): Promise<void> {
+    const mine = {},
+      before = this.pressed.get(id)?.before ?? Promise.resolve();
+    const done = before
+      .then(() => (this.pressed.get(id)?.last === mine ? change() : undefined))
+      .catch((e) => console.error("form", String(e)))
+      .then(() => {
+        if (this.pressed.get(id)?.last === mine) this.pressed.delete(id);
+      });
+    this.pressed.set(id, { last: mine, before: done });
+    return done;
+  }
+
   async slackAction(payload: SlackAction, delivery: string, workspace = "") {
     await this.begin();
     // A form has to be opened within three seconds of the press, so it does not wait its turn.
@@ -454,12 +469,12 @@ export class Hub extends DurableObject<Env> {
       action = a?.action_id ?? "";
     if (user && forms.isForm(action)) {
       const at = payload.view;
-      const open = async () => {
+      const open = async (id?: string) => {
         await this.learnForm(workspace, user, action, at?.private_metadata || a?.value);
         const view = forms.opens(this.c, user, action, a?.value ?? "", at);
-        if (view) await this.showForm(view, at?.id ? { view_id: at.id } : { trigger_id: payload.trigger_id ?? "" });
+        if (view) await this.showForm(view, id ? { view_id: id } : { trigger_id: payload.trigger_id ?? "" });
       };
-      this.ctx.waitUntil(open());
+      this.ctx.waitUntil(at?.id ? this.inTurn(at.id, () => open(at.id)) : open());
       return;
     }
     await this.acceptSlack(`action:${delivery}`, { action: payload });

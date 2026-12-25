@@ -134,7 +134,7 @@ const looked = new WeakMap<Ctx, Map<string, { at: number; name: string; member: 
 export async function learnName(c: Ctx, read: Read, channel: string): Promise<void> {
   const kept = looked.get(c) ?? new Map();
   looked.set(c, kept);
-  if (c.now() - (kept.get(channel)?.at ?? -Infinity) <= PERSON_FRESH_MS) return;
+  if (named(c, channel)) return;
   const r = await read("conversations.info", { channel }).catch(() => ({ ok: false }) as Record<string, any>);
   if (r.ok && r.channel)
     kept.set(channel, {
@@ -143,7 +143,10 @@ export async function learnName(c: Ctx, read: Read, channel: string): Promise<vo
       member: r.channel.is_member === true && !r.channel.is_archived,
     });
 }
-export const named = (c: Ctx, channel: string) => looked.get(c)?.get(channel);
+export function named(c: Ctx, channel: string) {
+  const kept = looked.get(c)?.get(channel);
+  return kept && c.now() - kept.at <= MEMBERS_FRESH_MS ? kept : undefined;
+}
 
 /** Is this person in the channel, by a reading that is still fresh? Not known counts as no. */
 export function inChannel(c: Ctx, channel: string, person: string): boolean {
