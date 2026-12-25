@@ -377,16 +377,21 @@ jobs:
       - name: Checksums
         run: cd release-files && sha256sum hypha-host-* > SHA256SUMS && cat SHA256SUMS
       - name: Write the release's page
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # A tag sort that knows versions: a release ranks above its own pre-releases.
           SORT=(-c versionsort.suffix=-alpha -c versionsort.suffix=-beta -c versionsort.suffix=-rc)
+          # Only what was published counts: a tag whose release was refused has no page, and nobody has it.
+          PUBLISHED=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name')
+          published() { grep -Fxf <(echo "$PUBLISHED"); }
           # A release is compared with the release before it, so its list covers everything since then and not
           # only since its last release candidate. A pre-release is compared with the tag before it of any kind.
           if [ "$PRERELEASE" = true ]; then
-            PREVIOUS=$(git "${SORT[@]}" tag --list 'v*' --sort=-version:refname | grep -Fxv "$TAG" | head -1 || true)
+            PREVIOUS=$(git "${SORT[@]}" tag --list 'v*' --sort=-version:refname | grep -Fxv "$TAG" | published | head -1 || true)
           else
-            PREVIOUS=$(git "${SORT[@]}" tag --list 'v*' --sort=-version:refname | grep -Fxv "$TAG" | grep -Ev -- '-(alpha|beta|rc)\.' | head -1 || true)
+            PREVIOUS=$(git "${SORT[@]}" tag --list 'v*' --sort=-version:refname | grep -Fxv "$TAG" | published | grep -Ev -- '-(alpha|beta|rc)\.' | head -1 || true)
           fi
           # `git log -n`, not `| head`: with pipefail, head closing the pipe would fail the step.
           if [ -n "$PREVIOUS" ]; then
