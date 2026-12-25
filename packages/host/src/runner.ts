@@ -1803,9 +1803,10 @@ async function runTurns(
         if (!tries) had = last;
         else if (last > had) return { ok: true };
         tries++;
-        // A hub from before choices would refuse them. There the question stands in words alone.
-        const offers = choices && (await s.hub.takes?.("ask_human", "choices"));
-        return await s.hub.call("ask_human", { ...held, question, ...(offers && { choices }) });
+        // A hub from before choices would refuse them. There the question names them in words.
+        if (choices && !(await s.hub.takes?.("ask_human", "choices")))
+          return await s.hub.call("ask_human", { ...held, question: `${question}\n${choices.join(" / ")}` });
+        return await s.hub.call("ask_human", { ...held, question, ...(choices && { choices }) });
       });
       if (stopped()) break;
       // "Already waiting for an answer" to a second try is the first one, heard.

@@ -613,6 +613,84 @@ describe("controls", () => {
       expect(press(c, "stop", "T-1")).toBe(false);
     }));
 
+  it("keeps trying to take a settled question's buttons away, and says what settled that question", () =>
+    world(async ({ c, calls, send }) => {
+      slack.onEvent(c, mention("E1", "fix the build"));
+      const { epoch } = tasks.claim(c, "T-1", "host-a") as any;
+      tasks.ask(c, "T-1", "host-a", epoch, "Which?", false, ["One", "Two"]);
+      await slack.project(c, send);
+      const question = calls.find((x) => String(x.body.text).includes("asks: Which?"))!.body.text;
+      press(c, "choose-0", `T-1 ${asking(c, "T-1")} 0`);
+      const edits: any[] = [];
+      let error: string | null = "internal_error";
+      const flaky: slack.Send = async (method, body) => {
+        if (method !== "chat.update" || body.text !== question) return send(method, body);
+        if (error) return { ok: false, error };
+        edits.push(body);
+        return { ok: true };
+      };
+      await slack.project(c, flaky);
+      const said = () => texts(calls).filter((x) => x === "<@U1> answered: One").length;
+      expect([edits.length, said()]).toEqual([0, 1]);
+      tasks.complete(c, "T-1", "host-a", epoch, "completed", "Done.");
+      error = null;
+      await slack.project(later(c, 60_000), flaky);
+      expect(edits).toHaveLength(1);
+      expect(buttons(edits[0].blocks)).toEqual([]);
+      expect(edits[0].blocks.at(-1).elements[0].text).toBe("<@U1>: One"); // not "ended before an answer"
+      expect(said()).toBe(1);
+      expect(texts(calls).at(-1)).toBe("<@U1> done (`host-a`): Done.");
+
+      // A question somebody deleted holds nothing up.
+      slack.onEvent(c, mention("E2", "and this", { ts: "51.0" }));
+      const again = (tasks.claim(c, "T-2", "host-a") as any).epoch;
+      tasks.ask(c, "T-2", "host-a", again, "Which?", false, ["One", "Two"]);
+      await slack.project(later(c, 60_000), send);
+      expect(c.sql.exec("SELECT k FROM meta WHERE k LIKE 'asked:%'").toArray()).toEqual([{ k: "asked:T-2" }]);
+      expect(press(c, "choose-1", `T-2 ${asking(c, "T-2")} 1`)).toBe(true);
+      error = "message_not_found";
+      await slack.project(later(c, 60_000), flaky);
+      expect(c.sql.exec("SELECT k FROM meta WHERE k LIKE 'asked:%'").toArray()).toEqual([]);
+      expect(c.sql.exec("SELECT event_id FROM slack_outbox").toArray()).toEqual([]);
+    }));
+
+  it("names the person whose work somebody else stopped, and always in Hypha's own words", () =>
+    world(async ({ c, calls, send }) => {
+      const run = async (id: string, stop: string | null, result: string) => {
+        slack.onEvent(c, mention(`E-${id}`, "fix the build", { ts: `${id.slice(2)}.0` }));
+        const { epoch } = tasks.claim(c, id, "host-a") as any;
+        if (stop) tasks.stop(c, id, `person:${stop}`, "Stopped.");
+        tasks.complete(c, id, "host-a", epoch, stop ? "canceled" : "completed", result);
+        await slack.project(c, send);
+        return texts(calls).at(-1);
+      };
+      expect(await run("T-1", "U1", "Stopped.")).toBe("stopped (`host-a`): Stopped.");
+      expect(await run("T-2", "U2", "Stopped.")).toBe("<@U1> stopped (`host-a`): Stopped.");
+      expect(await run("T-3", null, "Ask <@U1>.")).toMatch(/^<@U1> done \(`host-a`\): /);
+    }));
+
+  it("takes nothing from an old Home of someone who may no longer see the task", () =>
+    world(async ({ c }) => {
+      session(c, "web-lead");
+      const t = tasks.create(c, { ask: "Fix it", createdBy: "agent:web-lead" });
+      if (!t.ok) throw new Error(t.message);
+      const { epoch } = tasks.claim(c, "T-1", "host-z") as any;
+      tasks.ask(c, "T-1", "host-z", epoch, "Which?", false, ["One", "Two"]);
+      const about = `T-1 ${asking(c, "T-1")}`;
+      const onHome = (user: string) =>
+        slack.onAction(c, {
+          user: { id: user },
+          container: { type: "view" },
+          actions: [{ action_id: "choose-0", value: `${about} 0` }],
+        });
+      expect(forms.opens(c, "U9", "answer", about)).not.toHaveProperty("callback_id");
+      expect(forms.sent(c, "U9", typed(about, "answer", "Mine"))).toMatchObject({ response_action: "errors" });
+      expect(onHome("U9")).toBe(false);
+      expect(tasks.get(c, "T-1")!.state).toBe("input-required");
+      expect(forms.opens(c, "U1", "answer", about)).toHaveProperty("callback_id");
+      expect(onHome("U1")).toBe(true);
+    }));
+
   it("keeps a full Home within the hundred blocks and three thousand characters Slack takes", () =>
     world(async ({ c }) => {
       const long = "Words & <more>. ".repeat(300);

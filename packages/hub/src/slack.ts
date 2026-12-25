@@ -265,10 +265,25 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
     case "failed":
     case "canceled":
     case "rejected": {
-      // Whoever asked for the work is told that it is over, unless they ended it.
-      const news = t.id === t.contextId && t.createdBy.startsWith("person:") && e.type !== "canceled";
-      const named = String(d.result ?? "").includes(you.trim());
-      const lead = `${news && !named && e.actor !== t.createdBy ? you : ""}${sub}${STATE_WORDS[e.type]}`;
+      // Whoever asked for the work is told that it is over, unless they ended it. A holder reports a stop that
+      // someone else asked for, so who asked is looked up.
+      const stop =
+        e.type === "canceled" &&
+        first(
+          c,
+          "SELECT actor FROM events WHERE task_id = ? AND type = 'stop_requested' AND id < ? ORDER BY id DESC LIMIT 1",
+          t.id,
+          e.id,
+        );
+      const news =
+        t.id === t.contextId && t.createdBy.startsWith("person:") && (stop ? stop.actor : e.actor) !== t.createdBy;
+      // The hub's own reasons may name them already.
+      const named =
+        e.actor === "hub" &&
+        String(d.result ?? "")
+          .slice(0, 2900)
+          .includes(you.trim());
+      const lead = `${news && !named ? you : ""}${sub}${STATE_WORDS[e.type]}`;
       // The hub's own reasons are short and name people the way Slack does. A result is an agent's, and may be long.
       return e.actor === "hub"
         ? { text: `${lead}: ${String(d.result ?? "").slice(0, 2900)}` }
@@ -540,32 +555,53 @@ function rememberDM(c: Ctx, person: string, channel: string): void {
 }
 
 /** What ends the wait for an answer. */
-const SETTLES = new Set(["answered", "gate_answered", "completed", "failed", "canceled", "rejected"]);
-/** The buttons under a question go once it is settled. They would do nothing, and look as if they did. */
-async function settle(c: Ctx, send: Send, t: Task, e: TaskEvent): Promise<void> {
+const SETTLES = ["answered", "gate_answered", "completed", "failed", "canceled", "rejected"];
+/** Slack will never take this edit: the message is gone, or can no longer be changed. */
+const NO_EDIT = /message_not_found|cant_update_message|edit_window_closed|is_inactive/;
+/**
+ * The buttons under a question go once it is settled. They would do nothing, and look as if they did. The question
+ * is kept until Slack has taken the edit, and a refusal goes to the thread's own retries (project).
+ */
+async function settle(c: Ctx, send: Send, t: Task): Promise<void> {
   const kept = first(c, "SELECT v FROM meta WHERE k = ?", "asked:" + t.id);
   if (!kept) return;
-  const { blocks, ...message } = JSON.parse(String(kept.v)) as { blocks: Record<string, unknown>[] };
+  const { asked, blocks, ...message } = JSON.parse(String(kept.v)) as {
+    asked: number;
+    blocks: Record<string, unknown>[];
+  };
+  // By what settled this question, which a retry may come to only after later events.
+  const e = first(
+    c,
+    `SELECT type, actor, data FROM events WHERE task_id = ? AND id > ?
+    AND type IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT 1`,
+    t.id,
+    asked,
+    JSON.stringify(SETTLES),
+  );
+  if (!e) return;
+  const d = JSON.parse(String(e.data)),
+    by = who(e.actor as Actor);
   const how =
     e.type === "answered"
       ? // What came from the thread is in Slack's own writing already.
-        `${who(e.actor)}: ${e.data.inThread ? String(e.data.text).slice(0, 300) : escape(String(e.data.text).slice(0, 300))}`
+        `${by}: ${d.inThread ? String(d.text).slice(0, 300) : escape(String(d.text).slice(0, 300))}`
       : e.type === "gate_answered"
-        ? `${who(e.actor)} said yes.`
+        ? `${by} said yes.`
         : e.type === "rejected"
-          ? String(e.data.result ?? "").slice(0, 300)
+          ? String(d.result ?? "").slice(0, 300)
           : `${t.id} ended before an answer.`;
+  try {
+    await call(send, "chat.update", {
+      ...message,
+      blocks: [
+        ...blocks.filter((b) => b.type !== "actions"),
+        { type: "context", elements: [{ type: "mrkdwn", text: how }] },
+      ],
+    });
+  } catch (err) {
+    if (!NO_EDIT.test(String(err))) throw err;
+  }
   c.sql.exec("DELETE FROM meta WHERE k = ?", "asked:" + t.id);
-  await call(send, "chat.update", {
-    ...message,
-    blocks: [
-      ...blocks.filter((b) => b.type !== "actions"),
-      { type: "context", elements: [{ type: "mrkdwn", text: how }] },
-    ],
-  }).catch((err) => {
-    holdThread(c, t.contextId, err);
-    console.error("question", String(err));
-  });
 }
 
 /** In a thread that a person keeps with one session of theirs, what the session writes is for that person. */
@@ -654,7 +690,6 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
           2900,
           e.actor.startsWith("agent:T-") || !!e.data.form,
         );
-  if (t && SETTLES.has(e.type)) await settle(c, send, t, e);
   const posted =
     l &&
     (await post(
@@ -665,12 +700,15 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
       meta,
     ));
   // Kept until the question is settled, wherever that happens: here, on Home or by the task's end.
-  if (t && posted && (e.type === "asked" || e.type === "gate_asked") && l.blocks?.some((b) => b.type === "actions"))
-    c.sql.exec(
-      "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
-      "asked:" + t.id,
-      JSON.stringify({ channel: posted.channel, ts: posted.ts, ...l }),
-    );
+  if (t && (e.type === "asked" || e.type === "gate_asked")) {
+    if (posted && l.blocks?.some((b) => b.type === "actions"))
+      c.sql.exec(
+        "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
+        "asked:" + t.id,
+        JSON.stringify({ asked: e.id, channel: posted.channel, ts: posted.ts, ...l }),
+      );
+    else c.sql.exec("DELETE FROM meta WHERE k = ?", "asked:" + t.id);
+  }
   // The card follows the root task's state. A failure here is not worth holding the thread up for.
   if (t && t.id === context && e.type !== "post" && e.type !== "message") {
     await call(send, "chat.update", {
@@ -683,6 +721,7 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
       console.error("card", String(err));
     });
   }
+  if (t && SETTLES.includes(e.type)) await settle(c, send, t);
 }
 
 // ---------- out: a person's Home tab ----------
@@ -1102,6 +1141,8 @@ type Press = {
   state?: handoffs.Selections;
   user?: { id?: string };
   actions?: { action_id?: string; value?: string }[];
+  /** Where the button stands: a `message`, or a `view`, which is a person's Home. */
+  container?: { type?: string };
 };
 /** Whether someone may stop a task can depend on who is in its channel. */
 export async function beforeAction(c: Ctx, read: channels.Read, p: Press): Promise<void> {
@@ -1123,8 +1164,11 @@ export function onAction(c: Ctx, p: Press): boolean {
     question = asking(c, id);
   // Buttons can stay in view after they are used. Only those under the question now waiting count.
   if (question.id !== Number(asked)) return false;
+  // Slack shows a thread's buttons to those who can read it. A Home may be older than what its person may see now.
+  const about = tasks.get(c, id);
+  if (p.container?.type === "view" && !(about && pipeline.sees(c, user, about))) return false;
   // The same two buttons ask an owner whether work may run on their host. There, only the owner's press counts.
-  if (tasks.get(c, id)?.gate) return !chosen && routing.settle(c, id, user, a.action_id === "approve").ok;
+  if (about?.gate) return !chosen && routing.settle(c, id, user, a.action_id === "approve").ok;
   const text = chosen ? question.choices[Number(n)] : a.action_id === "approve" ? "Approved." : "Declined.";
   return !!text && tasks.answer(c, id, `person:${user}`, text).ok;
 }

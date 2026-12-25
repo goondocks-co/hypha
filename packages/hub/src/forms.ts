@@ -4,6 +4,7 @@ import * as conversations from "./conversations";
 import { first, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as people from "./people";
+import * as pipeline from "./pipeline";
 import { escape } from "./slack-text";
 import * as tasks from "./tasks";
 
@@ -47,9 +48,12 @@ export const asking = (c: Ctx, taskId: string): { id: number; choices: string[] 
   );
   return { id: Number(r?.id ?? 0), choices: r ? (JSON.parse(String(r.data)).choices ?? []) : [] };
 };
-const waitsFor = (c: Ctx, id: string, asked: string | undefined) => {
+/** The task a form on a person's Home is about, while it still waits for that answer and is still theirs to see. */
+const waitsFor = (c: Ctx, person: string, id: string, asked: string | undefined) => {
   const t = tasks.get(c, id);
-  return t?.state === "input-required" && asking(c, id).id === Number(asked) ? t : undefined;
+  return t?.state === "input-required" && asking(c, id).id === Number(asked) && pipeline.sees(c, person, t)
+    ? t
+    : undefined;
 };
 const byAddress = (c: Ctx, address: string) => {
   const name = first(c, "SELECT name FROM directory WHERE address = ?", address)?.name;
@@ -75,7 +79,7 @@ export function opens(c: Ctx, person: string, action: string, value: string): Vi
   }
   if (action === "answer") {
     const [id = "", asked] = value.split(" "),
-      t = waitsFor(c, id, asked);
+      t = waitsFor(c, person, id, asked);
     if (!t) return note("Answer", "That question has been answered, or its task has ended.");
     return form(
       "answer",
@@ -116,7 +120,7 @@ export function sent(
   }
   if (view.callback_id === "answer") {
     const [id = "", asked] = about.split(" ");
-    if (!waitsFor(c, id, asked)) return wrong("That question has been answered, or its task has ended.");
+    if (!waitsFor(c, person, id, asked)) return wrong("That question has been answered, or its task has ended.");
     tasks.answer(c, id, `person:${person}`, text);
   }
   return null;

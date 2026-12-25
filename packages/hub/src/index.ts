@@ -56,9 +56,9 @@ export default {
           return reply ? Response.json(reply) : new Response("");
         }
         if (p.type === "block_actions" && p.team?.id) {
-          const { user, actions, state, trigger_id } = p;
+          const { user, actions, state, trigger_id, container } = p;
           await env.HUB.getByName(p.team.id).slackAction(
-            { user, actions, state, trigger_id },
+            { user, actions, state, trigger_id, container: { type: container?.type } },
             p.trigger_id || (await sha256(body)),
           );
         }

@@ -203,14 +203,15 @@ const interact = async (user: string, payload: Record<string, unknown>): Promise
   const said = await r.text();
   return said ? JSON.parse(said) : null;
 };
-const click = (user: string, button: any) => interact(user, { type: "block_actions", actions: [button] });
+const click = (user: string, button: any, on: "message" | "view" = "message") =>
+  interact(user, { type: "block_actions", actions: [button], container: { type: on } });
 /** Every button in what Slack was given to show, whether in a row or beside a line. */
 const buttons = (blocks: any[]): any[] =>
   blocks.flatMap((x) => [...(x.type === "actions" ? x.elements : []), ...(x.accessory ? [x.accessory] : [])]);
 /** Open the form behind a button, write in it and send it, as a person does. */
 async function fill(user: string, button: any, text: string): Promise<any> {
   const from = slack.calls.length;
-  await click(user, button);
+  await click(user, button, "view");
   const opened = await until(`the form behind ${button.text.text}`, () =>
     slack.calls.slice(from).find((x) => x.method === "views.open"),
   );
@@ -321,10 +322,16 @@ writeFileSync(
 writeFileSync(join(home, "token"), `${await signIn(A, HOST)}\n`, { mode: 0o600 });
 chmodSync(join(home, "token"), 0o600);
 writeFileSync(join(home, "url"), `${HUB}\n`, { mode: 0o600 });
+// Without the case that starts one, no harness is needed, but the host only takes work when it finds one. So it
+// finds a stand-in, and the cases go the same way on a machine that has none.
+const bin = join(tmp, "bin");
+mkdirSync(bin);
+if (flags.includes("--no-run"))
+  writeFileSync(join(bin, "claude"), '#!/bin/sh\necho "2.1.0 (Claude Code)"\n', { mode: 0o755 });
 const hostLog = Bun.file(join(tmp, "host.log"));
 const hostProcess = Bun.spawn([process.execPath, hostMain, "run"], {
   env: {
-    PATH: process.env.PATH ?? "",
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
     HOME: process.env.HOME ?? "",
     USER: process.env.USER ?? "",
     LANG: process.env.LANG ?? "",
@@ -734,7 +741,7 @@ await check(
     const merge = await until("the same choice on Home", () =>
       buttons(homeOf(A)).find((x) => x.text.text === "Merge" && x.value.startsWith(`${k.id} `)),
     );
-    await click(A, merge);
+    await click(A, merge, "view");
     await until("the answer to arrive", async () =>
       (await heard()).some((i) => i.kind === "answer" && i.body.text === "Merge"),
     );

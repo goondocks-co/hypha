@@ -516,7 +516,7 @@ describe("a task on a host", () => {
 
   it.each([
     ["offers a question's answers where the hub takes them", true],
-    ["asks in words alone where the hub knows no answers to offer", false],
+    ["names them in the question where the hub takes none", false],
   ])("%s", async (_, knows) => {
     const d = harness([
       "printf '%s\\n' 'SAY VERDICT: blocked\\nQUESTION: Tabs or spaces?\\nCHOICES: Tabs | Spaces'",
@@ -532,7 +532,9 @@ describe("a task on a host", () => {
     const w = world(d, h);
     const r = run(w.settings, "T-1");
     expect((await r.done).ended).toBe("completed");
-    expect(of("ask_human").map((a) => a.choices)).toEqual([knows ? ["Tabs", "Spaces"] : undefined]);
+    expect(of("ask_human").map((a) => [a.question, a.choices])).toEqual([
+      knows ? ["Tabs or spaces?", ["Tabs", "Spaces"]] : ["Tabs or spaces?\nTabs / Spaces", undefined],
+    ]);
     expect(heldRefused()).toHaveLength(knows ? 1 : 0); // the oldest hub is never sent them
   });
 
