@@ -59,7 +59,7 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.20.4 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.21.0 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -74,7 +74,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.20.4" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.21.0" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -978,15 +978,17 @@ up to two hours while the session stays open. A refusal stops renewal. After ren
 claim expires within half an hour, unless the task waits for a person or for a task opened under it. The timing settings below also apply to Codex. Codex limits each
 background hook to 7,500 seconds in this plugin.
 
-**Updating.** The plugin you get is the newest release's, as with Claude Code: the marketplace names that
-release's tag, and the plugin carries the release's version. To take a new release, in a shell:
+**Updating.** The plugin changes only when its own files do, so most releases of Hypha leave it as it is. It carries
+the version of the release that last changed it, and the marketplace names that release's tag. To take a new one, in a
+shell:
 
     codex plugin marketplace upgrade hypha
     codex plugin add hypha@hypha
 
-If the hooks changed, review and trust them with `/hooks`. Start a new session afterwards. Unlike the
-Claude Code plugin, `hypha-host` does not do this for you: Codex runs a changed hook only after you have
-reviewed it, so an update made by itself could turn Hypha's hooks off until you noticed. You seldom need a
+If the version changed, review and trust the hooks with `/hooks`, then close and reopen the sessions you have open.
+Codex approves hooks together with everything else in a plugin, so after any change it runs none of them until you
+approve again, and a session that was open stays without them. Unlike the Claude Code plugin, `hypha-host` does not
+update this one for you. You seldom need a
 newer plugin: what a session does and is told comes from `hypha-host`, which updates itself, and a release's
 notes say when the plugin's own files changed. Updating the host or the hub does not update it. The plugin needs a `hypha-host` of its own release or a later one: a session whose
 `hypha-host` is older says so when it starts, and `hypha-host update` brings the newest.

@@ -7,12 +7,18 @@ release they lead to.
 
 ## Unreleased
 
+## v0.21.0 — 2026-12-25
+
+[Full notes](docs/releases/v0.21.0.md)
+
 - Hypha's Home tab in Slack shows each of your sessions with its project and what it is doing. **Message** writes to one:
   it reads you as if you had typed there, and answers in a private thread that only you see.
 - **Stop** stands on every open task, on its card and on Home. Slack asks you first.
 - A question can offer its answers as buttons. You can answer it on Home as well as in its thread, and once it is
   answered its buttons go away. A hub older than this release shows the answers as words.
 - Hypha mentions you when a task asks you something and when work you asked for has ended, so that Slack tells you.
+- The Codex plugin stays as it is when a release changes nothing in it. Before, every release changed its version, and Codex
+  then ran none of Hypha's hooks until you approved them again.
 - `claude -p` ends when it is done in a project whose sessions are reachable. It took about 30 seconds longer.
 
 ## v0.20.4 — 2026-12-24

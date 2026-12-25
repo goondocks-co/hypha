@@ -46,13 +46,22 @@ jobs:
           else
             # The versions kept in the repository name the newest release. A pre-release changes none of them,
             # so the plugins, which follow releases, do not move for one.
-            for f in package.json packages/plugin/.claude-plugin/plugin.json packages/codex/.codex-plugin/plugin.json; do
+            for f in package.json packages/plugin/.claude-plugin/plugin.json; do
               [ "$(jq -r .version "$f")" = "$VERSION" ] || no "$f says $(jq -r .version "$f"), not $VERSION"
             done
-            for f in .claude-plugin/marketplace.json .agents/plugins/marketplace.json; do
-              [ "$(jq -r '.plugins[0].source | if type == "object" then .ref // "" else "" end' "$f")" = "$TAG" ] ||
-                no "$f does not give the plugin from $TAG"
-            done
+            REF='.plugins[0].source | if type == "object" then .ref // "" else "" end'
+            [ "$(jq -r "$REF" .claude-plugin/marketplace.json)" = "$TAG" ] ||
+              no ".claude-plugin/marketplace.json does not give the plugin from $TAG"
+            # Any change in the Codex plugin makes Codex ask its person to approve its hooks again, and run none
+            # until then. So it stays at the release that last changed it, and must still be what that tag holds.
+            CODEX="v$(jq -r .version packages/codex/.codex-plugin/plugin.json)"
+            [ "$(jq -r "$REF" .agents/plugins/marketplace.json)" = "$CODEX" ] ||
+              no ".agents/plugins/marketplace.json does not give the plugin from $CODEX"
+            if [ "$CODEX" != "$TAG" ]; then
+              git fetch --quiet origin tag "$CODEX" --no-tags
+              git diff --quiet "$CODEX" "$GITHUB_SHA" -- packages/codex/.codex-plugin packages/codex/hooks packages/codex/skills ||
+                no "the Codex plugin differs from the one in $CODEX: give it the version of this release"
+            fi
             grep -q "^## $TAG — " CHANGELOG.md ||
               no "CHANGELOG.md has no '## $TAG — YYYY-MM-DD' section: move the Unreleased lines into one before tagging"
             echo "prerelease=false" >> "$GITHUB_OUTPUT"

@@ -6,7 +6,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { version } from "../../../package.json";
 import { SESSION_DRIVERS } from "../../host/src/drivers/session";
 import { SHELLS, machine } from "../../host/test/standin";
 
@@ -16,10 +15,6 @@ const root = join(import.meta.dir, ".."),
 it("ships the hooks file the program makes for Codex", () => {
   // `hypha-host session hooks --harness codex` prints it.
   expect(JSON.parse(read("hooks/hooks.json"))).toEqual(SESSION_DRIVERS.codex!.hooks() as object);
-});
-
-it("publishes the root package version in the plugin manifest", () => {
-  expect(JSON.parse(read(".codex-plugin/plugin.json")).version).toBe(version);
 });
 
 it("holds nothing of its own to run, and tells the model to call the program", () => {

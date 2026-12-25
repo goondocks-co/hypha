@@ -68,13 +68,15 @@ without it.
 
 **Before a release tag**, the same pull request also:
 
-1. sets the new version in `package.json`, `packages/plugin/.claude-plugin/plugin.json` and
-   `packages/codex/.codex-plugin/plugin.json`. The versions kept in the repository name the newest release; a
-   pre-release changes none of them, which is why it does not move the plugins (a harness gives a plugin's
-   users a new copy only when its version changes);
-2. sets the tag as each plugin's `ref`, in `.claude-plugin/marketplace.json` and in
-   `.agents/plugins/marketplace.json`, so the plugins people install are the release's and not whatever
-   `main` holds that day. Tag as soon as that pull request is merged: until the tag exists, a new install of
+1. sets the new version in `package.json` and `packages/plugin/.claude-plugin/plugin.json`. The versions kept
+   in the repository name the newest release; a pre-release changes none of them, which is why it does not move
+   the plugins (a harness gives a plugin's users a new copy only when its version changes);
+2. sets the tag as the Claude Code plugin's `ref` in `.claude-plugin/marketplace.json`, so the plugin people
+   install is the release's and not whatever `main` holds that day. **The Codex plugin stays where it is** unless
+   one of its own files changed: after any change in it, its version included, Codex runs none of its hooks until
+   the person approves them again. When it did change, set the version in
+   `packages/codex/.codex-plugin/plugin.json` and the `ref` in `.agents/plugins/marketplace.json` too, and say so
+   in the notes. A test and the release refuse a mismatch. Tag as soon as that pull request is merged: until the tag exists, a new install of
    a plugin finds no such ref;
 3. moves the lines under Unreleased in `CHANGELOG.md` into a new `## vX.Y.Z — YYYY-MM-DD` section that links
    the notes file, and leaves an empty Unreleased above it.
@@ -123,8 +125,8 @@ Contributions are under the project's licence, [Apache-2.0](LICENSE).
 
 ## Checking the Codex plugin
 
-The Codex marketplace at `.agents/plugins/marketplace.json` serves the plugin from the newest release's tag,
-as Claude Code's does, and the plugin carries the release's version. To try the plugin of a checkout, change
+The Codex marketplace at `.agents/plugins/marketplace.json` serves the plugin from the tag of the release
+that last changed it, and the plugin carries that release's version. To try the plugin of a checkout, change
 its entry's `source` there to `{ "source": "local", "path": "./packages/codex" }` (and do not commit that),
 then give `codex plugin marketplace add` the checkout's absolute path. Review the new hooks in `/hooks`.
 
