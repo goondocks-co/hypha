@@ -50,8 +50,10 @@ export interface Io {
   stdin: () => Promise<string>;
   out: (text: string) => void;
   cwd: string;
-  /** The environment is one that several sessions share, and this is the most it allows any of them. */
+  /** The most that the environment allows a session, where a mode in it only limits. */
   atMost?: place.Mode;
+  /** The id of a host's task that the environment names and that is not this session's. */
+  aside?: string;
   /** All requests of one synchronous hook share the same deadline, including retries. */
   until?: number;
 }
@@ -161,12 +163,7 @@ function chosen(
   before: place.Entry | null,
 ): Standing {
   const choice = place.chosen(project),
-    // A record from before we kept the name still tells us this was a worker.
-    lead =
-      before?.lead ??
-      (before && !before.off && before.kind === "worker"
-        ? ""
-        : place.launcher(env, input.session, Object.keys(SESSION_DRIVERS))),
+    lead = place.origin(before) ?? place.launcher(env, input.session, Object.keys(SESSION_DRIVERS)),
     mode = choice ?? place.defaultMode();
   if (env.HYPHA_MODE)
     return { project, lead, mode: place.isMode(env.HYPHA_MODE) ? env.HYPHA_MODE : "off", source: "HYPHA_MODE" };
@@ -242,6 +239,7 @@ async function enter(
     hub: at.hub,
     as,
     harness: d.name,
+    ...(io.aside && { aside: io.aside }),
     ...(s.lead !== null && { lead: s.lead }),
     ...(typeof input.headless === "boolean"
       ? { headless: input.headless }
@@ -459,11 +457,12 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
   if (s.mode !== "reachable" && s.mode !== "listed") {
     // It may have been listed until now (the person chose off in this very session): then it leaves.
     await gone(d, input, io);
+    const lead = s.provisional ? place.origin(before) : s.lead;
     const off = {
       off: true as const,
       project: s.project,
       // What is not settled yet is worked out again: only an origin that was known before is kept.
-      ...(s.provisional ? before?.lead !== undefined && { lead: before.lead } : s.lead !== null && { lead: s.lead }),
+      ...(lead !== null && { lead }),
       ...(s.provisional && { provisional: true as const }),
       ...((input.headless === true || before?.headless) && { headless: true as const }),
     };
@@ -1061,15 +1060,18 @@ const BUDGET: Partial<Record<Event, number>> = { declare: 12_000, context: 12_00
 
 /**
  * With what counts of the environment for this session. That is asked of the system only until the session has
- * a record, which then answers: a session that is listed is no host's task, its record says whose worker it is,
- * and it has its name. Without one, only a hook that may list the session (or gives it the guidance) asks.
+ * a record, which then answers: it says whose worker the session is, and it has its name. Without one, only a
+ * hook that may list the session (or gives it the guidance) asks. A host can go on with a session that a person
+ * had opened, so a task's id is asked about even then, unless it is the one that was found not to be its own.
  */
 async function whose(d: SessionDriver, io: Io, session = "", what?: Event): Promise<Io> {
   if (!d.shared || !place.speaksOfOne(io.env)) return io;
   const e = session ? place.entry(place.key(d.name, session)) : null,
-    known = !!e && (!e.off || (what === "context" && !e.provisional)),
+    task = io.env.HYPHA_TASK_ID,
+    known = !!e && (e.off ? what === "context" && !e.provisional && !task : !task || e.aside === task),
     asks = !what || what === "declare" || what === "context" || what === "skill";
-  return { ...io, ...place.trusted(io.env, known || (asks ? await d.shared(7000) : "unknown")) };
+  const shared = known || (asks ? await d.shared(7000) : "unknown");
+  return { ...io, ...place.trusted(io.env, shared), ...(task && shared === true && { aside: task }) };
 }
 
 /** Run it. Returns the code to end with. */

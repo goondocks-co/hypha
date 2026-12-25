@@ -14,7 +14,7 @@ import {
 import { delimiter, join } from "node:path";
 import { PEERS_SEEN, GIVEN_NAME, TO_ACK, HOOK, HOOK_EXCHANGES } from "@hypha/protocol";
 import { serves } from "../src/drivers/session/codex";
-import { trusted } from "../src/session/place";
+import { origin, trusted } from "../src/session/place";
 import { machine, SHELLS } from "./standin";
 import claude from "../../plugin/hooks/hooks.json";
 import codex from "../../codex/hooks/hooks.json";
@@ -319,6 +319,25 @@ it("lets an environment whose it cannot learn only hold a session back", () => {
   expect(trusted(env, true)).toEqual({ env: { PATH: "/bin" }, atMost: "reachable" });
   expect(trusted(env, false)).toEqual({ env: { ...held, HYPHA_AGENT: "night-shift" }, atMost: "reachable" });
   expect(trusted({ HYPHA_MODE: "none of them" }, "unknown")).toEqual({ env: {}, atMost: "off" });
+});
+
+it("does nothing in a host's task that goes on with a session a person had opened and never closed", async () => {
+  const id = { session_id: "parked" },
+    hook = (event: "SessionStart" | "UserPromptSubmit" | "SessionEnd", env = {}) =>
+      m.run(shell, codex.hooks[event][0]!.hooks[0]!.command, id, env, ["--no-daemon"]);
+  await hook("SessionStart");
+  const before = inbox.calls.length;
+  for (const event of ["SessionStart", "UserPromptSubmit", "SessionEnd"] as const)
+    expect((await hook(event, { HYPHA_TASK_ID: "T-1" })).out).toBe("");
+  expect(inbox.calls).toHaveLength(before);
+});
+
+it("knows a worker of an earlier version by its record while nothing is settled", () => {
+  expect(origin({ off: true, project: "acme/app" })).toBeNull();
+  const listed = { agent: "a", project: "acme/app", mode: "listed", hub: "h", as: "x" } as const;
+  expect(origin({ ...listed, kind: "session" })).toBeNull();
+  expect(origin({ ...listed, kind: "worker" })).toBe("");
+  expect(origin({ ...listed, kind: "worker", lead: "first" })).toBe("first");
 });
 
 it.skipIf(process.platform !== "darwin")("keeps no launcher that it only read while nothing was settled", async () => {

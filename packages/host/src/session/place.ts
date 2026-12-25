@@ -228,6 +228,8 @@ export type Entry = {
       hub: string;
       /** What it was listed as: the hub, the sign-in and the choice, hashed. When any changes, this no longer holds. */
       as: string;
+      /** The task's id in the environment of the server it runs in, which is not its own (index.ts, `whose`). */
+      aside?: string;
       /** The harness it runs in, as `--harness` names it. */
       harness?: string;
       /**
@@ -275,6 +277,9 @@ export function record(k: string, e: Entry): void {
   write(file(k), JSON.stringify(e));
 }
 
+/** Whose worker its record says a session is. A record from before the name was kept still says that it was one. */
+export const origin = (e: Entry | null): string | null => e?.lead ?? (e && !e.off && e.kind === "worker" ? "" : null);
+
 /** Every session this machine has a record of. */
 export function entries(): { k: string; entry: Entry }[] {
   try {
@@ -298,7 +303,7 @@ export function forget(k: string): void {
 export function finish(k: string, e: Entry | null) {
   forget(k);
   if (e && (e.lead !== undefined || (!e.off && e.kind === "worker")))
-    record(k, { off: true, project: e.project, lead: e.lead ?? "" });
+    record(k, { off: true, project: e.project, lead: origin(e) ?? "" });
 }
 
 /** Records of sessions that never said they ended (a crash, a closed terminal) leave after a week. */
