@@ -21,10 +21,10 @@ it("keeps one version in the repository: a release's, the same for the whole and
 // version included, Codex runs none of them until the person approves again, and a session that is open gets them
 // back only when it is opened anew. So this plugin stays at the release that last changed what is in it.
 it("moves the Codex plugin only when what it holds has changed", () => {
-  const holds = { version: "0.20.4", sha256: "c26847a54ad131c1c78a466d7d279484e88ce492f4f442956cad3993da24704a" };
-  const { version, ...manifest } = JSON.parse(read("packages/codex/.codex-plugin/plugin.json"));
+  const holds = { version: "0.20.4", sha256: "82383de98513ec37fe5f9731c2c8f9b1cbc104670f6fe0da2dc39000bf63b023" };
+  const { version } = JSON.parse(read("packages/codex/.codex-plugin/plugin.json"));
   const sha256 = createHash("sha256")
-    .update(JSON.stringify(manifest))
+    .update(read("packages/codex/.codex-plugin/plugin.json"))
     .update(read("packages/codex/hooks/hooks.json"))
     .update(read("packages/codex/skills/hypha/SKILL.md"))
     .digest("hex");
