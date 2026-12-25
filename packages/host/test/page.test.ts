@@ -9,6 +9,7 @@ import { models } from "../src/models";
 import { serve } from "../src/page";
 import { read } from "../src/secrets";
 import { windows } from "./shell";
+import { remove } from "./standin";
 
 const secretsDir = join(mkdtempSync(join(tmpdir(), "hypha-page-")), "secrets"),
   cfg = { ...defaults(), name: "mac", hub: "https://hub.example.test" };
@@ -301,9 +302,9 @@ describe("the host's own page", () => {
   });
 });
 
-const modelPages: (() => void)[] = [];
-afterEach(() => {
-  for (const close of modelPages.splice(0)) close();
+const modelPages: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of modelPages.splice(0)) await close();
 });
 
 function modelPage(ms = 15_000) {
@@ -374,9 +375,9 @@ switch (process.argv.slice(2).join(" ")) {
     },
     0,
   );
-  modelPages.push(() => {
+  modelPages.push(async () => {
     server.stop(true);
-    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    await remove(dir);
   });
   const at = `http://127.0.0.1:${server.port}`;
   return {
