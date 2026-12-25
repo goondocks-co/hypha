@@ -20,9 +20,9 @@ export const socket = (env: NodeJS.ProcessEnv) =>
  * program talks to over its input and output. The nearest Codex above a hook is what runs it, and its command
  * line says which it is. Only what follows the program's name is read, up to the command: a prompt is words.
  */
-const CODEX = /(?:^|[\\/])codex(-app-server)?(?:\.\w+)?"?(?=\s|$)(.*)$/i,
+const CODEX = /(?:^|[\\/])codex(-app-server)?(?:\.\w+)?"?(?=\s|$)([\s\S]*)$/i,
   COMMAND = /^(?:\s+-\S+(?:\s+[^-\s]\S*)?)*?\s+app-server(?=\s|$)/,
-  CONNECTED = /\s--(?:managed-daemon\b|listen[ =]"?(?!stdio))/;
+  CONNECTED = /\s--(?:managed-daemon\b|listen[ =](?!"?stdio))/;
 export function serves(lines: string[] | null): boolean | "unknown" {
   for (const line of lines ?? []) {
     const m = CODEX.exec(line);

@@ -286,7 +286,8 @@ it("takes nothing of one session from the environment of Codex's shared server, 
 
 it("tells Codex's shared server from a Codex that runs its own hooks by the command line above the hook", () => {
   const shell = "/bin/zsh -lc hypha-host session declare --harness codex",
-    of = (line: string) => serves([shell, line, "/bin/zsh -l"]);
+    outer = "/opt/codex app-server --listen unix:// --managed-daemon",
+    of = (line: string) => serves([shell, line, "/bin/zsh -l", outer]);
   for (const line of [
     "/Users/ann/.codex/packages/app-server-daemon/releases/0.180.0/bin/codex app-server --remote-control --listen unix:// --managed-daemon",
     '"C:\\Program Files\\Codex\\codex.exe" app-server --listen ws://127.0.0.1:4500',
@@ -300,6 +301,9 @@ it("tells Codex's shared server from a Codex that runs its own hooks by the comm
     "codex resume 01a2 --yolo",
     "/Applications/A B.app/Contents/MacOS/codex -c a=b app-server --analytics-default-enabled",
     "codex app-server --listen stdio://",
+    'codex.exe app-server --listen "stdio://"',
+    'codex.exe app-server --listen="stdio://"',
+    "codex --no-daemon Two lines,\nand a server above it",
     "codex-app-server",
   ])
     expect([line, of(line)]).toEqual([line, false]);
@@ -315,6 +319,25 @@ it("lets an environment whose it cannot learn only hold a session back", () => {
   expect(trusted(env, true)).toEqual({ env: { PATH: "/bin" }, atMost: "reachable" });
   expect(trusted(env, false)).toEqual({ env: { ...held, HYPHA_AGENT: "night-shift" }, atMost: "reachable" });
   expect(trusted({ HYPHA_MODE: "none of them" }, "unknown")).toEqual({ env: {}, atMost: "off" });
+});
+
+it.skipIf(process.platform !== "darwin")("keeps no launcher that it only read while nothing was settled", async () => {
+  const broken = join(m.top, "broken"),
+    server = ["app-server", "--listen", "unix://", "--managed-daemon"],
+    transcript_path = join(m.top, "late.jsonl"),
+    path = [join(m.top, "bin"), process.env.PATH].join(delimiter),
+    before = inbox.calls.length;
+  mkdirSync(broken);
+  writeFileSync(join(broken, "ps"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  rmSync(join(m.top, "home", "projects"));
+  const hook = (event: "SessionStart" | "UserPromptSubmit", PATH: string) => {
+    const input = { session_id: "late", transcript_path };
+    return m.run(shell, codex.hooks[event][0]!.hooks[0]!.command, input, { ROUTR_WORKER: "1", PATH }, server);
+  };
+  await hook("SessionStart", broken + delimiter + path);
+  writeFileSync(transcript_path, JSON.stringify({ type: "session_meta", payload: { source: "cli" } }) + "\n");
+  await hook("UserPromptSubmit", path);
+  expect(inbox.calls.slice(before)).toMatchObject([{ kind: "session", available: "1" }]);
 });
 
 // Only here does a hook start a program to learn what runs it that a test can put another in place of.

@@ -462,7 +462,8 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
     const off = {
       off: true as const,
       project: s.project,
-      ...(s.lead !== null && { lead: s.lead }),
+      // What is not settled yet is worked out again: only an origin that was known before is kept.
+      ...(s.provisional ? before?.lead !== undefined && { lead: before.lead } : s.lead !== null && { lead: s.lead }),
       ...(s.provisional && { provisional: true as const }),
       ...((input.headless === true || before?.headless) && { headless: true as const }),
     };
