@@ -2,21 +2,25 @@
 // element it displays them literally, so an ampersand there must stay an ampersand.
 export const escape = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-/** What a person typed. Slack sends `<`, `>` and `&` encoded, and an agent has to get the characters themselves. */
-export const typed = (s: string) => s.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
-const LINK = /<(?:(?:https?|mailto|tel):[^<>\s|]+|[@#][A-Z][A-Z0-9]+)(?:\|[^<>]*)?>/g;
-/** Someone's words in a Slack message: links, people and channels stay what they are, and nothing else is a command. */
-export function shown(s: string) {
-  // Work from before this was kept as typed has its characters encoded already.
-  const safe = (part: string) => escape(typed(part));
-  let out = "",
-    at = 0;
-  for (const m of s.matchAll(LINK)) {
-    out += safe(s.slice(at, m.index)) + `<${safe(m[0].slice(1, -1))}>`;
-    at = m.index + m[0].length;
-  }
-  return out + safe(s.slice(at));
-}
+/**
+ * What a person typed, in plain words: this is what is stored and what an agent gets. Slack sends a link, a person and
+ * a channel as markup in `<` and `>`, and those characters themselves encoded, so whatever is between them is markup.
+ * Wherever words are shown in Slack they go through `escape`: then nothing in them links, mentions or calls anyone.
+ */
+export const typed = (s: string, name: (person: string) => string) =>
+  s
+    .replace(/<([^<>|]+)(?:\|([^<>]*))?>/g, (_m, to: string, label = "") => {
+      if (to[0] === "@") return `@${label || name(to.slice(1))}`;
+      if (to[0] === "#") return `#${label || to.slice(1)}`;
+      if (to[0] === "!") return label || `@${to.slice(1).split("^")[0]}`;
+      const bare = to.replace(/^(?:https?:\/\/|mailto:|tel:)/, "");
+      // Slack makes a link of what looks like one. Then the label is what was typed.
+      if (label === bare || (!label && !to.startsWith("http"))) return bare;
+      return !label || label === to ? to : `${label} (${to})`;
+    })
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
 /** Cut to what a block takes, and not through an encoded character. */
 export const cut = (s: string, most: number) => (s.length > most ? s.slice(0, most).replace(/&[a-z]{0,3}$/, "") : s);
 

@@ -135,13 +135,18 @@ export async function learnName(c: Ctx, read: Read, channel: string): Promise<vo
   const kept = looked.get(c) ?? new Map();
   looked.set(c, kept);
   if (named(c, channel)) return;
+  // As with the members: as old as its question, and an earlier one may be answered last.
+  const at = c.now();
   const r = await read("conversations.info", { channel }).catch(() => ({ ok: false }) as Record<string, any>);
+  if ((kept.get(channel)?.at ?? -1) >= at) return;
   if (r.ok && r.channel)
     kept.set(channel, {
-      at: c.now(),
+      at,
       name: String(r.channel.name ?? channel),
       member: r.channel.is_member === true && !r.channel.is_archived,
     });
+  // Slack says this of a private channel that Hypha is not in.
+  else if (r.error === "channel_not_found") kept.set(channel, { at, name: channel, member: false });
 }
 export function named(c: Ctx, channel: string) {
   const kept = looked.get(c)?.get(channel);

@@ -428,34 +428,43 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** What a form's lists depend on, as far as Slack says it in time. */
-  private learnForm(workspace: string, user: string, action: string, typed?: string) {
+  private learnForm(workspace: string, user: string, action: string, typed?: string, sent?: forms.Shown) {
     const signal = AbortSignal.timeout(1_200);
     const read: Read = (method, params) => this.readSlack(method, params, signal);
-    return forms.learn(this.c, read, workspace, user, action, typed).catch((e) => console.error("form", String(e)));
+    return forms
+      .learn(this.c, read, workspace, user, action, typed, sent)
+      .catch((e) => console.error("form", String(e)));
   }
-  /** Open a form, or put it in place of the one that is open. False when Slack did not take it. */
-  private async showForm(view: object, at: { trigger_id: string } | { view_id: string }, ms = 3_000) {
-    const params = { ...at, view: slack.renamed(JSON.stringify(view), this.env.SLASH_COMMAND) };
+  /** Open a form, or put it in place of the one that is open. Answers Slack's error, and nothing when it took the form. */
+  private async showForm(
+    view: object,
+    at: { trigger_id: string } | { view_id: string; hash?: string | undefined },
+    ms = 3_000,
+  ) {
+    const { hash, ...to } = { hash: undefined, ...at },
+      params = { ...to, ...(hash && { hash }), view: slack.renamed(JSON.stringify(view), this.env.SLASH_COMMAND) };
     try {
       const r = await this.readSlack("view_id" in at ? "views.update" : "views.open", params, AbortSignal.timeout(ms));
       if (!r.ok) console.error("form", String(r.error));
-      return r.ok === true;
+      return r.ok ? undefined : String(r.error);
     } catch (e) {
       console.error("form", String(e));
-      return false;
+      return "unanswered";
     }
   }
 
-  /** Presses inside one open form, one after another. Each carries all that stands in the form, so only the last counts. */
+  /** Presses inside one open form, one after another. Each carries all that stands in the form, so only the last counts,
+   * and sending the form is one of them: what was still to change in it no longer matters. */
   private pressed = new Map<string, { last: object; before: Promise<void> }>();
-  private inTurn(id: string, change: () => Promise<void>): Promise<void> {
+  private inTurn(id: string, change: (last: () => boolean) => Promise<void> = async () => {}): Promise<void> {
     const mine = {},
+      last = () => this.pressed.get(id)?.last === mine,
       before = this.pressed.get(id)?.before ?? Promise.resolve();
     const done = before
-      .then(() => (this.pressed.get(id)?.last === mine ? change() : undefined))
+      .then(() => (last() ? change(last) : undefined))
       .catch((e) => console.error("form", String(e)))
       .then(() => {
-        if (this.pressed.get(id)?.last === mine) this.pressed.delete(id);
+        if (last()) this.pressed.delete(id);
       });
     this.pressed.set(id, { last: mine, before: done });
     return done;
@@ -469,12 +478,23 @@ export class Hub extends DurableObject<Env> {
       action = a?.action_id ?? "";
     if (user && forms.isForm(action)) {
       const at = payload.view;
-      const open = async (id?: string) => {
+      const form = async () => {
         await this.learnForm(workspace, user, action, at?.private_metadata || a?.value);
-        const view = forms.opens(this.c, user, action, a?.value ?? "", at);
-        if (view) await this.showForm(view, id ? { view_id: id } : { trigger_id: payload.trigger_id ?? "" });
+        return forms.opens(this.c, user, action, a?.value ?? "", at);
       };
-      this.ctx.waitUntil(at?.id ? this.inTurn(at.id, () => open(at.id)) : open());
+      const open = async () => {
+        const view = await form();
+        if (view) await this.showForm(view, { trigger_id: payload.trigger_id ?? "" });
+      };
+      const change = async (id: string, last: () => boolean) => {
+        const view = await form();
+        if (!view || !last()) return;
+        // Slack refuses this when the form is no longer the one that was pressed in. After an earlier change of ours it
+        // still has to be made. After the form was sent it must not be: it would take the place of the result.
+        const error = await this.showForm(view, { view_id: id, hash: at?.hash });
+        if (error === "hash_conflict" && last()) await this.showForm(view, { view_id: id });
+      };
+      this.ctx.waitUntil(at?.id ? this.inTurn(at.id, (last) => change(at.id!, last)) : open());
       return;
     }
     await this.acceptSlack(`action:${delivery}`, { action: payload });
@@ -484,7 +504,8 @@ export class Hub extends DurableObject<Env> {
   /** A form that was sent. Slack shows the person what this answers, so it is done here and not queued. */
   async slackForm(user: string, view: forms.Shown, workspace = "") {
     await this.begin();
-    await this.learnForm(workspace, user, view.callback_id ?? "", view.private_metadata);
+    if (view.id) this.ctx.waitUntil(this.inTurn(view.id));
+    await this.learnForm(workspace, user, view.callback_id ?? "", view.private_metadata, view);
     const reply = this.ctx.storage.transactionSync(() => {
       people.sawPerson(this.c, user);
       return forms.sent(this.c, user, view);
@@ -507,7 +528,7 @@ export class Hub extends DurableObject<Env> {
     if (
       result.menu &&
       delivery &&
-      (await this.showForm(forms.menu(channel, result.menu), { trigger_id: delivery }, 1_000))
+      !(await this.showForm(forms.menu(channel, result.menu), { trigger_id: delivery }, 1_000))
     )
       result.text = "";
     return this.finish(result);

@@ -5,7 +5,7 @@
 import { hex, isTerminal, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
-import { cut, richText, escape, shown as words, typed, when } from "./slack-text";
+import { cut, richText, escape, typed, when } from "./slack-text";
 import { asking, begin, byName } from "./forms";
 import * as handoffs from "./handoffs";
 import * as conversations from "./conversations";
@@ -92,7 +92,7 @@ const runs = (a: people.Agent): string => {
 
 function preview(t: Task, length: number) {
   const text = t.ask.slice(0, length);
-  return t.checkpoint ? escape(text) : words(text);
+  return escape(text);
 }
 
 const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
@@ -129,7 +129,7 @@ function card(c: Ctx, t: Task): Record<string, unknown>[] {
     : [
         {
           type: "section",
-          text: { type: "mrkdwn", text: `*${t.id}* · ${stateWords(c, t)}\n${cut(words(t.ask), 2800)}` },
+          text: { type: "mrkdwn", text: `*${t.id}* · ${stateWords(c, t)}\n${cut(escape(t.ask), 2800)}` },
         },
       ];
   return [
@@ -249,12 +249,9 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
       return {
         text: `${sub}\`${d.from}\` will not take this: ${String(d.reason).slice(0, 1500)}\nOffered to \`${d.to}\` (${d.why}).`,
       };
-    // An answer typed in the thread is already there to read. A short one to a question with buttons is written
-    // under that question when its buttons go (settle).
+    // An answer typed in the thread is already there to read.
     case "answered":
-      return d.inThread || (String(d.text).length <= ANSWER_SHOWN && hadButtons(c, t.id, e.id))
-        ? null
-        : { text: `${sub}${who(e.actor)} answered: ${escape(String(d.text).slice(0, 2900))}` };
+      return d.inThread ? null : { text: `${sub}${who(e.actor)} answered: ${escape(String(d.text).slice(0, 2900))}` };
     case "stop_requested":
       return {
         text: `${sub}${who(e.actor)} asked for this to stop${e.actor === "hub" && d.why ? `: ${String(d.why).slice(0, 1500)}` : "."} The holder has a minute to report.`,
@@ -573,35 +570,28 @@ function rememberDM(c: Ctx, person: string, channel: string): void {
 
 /** As much of an answer as is written under its question. A longer one is a message of its own. */
 const ANSWER_SHOWN = 300;
-function hadButtons(c: Ctx, taskId: string, before: number): boolean {
-  const q = first(
-    c,
-    "SELECT data FROM events WHERE task_id = ? AND type = 'asked' AND id < ? ORDER BY id DESC LIMIT 1",
-    taskId,
-    before,
-  );
-  const d = JSON.parse(String(q?.data ?? "{}"));
-  return !!d.approval || !!d.choices?.length;
-}
 
 /** Slack will never take this edit: the message is gone, or can no longer be changed. */
 const NO_EDIT = /message_not_found|cant_update_message|edit_window_closed|is_inactive/;
 /**
  * The buttons under a question go once it is no longer the one its task waits on, whatever ended the wait. They would
  * do nothing, and look as if they did. The question is kept until Slack has taken the edit, and a refusal goes to the thread's own retries (project).
+ * Answers the event that is now written under the question, and keeps that for a retry.
  */
-async function settle(c: Ctx, send: Send, t: Task): Promise<void> {
+async function settle(c: Ctx, send: Send, t: Task): Promise<number | undefined> {
   const kept = first(c, "SELECT v FROM meta WHERE k = ?", "asked:" + t.id);
   if (!kept) return;
-  const { asked, blocks, ...message } = JSON.parse(String(kept.v)) as {
+  const { asked, blocks, under, ...message } = JSON.parse(String(kept.v)) as {
     asked: number;
     blocks: Record<string, unknown>[];
+    under?: number;
   };
+  if (under !== undefined) return under;
   if ((t.state === "input-required" || t.state === "auth-required") && asking(c, t.id).id === asked) return;
   // By what settled this question, which a retry may come to only after later events.
   const e = first(
     c,
-    `SELECT type, actor, data FROM events WHERE task_id = ? AND id > ?
+    `SELECT id, type, actor, data FROM events WHERE task_id = ? AND id > ?
     AND type IN ('answered', 'gate_answered', 'claimed', 'completed', 'failed', 'canceled', 'rejected') ORDER BY id LIMIT 1`,
     t.id,
     asked,
@@ -612,7 +602,7 @@ async function settle(c: Ctx, send: Send, t: Task): Promise<void> {
     !e || e.type === "claimed"
       ? "This question no longer waits: the work was taken up again without an answer."
       : e.type === "answered"
-        ? `${by}: ${(d.inThread ? words : escape)(String(d.text).slice(0, ANSWER_SHOWN))}`
+        ? `${by}: ${escape(String(d.text).slice(0, ANSWER_SHOWN))}`
         : e.type === "gate_answered"
           ? `${by} said yes.`
           : e.type === "rejected"
@@ -628,18 +618,12 @@ async function settle(c: Ctx, send: Send, t: Task): Promise<void> {
     });
   } catch (err) {
     if (!NO_EDIT.test(String(err))) throw err;
-    // The answer was to stand under the question (line). With no question to write under, it gets its own message.
-    const th = first(c, "SELECT channel, thread_ts FROM slack_threads WHERE context_id = ?", t.contextId);
-    if (e?.type === "answered" && !d.inThread && String(d.text).length <= ANSWER_SHOWN && th?.thread_ts)
-      await call(send, "chat.postMessage", {
-        channel: th.channel,
-        thread_ts: th.thread_ts,
-        text: `${t.id === t.contextId ? "" : `*${t.id}* `}${by} answered: ${escape(String(d.text))}`,
-      }).catch((again) => {
-        if (!GONE.test(String(again))) throw again;
-      });
+    c.sql.exec("DELETE FROM meta WHERE k = ?", "asked:" + t.id);
+    return;
   }
-  c.sql.exec("DELETE FROM meta WHERE k = ?", "asked:" + t.id);
+  const id = Number(e?.id ?? 0);
+  c.sql.exec("UPDATE meta SET v = ? WHERE k = ?", JSON.stringify({ asked, under: id }), "asked:" + t.id);
+  return id;
 }
 
 /** In a thread that a person keeps with one session of theirs, what the session writes is for that person. */
@@ -718,8 +702,16 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
     if (t?.checkpoint && tasks.get(c, t.id)?.question) tasks.refreshFor(c, [t.id]);
   }
   if (handoff) return;
+  // A short answer is written under its question. It is a message of its own when it does not stand there: there were
+  // no buttons, the question never came to be posted, or Slack does not let it be changed.
+  let stands = false;
+  if (t && e.type === "answered" && !e.data.inThread && String(e.data.text).length <= ANSWER_SHOWN) {
+    stands = (await settle(c, send, t)) === e.id;
+  }
   const l = t
-    ? line(c, e, t)
+    ? stands
+      ? null
+      : line(c, e, t)
     : e.type === "breaker_tripped"
       ? { text: "This conversation is paused. Reply here to let the agents continue." }
       : said(
@@ -759,7 +751,9 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
       console.error("card", String(err));
     });
   }
-  if (t) await settle(c, send, t);
+  const under = t && (await settle(c, send, t));
+  // What is written there has had its own turn in the thread by now, so nothing asks for it again.
+  if (t && under !== undefined && under <= e.id) c.sql.exec("DELETE FROM meta WHERE k = ?", "asked:" + t.id);
 }
 
 // ---------- out: a person's Home tab ----------
@@ -1039,7 +1033,9 @@ const threadTask = (c: Ctx, channel: string, threadTs: string): Task | undefined
   return tasks.get(c, (waiting?.id ?? th.context_id) as string);
 };
 
-const requestText = (ev: Record<string, any>) => typed(String(ev.text ?? "").replace(/<@[A-Z0-9]+>/g, "")).trim();
+const plainWords = (c: Ctx, s: string) => typed(s, (person) => people.nameOf(c, person));
+const requestText = (c: Ctx, ev: Record<string, any>) =>
+  plainWords(c, String(ev.text ?? "").replace(/<@[A-Z0-9]+>/g, "")).trim();
 const destination = (text: string) => text.match(/^([a-z][a-z0-9-]{1,39})\s*([:,])\s+([\s\S]+)$/i);
 
 /** One delivery from Slack's Events API. Slack sends again when it gets no quick answer, so each is handled once. */
@@ -1053,7 +1049,7 @@ export function onEvent(
   // Hypha's own posts come back as events, and so do other apps'. Only people open or steer work here.
   if (ev.bot_id || ev.subtype || !ev.user || (ev.app_id && ev.app_id === envelope.api_app_id)) return;
   const by: Actor = `person:${ev.user}`,
-    text = requestText(ev);
+    text = requestText(c, ev);
   people.sawPerson(c, ev.user);
   if ((ev.channel_type === "im" || ev.type === "app_home_opened") && typeof ev.channel === "string")
     rememberDM(c, ev.user, ev.channel);
@@ -1079,7 +1075,7 @@ export function onEvent(
       // A reply that mentions the app can arrive as both a message and a mention.
       if (ev.ts && seen(c, `reply:${ev.channel}:${ev.ts}`)) return;
       if (String(ev.text ?? "").trim())
-        conversations.reply(c, String(conversation.context_id), ev.user, typed(String(ev.text)));
+        conversations.reply(c, String(conversation.context_id), ev.user, plainWords(c, String(ev.text)));
       return;
     }
     const t = threadTask(c, ev.channel, ev.thread_ts);
@@ -1153,13 +1149,13 @@ export async function before(
   const ev = envelope.event;
   if (!ev || ev.bot_id || ev.subtype || !ev.user) return;
   if (!ev.thread_ts && (ev.type === "app_mention" || (ev.type === "message" && ev.channel_type === "im"))) {
-    const text = requestText(ev);
+    const text = requestText(c, ev);
     const name = destination(text)?.[1]?.toLowerCase();
     if (text.includes("/")) await directory.learn(c, read);
     else if (name) await directory.learnFor(c, read, ev.user, name);
   }
   if (!channels.isChannel(ev.channel)) return;
-  if (ev.thread_ts && (ev.type === "message" || ev.type === "app_mention") && stopSaid(requestText(ev))) {
+  if (ev.thread_ts && (ev.type === "message" || ev.type === "app_mention") && stopSaid(requestText(c, ev))) {
     const task = threadTask(c, ev.channel, ev.thread_ts);
     if (task) await pipeline.learnVisibility(c, read, ev.user, task);
     return;

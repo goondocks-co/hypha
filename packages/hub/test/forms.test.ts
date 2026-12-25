@@ -7,6 +7,7 @@ import * as forms from "../src/forms";
 import * as handoffs from "../src/handoffs";
 import * as people from "../src/people";
 import * as slack from "../src/slack";
+import { typed } from "../src/slack-text";
 import * as tasks from "../src/tasks";
 import { used } from "./used";
 
@@ -214,6 +215,75 @@ describe("Start work", () => {
       expect(many.map((g: any) => g.options.length)).toEqual([100, 50]);
     }));
 
+  it("does not say that someone else's machine has a project of yours too", () =>
+    world(async (c) => {
+      host(c, "studio", ["mine/secret"]);
+      host(c, "bens", ["mine/secret", "acme/app"], "U2");
+      channels.command(c, "U1", "C1", "project", "add acme/app");
+      channels.command(c, "U2", "C1", "offer", "bens");
+      const of = (view: any, project: string) =>
+        forms.opens(c, "U1", "project", "", filled(view, { project, place: "C1" }) as any)!;
+      const view = await open(c, "start", "C1");
+      expect(list(of(view, "mine/secret"), "who")).toEqual(["Let Hypha choose", "studio"]);
+      expect(list(of(view, "acme/app"), "who").join()).toContain("bens");
+      // Nor by choosing it once the person's own machine is away.
+      people.declare(c, "U1", { name: "studio", available: false });
+      const sent = forms.sent(
+        c,
+        "U1",
+        filled(of(view, "mine/secret"), { text: "x", project: "mine/secret", place: "C1" }) as any,
+      );
+      expect(JSON.stringify(sent)).not.toContain("bens");
+      expect(sent?.response_action).toBe("errors");
+    }));
+
+  it("comes to a channel after many that the person is not in, and asks only for what was chosen when it is sent", () =>
+    world(async (c) => {
+      host(c, "studio", ["acme/app"]);
+      for (let i = 0; i < 60; i++)
+        channels.command(c, "U1", `C9${String(i).padStart(2, "0")}`, "project", "add acme/app");
+      channels.command(c, "U1", "CLAST", "project", "add acme/app");
+      const asked: string[] = [];
+      const read = async (method: string, p: Record<string, string>) => {
+        asked.push(`${method} ${p.channel ?? p.user}`);
+        if (method === "users.info") return { ok: true, user: { team_id: "T0", profile: {} } };
+        if (p.channel !== "CLAST") return { ok: false, error: "channel_not_found" };
+        return { ok: true, members: ["U1"], channel: { name: "last", is_member: true } };
+      };
+      await forms.learn(c, read, "T0", "U1", "start");
+      expect(asked.length).toBeLessThanOrEqual(40);
+      await forms.learn(c, read, "T0", "U1", "project");
+      const view = forms.opens(c, "U1", "start", "home")!;
+      expect(list(view, "place")).toEqual(["Only to me", "#last"]);
+    }));
+
+  it("asks Slack only about what stands in the form when it is sent", () =>
+    world(async (c) => {
+      host(c, "studio", ["acme/app"]);
+      channels.command(c, "U1", "C2", "project", "add acme/app");
+      channels.command(c, "U1", "C3", "project", "add acme/other");
+      const view = await open(c, "start");
+      const asked: string[] = [];
+      const read = async (method: string, p: Record<string, string>) => (
+        asked.push(`${method} ${p.channel ?? p.user}`),
+        { ok: false }
+      );
+      (c as any).now = (
+        (now) => () =>
+          now() + 6 * 60_000
+      )(c.now);
+      await forms.learn(
+        c,
+        read,
+        "T0",
+        "U1",
+        "start",
+        "",
+        filled(view, { text: "x", project: "acme/app", place: "C2" }) as any,
+      );
+      expect(asked.sort()).toEqual(["conversations.info C2", "conversations.members C2"]);
+    }));
+
   it("lists a channel that only has a pool, and one that Hypha has left no longer", () =>
     world(async (c, at) => {
       host(c, "studio", ["acme/app"]);
@@ -402,13 +472,84 @@ describe("what a person typed", () => {
         ts: "5.0",
         text: "<@UBOT> run a &amp;&amp; b &lt; c, see <https://x.test/?a=1&amp;b=2|this> &lt;!channel&gt;",
       });
-      expect(tasks.get(c, "T-1")!.ask).toBe("run a && b < c, see <https://x.test/?a=1&b=2|this> <!channel>");
+      expect(tasks.get(c, "T-1")!.ask).toBe("run a && b < c, see this (https://x.test/?a=1&b=2) <!channel>");
       const { epoch } = tasks.claim(c, "T-1", "studio") as any;
       await slack.project(c, send);
-      expect(texts[0]).toBe("T-1: run a &amp;&amp; b &lt; c, see <https://x.test/?a=1&amp;b=2|this> &lt;!channel&gt;");
+      expect(texts[0]).toBe("T-1: run a &amp;&amp; b &lt; c, see this (https://x.test/?a=1&amp;b=2) &lt;!channel&gt;");
       tasks.ask(c, "T-1", "studio", epoch, "Which?");
       say({ type: "message", user: "U1", channel: "C1", ts: "6.0", thread_ts: "1.0", text: "x &lt; y" });
       expect(tasks.inbox(c, "studio").at(-1)).toMatchObject({ kind: "answer", body: { text: "x < y" } });
+    }));
+
+  it("is plain words whatever Slack made of it", () => {
+    const plain = (s: string) => typed(s, (id) => ({ U2: "ben" })[id] ?? id);
+    expect(plain("<@U2> and <@U3|cy> in <#C1|dev>, <!here>, <!subteam^S1|@ops>")).toBe(
+      "@ben and @cy in #dev, @here, @ops",
+    );
+    expect(plain("<http://x.test|x.test> <https://x.test/a> <mailto:a@x.test|a@x.test> <https://x.test|docs>")).toBe(
+      "x.test https://x.test/a a@x.test docs (https://x.test)",
+    );
+    expect(plain("write &amp;lt;b&amp;gt; and &lt;@U2&gt;")).toBe("write &lt;b&gt; and <@U2>");
+  });
+
+  it("calls nobody and stays as typed on the card when it comes from a form", () =>
+    world(async (c) => {
+      const texts: string[] = [];
+      const send: slack.Send = async (method, body) => {
+        if (method === "chat.postMessage") texts.push(JSON.stringify(body));
+        return { ok: true, ts: `${texts.length}.0` };
+      };
+      host(c, "studio", ["acme/app"]);
+      const view = await open(c, "start");
+      forms.sent(c, "U1", filled(view, { text: "ask <@U2> for &lt;tag&gt;", project: "acme/app" }));
+      expect(tasks.get(c, "T-1")!.ask).toBe("ask <@U2> for &lt;tag&gt;");
+      await slack.project(c, send);
+      expect(texts[0]).toContain("ask &lt;@U2&gt; for &amp;lt;tag&amp;gt;");
+      expect(texts[0]).not.toContain("<@U2>");
+    }));
+
+  it("says an answer once when its question was never posted, and when Slack's reply to it is lost", () =>
+    world(async (c, at) => {
+      const texts: string[] = [];
+      let refuse = true,
+        lose = false;
+      const posts: any[] = [];
+      const send: slack.Send = async (method, body: any) => {
+        if (method === "chat.update" && String(body.text).includes("asks:"))
+          return { ok: false, error: "message_not_found" };
+        if (method === "conversations.replies") return { ok: true, messages: posts };
+        if (method !== "chat.postMessage") return { ok: true, ts: "9.0" };
+        if (refuse && String(body.text).includes("asks:")) return { ok: false, error: "msg_too_long" };
+        texts.push(String(body.text));
+        posts.push({ ts: `${texts.length}.0`, metadata: body.metadata, text: body.text });
+        if (lose && String(body.text).includes("answered")) {
+          lose = false;
+          throw new Error("no answer");
+        }
+        return { ok: true, ts: `${texts.length}.0`, channel: "D1" };
+      };
+      const round = async (name: string) => {
+        tasks.create(c, { ask: name, createdBy: "person:U1" });
+        const id = String(c.sql.exec("SELECT id FROM tasks ORDER BY rowid DESC LIMIT 1").one().id);
+        const { epoch } = tasks.claim(c, id, "studio") as any;
+        tasks.ask(c, id, "studio", epoch, "Which?", false, ["A", "B"]);
+        // Slack is asked for a day before a post is given up.
+        for (let i = 0; i < 30; i++) {
+          await slack.project(c, send);
+          at.now += HOUR;
+        }
+        tasks.answer(c, id, "person:U1", `for ${name}`);
+        for (let i = 0; i < 5; i++) {
+          await slack.project(c, send);
+          at.now += 60_000;
+        }
+        return texts.filter((x) => x.includes(`answered: for ${name}`)).length;
+      };
+      expect(await round("never")).toBe(1);
+      refuse = false;
+      lose = true;
+      expect(await round("lost")).toBe(1);
+      expect(c.sql.exec("SELECT k FROM meta WHERE k LIKE 'asked:%'").toArray()).toEqual([]);
     }));
 
   it("says an answer in the thread after all when its question is gone", () =>
@@ -494,9 +635,16 @@ describe("over the wire", () => {
       host({ sql: state.storage.sql, now: Date.now }, "studio", ["acme/app"]);
     });
     const views: { method: string; params: URLSearchParams }[] = [];
-    let takes = true;
+    let takes = true,
+      hash = "h1",
+      hold: Promise<void> | undefined;
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       const method = String(url).split("/").at(-1)!;
+      const given = new URLSearchParams(String(init?.body)).get("hash");
+      if (method === "views.update" && given) {
+        await hold;
+        if (given !== hash) return Response.json({ ok: false, error: "hash_conflict" });
+      }
       if (method.startsWith("views.") && method !== "views.publish")
         views.push({ method, params: new URLSearchParams(String(init.body)) });
       return Response.json({ ok: takes, ts: "1.0", members: [], error: "expired_trigger_id" });
@@ -554,7 +702,7 @@ describe("over the wire", () => {
             container: { type: "view" },
             actions: [{ action_id: "project" }],
             state: { values: { project: { project: { selected_option: { value: project } } } } },
-            view: { type: "modal", id: "V3", callback_id: "start", private_metadata: "" },
+            view: { type: "modal", id: "V3", hash: "h1", callback_id: "start", private_metadata: "" },
           }),
         }),
       );
@@ -564,6 +712,38 @@ describe("over the wire", () => {
       .poll(() => views.at(-1)!.params.get("view_id") === "V3" && initial(last(), "project"))
       .toBe("acme/app");
     expect(list(last(), "who")).toContain("studio");
+
+    // Changed by an earlier press of ours since: made all the same.
+    hash = "h2";
+    await choose("acme/app");
+    await expect.poll(() => views.at(-1)!.params.has("hash")).toBe(false);
+
+    // Sent while a change is on its way to Slack: the change does not come over the result.
+    let go = () => {};
+    hold = new Promise((done) => (go = done));
+    hash = "h1";
+    const before = views.length;
+    await choose("acme/app");
+    await signed(
+      "/slack/interactive",
+      new URLSearchParams({
+        payload: JSON.stringify({
+          type: "view_submission",
+          team: { id: team },
+          user: { id: "U1" },
+          view: {
+            ...filled(last(), { text: "Go", project: "acme/app" }),
+            type: "modal",
+            id: "V3",
+            callback_id: "start",
+          },
+        }),
+      }),
+    );
+    hash = "sent";
+    go();
+    await new Promise((done) => setTimeout(done, 100));
+    expect(views.length).toBe(before);
 
     takes = false;
     expect(JSON.parse(await command()).text).toContain("*Here now*");

@@ -267,7 +267,9 @@ const MIGRATIONS: string[] = [
   CREATE INDEX news_for ON handoff_news(address,id);
   `,
   // The host a person picked when they asked. It is only what the card offers first: Move still decides.
-  `ALTER TABLE handoffs ADD COLUMN host TEXT;`,
+  `ALTER TABLE handoffs ADD COLUMN host TEXT;
+  -- What people typed was kept as Slack encodes it. It is kept as typed now, and encoded where Slack shows it.
+  UPDATE tasks SET ask = replace(replace(replace(ask, '&lt;', '<'), '&gt;', '>'), '&amp;', '&') WHERE created_by LIKE 'person:%';`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

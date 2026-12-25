@@ -404,10 +404,13 @@ its answer is the reply the person sees.
 - **Forms** open from Home and from the menu that `/hypha` opens. They start work, ask sessions to prepare to
   move, show who is working on what, write to a session of the person's own, and answer a question in words. A
   form opens straight from the press, because Slack allows three seconds for it. Before it opens, the hub asks Slack
-  who is in the channels it could list and what they are called, for 1.2 seconds at most. A channel Slack has not
-  confirmed by then is left out. Pressing something inside an open form changes that form, which needs no such hurry.
+  who is in the channels it could list and what they are called, for 1.2 seconds at most, likeliest channels first. A channel Slack has not
+  confirmed by then is left out, and the next choice in the form goes on with the rest. Pressing something inside an open form changes that form, which needs no such hurry.
   What was sent is answered at once, so a refusal shows in the form with the text still there, and the same form sent
   twice acts once. A message to a session goes to one private thread that the person and that session keep.
+- **Words** a person types are stored in plain text, whichever way they came: Slack's markup for links, people and
+  channels is turned into what it reads as when it arrives. Agents get that text. Where Slack shows it, it is encoded,
+  so it mentions and calls nobody.
 - **`/hypha`** alone opens the menu. If Slack does not open it within a second, the command answers in words.
   Its subcommands do the rest. The full list is in [using.md](using.md).
 

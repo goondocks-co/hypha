@@ -69,6 +69,7 @@ type View = Record<string, unknown>;
 type Chosen = { value?: string | null; selected_option?: { value?: string } | null };
 /** A form as Slack sends it back, when it is sent and when something in it is pressed. */
 export type Shown = {
+  hash?: string;
   id?: string;
   type?: string;
   callback_id?: string;
@@ -130,25 +131,26 @@ const byAddress = (c: Ctx, address: string) => {
 // No agent, project or channel can have these names.
 const ONLY_ME = "-me",
   ANY = "-any";
-/** How many channels a form asks Slack about. It has to be open within three seconds. */
-const PLACES = 20;
+/** How much a form asks Slack at one time, and for how long. It has to be open within three seconds. What was answered is
+ * kept for some minutes, so the next choice in the form goes on with the rest. */
+const READS = 40,
+  READ_MS = 1_200;
 
 /** Channels this person's work could show in, likeliest first: where they typed, where they opened work before, those
  * of the projects they have, and then the others with something attached. */
 function near(c: Ctx, person: string, typed: string): string[] {
   const own = rows(
     c,
-    "SELECT channel FROM tasks WHERE created_by = ? AND channel IS NOT NULL GROUP BY channel ORDER BY MAX(created_at) DESC LIMIT ?",
+    "SELECT channel FROM tasks WHERE created_by = ? AND channel IS NOT NULL GROUP BY channel ORDER BY MAX(created_at) DESC LIMIT 20",
     `person:${person}`,
-    PLACES / 2,
   );
   const have = new Set(carried(people.agentsOf(c, person).map((n) => people.agent(c, n))).map((p) => p.toLowerCase()));
   const attached = rows(c, "SELECT channel, project FROM channel_projects ORDER BY at, rowid"),
     mine = attached.filter((r) => have.has(String(r.project).toLowerCase()));
   const offered = rows(c, "SELECT channel FROM channel_hosts UNION SELECT channel FROM channel_pools ORDER BY channel");
-  return [...new Set([typed, ...[...own, ...mine, ...attached, ...offered].map((r) => String(r.channel))])]
-    .filter(channels.isChannel)
-    .slice(0, PLACES);
+  return [...new Set([typed, ...[...own, ...mine, ...attached, ...offered].map((r) => String(r.channel))])].filter(
+    channels.isChannel,
+  );
 }
 /** The projects these hosts carry and these sessions are in. */
 const carried = (list: (people.Agent | undefined)[]) =>
@@ -157,9 +159,13 @@ const carried = (list: (people.Agent | undefined)[]) =>
       a?.kind === "host" && Array.isArray(a.card.projects) ? a.card.projects.map(String) : [directory.projectOf(a)],
     )
     .filter(Boolean);
-/** Of those, the ones both the person and Hypha are in. */
+const bothIn = (c: Ctx, person: string, ch: string) =>
+  !!channels.named(c, ch)?.member && channels.inChannel(c, ch, person);
+/** Of those, the ones both the person and Hypha are in, as many as fit in a list. */
 const places = (c: Ctx, person: string, typed: string) =>
-  near(c, person, typed).filter((ch) => channels.named(c, ch)?.member && channels.inChannel(c, ch, person));
+  near(c, person, typed)
+    .filter((ch) => bothIn(c, person, ch))
+    .slice(0, 99);
 
 /** Projects there is a machine or a session of theirs for, or that a channel of theirs brings. */
 function projects(c: Ctx, person: string, open: string[]): Option[] {
@@ -180,6 +186,8 @@ function takers(c: Ctx, person: string, project: string, channel: string | null)
   const whose = (a: people.Agent) => (a.owner === person ? "" : ` · ${people.nameOf(c, a.owner)}’s`);
   const machines = routing
     .candidates(c, { person, channel }, project, [])
+    // A pool may take work on a project it does not show this person. Then Hypha chooses it without the list saying so.
+    .filter((x) => directory.visible(c, person, project, x.host.name).length)
     .map((x) => option(`${x.host.name}${x.gate ? `${whose(x.host)}, who is asked first` : ""}`, x.host.name));
   const sessions = directory
     .leads(directory.visible(c, person, project))
@@ -195,7 +203,7 @@ function startForm(c: Ctx, person: string, typed: string, now: Record<string, st
   if (!all.length)
     return note(
       "Start work",
-      "None of your machines has a project yet. Once `hypha-host` runs on a machine with a sign-in of yours, its projects are listed here.",
+      "There is no project to choose yet. A machine with a sign-in of yours brings its projects once `hypha-host` runs there. For everyone in a channel, `/hypha project add owner/name` typed there attaches one.",
     );
   const here = [option("Only to me", ONLY_ME), ...open.map((ch) => option(`#${channels.named(c, ch)!.name}`, ch))];
   const attached = channels.projects(c, typed);
@@ -227,15 +235,14 @@ function startForm(c: Ctx, person: string, typed: string, now: Record<string, st
 }
 
 function start(c: Ctx, person: string, view: Shown): Reply {
-  const typed = view.private_metadata ?? "",
-    { text = "", project = "", who = ANY, place = ONLY_ME } = filled(view);
+  const { text = "", project = "", who = ANY, place = ONLY_ME } = filled(view);
   const wrong = (field: string, why: string): Reply => ({
     response_action: "errors",
     errors: { [Object.entries(view.state?.values ?? {}).find(([, v]) => field in v)?.[0] ?? FIELD]: bare(c, why) },
   });
   if (!text) return wrong(FIELD, "Write what you want done.");
   if (!project) return wrong("project", "Choose a project.");
-  if (place !== ONLY_ME && !places(c, person, typed).includes(place))
+  if (place !== ONLY_ME && !bothIn(c, person, place))
     return wrong("place", "Slack did not confirm that you and Hypha are both in that channel. Nothing was started.");
   const channel = place === ONLY_ME ? null : place;
   // The list can be older than what is chosen beside it, and than the machine's own word.
@@ -424,7 +431,8 @@ const CHANGES = new Set(["project", "place", "team-project"]);
 /** Whether a press is one that a form answers. */
 export const isForm = (action: string) => OPENS.has(action) || CHANGES.has(action);
 
-/** Ask Slack what a form's lists depend on: who is in the channels, and what those are called. What it does not say in time is left out. */
+/** Ask Slack what a form's lists depend on: who is in the channels, and what those are called. What it does not say in
+ * time is left out. `chosen`: the form as it was sent, when only what stands in it matters. */
 export async function learn(
   c: Ctx,
   read: channels.Read,
@@ -432,20 +440,42 @@ export async function learn(
   person: string,
   action: string,
   typed = "",
+  chosen?: Shown,
 ): Promise<void> {
-  const ms = 1_200;
-  if (action === "team" || action === "team-project") return directory.learn(c, read, undefined, ms);
+  if (action === "team" || action === "team-project") return directory.learn(c, read, undefined, READ_MS);
   if (!["start", "project", "place"].includes(action)) return;
+  let reads = 0;
+  const ask: channels.Read = async (method, params) => (reads++ < READS ? read(method, params) : { ok: false });
+  const known = (p: string) => () => channels.learnPerson(c, ask, workspace, p);
+  if (chosen) {
+    const { place = "", project = "" } = filled(chosen),
+      attached = rows(c, "SELECT channel FROM channel_projects WHERE project = ? COLLATE NOCASE", project);
+    const members = [place, ...attached.map((r) => String(r.channel))].filter(channels.isChannel);
+    return directory.inOrder(
+      [
+        ...(channels.isChannel(place) ? [() => channels.learnName(c, ask, place)] : []),
+        known(person),
+        ...[...new Set(members)].map((ch) => () => channels.learnMembers(c, ask, ch)),
+      ],
+      READ_MS,
+    );
+  }
   const wanted = near(c, person, typed);
   // Those whose machines are offered there, by name: a list shows plain text, where Slack writes no names itself.
   const owners = wanted.flatMap((ch) => channels.offered(c, ch).map((o) => people.agent(c, o.host)?.owner));
   const sharing = directory.leads(people.agents(c)).flatMap((a) => (a.here && a.available ? [a.owner] : []));
-  const named = [...new Set([person, ...owners, ...sharing])].filter((p): p is string => !!p).slice(0, PLACES);
-  await Promise.all([
-    directory.learnChannels(c, read, [...wanted], ms),
-    ...wanted.map((ch) => channels.learnName(c, read, ch)),
-    ...named.map((p) => channels.learnPerson(c, read, workspace, p)),
-  ]);
+  const others = [...new Set([...owners, ...sharing])].filter((p): p is string => !!p && p !== person);
+  await directory.inOrder(
+    [
+      known(person),
+      ...wanted.map((ch) => async () => {
+        await channels.learnName(c, ask, ch);
+        if (channels.named(c, ch)?.member) await channels.learnMembers(c, ask, ch);
+      }),
+      ...others.map(known),
+    ],
+    READ_MS,
+  );
 }
 
 /** The form a press asks for, or the open form as it is after a choice in it. Nothing when the press is not about a form. */
