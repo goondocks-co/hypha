@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.22.0 — 2026-12-25
+
+[Full notes](docs/releases/v0.22.0.md)
+
 - `/hypha` opens a menu in Slack instead of a list of commands. Its three buttons are also at the top of Home.
 - **Start work** is a form: what you want done, the project, who does it, and where it shows. It lists only the machines
   and open sessions that can take that project now.
@@ -17,6 +21,8 @@ release they lead to.
   and your sign-ins in one line with their details behind a button.
 - A thread says an answer and a stop once, not twice.
 - An agent gets what you typed in Slack as you typed it: `&&` and `<` no longer arrive as `&amp;&amp;` and `&lt;`.
+- When Hypha picks a machine by itself for work on a project, it asks for someone else's only if that project is attached
+  to a channel you are both in.
 - A session that never answered a request to move is not shown as waiting for longer than a day.
 
 ## v0.21.1 — 2026-12-25
