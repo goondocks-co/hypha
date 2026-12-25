@@ -12,19 +12,19 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@cloudflare/workers-oauth-provider": "^1.4.2",
+    "@cloudflare/workers-oauth-provider": "^1.5.0",
     "@hypha/protocol": "workspace:*",
     "@hypha/ui": "workspace:*",
-    "@modelcontextprotocol/server": "2.5.0",
-    "agents": "^0.36.0",
+    "@modelcontextprotocol/server": "2.6.0",
+    "agents": "^0.37.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.10.4",
+    "@cloudflare/vitest-plugin": "^1.13.0",
     "@cloudflare/workers-types": "^5.20261207.1",
     "@types/bun": "^1.4.0",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2",
-    "wrangler": "^4.171.1"
+    "wrangler": "^4.176.0"
   }
 }
