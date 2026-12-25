@@ -404,6 +404,25 @@ it("keeps one waiter for a session: the newest, and the one before ends without 
   expect(routes().filter((r) => r === "ack")).toHaveLength(1);
 }, 30_000);
 
+it("waits for nothing once a one-off run is done, and goes on waiting in a program that keeps its session", async () => {
+  const stop = stdin({ hook_event_name: "Stop" }),
+    as = (CLAUDE_CODE_ENTRYPOINT: string) => ({ input: stop, env: { CLAUDE_CODE_ENTRYPOINT } });
+  await run(["declare"]);
+  hub.given = ["nothing waiting"];
+  const during = start(["wake"]);
+  await until(() => routes().includes("inbox"));
+  const began = Date.now();
+  expect(await run(["wake"], as("sdk-cli"))).toEqual([0, "", ""]);
+  expect(await during.done).toEqual([0, "", ""]);
+  expect(Date.now() - began).toBeLessThan(6000);
+
+  hub.given = ["an offer waiting"];
+  hub.calls = [];
+  expect(await run(["wake"], as("sdk-cli"))).toEqual([0, "", ""]);
+  expect(routes()).toEqual([]);
+  expect((await run(["wake"], as("sdk-ts")))[0]).toBe(WOKE);
+}, 30_000);
+
 // Two sessions never ask under one name. A session that was quiet for longer than the hub keeps a name (a long
 // turn, a waiter that ran out) may find its name given to the next session. The hub then refuses it, by the
 // session it says it is, and it is listed again and told its new name: once, by the hook of its next prompt.

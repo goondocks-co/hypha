@@ -38,6 +38,8 @@ export const claude: SessionDriver = {
       stop: j.hook_event_name === "Stop",
       compacted: j.source === "compact",
       headless: this.current(env).headless === true,
+      // `claude -p`. A program that uses the SDK can keep a session open between turns, and calls itself otherwise.
+      once: env.CLAUDE_CODE_ENTRYPOINT === "sdk-cli",
       helper: typeof j.agent_id === "string" && j.agent_id !== "",
     };
     const skill = (j.tool_input as { skill?: unknown } | undefined)?.skill;

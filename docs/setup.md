@@ -909,7 +909,7 @@ A request to stop skips that wait.
 
 A machine already signed in as a host is signed in for its sessions too. A reachable session is shown
 what arrives while it works and can be woken while idle, for up to two hours at a time (`HYPHA_WAKE_MIN`, in
-minutes, default 120). A task it claims is renewed every 30 seconds (`HYPHA_KEEP_S`) for up to two hours
+minutes, default 120). A `claude -p` run is not waited for once it is done. A task it claims is renewed every 30 seconds (`HYPHA_KEEP_S`) for up to two hours
 (`HYPHA_KEEP_MIN`, default 120) while the session runs and the hub accepts it. A session's claim lasts half
 an hour from the last thing it said about the task, and does not lapse while the task waits for a person or
 for a task opened under it; left longer than that, it lapses and the task is offered again. (A hub before

@@ -7,6 +7,8 @@ release they lead to.
 
 ## Unreleased
 
+- `claude -p` ends when it is done in a project whose sessions are reachable. It took about 30 seconds longer.
+
 ## v0.20.4 — 2026-12-24
 
 [Full notes](docs/releases/v0.20.4.md)

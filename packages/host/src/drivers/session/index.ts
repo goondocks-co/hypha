@@ -16,6 +16,8 @@ export interface Input {
   helper: boolean;
   /** A run with nobody at the terminal never inherits the machine default. */
   headless?: boolean | "unknown";
+  /** The run ends with the turn it was started for: nobody is there to be woken after it. */
+  once?: boolean;
   /** A prompt names its turn when the harness can steer that particular turn. */
   turn?: string;
   stop?: boolean;
