@@ -3,9 +3,9 @@
 // updated with git instead. This is the move itself, asked for by a person or by the program (auto.ts).
 // The releases are GitHub's for this repository and no others: nothing a production program reads says
 // otherwise, and a test gives its own in `fetchFn` and `base`.
-import { chmodSync, existsSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
-import { exists } from "./session/alive";
+import { exists, fileAt } from "./session/alive";
 
 export const REPO = "goondocks-co/hypha";
 
@@ -183,16 +183,6 @@ export interface Want {
   move?: (from: string, to: string) => void;
 }
 
-/** Which file is at a path: another once it is replaced, and null while there is none. */
-const which = (path: string): string | null => {
-  try {
-    const s = statSync(path);
-    return `${s.ino}:${s.size}:${s.mtimeMs}`;
-  } catch {
-    return null;
-  }
-};
-
 /**
  * Move a file on Windows, where a file that was just written or run is held for a moment by whatever scans
  * new programs, and cannot be moved until it is let go: tried again for three seconds, as install.ps1 does.
@@ -287,7 +277,7 @@ async function move(w: Want, seen: (releases: unknown) => void): Promise<Outcome
     // The file that is there now. If it is another by the time the download is checked, someone installed
     // one meanwhile (by hand, or another updater), and theirs is not replaced by this one. If it is gone,
     // someone removed it, and none is put back.
-    before = which(w.self),
+    before = fileAt(w.self),
     // What was downloaded goes, whatever came of it. Should it still be held open, the next update clears it.
     drop = () => {
       try {
@@ -318,7 +308,7 @@ async function move(w: Want, seen: (releases: unknown) => void): Promise<Outcome
       );
     // A download can take longer than its lock is held for: only the run that still holds it goes on.
     if (w.owned && !w.owned()) throw new Error("Another update took over while this one was downloading");
-    if (which(w.self) !== before) {
+    if (fileAt(w.self) !== before) {
       drop();
       return {
         ok: true,
