@@ -314,31 +314,39 @@ export type Message = {
   attachments?: { pretext?: string; title?: string; text?: string; fallback?: string; blocks?: unknown[] }[];
 };
 const mentioned = (m: Message) => [...words(m).matchAll(/<@([UW][A-Z0-9]+)/g)].map((x) => x[1]!);
-/** The words that blocks show, a line for each. What stands on a button says nothing of the message. */
+/** The words that blocks show, a line for each part. What stands on a button says nothing of the message. */
 const shown = (blocks: unknown): string => {
-  const said = (x: any): string =>
-    typeof x === "string"
-      ? x
-      : Array.isArray(x)
-        ? x.map(said).join("")
-        : x?.type === "user"
-          ? `<@${x.user_id}>`
-          : x?.type === "button"
-            ? ""
-            : [x?.text ?? x?.url, x?.elements].map((y) => (y ? said(y) : "")).join("");
+  const said = (x: any): string => {
+    if (typeof x === "string") return x;
+    if (Array.isArray(x)) return x.map(said).join("");
+    if (x?.type === "user") return `<@${x.user_id}>`;
+    if (!x || x.type === "button") return "";
+    const parts = [x.text ?? x.url, ...(x.elements ?? []), ...(x.fields ?? [])].map(said).filter((y) => y.trim());
+    // What a line is made of stands beside each other; everything else is a line of its own.
+    return ["rich_text_section", "rich_text_quote", "rich_text_preformatted"].includes(x.type)
+      ? (x.elements ?? []).map(said).join("")
+      : parts.join("\n");
+  };
   return (Array.isArray(blocks) ? blocks : [])
-    .flatMap((b: any) => [said(b), ...(Array.isArray(b?.fields) ? b.fields.map(said) : [])])
-    .filter((line) => line.trim())
+    .map(said)
+    .filter((y) => y.trim())
     .join("\n");
 };
+/** Letters and digits alone: the same words can be marked up in more than one way. */
+const plainly = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 /** The message in words. One an app posted may say a part of it, or everything, in blocks or in what is attached. */
 const words = (m: Message) => {
-  const all = [m.text?.trim() || shown(m.blocks)];
-  for (const a of m.attachments ?? []) {
-    const more = [a.pretext, a.title, a.text].filter(Boolean).join("\n") || shown(a.blocks) || a.fallback || "";
-    if (more && !all.some((x) => x.includes(more))) all.push(more);
-  }
-  return all.filter(Boolean).join("\n\n").trim();
+  const all: string[] = [];
+  const add = (more: string) => {
+    const said = plainly(all.join(" "));
+    const lines = more.split("\n").filter((line) => !plainly(line) || !said.includes(plainly(line)));
+    if (lines.some((line) => plainly(line))) all.push(lines.join("\n").trim());
+  };
+  if (m.text?.trim()) all.push(m.text.trim());
+  add(shown(m.blocks));
+  for (const a of m.attachments ?? [])
+    add([a.pretext, a.title, a.text].filter(Boolean).join("\n") || shown(a.blocks) || a.fallback || "");
+  return all.join("\n\n");
 };
 /** Who a message names, to be asked for before the form shows their names. */
 export const named = (m: Message) => [...new Set(mentioned(m))];

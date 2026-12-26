@@ -540,6 +540,13 @@ describe("Hand to Hypha, in a message's own menu", () => {
         { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "Retry" } }] },
       ];
       expect(await said({ text: "", blocks })).toBe("Deploy\nby @Ben\na < b");
+      // A short text beside them is only what a notification says.
+      expect(await said({ text: "*Deploy*", blocks })).toBe("*Deploy*\n\nby @Ben\na < b");
+      const list = ["one", "two"].map((text) => ({ type: "rich_text_section", elements: [{ type: "text", text }] }));
+      const typed = [{ type: "rich_text", elements: [{ type: "rich_text_list", elements: list }] }];
+      expect(await said({ text: "", blocks: typed })).toBe("one\ntwo");
+      // What a person wrote stands in both, and is there once.
+      expect(await said({ text: "• *one*\n• two", blocks: typed })).toBe("• *one*\n• two");
     }));
 });
 
