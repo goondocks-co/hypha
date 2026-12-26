@@ -288,6 +288,34 @@ describe("trying ahead of time what a task needs of the machine", () => {
     });
   });
 
+  it("does not make a task that is taken wait for the look at every other project", async () => {
+    const asked: string[] = [],
+      waits: (() => void)[] = [];
+    const r = remotes({
+      projects: async () => [project("acme/a"), project("acme/b"), project("acme/c")],
+      ask: (p) => {
+        asked.push(p.name);
+        return new Promise((done) => waits.push(() => done(null)));
+      },
+    });
+    const next = async (n: number) => {
+      while (waits.length < n) await Bun.sleep(1);
+      waits[n - 1]!();
+    };
+    const look = r.check();
+    while (!asked.length) await Bun.sleep(1);
+    let sure = false;
+    const task = r.sure("acme/c").then(() => (sure = true));
+    await next(1);
+    await next(2);
+    await task;
+    // Only the call under way came before it, and the look does not ask it a second time.
+    expect([sure, asked]).toEqual([true, ["acme/a", "acme/c", "acme/b"]]);
+    await next(3);
+    await look;
+    expect(asked).toHaveLength(3);
+  });
+
   it("never keeps a name or password that a remote's address holds", async () => {
     const m = machine([project("acme/app")]);
     m.push["acme/app"] =

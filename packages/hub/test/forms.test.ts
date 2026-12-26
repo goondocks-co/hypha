@@ -321,6 +321,7 @@ describe("I’m stepping away", () => {
         "web-lead · acme/app": ["studio", "studio", "laptop (the same machine)", "Leave it where it is"],
         "site-lead · acme/site": ["-", "laptop (the same machine)", "Leave it where it is"],
       });
+      expect(inputs.map((b: any) => b.label.text.split(" ")[0])).toEqual(["docs-lead", "site-lead", "web-lead"]);
       expect(view.blocks.at(-1).elements[0].text).toBe("No machine of yours that is here can take over *other*.");
 
       const web = inputs.find((b: any) => b.label.text.startsWith("web"))!.block_id,
@@ -351,6 +352,19 @@ describe("I’m stepping away", () => {
       people.declare(c, "U1", { name: "studio", available: false });
       expect(chooser()).not.toHaveProperty("initial_option"); // no longer there to be chosen
       at.now += 1;
+    }));
+
+  it("shows a machine once in the menu, without the agent it runs for its tasks", () =>
+    world((c) => {
+      for (const owner of ["U1", "U2"])
+        for (const [name, kind] of [
+          [`desk-${owner.toLowerCase()}`, "host"],
+          [`desk-${owner.toLowerCase()}-lead`, "lead"],
+        ] as const)
+          people.declare(c, owner, { name, kind, available: kind === "host", card: { projects: [] } });
+      const { menu } = slack.onCommand(c, "U1", "");
+      expect(menu).toContain("`desk-u1` (host");
+      expect(menu).not.toContain("-lead");
     }));
 
   it("says why there is nothing to prepare", () =>
@@ -452,6 +466,122 @@ describe("Home", () => {
       session(c, "lead-19");
       expect(tasks.claim(c, "T-2", "studio")).toMatchObject({ ok: true });
       expect(order()).toEqual(before);
+    }));
+});
+
+describe("Hand to Hypha, in a message's own menu", () => {
+  const message = { ts: "7.0", text: "<@U2> the <https://x.test/a|build> fails when a &lt; b" };
+  const hand = async (c: Ctx, channel: string, m: forms.Message = message) => {
+    await forms.learn(c, read, "T0", "U1", "start", channel, undefined, forms.named(m));
+    return forms.hand(c, "U1", channel, m) as any;
+  };
+
+  it("opens the form to start work with what the message says, and links the card to the message", () =>
+    world(async (c) => {
+      host(c, "studio", ["acme/app"]);
+      channels.command(c, "U1", "C1", "project", "add acme/app");
+      let view = await hand(c, "C1");
+      expect(field(view, "text").element.initial_value).toBe("@Ben the build (https://x.test/a) fails when a < b");
+      expect([initial(view, "place"), initial(view, "project")]).toEqual(["C1", "acme/app"]);
+      // What was changed in the words stands when a choice makes the form anew.
+      view = await open(c, "place", "", filled(view, { place: "-me", text: "Fix it" }));
+      expect([field(view, "text").element.initial_value, initial(view, "place")]).toEqual(["Fix it", "-me"]);
+      const texts: any[] = [];
+      const send: slack.Send = async (method, body) => {
+        if (method === "chat.postMessage") texts.push(body);
+        return { ok: true, ts: `${texts.length}.0` };
+      };
+      forms.sent(c, "U1", filled(view, { text: "Fix it", place: "C1" }));
+      forms.sent(c, "U1", filled(view, { text: "Fix it here" }));
+      await slack.project(c, send, undefined, [], "T0");
+      expect(texts.map((x) => x.channel)).toEqual(["C1", "U1"]);
+      for (const x of texts)
+        expect(JSON.stringify(x.blocks)).toContain("from <https://app.slack.com/client/T0/C1/thread/C1-7.0|a message>");
+      expect(tasks.get(c, "T-1")).toMatchObject({ ask: "Fix it", channel: "C1", createdBy: "person:U1" });
+    }));
+
+  it("does not name a message to people who cannot read it, and says what could not be taken along", () =>
+    world(async (c) => {
+      host(c, "studio", ["acme/app"]);
+      channels.command(c, "U1", "C1", "project", "add acme/app");
+      const m = { ts: "8.0", thread_ts: "7.0", text: `${"a".repeat(2999)}😀b`, files: [{}] };
+      const view = await hand(c, "D9", m);
+      expect(field(view, "text").element.initial_value).toBe("a".repeat(2999));
+      expect(field(view, "text").hint.text).toBe(
+        "The message is longer than a form takes: its end is missing here. Files in the message are not taken along.",
+      );
+      expect(initial(view, "place")).toBe("-me");
+      forms.sent(c, "U1", filled(view, { text: "x", project: "acme/app", place: "C1" }));
+      expect(c.sql.exec("SELECT source FROM slack_threads").one().source).toBeNull();
+      forms.sent(c, "U1", filled(view, { text: "x", project: "acme/app" }));
+      expect(c.sql.exec("SELECT source FROM slack_threads WHERE context_id = 'T-2'").one().source).toBe("D9 7.0");
+      // An alert says everything in what is attached to it.
+      const alert = await hand(c, "C1", { ts: "9.0", text: "", attachments: [{ title: "Down", text: "app is down" }] });
+      expect(field(alert, "text").element.initial_value).toBe("Down\napp is down");
+      const said = async (m: object) => field(await hand(c, "C1", { ts: "9.0", ...m }), "text").element.initial_value;
+      expect(
+        await said({ text: "Build failed", attachments: [{ text: "Build failed" }, { text: "no such file" }] }),
+      ).toBe("Build failed\n\nno such file");
+      const blocks = [
+        { type: "header", text: { type: "plain_text", text: "Deploy" } },
+        {
+          type: "rich_text",
+          elements: [
+            {
+              type: "rich_text_section",
+              elements: [
+                { type: "text", text: "by " },
+                { type: "user", user_id: "U2" },
+              ],
+            },
+          ],
+        },
+        { type: "section", fields: [{ type: "mrkdwn", text: "a &lt; b" }] },
+        { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "Retry" } }] },
+      ];
+      expect(await said({ text: "", blocks })).toBe("Deploy\nby @Ben\na < b");
+      // A short text beside them is only what a notification says.
+      expect(await said({ text: "*Deploy*", blocks })).toBe("*Deploy*\n\na < b");
+      const list = ["one", "two"].map((text) => ({ type: "rich_text_section", elements: [{ type: "text", text }] }));
+      const typed = [{ type: "rich_text", elements: [{ type: "rich_text_list", elements: list }] }];
+      expect(await said({ text: "", blocks: typed })).toBe("one\ntwo");
+      expect(await said({ text: "app-10 is slow :pray:", attachments: [{ text: "app-1\napp-2" }] })).toBe(
+        "app-10 is slow :pray:\n\napp-1\napp-2",
+      );
+      const typedAs = (...elements: object[]) => [
+        { type: "rich_text", elements: [{ type: "rich_text_section", elements }] },
+      ];
+      expect(
+        await said({
+          text: "",
+          blocks: typedAs(
+            { type: "text", text: "Use Array<T> &amp; ask " },
+            { type: "user", user_id: "U2" },
+            { type: "text", text: " " },
+            { type: "link", url: "https://example.test/log", text: "the log" },
+          ),
+        }),
+      ).toBe("Use Array<T> &amp; ask @Ben the log (https://example.test/log)");
+      const more = [{ type: "section", text: { type: "mrkdwn", text: "no such file" } }];
+      expect(
+        await said({
+          text: "Fails when a &lt; b",
+          attachments: [{ text: "Fails when a &gt; b", blocks: more, fallback: "x" }],
+        }),
+      ).toBe("Fails when a < b\n\nFails when a > b\n\nno such file");
+      // What a person wrote stands in both, and is there once.
+      const line = [
+        { type: "text", text: "Fix search & replace " },
+        { type: "emoji", name: "pray" },
+        { type: "link", url: "https://example.test", text: "here" },
+      ];
+      expect(
+        await said({
+          text: "Fix search &amp; replace :pray:<https://example.test|here>",
+          blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: line }] }],
+        }),
+      ).toBe("Fix search & replace :pray:here (https://example.test)");
+      expect(await said({ text: "• *one*\n• two", blocks: typed })).toBe("• *one*\n• two");
     }));
 });
 
@@ -691,6 +821,29 @@ describe("over the wire", () => {
     await press({ type: "home", id: "V2" });
     await expect.poll(() => views.length).toBe(3);
     expect([views[2]!.method, views[2]!.params.get("trigger_id")]).toEqual(["views.open", "t2"]);
+
+    await signed(
+      "/slack/interactive",
+      new URLSearchParams({
+        payload: JSON.stringify({
+          type: "message_action",
+          callback_id: "hand",
+          team: { id: team },
+          user: { id: "U1" },
+          channel: { id: "C1" },
+          trigger_id: "t3",
+          message: { ts: "7.0", text: "Fix the build" },
+        }),
+      }),
+    );
+    await expect.poll(() => views.length).toBe(4);
+    const handed = JSON.parse(views[3]!.params.get("view")!);
+    expect([views[3]!.method, views[3]!.params.get("trigger_id"), handed.private_metadata]).toEqual([
+      "views.open",
+      "t3",
+      "C1 7.0",
+    ]);
+    expect(field(handed, "text").element.initial_value).toBe("Fix the build");
 
     // Choices made quickly after each other: whatever Slack takes last is what was chosen last.
     const choose = (project: string) =>

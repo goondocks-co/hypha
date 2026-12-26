@@ -15,6 +15,14 @@
       "display_name": "Hypha",
       "always_online": true
     },
+    "shortcuts": [
+      {
+        "name": "Hand to Hypha",
+        "type": "message",
+        "callback_id": "hand",
+        "description": "Start work from what this message says"
+      }
+    ],
     "slash_commands": [
       {
         "command": "/hypha",

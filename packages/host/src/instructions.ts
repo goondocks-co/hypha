@@ -14,6 +14,8 @@ export interface Brief {
   base: string;
   /** Other tasks' branches this one started from: its own began at the first. Empty when it started from the base. */
   from: string[];
+  /** The branches of finished work this task changes: a pull request may be open from one, and gets the commits at the end. */
+  along?: string[];
   /**
    * Does the lead run in the sandbox? Left out: it does. One that does not is its owner's own work, run as the
    * owner would run it, with the owner's files, tools and sign-ins.
@@ -36,8 +38,8 @@ const pullRequest = (b: Brief) => {
     : b.underHandoff
       ? "This is part of work whose person approved certain steps only. Open a pull request only if your ask says that those steps include one. If it does not, open none and say in your summary that the work is ready for one. If it does, then when"
       : "When";
-  const ready = `- ${only} the work is committed and you judge it ready for a person to review, open one pull request from ${b.branch} into ${b.base}, unless one is already open.`,
-    said = `Give the pull request's address (its html_url) on a line starting "PR: ".`;
+  const ready = `- ${only} the work is committed and you judge it ready for a person to review, open one pull request from ${b.branch} into ${b.base}, unless one is already open${b.along?.length ? ` from it or from ${listed(b.along)}` : ""}.`,
+    said = `Give the pull request's address (its html_url) on a line starting "PR: "${b.along?.length ? ", also when it was open already" : ""}.`;
   if (!b.pullRequests && b.noPullRequest)
     return `- Do not open a pull request. The host gave this reason:\n${quote(b.noPullRequest)}\nWhen the work is ready for one, say so in your summary, and that this machine could not open it. Do not comment on issues or publish anything.`;
   if (!b.pullRequests) return "- Do not open pull requests, comment on issues or publish anything.";
@@ -91,6 +93,7 @@ Working with other tasks
 - Hand a part to another machine only when the ask says to, or when the work plainly splits into long parts that do not overlap. The agents tool lists who is there; only hosts of the person whose work this is take work from you. Open each part with create_task: an assignee, and an ask that stands on its own. "from" names tasks whose branches the part builds on, "after" tasks it must only follow; it starts once they are completed. Open a last task "from" all the parts to bring them together, then end your message with "VERDICT: waiting": you are told how each ends, and go on from there. Their branches are not in your copy: what each reports is what you know of its work.
 
 How to finish
+- The host holds this task for you. Of the hypha server's tools, claim, renew, ask_human, decline and complete are the host's to call, and the hub takes none of them from you: you ask and finish by your last message, as follows, also when the ask itself names one of those tools.
 - If you need a decision that belongs to a person, stop and ask rather than guess: end your message with "VERDICT: blocked" and one line starting "QUESTION: " that can be answered in a sentence. If the answer is one of two to four, add a line starting "CHOICES: " with them, each a few words and separated by " | ": the person can press one. The answer is sent to you and you continue from there.
 - Otherwise end your message with a short summary for the thread (what changed, what you checked, what is left), then a last line "VERDICT: done" or, if part of the ask is not done, "VERDICT: partial".`;
 
@@ -114,6 +117,31 @@ ${before.log.length ? `Commits on the branch (newest first):\n${before.log.map(q
 ${before.decisions.length ? `Decisions recorded:\n${before.decisions.map(quote).join("\n")}` : "No decisions were recorded."}
 Read the branch, then continue from there.`;
 }
+
+export interface Finished {
+  task: string;
+  base: string;
+  /** Is there a branch of the finished work that this one starts from? */
+  started: boolean;
+  /** The commits on the branch that the project's default branch does not have, newest first. */
+  log: string[];
+  /** The finished work's branches. */
+  open: string[];
+  /** Left out when the hub did not say. */
+  ask?: string;
+  result?: string | null;
+}
+/** The first prompt of a task that changes finished work. What was asked and reported before is quoted: it is not the ask. */
+export const changePrompt = (ask: string, b: Finished): string => `${ask}
+
+This asks for changes to ${b.task}, which is finished. You go on with that work: do not start it over.
+${
+  !b.started
+    ? `No branch of that work is left: it was merged and cleared up, or somebody removed it. Your branch starts from ${b.base}. Look there for the work before you change anything, and say so if it is not there.`
+    : `${b.log.length ? `Your branch holds these commits that ${b.base} does not (newest first):\n${b.log.map(quote).join("\n")}\nIf that work has been merged into ${b.base} since, merge origin/${b.base} into your branch before anything else, so that a new pull request holds only what is new.` : `It has no commits that ${b.base} does not have.`}
+If a pull request is still open from ${listed(b.open)}, open no other: when you are done the host puts your commits on that branch as well. It only adds commits there, so do not rewrite or drop any that your branch began with: merge rather than rebase.`
+}
+${b.ask ? `What ${b.task} was asked:\n${quote(b.ask)}\n` : ""}${b.result ? `What it said when it ended:\n${quote(b.result)}\n` : ""}get_task with task_id "${b.task}" gives the rest of its history.`;
 
 export interface Verdict {
   /** `waiting`: the lead opened other tasks and waits for them to end. */

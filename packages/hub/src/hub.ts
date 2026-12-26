@@ -428,11 +428,18 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** What a form's lists depend on, as far as Slack says it in time. */
-  private learnForm(workspace: string, user: string, action: string, typed?: string, sent?: forms.Shown) {
+  private learnForm(
+    workspace: string,
+    user: string,
+    action: string,
+    about?: string,
+    sent?: forms.Shown,
+    others?: string[],
+  ) {
     const signal = AbortSignal.timeout(1_200);
     const read: Read = (method, params) => this.readSlack(method, params, signal);
     return forms
-      .learn(this.c, read, workspace, user, action, typed, sent)
+      .learn(this.c, read, workspace, user, action, about, sent, others)
       .catch((e) => console.error("form", String(e)));
   }
   /** What Slack called each open form after our last change to it. */
@@ -511,6 +518,16 @@ export class Hub extends DurableObject<Env> {
     }
     await this.acceptSlack(`action:${delivery}`, { action: payload });
     this.ctx.waitUntil(this.drainSlack());
+  }
+
+  /** "Hand to Hypha" in a message's own menu: the form to start work opens with what the message says. */
+  async slackMessage(user: string, channel: string, message: forms.Message, trigger_id: string, workspace = "") {
+    await this.begin();
+    const open = async () => {
+      await this.learnForm(workspace, user, "start", channel, undefined, forms.named(message));
+      await this.showForm(forms.hand(this.c, user, channel, message), { trigger_id });
+    };
+    this.ctx.waitUntil(open());
   }
 
   /** A form that was sent. Slack shows the person what this answers, so it is done here and not queued. */

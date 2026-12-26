@@ -33,11 +33,18 @@ export interface Asker {
   channel: string | null;
   /** It is part of work that was moved: only a host that knows of handoffs keeps to what was approved for it. */
   moved?: boolean;
+  /** It changes finished work: only a host that knows of such tasks goes on with the same branch. */
+  changes?: boolean;
 }
 
 const personOf = (c: Ctx, a: Actor): string | null =>
   a.startsWith("person:") ? a.slice(7) : a.startsWith("agent:") ? (people.agent(c, a.slice(6))?.owner ?? null) : null;
-const rootOf = (c: Ctx, t: Task): Task => (t.contextId === t.id ? t : (tasks.get(c, t.contextId) ?? t));
+/** The task this one was opened under, through all of them. A task that asks for changes to finished work is opened
+ * under none: whose it is, and what an owner has said yes to, begins with it. */
+export function rootOf(c: Ctx, t: Task): Task {
+  for (let above; t.parentId && (above = tasks.get(c, t.parentId));) t = above;
+  return t;
+}
 
 /** Work opened under other work belongs to whoever opened the first of it, where they opened it. */
 export function asker(c: Ctx, t: Task): Asker {
@@ -46,12 +53,13 @@ export function asker(c: Ctx, t: Task): Asker {
     person: personOf(c, root.createdBy),
     channel: root.createdBy.startsWith("person:") ? root.channel : null,
     moved: !!t.handoff,
+    changes: !!t.follows,
   };
 }
 
 /** The hosts whose owners have said yes to this work: to the task itself, or to the work it is part of. */
 function approvals(c: Ctx, t: Task): string[] {
-  return rows(c, "SELECT approved FROM tasks WHERE id IN (?, ?) AND approved IS NOT NULL", t.id, t.contextId).map(
+  return rows(c, "SELECT approved FROM tasks WHERE id IN (?, ?) AND approved IS NOT NULL", t.id, rootOf(c, t).id).map(
     (r) => r.approved as string,
   );
 }
@@ -72,6 +80,11 @@ function terms(c: Ctx, host: people.Agent, who: Asker, approved: string[] = []):
     return fail(
       "no_host",
       `\`${host.name}\` cannot take part of work that was moved: its program is older than that. Run \`hypha-host update\` on that machine.`,
+    );
+  if (who.changes && host.card.changes !== true)
+    return fail(
+      "no_host",
+      `\`${host.name}\` cannot go on with finished work: its program is older than that. Run \`hypha-host update\` on that machine.`,
     );
   const mine = !!who.person && host.owner === who.person,
     pool = pools.of(c, host.name);
@@ -254,12 +267,17 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
   if (a.parentId && !parent) return tasks.create(c, a); // it says what is wrong
   const byPerson = a.createdBy.startsWith("person:");
   const who: Asker = parent
-    ? asker(c, parent)
-    : { person: personOf(c, a.createdBy), channel: byPerson && channels.isChannel(a.channel) ? a.channel : null };
+    ? { ...asker(c, parent), changes: false } // a part has a branch of its own
+    : {
+        person: personOf(c, a.createdBy),
+        channel: byPerson && channels.isChannel(a.channel) ? a.channel : null,
+        changes: !!a.follows,
+      };
   const approved = parent ? approvals(c, parent) : [];
   let project = a.project ?? parent?.project ?? null;
   // Work opened in a channel with one project attached is for that project unless it says otherwise.
-  if (!project && !parent && who.channel) {
+  // Changes to work that named none are for whatever that was, and not for one attached since.
+  if (!project && !parent && !a.follows && who.channel) {
     const here = channels.projects(c, who.channel);
     if (here.length === 1) project = here[0]!;
   }

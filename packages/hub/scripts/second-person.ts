@@ -208,19 +208,35 @@ const click = (user: string, button: any, on: "message" | "view" = "message") =>
 /** Every button in what Slack was given to show, whether in a row or beside a line. */
 const buttons = (blocks: any[]): any[] =>
   blocks.flatMap((x) => [...(x.type === "actions" ? x.elements : []), ...(x.accessory ? [x.accessory] : [])]);
-/** Open the form behind a button, write in it and send it, as a person does. */
-async function fill(user: string, button: any, text: string): Promise<any> {
+/** The form that Slack is asked to open after something a person does. */
+async function opens(what: string, act: () => Promise<unknown>): Promise<any> {
   const from = slack.calls.length;
-  await click(user, button, "view");
-  const opened = await until(`the form behind ${button.text.text}`, () =>
+  await act();
+  const opened = await until(`the form behind ${what}`, () =>
     slack.calls.slice(from).find((x) => x.method === "views.open"),
   );
-  const view = JSON.parse(String(opened.params.view)),
-    field = view.blocks.find((x: any) => x.type === "input");
-  if (!field) throw new Error(`the form says: ${JSON.stringify(view.blocks)}`);
-  const values = { [field.block_id]: { [field.element.action_id]: { value: text } } };
+  return JSON.parse(String(opened.params.view));
+}
+/** Send a form as it stands, with `text` in the field for words when it is given. */
+async function send(user: string, view: any, text?: string): Promise<any> {
+  const inputs = view.blocks.filter((x: any) => x.type === "input");
+  if (!inputs.length) throw new Error(`the form says: ${JSON.stringify(view.blocks)}`);
+  const values = Object.fromEntries(
+    inputs.map(({ block_id, element: e }: any) => [
+      block_id,
+      {
+        [e.action_id]:
+          e.type === "plain_text_input"
+            ? { value: text ?? e.initial_value }
+            : { selected_option: e.initial_option ?? null },
+      },
+    ]),
+  );
   return interact(user, { type: "view_submission", view: { ...view, state: { values } } });
 }
+/** Open the form behind a button, write in it and send it, as a person does. */
+const fill = async (user: string, button: any, text: string, on: "message" | "view" = "view"): Promise<any> =>
+  send(user, await opens(button.text.text, () => click(user, button, on)), text);
 /** A person's Home as it is now. */
 const homeOf = (user: string): any[] =>
   slack.calls.filter((x) => x.method === "views.publish" && x.params.user_id === user).at(-1)?.params.view.blocks ?? [];
@@ -768,6 +784,68 @@ await check(
     expect(!renewed.ok && renewed.error === "stopped", `renew answered ${JSON.stringify(renewed)}`);
     await a.call("complete", { ...held, state: "canceled", result: "Stopped." });
     await until("the card to say stopped", () => shows(k).includes("stopped"));
+  },
+);
+
+await check(
+  "Hand to Hypha in a message's menu opens the form with its words, and the card links to it; asking for changes on finished work goes back to the same session, in the same thread",
+  async () => {
+    await sessionHere();
+    const ch = await channel([A, B]),
+      ts = stamp(),
+      words = `The sign-in page is slow [case ${++n}]`;
+    const view = await opens("Hand to Hypha", () =>
+      interact(A, {
+        type: "message_action",
+        callback_id: "hand",
+        channel: { id: ch },
+        message: { ts, text: words, user: B },
+      }),
+    );
+    const who = view.blocks.find((x: any) => x.element?.action_id === "who").element;
+    who.initial_option = [...(who.options ?? []), ...(who.option_groups ?? []).flatMap((g: any) => g.options)].find(
+      (o: any) => o.text.text.includes(SESSION),
+    );
+    const answer = await send(A, view);
+    expect(answer?.response_action === "update", `the form was answered ${JSON.stringify(answer)}`);
+    const made = await until("the card", () =>
+      posts().find((x) => !x.params.thread_ts && String(x.params.text).includes(words)),
+    );
+    const k: Card = {
+      id: made.params.metadata.event_payload.task_id,
+      channel: made.answer.channel,
+      ts: made.answer.ts,
+      marker: words,
+    };
+    expect(k.channel === ch && cardText(k).includes(`${ch}-${ts}|a message>`), `the card reads ${short(cardText(k))}`);
+
+    /** Do a task as the session, and give the button that asks for changes to what it ended with. */
+    const finish = async (id: string, result: string) => {
+      const claimed = await a.call<"claim", { epoch: number }>("claim", { agent: SESSION, task_id: id });
+      if (!claimed.ok) throw new Error(claimed.message);
+      await a.call("complete", { agent: SESSION, task_id: id, epoch: claimed.epoch, result });
+      const said = await until("the result", () => lines(k).find((x) => String(x.params.text).includes(result)));
+      return buttons(said.params.blocks);
+    };
+    const url = `https://github.com/${PROJECT}/pull/7`,
+      first = await finish(k.id, `Faster now.\n\nPR: ${url}`);
+    expect(
+      first.map((x) => x.text.text).join() === "Open pull request,Ask for changes…" && first[0].url === url,
+      `it shows ${first.map((x) => x.text.text)}`,
+    );
+    // Someone else sees the button and is told whose it is.
+    const theirs = await opens("Ask for changes", () => click(B, first[1]));
+    expect(!theirs.blocks.some((x: any) => x.type === "input"), "someone else could ask for changes");
+    const sent = await fill(A, first[1], "Also the sign-up page.", "message");
+    expect(sent === null, `the form was answered ${JSON.stringify(sent)}`);
+    const offer = await until("the offer", async () => (await heard()).find((i) => i.body.changes === k.id));
+    expect(offer.body.ask === "Also the sign-up page.", `the offer reads ${JSON.stringify(offer)}`);
+    await until("the thread to say it", () => said(k).includes(`asks for changes to ${k.id}: Also the sign-up page.`));
+    const next = (await task(k.id)).task;
+    expect(next.state === "completed", `${k.id} is ${next.state}`);
+    const id = (await a.call<"get_task", any>("get_task", { task_id: k.id })).thread.at(-1).id;
+    await finish(id, "That one too.");
+    expect(said(k).includes("picked this up again."), "the thread does not say that the session went on");
   },
 );
 

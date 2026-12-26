@@ -1,3 +1,4 @@
+import { HAND } from "./forms";
 import { hook } from "./hook";
 import { identity, route } from "./oauth";
 import { sha256 } from "./people";
@@ -54,6 +55,16 @@ export default {
         if (p.type === "view_submission" && p.team?.id && p.user?.id && p.view) {
           const reply = await env.HUB.getByName(p.team.id).slackForm(p.user.id, p.view, p.team.id);
           return reply ? Response.json(reply) : new Response("");
+        }
+        if (p.type === "message_action" && p.callback_id === HAND && p.team?.id && p.user?.id && p.channel?.id) {
+          const { ts, thread_ts, text, files, blocks, attachments } = p.message ?? {};
+          await env.HUB.getByName(p.team.id).slackMessage(
+            p.user.id,
+            p.channel.id,
+            { ts, thread_ts, text, files, blocks, attachments },
+            p.trigger_id ?? "",
+            p.team.id,
+          );
         }
         if (p.type === "block_actions" && p.team?.id) {
           const { user, actions, state, trigger_id, container } = p,

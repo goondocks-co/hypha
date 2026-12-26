@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { Subprocess } from "bun";
 import {
   LEASE_MS,
+  ON_THIS_HOST,
   RENEW_EVERY_MS,
   STOP_GRACE_MS,
   USAGE_EVERY_MS,
@@ -26,6 +27,7 @@ import type { Driver, Setup, Step } from "./drivers";
 import {
   arrived,
   branchOf,
+  bringAlong,
   collect,
   discard,
   emptyOld,
@@ -40,11 +42,13 @@ import {
   type Project,
   type Work,
   remember,
+  rememberMoved,
   remove,
   unlock,
+  unmerged,
 } from "./git";
 import { offerDecided, type Hub } from "./hub";
-import { firstPrompt, requested, instructions, listed, read } from "./instructions";
+import { changePrompt, firstPrompt, requested, instructions, listed, read } from "./instructions";
 import { lead as startLead, type Finished, type Lead } from "./lead";
 import { start as startProxy, type Proxy, type ProxyEvent } from "./proxy";
 import type { Running, Sandbox } from "./sandbox";
@@ -555,7 +559,10 @@ async function go(
     }
   }, s.renewEveryMs ?? RENEW_EVERY_MS);
 
-  let work: Work | undefined, progress: Progress | undefined, usage: ReturnType<typeof meter> | undefined;
+  let work: Work | undefined,
+    progress: Progress | undefined,
+    before: Task | undefined,
+    usage: ReturnType<typeof meter> | undefined;
   // What an earlier run of this task left here when it was cut off at work, when nobody else has had it since: this run
   // goes on in that folder, and in that session where it can. Otherwise the task begins from what is on the remote, as
   // on any host.
@@ -619,6 +626,14 @@ async function go(
         if (over?.how === "lost") return { ok: false, error: "stale_epoch", message: over.why };
       }
   };
+  /** The finished work this task changes. Says why when the hub does not give it. */
+  const changes = async (id: string) => {
+    const r = await insist("what the finished work was", () =>
+      s.hub.call<"get_task", { task: Task }>("get_task", { task_id: id }),
+    );
+    if (r.ok) before = r.task;
+    return r.ok ? null : r.message;
+  };
   const finish = async (
     state: "completed" | "failed" | "canceled",
     said: string,
@@ -643,7 +658,14 @@ async function go(
     const ending = () => {
       const stopped = over?.how === "stopped" && state !== "canceled";
       if (stopped) state = "canceled";
-      if (stopped || !result) result = masked((stopped ? `Stopped: ${over!.why}` : said) + checked);
+      if (stopped || !result) {
+        // A long report loses its end, and never what the host adds to it.
+        const [text, added] = [stopped ? `Stopped: ${over!.why}` : said, checked].map((x) => masked(x)) as [
+          string,
+          string,
+        ];
+        result = text.slice(0, Math.max(0, MOST_RESULT - added.length)) + added;
+      }
     };
     ending();
     // The lead's own report can be truncated or mistaken. Only the host knows what it pushed.
@@ -665,7 +687,7 @@ async function go(
       return s.hub.call("complete", {
         ...held,
         state,
-        result: result.slice(0, 12_000),
+        result: result.slice(0, MOST_RESULT),
         ...(location && { handoff_branch: location }),
         ...(helpers.length && { handoff_helpers: helpers }),
       });
@@ -757,6 +779,11 @@ async function go(
         }
       }
       try {
+        if (task.follows && !inPlace) {
+          const why = await changes(task.follows[0]!);
+          if (over) throw new Error((over as { why: string }).why);
+          if (why) throw new Error(`the hub does not give the work to be changed: ${why}`);
+        }
         // Going on where it was cut off: the folder is as it was left, committed or not, and nothing is
         // fetched or made.
         if (inPlace) log(`goes on in the folder it was at work in when it was cut off (${inPlace.work.root})`);
@@ -774,6 +801,11 @@ async function go(
                 undefined,
                 (why) => log(`making its copy of ${s.project.name} did not get through (${why}): trying once more`),
                 task.checkpoint,
+                before && {
+                  branches: task.follows!.map(branchOf),
+                  here: !!before.result?.includes(`, ${ON_THIS_HOST}.`),
+                  folder: join(s.tasksDir, task.follows![0]!),
+                },
               ));
         // A push of the run before may arrive yet, and is this host's own.
         if (!inPlace && was.work?.sent) work.sent = was.work.sent;
@@ -927,7 +959,7 @@ async function go(
         since =
           task.checkpoint?.commit ??
           (work!.from.length
-            ? `${listed(work!.from.map((b) => `\`${b}\``))}, which it started from`
+            ? `${listed([...new Set(work!.from)].map((b) => `\`${b}\``))}, which it started from`
             : `\`${work!.base}\``);
       // The count is for the main branch. A helper can have committed even when it is zero.
       const main = work!.branch;
@@ -938,9 +970,35 @@ async function go(
       )
         return "\n\nA helper committed work on a separate branch.";
       const pushed = task.checkpoint ? work!.shared[main] === progress.heads[main] : shared(work!, progress);
+      const kept = `on the branch \`${main}\`, ${pushed ? "on the remote" : ON_THIS_HOST}`;
+      // A change that was taken up again may have been on the finished work's branch already.
+      if (!n && work!.along && work!.resumed) return `\n\nThe work is ${kept}.`;
+      // Where only this host has the finished work, that is still so.
+      if (!n && work!.from.length && !pushed) return `\n\nNothing was committed. The work it started from is ${kept}.`;
       return n
-        ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${pushed ? ", on the remote" : ", on this host only"}.`
+        ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${pushed ? ", on the remote" : `, ${ON_THIS_HOST}`}.`
         : "\n\nNothing was committed.";
+    };
+    /** As `where`, for work that is done: the pull request of finished work it changed gets the commits first. */
+    const landed = async () => {
+      let along = "";
+      // Not for work that a person has stopped meanwhile.
+      if (task.follows && branchChecked && !over)
+        try {
+          const { at, moved, left, refused } = await bringAlong(work!),
+            names = (list: string[]) => listed(list.map((b) => `\`${b}\``));
+          for (const id of task.follows)
+            if (moved.includes(branchOf(id))) rememberMoved(join(s.tasksDir, "shared"), s.project, id, at);
+          if (moved.length && progress?.ahead) along = `\nThese commits are on ${names(moved)} too.`;
+          if (left.length)
+            along += `\nLeft as it was, because it holds commits that \`${work!.branch}\` does not: ${names(left)}.`;
+          if (refused.length)
+            along += `\nThe remote did not let this host add these commits to ${names(refused)}. They are on \`${work!.branch}\`.`;
+        } catch (e) {
+          log(`could not bring the finished work's branches along: ${String((e as Error).message)}`);
+          along = `\nThis host could not see whether these commits are on the branch of the work they change. They are on \`${work!.branch}\`.`;
+        }
+      return where() + along;
     };
     // Usage is reported as totals for this run of the task, so the latest report replaces the one before.
     // `counted` is what the proxy read from model replies that rode on a lent key; `reported` is the harness's own figure.
@@ -983,12 +1041,25 @@ async function go(
     const copy = work;
     /** The ask, with what a lead that picks the task up needs to know of what was done before. */
     const ask = requested(task.ask, task.createdBy, s.guest && !task.checkpoint);
+    /** What to do first. Finished work that is to be changed: with what it was asked and what it said when it ended. */
+    const first = async () => {
+      if (!task.follows) return ask;
+      if (!before) await changes(task.follows[0]!);
+      return changePrompt(ask, {
+        task: task.follows[0]!,
+        base: copy.base,
+        started: copy.from.length > 0,
+        log: copy.from.length ? await unmerged(copy) : [],
+        open: copy.along ?? [],
+        ...(before && { ask: before.ask, result: before.result }),
+      });
+    };
     const picked = async () => {
       const history = await s.hub.call<"get_task", { events: TaskEvent[] }>("get_task", { task_id: taskId });
       const decisions = history.ok
         ? history.events.filter((e) => e.type === "post" && e.data.kind === "decision").map((e) => String(e.data.text))
         : [];
-      return firstPrompt(ask, { decisions, log: (await collect(copy)).log });
+      return firstPrompt(await first(), { decisions, log: (await collect(copy)).log });
     };
     // A run taken up again has no first prompt: its next turn is what it waited for.
     const prompt = paused
@@ -997,7 +1068,7 @@ async function go(
         ? "The host this task runs on stopped, or lost its hold on the task, while you were at work on it, and has it again now. You are in the same session and the same folder, and what you changed is here as you left it, committed or not. A command that was running then did not finish. Carry on from where you were, and finish as before."
         : claimed.resume || work.resumed
           ? await picked()
-          : firstPrompt(ask);
+          : firstPrompt(await first());
 
     const turns = await runTurns(s, work, prompt, {
       lead: ready.lead,
@@ -1010,6 +1081,7 @@ async function go(
       wait,
       wake: wakeNow,
       where,
+      landed,
       finish,
       insist,
       ...(paused && { waited: paused.wait }),
@@ -1259,9 +1331,15 @@ async function cleanWork(
   log: Settings["log"],
   rec: Kept,
 ): Promise<boolean> {
+  // A task that committed nothing may still hold the only copy of the work it started from.
+  const alone = work.from.length > 0 && !!progress && !shared(work, progress);
   // Give the person's own checkout the branch when there is work on it.
   const handed =
-    checked && !!progress?.ahead && !!project && mayHandBack() && (await handBack(project, work).catch(() => false));
+    checked &&
+    (!!progress?.ahead || alone) &&
+    !!project &&
+    mayHandBack() &&
+    (await handBack(project, work).catch(() => false));
   // What the task's package managers downloaded goes with the task, whatever becomes of its commits.
   try {
     remove(join(work.root, CACHE));
@@ -1273,7 +1351,7 @@ async function cleanWork(
     progress && Object.entries(progress.heads).some(([b, sha]) => b !== work.branch && work.shared[b] !== sha);
   // Moved work is named where it is taken back, whether it went on, went back or stood still. Its checkpoint may be
   // gone from the branch it was on since, so nothing but a copy on the remote stands in for this one.
-  const kept = !!work.moved || !!progress?.ahead;
+  const kept = !!work.moved || !!progress?.ahead || alone;
   if (!checked) {
     log(`work that could not be checked is kept in ${work.root}`);
     return true;
@@ -1303,6 +1381,9 @@ export const forgeApi = (host: string): boolean => /^api\.(?:github\.com|[a-z0-9
 
 const shared = (w: Work, p: Progress | undefined) =>
   !!p && Object.entries(p.heads).every(([b, sha]) => w.shared[b] === sha);
+
+/** The longest result a host gives a task. */
+const MOST_RESULT = 11_000;
 
 /** In a task's folder: where its package managers keep what they download, from its first turn to its last. */
 const CACHE = "cache";
@@ -1385,6 +1466,7 @@ async function setUpLead(
       branch: work.branch,
       base: work.base,
       from: work.from,
+      ...(work.along && { along: work.along }),
       ...(task.checkpoint && { checkpoint: task.checkpoint.commit }),
       ...(task.handoff && { underHandoff: !task.checkpoint }),
       confined: !!s.sandbox,
@@ -1550,6 +1632,8 @@ interface Turns {
   wait(ms?: number): Promise<void>;
   wake(): void;
   where(): string;
+  /** The same for work that is completed, once its commits are wherever they belong. */
+  landed(): Promise<string>;
   insist<T>(what: string, say: () => Promise<Result<T>>): Promise<Result<T>>;
   finish(state: "completed" | "failed", text: string, details?: () => string | Promise<string>): Promise<Outcome>;
   /** The run begins to wait: what it waits for is written down, before its place is given up. */
@@ -1572,7 +1656,7 @@ async function runTurns(
   prompt: string,
   t: Turns,
 ): Promise<{ outcome?: Outcome; last?: Finished }> {
-  const { lead, held, inbox, clear, keep, used, stopped, wait, wake, where, finish, insist } = t;
+  const { lead, held, inbox, clear, keep, used, stopped, wait, wake, where, landed, finish, insist } = t;
   const next = (kinds: InboxItem["kind"][]) => {
     const i = inbox.findIndex(
       (x) =>
@@ -1604,7 +1688,7 @@ async function runTurns(
   const note = (m: InboxItem, question = m.body.question) => {
     const asked = m.body.question ? `You had asked:\n${quote(String(m.body.question))}\n` : "";
     if (m.kind === "answer")
-      return `${asked}The answer to your question, from ${String(m.body.by).replace(/^person:/, "a person, ")}:\n${quote(String(m.body.text))}`;
+      return `${asked}The answer to your question, from ${m.body.name ?? String(m.body.by).replace(/^person:/, "a person, ")}:\n${quote(String(m.body.text))}`;
     if (!m.body.finishHandoff) return messageWords(m);
     return `${asked}Your own person (verified by Slack) asks you to finish:\n${quote(String(m.body.text))}${question ? "\nYour question is still unanswered. This request gives no approval. Finish with what you can do without that answer." : ""}`;
   };
@@ -1844,7 +1928,7 @@ async function runTurns(
     // What the lead says, and beside it what this host could see for itself.
     return {
       outcome: await finish("completed", said.summary || last.text, async () => {
-        let checked = where();
+        let checked = await landed();
         if (said.pullRequest)
           checked += (await pullRequest(work))
             ? `\nPull request: ${said.pullRequest}`

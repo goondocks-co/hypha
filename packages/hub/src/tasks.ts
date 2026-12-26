@@ -27,6 +27,7 @@ import {
   type ThreadTask,
 } from "@hypha/protocol";
 import { first, rows, type Ctx, type Row } from "./db";
+import { nameOf } from "./names";
 import { revokeForTask } from "./token-revocation";
 
 const fail = (error: ErrorCode, message: string): { ok: false; error: ErrorCode; message: string } => ({
@@ -39,6 +40,7 @@ export const OPEN_SQL = `state NOT IN (${TERMINAL_STATES.map((state) => `'${stat
 const toTask = (r: Row): Task => ({
   ...(r.checkpoint && { checkpoint: JSON.parse(String(r.checkpoint)) }),
   ...(r.handoff && { handoff: r.handoff as "open" | "over" }),
+  ...(r.follows && { follows: JSON.parse(String(r.follows)) }),
   id: r.id as string,
   contextId: r.context_id as string,
   state: r.state as TaskState,
@@ -82,6 +84,16 @@ const start = (s: string, most: number) => (s.length > most ? `${s.slice(0, most
 export const thread = (c: Ctx, contextId: string): Task[] =>
   rows(c, "SELECT * FROM tasks WHERE context_id = ? ORDER BY created_at, rowid", contextId).map(toTask);
 
+/** The work of a thread as it stands: its first task, or the latest one that a person asked to change it. */
+export function current(c: Ctx, contextId: string): Task | undefined {
+  const r = first(
+    c,
+    "SELECT * FROM tasks WHERE context_id = ? AND (id = context_id OR follows IS NOT NULL) ORDER BY rowid DESC LIMIT 1",
+    contextId,
+  );
+  return r && toTask(r);
+}
+
 /** A task as `get_task` lists it among the tasks of its thread: who is doing what and in what order, with long text cut short. */
 export const brief = (t: Task): ThreadTask => ({
   id: t.id,
@@ -93,6 +105,7 @@ export const brief = (t: Task): ThreadTask => ({
   from: t.from ?? [],
   after: t.after ?? [],
   waiting: !!t.waiting,
+  ...(t.follows && { follows: t.follows }),
   result: t.result === null ? null : start(t.result, 300),
 });
 
@@ -238,6 +251,8 @@ export interface NewTask {
   from?: string[];
   /** The tasks that must be completed before it is offered to anyone. */
   after?: string[];
+  /** The finished task it changes: it goes in that one's thread. */
+  follows?: Task;
 }
 
 /**
@@ -289,7 +304,12 @@ export const waitsFor = (c: Ctx, t: Task): string[] =>
  */
 export function offer(c: Ctx, t: Task, to: string, resume = t.reoffers > 0): void {
   if (t.waiting) return;
-  deliver(c, to, "offer", t.id, { ask: t.ask, resume, ...(t.from?.length ? { from: t.from } : {}) });
+  deliver(c, to, "offer", t.id, {
+    ask: t.ask,
+    resume,
+    ...(t.from?.length ? { from: t.from } : {}),
+    ...(t.follows && { changes: t.follows[0] }),
+  });
 }
 
 export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
@@ -317,10 +337,10 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
   const id = `T-${n}`,
     now = c.now();
   c.sql.exec(
-    `INSERT INTO tasks (id, context_id, state, ask, created_by, assignee, parent_id, depth, project, channel, traceparent, created_at, updated_at, starts_from, waits_for, waiting)
-     VALUES (?, ?, 'submitted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tasks (id, context_id, state, ask, created_by, assignee, parent_id, depth, project, channel, traceparent, created_at, updated_at, starts_from, waits_for, waiting, follows)
+     VALUES (?, ?, 'submitted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
-    parent?.contextId ?? id,
+    parent?.contextId ?? a.follows?.contextId ?? id,
     ask,
     a.createdBy,
     a.assignee ?? null,
@@ -328,12 +348,13 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
     parent ? parent.depth + 1 : 0,
     project,
     parent ? parent.channel : (a.channel ?? null),
-    traceparent(parent?.traceparent ?? a.traceparent),
+    traceparent(parent?.traceparent ?? a.follows?.traceparent ?? a.traceparent),
     now,
     now,
     JSON.stringify(from),
     JSON.stringify(after),
     follows.waits.length ? 1 : 0,
+    a.follows ? JSON.stringify([a.follows.id, ...(a.follows.follows ?? [])]) : null,
   );
   if (a.checkpoint) c.sql.exec("UPDATE tasks SET checkpoint=? WHERE id=?", JSON.stringify(a.checkpoint), id);
   // A part opened after its handoff was closed is not waited for by anyone.
@@ -343,6 +364,7 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
   record(c, task, "created", a.createdBy, {
     assignee: task.assignee,
     parentId: task.parentId,
+    ...(task.follows && { changes: task.follows[0] }),
     ...(follows.waits.length ? { waits: follows.waits } : {}),
   });
   if (task.assignee && !a.hold) offer(c, task, task.assignee, false);
@@ -417,6 +439,18 @@ const heard = (c: Ctx, t: Task, agent: string) => {
     c.sql.exec("UPDATE tasks SET lease_expires = ? WHERE id = ?", c.now() + CLOUD_LEASE_MS, t.id);
 };
 
+/** The address of whoever claimed it last. Null: nobody has, or a hub before 0.23.0 did not write it down. */
+export const claimedBy = (c: Ctx, taskId: string) =>
+  (first(c, "SELECT claimed_by FROM tasks WHERE id = ?", taskId)?.claimed_by as string | null | undefined) ?? null;
+
+/** What kind of agent claimed it last. */
+export const claimedKind = (c: Ctx, taskId: string) =>
+  first(
+    c,
+    "SELECT json_extract(data, '$.kind') AS kind FROM events WHERE task_id = ? AND type = 'claimed' ORDER BY id DESC LIMIT 1",
+    taskId,
+  )?.kind as string | null | undefined;
+
 /** Who claimed it last, and since which epoch nobody else has: its claims are written down with it, and go with it. */
 export function last(c: Ctx, taskId: string): NonNullable<Task["last"]> | null {
   const claims = rows(
@@ -476,22 +510,34 @@ export function claim(
   // What was given to the run before (its lead's own access to the task) goes with that run's epoch.
   revokeForTask(c, taskId);
   c.sql.exec(
-    "UPDATE tasks SET state = 'working', question = NULL, holder = ?, assignee = ?, epoch = ?, lease_expires = ?, reoffers = reoffers + ?, updated_at = ? WHERE id = ?",
+    `UPDATE tasks SET state = 'working', question = NULL, holder = ?, assignee = ?, epoch = ?, lease_expires = ?,
+       reoffers = reoffers + ?, updated_at = ?, claimed_by = (SELECT address FROM directory WHERE name = ?) WHERE id = ?`,
     agent,
     agent,
     epoch,
     expires,
     back ? 1 : 0,
     c.now(),
+    agent,
     taskId,
   );
   const task = get(c, taskId)!;
   // Whose the agent was and which pool it was in when it took this run, and who the work was for: a name
   // can pass to someone else and a host can change pools, and what the run used is still that person's to
   // say, that pool's to pay and that asker's share.
-  const owner = (first(c, "SELECT owner FROM agents WHERE name = ?", agent)?.owner as string | undefined) ?? null,
+  const by = first(c, "SELECT owner, kind FROM agents WHERE name = ?", agent),
+    owner = (by?.owner as string | undefined) ?? null,
+    kind = (by?.kind as string | undefined) ?? null,
     pool = (first(c, "SELECT pool FROM pool_hosts WHERE host = ?", agent)?.pool as string | undefined) ?? null;
-  record(c, task, "claimed", `agent:${agent}`, { epoch, resume, ...(back && { again: true }), owner, pool, ...more });
+  record(c, task, "claimed", `agent:${agent}`, {
+    epoch,
+    resume,
+    ...(back && { again: true }),
+    owner,
+    kind,
+    pool,
+    ...more,
+  });
   return { ok: true, epoch, expires, resume, task };
 }
 
@@ -660,7 +706,9 @@ export function answer(c: Ctx, taskId: string, by: Actor, text: string, inThread
   record(c, task, "answered", by, { text, ...(inThread && { inThread }) });
   if (t.lease) {
     heard(c, t, t.lease.holder);
-    deliver(c, t.lease.holder, "answer", taskId, { question: t.question, text, by });
+    // An agent is told a name: what Slack calls a person is a string of letters and digits.
+    const name = by.startsWith("person:") ? nameOf(c, by.slice(7)) : undefined;
+    deliver(c, t.lease.holder, "answer", taskId, { question: t.question, text, by, ...(name && { name }) });
   }
   return { ok: true, task };
 }

@@ -1,5 +1,6 @@
 // The forms Hypha opens in Slack. Slack gives an app three seconds from a press to open one, so a form is made
 // from what the hub already knows, and what is typed into it is checked when it comes back.
+import * as changes from "./changes";
 import * as channels from "./channels";
 import * as conversations from "./conversations";
 import { first, rows, type Ctx } from "./db";
@@ -10,7 +11,7 @@ import * as people from "./people";
 import * as pipeline from "./pipeline";
 import { seen } from "./retention";
 import * as routing from "./routing";
-import { escape, when } from "./slack-text";
+import { escape, typed as spoken, when } from "./slack-text";
 import * as tasks from "./tasks";
 
 const plain = (text: string) => ({ type: "plain_text", text, emoji: false });
@@ -61,8 +62,21 @@ const input = (block_id: string, label: string, element: object, hint = "", tell
   ...(hint && { hint: plain(hint) }),
   ...(tells && { dispatch_action: true }),
 });
-const writing = (label: string) =>
-  input(FIELD, label, { type: "plain_text_input", action_id: FIELD, multiline: true, max_length: 3000 });
+/** The most that can be typed into a form. */
+const LONGEST = 3000;
+const writing = (label: string, text = "", hint = "") =>
+  input(
+    FIELD,
+    label,
+    {
+      type: "plain_text_input",
+      action_id: FIELD,
+      multiline: true,
+      max_length: LONGEST,
+      ...(text && { initial_value: text }),
+    },
+    hint,
+  );
 
 const FIELD = "text";
 type View = Record<string, unknown>;
@@ -120,10 +134,6 @@ const waitsFor = (c: Ctx, person: string, id: string, asked: string | undefined)
   return t?.state === "input-required" && asking(c, id).id === Number(asked) && pipeline.sees(c, person, t)
     ? t
     : undefined;
-};
-const byAddress = (c: Ctx, address: string) => {
-  const name = first(c, "SELECT name FROM directory WHERE address = ?", address)?.name;
-  return name ? people.agent(c, String(name)) : undefined;
 };
 
 // ---------- Start work ----------
@@ -197,7 +207,19 @@ function takers(c: Ctx, person: string, project: string, channel: string | null)
   return [...machines, ...sessions];
 }
 
-function startForm(c: Ctx, person: string, typed: string, now: Record<string, string> = {}): View {
+/** What a form to start work keeps with it: the channel it was opened in and, when it was opened from a message, which
+ * one and what of it could not be taken along. */
+const origin = (about = "") => {
+  const [channel = "", source = "", left = ""] = about.split(" ");
+  return { channel, source, left };
+};
+
+function startForm(c: Ctx, person: string, about: string, now: Record<string, string> = {}): View {
+  const { channel: typed, source, left } = origin(about);
+  const lost = [
+    left.includes("c") && "The message is longer than a form takes: its end is missing here.",
+    left.includes("f") && "Files in the message are not taken along.",
+  ].filter(Boolean);
   const open = places(c, person, typed),
     all = projects(c, person, open);
   if (!all.length)
@@ -217,7 +239,7 @@ function startForm(c: Ctx, person: string, typed: string, now: Record<string, st
   return modal(
     "Start work",
     [
-      writing("What do you want done?"),
+      writing("What do you want done?", source && now.text, lost.join(" ")),
       input("project", "Project", select("project", all, project, "Choose a project"), "", true),
       // A new block for each project and place, so that a choice which no longer applies is not kept.
       input(
@@ -230,7 +252,7 @@ function startForm(c: Ctx, person: string, typed: string, now: Record<string, st
       ),
       input("place", "Where it shows", select("place", here, place), "", true),
     ],
-    { callback_id: "start", private_metadata: typed, submit: plain("Start") },
+    { callback_id: "start", private_metadata: about, submit: plain("Start") },
   );
 }
 
@@ -256,13 +278,17 @@ function start(c: Ctx, person: string, view: Shown): Reply {
     project,
   });
   if (!made.ok) return wrong("who", `${made.message} Nothing was started.`);
-  const t = made.task;
-  if (channel)
+  const t = made.task,
+    from = origin(view.private_metadata);
+  // The card links to the message only where those who read the card can read that too.
+  const source = from.source && (!channel || channel === from.channel) ? `${from.channel} ${from.source}` : null;
+  if (channel || source)
     c.sql.exec(
-      "INSERT INTO slack_threads (context_id, channel, opened_by) VALUES (?, ?, ?)",
+      "INSERT INTO slack_threads (context_id, channel, opened_by, source) VALUES (?, ?, ?, ?)",
       t.id,
-      channel,
+      channel ?? person,
       `person:${person}`,
+      source,
     );
   const stands = t.gate
     ? `waits for a yes from <@${people.agent(c, t.gate)?.owner}>, whose machine \`${t.gate}\` is`
@@ -278,6 +304,74 @@ function start(c: Ctx, person: string, view: Shown): Reply {
   };
 }
 
+/** A message as Slack gives it to an app that is used from the message's own menu. */
+export type Message = {
+  ts?: string;
+  thread_ts?: string;
+  text?: string;
+  files?: unknown[];
+  blocks?: unknown[];
+  attachments?: { pretext?: string; title?: string; text?: string; fallback?: string; blocks?: unknown[] }[];
+};
+const mentioned = (m: Message) => [...words(m).matchAll(/<@([UW][A-Z0-9]+)/g)].map((x) => x[1]!);
+/** The words that blocks show, a line for each part. What stands on a button says nothing of the message. */
+const shown = (blocks: unknown): string => {
+  const said = (x: any): string => {
+    if (typeof x === "string") return x;
+    if (Array.isArray(x)) return x.map(said).join("");
+    if (x?.type === "user") return `<@${x.user_id}>`;
+    // What was typed, as it was typed: the rest of this is in Slack's own markup.
+    if (x?.type === "text") return escape(String(x.text ?? ""));
+    if (x?.type === "link") return `<${x.url}${x.text ? `|${escape(String(x.text))}` : ""}>`;
+    if (!x || x.type === "button") return "";
+    const parts = [x.text ?? x.url, ...(x.elements ?? []), ...(x.fields ?? [])].map(said).filter((y) => y.trim());
+    // What a line is made of stands beside each other; everything else is a line of its own.
+    return ["rich_text_section", "rich_text_quote", "rich_text_preformatted"].includes(x.type)
+      ? (x.elements ?? []).map(said).join("")
+      : parts.join("\n");
+  };
+  return (Array.isArray(blocks) ? blocks : [])
+    .map(said)
+    .filter((y) => y.trim())
+    .join("\n");
+};
+/** A line without what only marks it up: the same words can be marked up in more than one way. */
+const plainly = (line: string) => line.toLowerCase().replace(/[\s*_~`•]/g, "");
+/** The message in words. One an app posted may say a part of it, or everything, in blocks or in what is attached. */
+const words = (m: Message) => {
+  const all: string[] = [],
+    had = new Set<string>();
+  /** What is not there yet, line by line. */
+  const add = (more: string) => {
+    const lines = more.split("\n").filter((line) => !plainly(line) || !had.has(plainly(line)));
+    if (!lines.some(plainly)) return;
+    all.push(lines.join("\n").trim());
+    for (const line of lines) had.add(plainly(line));
+  };
+  const text = m.text?.trim() ?? "";
+  add(text);
+  // Slack gives what was typed as text and as rich text both, each spelled its own way.
+  add(shown(text && Array.isArray(m.blocks) ? m.blocks.filter((b: any) => b?.type !== "rich_text") : m.blocks));
+  for (const a of m.attachments ?? []) {
+    const parts = [[a.pretext, a.title, a.text].filter(Boolean).join("\n"), shown(a.blocks)].filter(Boolean);
+    for (const part of parts.length ? parts : [a.fallback ?? ""]) add(part);
+  }
+  return all.join("\n\n");
+};
+/** Who a message names, to be asked for before the form shows their names. */
+export const named = (m: Message) => [...new Set(mentioned(m))];
+/** What Slack calls the entry in a message's own menu (`callback_id` in the app's manifest). */
+export const HAND = "hand";
+/** "Hand to Hypha" on a message: the form to start work, with what the message says. */
+export function hand(c: Ctx, person: string, channel: string, m: Message): View {
+  const text = spoken(words(m), (p) => people.nameOf(c, p)).trim();
+  // Slack counts a character outside the first plane as two, as a string here does. One is not cut in half.
+  const fits = text.slice(0, LONGEST).replace(/[\uD800-\uDBFF]$/, "");
+  const left = `${fits.length < text.length ? "c" : ""}${m.files?.length ? "f" : ""}`;
+  const about = `${channel} ${m.thread_ts ?? m.ts ?? ""} ${left}`.trim();
+  return startForm(c, person, about, { text: fits });
+}
+
 // ---------- I'm stepping away ----------
 
 const STAY = "-";
@@ -286,7 +380,7 @@ const AWAY = "I’m stepping away";
 const MOST = 90;
 
 function awayForm(c: Ctx, person: string): View {
-  const all = handoffs.movable(c, person),
+  const all = handoffs.movable(c, person).sort((a, b) => byName(a.lead.name, b.lead.name)),
     can = all.filter((s) => s.hosts.length);
   if (!all.length) return note(AWAY, "None of your sessions is open and can be reached. There is nothing to prepare.");
   if (!can.length)
@@ -426,8 +520,9 @@ function signIns(c: Ctx, person: string): View {
 
 // ---------- opening, changing and taking a form ----------
 
-const OPENS = new Set(["write", "answer", "start", "away", "team", "signins"]);
+const OPENS = new Set(["write", "answer", "change", "start", "away", "team", "signins"]);
 const CHANGES = new Set(["project", "place", "team-project"]);
+const CHANGE = "Ask for changes";
 /** Whether a press is one that a form answers. */
 export const isForm = (action: string) => OPENS.has(action) || CHANGES.has(action);
 
@@ -439,16 +534,18 @@ export async function learn(
   workspace: string,
   person: string,
   action: string,
-  typed = "",
+  about = "",
   chosen?: Shown,
+  others: string[] = [],
 ): Promise<void> {
   if (action === "team" || action === "team-project") return directory.learn(c, read, undefined, READ_MS);
-  if (!["start", "project", "place"].includes(action)) return;
+  if (!["start", "project", "place"].includes(action) && !(action === "change" && chosen)) return;
   let reads = 0;
   const ask: channels.Read = async (method, params) => (reads++ < READS ? read(method, params) : { ok: false });
   const known = (p: string) => () => channels.learnPerson(c, ask, workspace, p);
   if (chosen) {
-    const { place = "", project = "" } = filled(chosen),
+    const before = action === "change" ? tasks.get(c, about) : undefined;
+    const { place, project } = { place: before?.channel ?? "", project: before?.project ?? "", ...filled(chosen) },
       attached = rows(c, "SELECT channel FROM channel_projects WHERE project = ? COLLATE NOCASE", project);
     const members = [place, ...attached.map((r) => String(r.channel))].filter(channels.isChannel);
     return directory.inOrder(
@@ -460,19 +557,20 @@ export async function learn(
       READ_MS,
     );
   }
-  const wanted = near(c, person, typed);
+  const wanted = near(c, person, origin(about).channel);
   // Those whose machines are offered there, by name: a list shows plain text, where Slack writes no names itself.
   const owners = wanted.flatMap((ch) => channels.offered(c, ch).map((o) => people.agent(c, o.host)?.owner));
   const sharing = directory.leads(people.agents(c)).flatMap((a) => (a.here && a.available ? [a.owner] : []));
-  const others = [...new Set([...owners, ...sharing])].filter((p): p is string => !!p && p !== person);
+  const owning = [...new Set([...owners, ...sharing])].filter((p): p is string => !!p && p !== person);
   await directory.inOrder(
     [
       known(person),
+      ...others.map(known), // whose names stand in the words of the form
       ...wanted.map((ch) => async () => {
         await channels.learnName(c, ask, ch);
         if (channels.named(c, ch)?.member) await channels.learnMembers(c, ask, ch);
       }),
-      ...others.map(known),
+      ...owning.map(known),
     ],
     READ_MS,
   );
@@ -487,8 +585,19 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
   if (action === "team") return team(c, person);
   if (action === "team-project" && view) return team(c, person, filled(view)["team-project"]);
   if (action === "signins") return signIns(c, person);
+  if (action === "change") {
+    const now = changes.finished(c, person, value);
+    if (!now.ok) return note(CHANGE, now.message);
+    return form(
+      "change",
+      value,
+      CHANGE,
+      `To *${now.task.id}*: ${escape(short(now.task.ask.replace(/\s+/g, " "), 300))}\nThe work goes on in its own thread, from where it stands.`,
+      "What should change?",
+    );
+  }
   if (action === "write") {
-    const a = byAddress(c, value);
+    const a = people.byAddress(c, value);
     if (!a || a.owner !== person || !conversations.reachable(a))
       return note(
         "Message a session",
@@ -535,8 +644,12 @@ function take(c: Ctx, person: string, view: Shown): Reply {
     { text = "" } = filled(view);
   const wrong = (why: string): Reply => ({ response_action: "errors", errors: { [FIELD]: why } });
   if (!text) return wrong("Write something first.");
+  if (view.callback_id === "change") {
+    const made = changes.ask(c, person, about, text);
+    if (!made.ok) return wrong(`${bare(c, made.message)} Nothing was sent.`);
+  }
   if (view.callback_id === "write") {
-    const a = byAddress(c, about);
+    const a = people.byAddress(c, about);
     if (!a || a.owner !== person || !conversations.reachable(a))
       return wrong("That session has ended, or no longer takes messages. Nothing was sent.");
     conversations.write(c, person, a, text);

@@ -84,6 +84,11 @@ export function standin(port: number, world: World) {
           response_metadata: { next_cursor: to < ch.members.length ? btoa(`at:${to}`) : "" },
         };
       }
+      case "conversations.info": {
+        const ch = world.channels[p.channel];
+        if (!ch || (ch.private && !ch.app)) return no("channel_not_found");
+        return { ok: true, channel: { id: p.channel, name: String(p.channel).toLowerCase(), is_member: !!ch.app } };
+      }
       case "users.info": {
         const u = world.users[p.user];
         if (!u) return no("user_not_found");
@@ -175,7 +180,7 @@ export function standin(port: number, world: World) {
         /* answered below as Slack would */
       }
       const bearer = (req.headers.get("authorization") ?? "").replace(/^Bearer /, "");
-      const reads = method === "conversations.members" || method === "users.info";
+      const reads = ["conversations.members", "conversations.info", "users.info"].includes(method);
       let status = 200,
         a: Record<string, any>;
       if (world.down === "all" || (world.down === "reads" && reads)) {

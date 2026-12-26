@@ -14,6 +14,7 @@ import * as agreements from "./agreements";
 import * as channels from "./channels";
 import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
+import * as handoffs from "./handoffs";
 import * as leads from "./leads";
 import * as people from "./people";
 import * as pools from "./pools";
@@ -222,7 +223,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
       // A holder with no heartbeat that waits for a task opened under its own is not late, whatever the clock says.
       held,
       stalled: t.state === "working" && !!t.lease && !held,
-      ask: plain(c, t.ask).slice(0, 400),
+      ask: plain(c, handoffs.about(c, t)).slice(0, 400),
       project: t.project,
       by: says(c, t.createdBy),
       on: on ?? null,

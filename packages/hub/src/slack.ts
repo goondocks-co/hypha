@@ -2,10 +2,11 @@
 //  out: what happened to a task is shown in its thread, from the event log, in order, each event once;
 //  in:  what a person says to Hypha (a mention, a reply in a task's thread, a command, a button) becomes a
 //       call on the core. Agents never read Slack; they get inbox items.
-import { hex, isTerminal, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
+import { hex, isTerminal, nameOf, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
 import { cut, richText, escape, typed, when } from "./slack-text";
+import * as changes from "./changes";
 import { asking, begin, byName } from "./forms";
 import * as handoffs from "./handoffs";
 import * as conversations from "./conversations";
@@ -90,10 +91,7 @@ const runs = (a: people.Agent): string => {
   return release && ` ${release}`;
 };
 
-function preview(t: Task, length: number) {
-  const text = t.ask.slice(0, length);
-  return escape(text);
-}
+const preview = (c: Ctx, t: Task, length: number) => escape(handoffs.about(c, t).slice(0, length));
 
 const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
   type: "button",
@@ -122,16 +120,45 @@ const choose = (about: string, choices: string[]) => ({
 });
 const stoppable = (t: Task) => !isTerminal(t.state) && t.stopBy === null;
 
-function card(c: Ctx, t: Task): Record<string, unknown>[] {
+/** A task's pull request, when its result names one of its own project: as its lead says it, or its host. */
+export function pullRequest(t: Task): string | undefined {
+  const url = t.result?.match(/^\**(?:PR|Pull request):\**\s*(https:\/\/[^\s<>|]+)/im)?.[1],
+    repo = url?.match(
+      /^(https:\/\/[^/]+\/.+?)\/(?:-\/)?(?:pull|pulls|merge_requests|pull-requests|pullrequest)\/\d+$/,
+    )?.[1];
+  return t.project && repo && nameOf(repo).toLowerCase() === t.project.toLowerCase() ? url : undefined;
+}
+/** What can be done with finished work, under its result. */
+function finishedButtons(t: Task): Record<string, unknown>[] {
+  if (!changes.changeable(t)) return [];
+  const url = pullRequest(t);
+  return [
+    {
+      type: "actions",
+      elements: [
+        ...(url
+          ? [{ type: "button", text: { type: "plain_text", text: "Open pull request" }, action_id: "open", url }]
+          : []),
+        press("Ask for changes…", "change", t.id),
+      ],
+    },
+  ];
+}
+
+/** `source`: the message in Slack the work was started from, as a link. */
+function card(c: Ctx, t: Task, source = ""): Record<string, unknown>[] {
   // Reserve two of the fifty blocks for the context and the button. The task itself always keeps the full ask.
   const body = t.checkpoint
-    ? richText([`${t.id} · ${stateWords(c, t)}`, t.ask]).slice(0, 48)
+    ? richText([`${t.id} · ${stateWords(c, t)}`, ...handoffs.movedWork(c, t)]).slice(0, 48)
     : [
         {
           type: "section",
           text: { type: "mrkdwn", text: `*${t.id}* · ${stateWords(c, t)}\n${cut(escape(t.ask), 2800)}` },
         },
       ];
+  // Changes asked for to finished work are at work in its thread: the card says so, and stops that.
+  const now = tasks.current(c, t.id) ?? t;
+  const changing = now.id === t.id ? "" : ` · changes in *${now.id}*: ${stateWords(c, now)}`;
   return [
     ...body,
     {
@@ -139,11 +166,11 @@ function card(c: Ctx, t: Task): Record<string, unknown>[] {
       elements: [
         {
           type: "mrkdwn",
-          text: `Opened by ${who(t.createdBy)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.state === "completed" || t.state === "failed" ? "run by" : t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""}${t.project ? ` · ${t.project}` : ""}`,
+          text: `Opened by ${who(t.createdBy)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.state === "completed" || t.state === "failed" ? "run by" : t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""}${t.project ? ` · ${t.project}` : ""}${source && ` · from <${source}|a message>`}${changing}`,
         },
       ],
     },
-    ...(stoppable(t) ? [{ type: "actions", elements: [stopButton(t)] }] : []),
+    ...(stoppable(now) ? [{ type: "actions", elements: [stopButton(now)] }] : []),
   ];
 }
 
@@ -191,6 +218,7 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
   switch (e.type) {
     // A first task has its card. One opened under it gets a line, which says what it is held back for, if anything.
     case "created":
+      if (t.follows) return said(`${sub}${who(e.actor)} asks for changes to ${t.follows[0]}:`, t.ask, 2800, true);
       return child
         ? said(
             `${sub}opened by ${who(e.actor)}${t.assignee ? ` for \`${t.assignee}\`` : ""}${Array.isArray(d.waits) && d.waits.length ? `, to be offered once ${tasks.listed(d.waits)} ${are(d.waits)} completed` : ""}:`,
@@ -205,7 +233,9 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
       };
     }
     case "claimed":
-      return { text: `${sub}${who(e.actor)} ${d.resume ? "picked this up where it was left" : "took this"}.` };
+      return {
+        text: `${sub}${who(e.actor)} ${d.resume ? "picked this up where it was left" : t.follows ? "picked this up again" : "took this"}.`,
+      };
     case "post":
       return d.kind === "usage" ? null : said(`${sub}${who(e.actor)}:`, String(d.text), 2900, !!t.checkpoint);
     case "message":
@@ -280,8 +310,7 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
           t.id,
           e.id,
         );
-      const news =
-        t.id === t.contextId && t.createdBy.startsWith("person:") && (stop ? stop.actor : e.actor) !== t.createdBy;
+      const news = !t.parentId && t.createdBy.startsWith("person:") && (stop ? stop.actor : e.actor) !== t.createdBy;
       // The hub's own reasons may name them already.
       const named =
         e.actor === "hub" &&
@@ -299,9 +328,17 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
         return over[3] ? said(ended, over[3], t.checkpoint ? 12000 : 11_000, !!t.checkpoint) : { text: ended };
       }
       // The hub's own reasons are short and name people the way Slack does. A result is an agent's, and may be long.
-      return e.actor === "hub"
-        ? { text: `${lead}: ${String(d.result ?? "").slice(0, 2900)}` }
-        : said(`${lead} (${who(e.actor)}):`, String(d.result ?? ""), t.checkpoint ? 12000 : 11_000, !!t.checkpoint);
+      if (e.actor === "hub") return { text: `${lead}: ${String(d.result ?? "").slice(0, 2900)}` };
+      const end = said(
+        `${lead} (${who(e.actor)}):`,
+        String(d.result ?? ""),
+        t.checkpoint ? 12000 : 11_000,
+        !!t.checkpoint,
+      );
+      const buttons = finishedButtons(t);
+      if (!buttons.length) return end;
+      const shown = end.blocks ?? [{ type: "section", text: { type: "mrkdwn", text: end.text } }];
+      return { ...end, blocks: [...shown, ...buttons] };
     }
     default:
       return null;
@@ -668,6 +705,8 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
     await call(send, "chat.update", { ...handoff, ts: th.thread_ts });
     return;
   }
+  const [from = "", at = ""] = String(th.source ?? "").split(" "),
+    source = at && pipeline.threadLink(workspace)(from, at);
   if (!th.thread_ts) {
     // The card opens the thread. It always shows the task as it is now.
     const made = await post(
@@ -676,7 +715,11 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
       `root:${context}`,
       handoff ??
         (front
-          ? { channel: th.channel as string, text: `${front.id}: ${preview(front, 200)}`, blocks: card(c, front) }
+          ? {
+              channel: th.channel as string,
+              text: `${front.id}: ${preview(c, front, 200)}`,
+              blocks: card(c, front, source),
+            }
           : {
               channel: String(th.channel),
               text: escape(String(e.data.introduction ?? context)),
@@ -739,13 +782,15 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
       );
     else c.sql.exec("DELETE FROM meta WHERE k = ?", "asked:" + t.id);
   }
-  // The card follows the root task's state. A failure here is not worth holding the thread up for.
-  if (t && t.id === context && e.type !== "post" && e.type !== "message") {
+  // The card follows the state of the thread's first task, and of changes asked for since. A failure here is not worth
+  // holding the thread up for.
+  const top = t && (t.id === context || t.follows) ? tasks.get(c, context) : undefined;
+  if (top && e.type !== "post" && e.type !== "message") {
     await call(send, "chat.update", {
       channel: th.channel,
       ts: th.thread_ts,
-      text: `${t.id}: ${preview(t, 200)}`,
-      blocks: card(c, t),
+      text: `${top.id}: ${preview(c, top, 200)}`,
+      blocks: card(c, top, source),
     }).catch((err) => {
       holdThread(c, context, err);
       console.error("card", String(err));
@@ -779,6 +824,12 @@ function about(c: Ctx, t: Task, root: Task): Set<string> {
       .filter((p): p is string => !!p),
   );
 }
+
+/** The agent a host runs for its tasks (`studio-lead`) is part of that host, and not a machine of its own. */
+const partOf = (names: Set<string>) => (a: people.Agent) => {
+  const host = a.name.match(/^(.+)-lead(-\d+)?$/)?.[1];
+  return a.kind === "lead" && !!host && names.has(host);
+};
 
 const HOME_LIST = 15;
 const listed = (lines: string[], none: string) =>
@@ -869,7 +920,7 @@ export function homeView(
   for (const t of work.sort((a, b) => byName(b.id, a.id)).slice(0, HOME_LIST))
     blocks.push({
       ...section(
-        `*${t.id}* · ${stateWords(c, t)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""}\n${preview(t, 200).replace(/\s+/g, " ")}\n${opens(t)}`,
+        `*${t.id}* · ${stateWords(c, t)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""}\n${preview(c, t, 200).replace(/\s+/g, " ")}\n${opens(t)}`,
       ),
       ...(stoppable(t) && { accessory: stopButton(t) }),
     });
@@ -925,13 +976,8 @@ export function homeView(
   ].filter(Boolean);
   if (more.length) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: `and ${more.join(", ")}` }] });
 
-  // The agent a host runs for its tasks (`studio-lead`) is part of that host, and not a machine.
-  const machines = agents.filter(
-    (a) =>
-      a.kind !== "session" &&
-      a.kind !== "worker" &&
-      !(a.kind === "lead" && names.has(a.name.replace(/-lead(-\d+)?$/, ""))),
-  );
+  const part = partOf(names),
+    machines = agents.filter((a) => a.kind !== "session" && a.kind !== "worker" && !part(a));
   blocks.push(
     { type: "divider" },
     header("Your machines"),
@@ -1024,13 +1070,13 @@ async function homes(c: Ctx, send: Send, operators: string[], workspace: string)
 const threadTask = (c: Ctx, channel: string, threadTs: string): Task | undefined => {
   const th = first(c, "SELECT context_id FROM slack_threads WHERE channel = ? AND thread_ts = ?", channel, threadTs);
   if (!th) return undefined;
-  // A reply is for whichever task in the thread is waiting for a person, else for the thread's own task.
+  // A reply is for whichever task in the thread is waiting for a person, else for the thread's work as it stands.
   const waiting = first(
     c,
     "SELECT id FROM tasks WHERE context_id = ? AND state IN ('input-required', 'auth-required') ORDER BY updated_at LIMIT 1",
     th.context_id as string,
   );
-  return tasks.get(c, (waiting?.id ?? th.context_id) as string);
+  return waiting ? tasks.get(c, String(waiting.id)) : tasks.current(c, String(th.context_id));
 };
 
 const plainWords = (c: Ctx, s: string) => typed(s, (person) => people.nameOf(c, person));
@@ -1087,16 +1133,16 @@ export function onEvent(
       const yes = ["approve", "approved", "yes", "ok", "okay", "go ahead"].includes(said),
         no = said === "no" || /^(decline|declined|deny|denied)\b/.test(said);
       if (yes || no) routing.settle(c, t.id, ev.user, yes);
-      else if (stopSaid(text)) stopTask(c, ev.user, tasks.get(c, t.contextId), `Stopped by <@${ev.user}>.`);
+      else if (stopSaid(text)) stopTask(c, ev.user, routing.rootOf(c, t), `Stopped by <@${ev.user}>.`);
       return;
     }
     if (t.state === "input-required" || t.state === "auth-required") {
       // A reply here is the answer to the question, even one that begins with "stop". The one word alone stops the task.
-      if (stopSaid(text)) stopTask(c, ev.user, tasks.get(c, t.contextId), `Stopped by <@${ev.user}>.`);
+      if (stopSaid(text)) stopTask(c, ev.user, routing.rootOf(c, t), `Stopped by <@${ev.user}>.`);
       else if (text) tasks.answer(c, t.id, by, text, true);
       return;
     }
-    if (stopSaid(text)) stopTask(c, ev.user, tasks.get(c, t.contextId), `Stopped by <@${ev.user}>.`);
+    if (stopSaid(text)) stopTask(c, ev.user, routing.rootOf(c, t), `Stopped by <@${ev.user}>.`);
     return; // other talk in a thread is between people
   }
   // Work is opened by a mention where Hypha is, or by a message sent to Hypha itself, which is personal: it has
@@ -1262,7 +1308,9 @@ export async function beforeCommand(c: Ctx, read: channels.Read, user: string, t
 
 /** What `/hypha` alone has to say: trouble showing things in Slack, and who is here. */
 function overview(c: Ctx, user: string): string {
-  const here = directory.visible(c, user).filter((a) => a.here || a.woken); // an agent started by a call can be reached though it is not running
+  const all = directory.visible(c, user),
+    part = partOf(new Set(all.map((a) => a.name)));
+  const here = all.filter((a) => (a.here || a.woken) && !part(a)); // an agent started by a call can be reached though it is not running
   const failed = first(c, "SELECT v FROM meta WHERE k = 'slack_error'"),
     f = failed ? (JSON.parse(failed.v as string) as { at: number; error: string }) : null;
   const behind = first(
