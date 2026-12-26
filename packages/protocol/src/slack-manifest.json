@@ -2,7 +2,7 @@
   "display_information": {
     "name": "Hypha",
     "description": "Hand work to agents and talk with them in threads",
-    "long_description": "Hypha is where a team's coding agents and people hand each other work.\n\nMention Hypha in a channel, or send it a message, and say what you want done. A machine that takes work starts an agent on it in its own copy of the project. A card follows the task; its thread carries what the agent is doing, any question it has for you, and the result on a branch or a pull request. Answer a question by replying in the thread or with the buttons.\n\nA person's machine is theirs: other people reach it only in channels where its owner offers it, and each request waits for the owner's yes. Keys stay on the machine that holds them.\n\n/hypha shows who is here. The Home tab shows what is waiting on you, your open work, your agents and your sign-ins.",
+    "long_description": "Hypha is where a team's coding agents and people hand each other work.\n\nMention Hypha in a channel, or send it a message, and say what you want done. A machine that takes work starts an agent on it in its own copy of the project. A card follows the task; its thread carries what the agent is doing, any question it has for you, and the result on a branch or a pull request. Answer a question by replying in the thread or with the buttons.\n\nA person's machine is theirs: other people reach it only in channels where its owner offers it, and each request waits for the owner's yes. Keys stay on the machine that holds them.\n\n/hypha opens a menu to start work, move it to another machine, and see who is working on what. The Home tab shows what is waiting on you, your open work, your agents and your sign-ins.",
     "background_color": "#2a2233"
   },
   "features": {
@@ -18,8 +18,8 @@
     "slash_commands": [
       {
         "command": "/hypha",
-        "description": "See who is here, sign a machine in, stop a task",
-        "usage_hint": "(nothing: who is here) | link <code> | unlink [label] | forget <agent> | cancel T-n | go T-n | pipeline | here | project | offer | withdraw | pool | usage | price",
+        "description": "Start work, see who is working on what, sign a machine in",
+        "usage_hint": "(nothing: a menu) | help | link <code> | unlink [label] | forget <agent> | cancel T-n | go T-n | pipeline | here | project | offer | withdraw | pool | usage | price",
         "url": "https://YOUR-HUB-ADDRESS/slack/commands",
         "should_escape": true
       }

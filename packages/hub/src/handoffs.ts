@@ -40,6 +40,7 @@ function details(c: Ctx, r: Row) {
     task: r.task ? tasks.get(c, String(r.task)) : undefined,
     moved: Number(r.moved),
     finishing: !!r.finishing,
+    host: r.host as string | null,
     notice: String(r.notice ?? ""),
   };
 }
@@ -85,7 +86,8 @@ function settle(c: Ctx, h: Handoff, how: "handed_back" | "handoff_closed", by: `
   tasks.record(c, h.task!, how, by, { handoff: h.id });
 }
 
-// An absent session can still be working. Only an explicit end or the loss of its address counts here.
+// An absent session can still be working. Only an explicit end or the loss of its address counts here. A request
+// that brought nothing to move is over after a day.
 // The sweep also retires a result once the workspace would normally forget the task.
 export function expire(c: Ctx, owner: string | null, cutoff = 0, limit = -1) {
   const expired = rows(
@@ -94,9 +96,11 @@ export function expire(c: Ctx, owner: string | null, cutoff = 0, limit = -1) {
     LEFT JOIN tasks t ON t.id=h.task WHERE h.closed IS NULL AND (? IS NULL OR h.owner=?) AND (
       (h.moved IS NULL AND (d.name IS NULL OR d.kind!='session' OR (d.available=0 AND json_extract(d.card,'$.ended')=1))
         AND (json_extract(h.answer,'$.can_go') IS NOT 1 OR h.prepared < ?))
+      OR (h.moved IS NULL AND json_extract(h.answer,'$.can_go') IS NOT 1 AND MAX(h.asked, COALESCE(h.prepared, 0)) < ?)
       OR (h.moved IS NOT NULL AND t.result IS NOT NULL AND t.updated_at < ?)) LIMIT ?`,
     owner,
     owner,
+    c.now() - CHECKPOINT_GRACE,
     c.now() - CHECKPOINT_GRACE,
     cutoff,
     limit,
@@ -136,7 +140,24 @@ export function warning(id: string, task: string, host: string, at: number) {
   return `This work moved to ${task} on ${host} at ${new Date(at).toISOString()}. Your files here are as you left them. Do not go on with it. Send anything you did after the checkpoint with message (task_id "${task}", to "${host}"). If ${task} has ended by then, keep it and tell your person. Your person can take it back with /hypha back ${id}.`;
 }
 
-export function ask(c: Ctx, owner: string, project: string) {
+/** The sessions a person can ask to prepare, and for each where it could go: a machine other than its own first. */
+export function movable(c: Ctx, owner: string) {
+  return directory.leads(people.agents(c)).flatMap((lead) => {
+    const address = directory.address(c, lead.name),
+      project = directory.projectOf(lead);
+    if (lead.owner !== owner || !lead.here || !lead.available || !address) return [];
+    if (active(c, address)?.moved) return [];
+    const here = String(lead.card.description ?? "").toLowerCase();
+    const hosts = able(c, owner, project)
+      .filter((a) => a.card.checkpoint === true)
+      .map((a) => ({ name: a.name, same: here.endsWith(` on ${a.name}`) }))
+      .sort((a, b) => Number(a.same) - Number(b.same));
+    return [{ lead, address, project, hosts }];
+  });
+}
+
+/** Ask sessions for a checkpoint: every one here, those in one project, or only those picked (by address), each with a host. */
+export function ask(c: Ctx, owner: string, project: string, picked?: Map<string, string>) {
   if (project && !PROJECT.test(project)) return "Use /hypha away or /hypha away owner/name.";
   expire(c, owner);
   const now = c.now();
@@ -152,6 +173,7 @@ export function ask(c: Ctx, owner: string, project: string) {
     )
       continue;
     const address = directory.address(c, a.name)!;
+    if (picked && !picked.has(address)) continue;
     let row = active(c, address);
     if (row && changedProject(c, details(c, row))) row = undefined;
     if (!row) {
@@ -175,6 +197,7 @@ export function ask(c: Ctx, owner: string, project: string) {
         );
       }
     }
+    if (picked) c.sql.exec("UPDATE handoffs SET host=? WHERE number=?", picked.get(address)!, row.number!);
     if (row.moved || (row.prepared != null && Number(row.prepared) > now - TEN_MINUTES)) continue;
     const id = "H-" + row.number;
     if (first(c, "SELECT 1 FROM inbox WHERE agent=? AND acked=0 AND conversation=?", address, id)) continue;
@@ -182,7 +205,7 @@ export function ask(c: Ctx, owner: string, project: string) {
     tasks.deliver(c, a.name, "message", null, { handoff: id, text: request }, { address, conversation: id });
     count++;
   }
-  if (!card) return "None of your leads here can be reached.";
+  if (!card) return "None of your sessions here can be reached.";
   c.sql.exec("DELETE FROM meta WHERE k=?", "handoff_page:" + card);
   // A button's receipt lasts until the next request, even when both arrived in the same millisecond.
   const cleared = c.sql.exec(
@@ -191,7 +214,7 @@ export function ask(c: Ctx, owner: string, project: string) {
   );
   if (!first(c, "SELECT 1 FROM handoffs WHERE card=? AND closed IS NULL", card)) {
     if (cleared.rowsWritten) tasks.refreshHandoff(c, card);
-    return "None of your leads here can be reached.";
+    return "None of your sessions here can be reached.";
   }
   const finished = rows(
     c,
@@ -216,7 +239,7 @@ export function ask(c: Ctx, owner: string, project: string) {
   tasks.record(c, null, "handoffs_asked", "hub", previous ? { previous } : {}, card);
   const waiting = finished.map((r) => `${r.lead} finished on ${r.assignee} (H-${r.number}).`);
   return [
-    `Asked ${count} ${count === 1 ? "lead" : "leads"}.`,
+    `Asked ${count} ${count === 1 ? "session" : "sessions"}.`,
     ...waiting,
     "See your handoffs in your direct messages. Nothing moves without your say.",
   ].join(" ");
@@ -293,11 +316,12 @@ function firstWords(c: Ctx, h: Handoff) {
       reportAdvice(current),
   ].join("\n");
 }
-const choices = (c: Ctx, h: Handoff) =>
+const able = (c: Ctx, owner: string, project: string) =>
   routing
-    .candidates(c, { person: h.owner, channel: null }, h.project, [])
+    .candidates(c, { person: owner, channel: null }, project, [])
     .map((x) => x.host)
-    .filter((a) => a.owner === h.owner);
+    .filter((a) => a.owner === owner);
+const choices = (c: Ctx, h: Handoff) => able(c, h.owner, h.project);
 const old = (host: string) => `${host} cannot start from a checkpoint. Run hypha-host update on that machine.`;
 function changedProject(c: Ctx, h: Handoff) {
   if (h.moved || h.ended || directory.projectOf(h.lead).toLowerCase() === h.project.toLowerCase()) return false;
@@ -609,8 +633,15 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
         priority = 1;
         state = "ready to move";
         choice = h.id + "." + h.revision;
+        const picked = options.find((o) => o.value === h.host);
         controls = actions(
-          { type: "static_select", action_id: "host-" + choice, placeholder: plain("Choose a host"), options },
+          {
+            type: "static_select",
+            action_id: "host-" + choice,
+            placeholder: plain("Choose a host"),
+            options,
+            ...(picked && { initial_option: picked }),
+          },
           button("Move", "move", choice),
         );
       }

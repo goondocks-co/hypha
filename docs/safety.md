@@ -269,7 +269,9 @@ which the people who run it keep. Everyone in the channel sees the work, though.
 
 An offered host is asked only by people in the channel it is offered to. Guests of the workspace and
 people from outside it are let in only if the owner said so in `/hypha offer`. Each request waits for the
-owner, and only the owner's yes counts. A yes also covers work opened under that work,
+owner, and only the owner's yes counts. When Hypha looks for a machine by itself, for work
+on a project, it asks for an offered one only if that project is attached to a channel you are both in. So it does
+not give away what else the machine has. A yes also covers work opened under that work,
 and the same work offered to that host again.
 
 A guest in the channel is one of the people there: they see the work opened in it and can stop it with

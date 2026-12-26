@@ -136,6 +136,8 @@ export function candidates(
     .filter((h) => eligible(h, project) && !except.includes(h.name))
     .flatMap((h) => {
       const t = terms(c, h, who, approved);
+      // That someone else's machine carries this project is theirs to know, unless both are in a channel it is attached to.
+      if (t.ok && t.gate && project && !directory.knows(c, who.person ?? "", h.owner, project)) return [];
       return t.ok ? [{ host: h, rank: t.rank, pool: t.pool, gate: t.gate }] : [];
     })
     .sort(

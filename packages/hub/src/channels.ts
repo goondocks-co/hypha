@@ -102,6 +102,10 @@ export async function learnMembers(c: Ctx, read: Read, channel: string): Promise
 
 export async function learn(c: Ctx, read: Read, workspace: string, channel: string, person: string): Promise<void> {
   await learnMembers(c, read, channel);
+  await learnPerson(c, read, workspace, person);
+}
+/** What kind of person this is, and what they are called. */
+export async function learnPerson(c: Ctx, read: Read, workspace: string, person: string): Promise<void> {
   const u = first(c, "SELECT read_at FROM slack_users WHERE person = ?", person);
   if (!u || c.now() - (u.read_at as number) > PERSON_FRESH_MS) {
     const r = await read("users.info", { user: person }).catch(() => ({ ok: false }) as Record<string, any>);
@@ -123,6 +127,30 @@ export async function learn(c: Ctx, read: Read, workspace: string, channel: stri
       if (name) people.sawPerson(c, person, name);
     }
   }
+}
+
+/** What a channel is called and whether Hypha is in it, kept in memory: only a form's list of channels needs it. */
+const looked = new WeakMap<Ctx, Map<string, { at: number; name: string; member: boolean }>>();
+export async function learnName(c: Ctx, read: Read, channel: string): Promise<void> {
+  const kept = looked.get(c) ?? new Map();
+  looked.set(c, kept);
+  if (named(c, channel)) return;
+  // As with the members: as old as its question, and an earlier one may be answered last.
+  const at = c.now();
+  const r = await read("conversations.info", { channel }).catch(() => ({ ok: false }) as Record<string, any>);
+  if ((kept.get(channel)?.at ?? -1) >= at) return;
+  if (r.ok && r.channel)
+    kept.set(channel, {
+      at,
+      name: String(r.channel.name ?? channel),
+      member: r.channel.is_member === true && !r.channel.is_archived,
+    });
+  // Slack says this of a private channel that Hypha is not in.
+  else if (r.error === "channel_not_found") kept.set(channel, { at, name: channel, member: false });
+}
+export function named(c: Ctx, channel: string) {
+  const kept = looked.get(c)?.get(channel);
+  return kept && c.now() - kept.at <= MEMBERS_FRESH_MS ? kept : undefined;
 }
 
 /** Is this person in the channel, by a reading that is still fresh? Not known counts as no. */

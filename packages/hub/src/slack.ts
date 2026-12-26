@@ -5,8 +5,8 @@
 import { hex, isTerminal, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
-import { richText, escape } from "./slack-text";
-import { asking } from "./forms";
+import { cut, richText, escape, typed, when } from "./slack-text";
+import { asking, begin, byName } from "./forms";
 import * as handoffs from "./handoffs";
 import * as conversations from "./conversations";
 import * as directory from "./directory";
@@ -14,7 +14,7 @@ import * as leads from "./leads";
 import * as messages from "./messages";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
-import { DAY_MS } from "./retention";
+import { seen } from "./retention";
 import * as pools from "./pools";
 import { older, RELEASE, said as releaseSaid, shown } from "./release";
 import * as routing from "./routing";
@@ -92,7 +92,7 @@ const runs = (a: people.Agent): string => {
 
 function preview(t: Task, length: number) {
   const text = t.ask.slice(0, length);
-  return t.checkpoint ? escape(text) : text;
+  return escape(text);
 }
 
 const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
@@ -126,7 +126,12 @@ function card(c: Ctx, t: Task): Record<string, unknown>[] {
   // Reserve two of the fifty blocks for the context and the button. The task itself always keeps the full ask.
   const body = t.checkpoint
     ? richText([`${t.id} · ${stateWords(c, t)}`, t.ask]).slice(0, 48)
-    : [{ type: "section", text: { type: "mrkdwn", text: `*${t.id}* · ${stateWords(c, t)}\n${t.ask.slice(0, 2800)}` } }];
+    : [
+        {
+          type: "section",
+          text: { type: "mrkdwn", text: `*${t.id}* · ${stateWords(c, t)}\n${cut(escape(t.ask), 2800)}` },
+        },
+      ];
   return [
     ...body,
     {
@@ -284,6 +289,15 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
           .slice(0, 2900)
           .includes(you.trim());
       const lead = `${news && !named ? you : ""}${sub}${STATE_WORDS[e.type]}`;
+      // "Stopped by" says it all. Without a holder the person ended the task; a host puts "Stopped:" before the reason.
+      const by = e.type === "canceled" ? (stop ? stop.actor : e.actor) : "";
+      const over = String(d.result ?? "")
+        .replace(/^Stopped: /, "")
+        .match(/^(Stopped|Cancelled) by <@([UW][A-Z0-9]+)>\.\s*([\s\S]*)$/);
+      if (over && by === `person:${over[2]}`) {
+        const ended = `${news ? you : ""}${sub}${over[1]} by <@${over[2]}>.`;
+        return over[3] ? said(ended, over[3], t.checkpoint ? 12000 : 11_000, !!t.checkpoint) : { text: ended };
+      }
       // The hub's own reasons are short and name people the way Slack does. A result is an agent's, and may be long.
       return e.actor === "hub"
         ? { text: `${lead}: ${String(d.result ?? "").slice(0, 2900)}` }
@@ -554,24 +568,30 @@ function rememberDM(c: Ctx, person: string, channel: string): void {
   }
 }
 
+/** As much of an answer as is written under its question. A longer one is a message of its own. */
+const ANSWER_SHOWN = 300;
+
 /** Slack will never take this edit: the message is gone, or can no longer be changed. */
 const NO_EDIT = /message_not_found|cant_update_message|edit_window_closed|is_inactive/;
 /**
  * The buttons under a question go once it is no longer the one its task waits on, whatever ended the wait. They would
  * do nothing, and look as if they did. The question is kept until Slack has taken the edit, and a refusal goes to the thread's own retries (project).
+ * Answers the event that is now written under the question, and keeps that for a retry.
  */
-async function settle(c: Ctx, send: Send, t: Task): Promise<void> {
+async function settle(c: Ctx, send: Send, t: Task): Promise<number | undefined> {
   const kept = first(c, "SELECT v FROM meta WHERE k = ?", "asked:" + t.id);
   if (!kept) return;
-  const { asked, blocks, ...message } = JSON.parse(String(kept.v)) as {
+  const { asked, blocks, under, ...message } = JSON.parse(String(kept.v)) as {
     asked: number;
     blocks: Record<string, unknown>[];
+    under?: number;
   };
+  if (under !== undefined) return under;
   if ((t.state === "input-required" || t.state === "auth-required") && asking(c, t.id).id === asked) return;
   // By what settled this question, which a retry may come to only after later events.
   const e = first(
     c,
-    `SELECT type, actor, data FROM events WHERE task_id = ? AND id > ?
+    `SELECT id, type, actor, data FROM events WHERE task_id = ? AND id > ?
     AND type IN ('answered', 'gate_answered', 'claimed', 'completed', 'failed', 'canceled', 'rejected') ORDER BY id LIMIT 1`,
     t.id,
     asked,
@@ -582,8 +602,7 @@ async function settle(c: Ctx, send: Send, t: Task): Promise<void> {
     !e || e.type === "claimed"
       ? "This question no longer waits: the work was taken up again without an answer."
       : e.type === "answered"
-        ? // What came from the thread is in Slack's own writing already.
-          `${by}: ${d.inThread ? String(d.text).slice(0, 300) : escape(String(d.text).slice(0, 300))}`
+        ? `${by}: ${escape(String(d.text).slice(0, ANSWER_SHOWN))}`
         : e.type === "gate_answered"
           ? `${by} said yes.`
           : e.type === "rejected"
@@ -599,8 +618,12 @@ async function settle(c: Ctx, send: Send, t: Task): Promise<void> {
     });
   } catch (err) {
     if (!NO_EDIT.test(String(err))) throw err;
+    c.sql.exec("DELETE FROM meta WHERE k = ?", "asked:" + t.id);
+    return;
   }
-  c.sql.exec("DELETE FROM meta WHERE k = ?", "asked:" + t.id);
+  const id = Number(e?.id ?? 0);
+  c.sql.exec("UPDATE meta SET v = ? WHERE k = ?", JSON.stringify({ asked, under: id }), "asked:" + t.id);
+  return id;
 }
 
 /** In a thread that a person keeps with one session of theirs, what the session writes is for that person. */
@@ -679,8 +702,16 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
     if (t?.checkpoint && tasks.get(c, t.id)?.question) tasks.refreshFor(c, [t.id]);
   }
   if (handoff) return;
+  // A short answer is written under its question. It is a message of its own when it does not stand there: there were
+  // no buttons, the question never came to be posted, or Slack does not let it be changed.
+  let stands = false;
+  if (t && e.type === "answered" && !e.data.inThread && String(e.data.text).length <= ANSWER_SHOWN) {
+    stands = (await settle(c, send, t)) === e.id;
+  }
   const l = t
-    ? line(c, e, t)
+    ? stands
+      ? null
+      : line(c, e, t)
     : e.type === "breaker_tripped"
       ? { text: "This conversation is paused. Reply here to let the agents continue." }
       : said(
@@ -720,7 +751,9 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
       console.error("card", String(err));
     });
   }
-  if (t) await settle(c, send, t);
+  const under = t && (await settle(c, send, t));
+  // What is written there has had its own turn in the thread by now, so nothing asks for it again.
+  if (t && under !== undefined && under <= e.id) c.sql.exec("DELETE FROM meta WHERE k = ?", "asked:" + t.id);
 }
 
 // ---------- out: a person's Home tab ----------
@@ -747,8 +780,6 @@ function about(c: Ctx, t: Task, root: Task): Set<string> {
   );
 }
 
-const when = (ms: number) =>
-  `<!date^${Math.floor(ms / 1000)}^{date_short_pretty} at {time}|${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC>`;
 const HOME_LIST = 15;
 const listed = (lines: string[], none: string) =>
   lines.length
@@ -787,13 +818,17 @@ export function homeView(
 
   // A question is for whoever the work is for: the person who opened the task or its thread. Whether work
   // may run on a host is a question for that host's owner.
-  const waiting = open.filter(
-    (t) =>
-      (t.state === "input-required" || t.state === "auth-required") &&
-      (t.gate ? mine(t.gate) : mine(t.createdBy) || mine(thread(t)?.createdBy)) &&
-      pipeline.sees(c, person, t),
-  );
-  const blocks: Record<string, any>[] = [header("Waiting on you")];
+  // Each list keeps its order while things happen, so that a button does not move from under the pointer. The
+  // question that has waited longest is first, and a new one goes below it.
+  const waiting = open
+    .filter(
+      (t) =>
+        (t.state === "input-required" || t.state === "auth-required") &&
+        (t.gate ? mine(t.gate) : mine(t.createdBy) || mine(thread(t)?.createdBy)) &&
+        pipeline.sees(c, person, t),
+    )
+    .sort((a, b) => asking(c, a.id).id - asking(c, b.id).id);
+  const blocks: Record<string, any>[] = [begin(), header("Waiting on you")];
   if (!waiting.length) blocks.push(section("_Nothing is waiting on you._"));
   for (const t of waiting.slice(0, HOME_LIST)) {
     if (t.checkpoint)
@@ -831,7 +866,7 @@ export function homeView(
       pipeline.sees(c, person, t),
   );
   blocks.push({ type: "divider" }, header("Open work"));
-  for (const t of work.slice(0, HOME_LIST))
+  for (const t of work.sort((a, b) => byName(b.id, a.id)).slice(0, HOME_LIST))
     blocks.push({
       ...section(
         `*${t.id}* · ${stateWords(c, t)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""}\n${preview(t, 200).replace(/\s+/g, " ")}\n${opens(t)}`,
@@ -861,9 +896,10 @@ export function homeView(
   }
   const list = leads.roster(c, person, agents, link),
     quiet = list.filter((a) => a.state === "quiet"),
-    sessions = list.filter((a) => a.state !== "quiet");
+    here = list.filter((a) => a.state === "here").sort((a, b) => byName(a.name, b.name)),
+    sessions = [...here, ...list.filter((a) => a.state === "away")];
   blocks.push({ type: "divider" }, header("Your sessions"));
-  for (const a of sessions.slice(0, HOME_LIST)) {
+  for (const a of sessions.slice(0, HOME_LIST).sort((a, b) => byName(a.name, b.name))) {
     const agent = agents.find((x) => x.name === a.name);
     const facts = [
       a.state === "here" ? "here" : `away, last heard from ${when(a.heard)}`,
@@ -889,7 +925,13 @@ export function homeView(
   ].filter(Boolean);
   if (more.length) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: `and ${more.join(", ")}` }] });
 
-  const machines = agents.filter((a) => a.kind !== "session" && a.kind !== "worker");
+  // The agent a host runs for its tasks (`studio-lead`) is part of that host, and not a machine.
+  const machines = agents.filter(
+    (a) =>
+      a.kind !== "session" &&
+      a.kind !== "worker" &&
+      !(a.kind === "lead" && names.has(a.name.replace(/-lead(-\d+)?$/, ""))),
+  );
   blocks.push(
     { type: "divider" },
     header("Your machines"),
@@ -919,18 +961,17 @@ export function homeView(
       ),
     );
   }
+  const signed = people.signIns(c, person),
+    labels = [...new Set(signed.map((s) => `\`${s.label}\``))];
   blocks.push(
-    section(
-      listed(
-        people
-          .signIns(c, person)
-          .map(
-            (s) =>
-              `• \`${s.label}\` · ${s.usedAt ? `last used ${when(s.usedAt)}` : "not used yet"} · \`/hypha unlink ${s.label}\` takes it back`,
+    signed.length
+      ? {
+          ...section(
+            `${signed.length} in use: ${labels.slice(0, HOME_LIST).join(", ")}${labels.length > HOME_LIST ? ` and ${labels.length - HOME_LIST} more` : ""}`,
           ),
-        "_None. Start a sign-in on a machine, then approve its code with `/hypha link <code>`._",
-      ),
-    ),
+          accessory: press("Details", "signins", "home"),
+        }
+      : section("_None. Start a sign-in on a machine, then approve its code with `/hypha link <code>`._"),
   );
   blocks.push({
     type: "context",
@@ -992,21 +1033,9 @@ const threadTask = (c: Ctx, channel: string, threadTs: string): Task | undefined
   return tasks.get(c, (waiting?.id ?? th.context_id) as string);
 };
 
-/** Deduplicate a delivery for one day, including when a retry arrives ahead of the retention alarm. */
-function seen(c: Ctx, id: string): boolean {
-  return !c.sql.exec(
-    `INSERT INTO slack_seen (event_id, at) VALUES (?, ?)
-    ON CONFLICT (event_id) DO UPDATE SET at = excluded.at WHERE slack_seen.at < ?`,
-    id,
-    c.now(),
-    c.now() - DAY_MS,
-  ).rowsWritten;
-}
-
-const requestText = (ev: Record<string, any>) =>
-  String(ev.text ?? "")
-    .replace(/<@[A-Z0-9]+>/g, "")
-    .trim();
+const plainWords = (c: Ctx, s: string) => typed(s, (person) => people.nameOf(c, person));
+const requestText = (c: Ctx, ev: Record<string, any>) =>
+  plainWords(c, String(ev.text ?? "").replace(/<@[A-Z0-9]+>/g, "")).trim();
 const destination = (text: string) => text.match(/^([a-z][a-z0-9-]{1,39})\s*([:,])\s+([\s\S]+)$/i);
 
 /** One delivery from Slack's Events API. Slack sends again when it gets no quick answer, so each is handled once. */
@@ -1020,7 +1049,7 @@ export function onEvent(
   // Hypha's own posts come back as events, and so do other apps'. Only people open or steer work here.
   if (ev.bot_id || ev.subtype || !ev.user || (ev.app_id && ev.app_id === envelope.api_app_id)) return;
   const by: Actor = `person:${ev.user}`,
-    text = requestText(ev);
+    text = requestText(c, ev);
   people.sawPerson(c, ev.user);
   if ((ev.channel_type === "im" || ev.type === "app_home_opened") && typeof ev.channel === "string")
     rememberDM(c, ev.user, ev.channel);
@@ -1046,7 +1075,7 @@ export function onEvent(
       // A reply that mentions the app can arrive as both a message and a mention.
       if (ev.ts && seen(c, `reply:${ev.channel}:${ev.ts}`)) return;
       if (String(ev.text ?? "").trim())
-        conversations.reply(c, String(conversation.context_id), ev.user, String(ev.text));
+        conversations.reply(c, String(conversation.context_id), ev.user, plainWords(c, String(ev.text)));
       return;
     }
     const t = threadTask(c, ev.channel, ev.thread_ts);
@@ -1120,13 +1149,13 @@ export async function before(
   const ev = envelope.event;
   if (!ev || ev.bot_id || ev.subtype || !ev.user) return;
   if (!ev.thread_ts && (ev.type === "app_mention" || (ev.type === "message" && ev.channel_type === "im"))) {
-    const text = requestText(ev);
+    const text = requestText(c, ev);
     const name = destination(text)?.[1]?.toLowerCase();
     if (text.includes("/")) await directory.learn(c, read);
     else if (name) await directory.learnFor(c, read, ev.user, name);
   }
   if (!channels.isChannel(ev.channel)) return;
-  if (ev.thread_ts && (ev.type === "message" || ev.type === "app_mention") && stopSaid(requestText(ev))) {
+  if (ev.thread_ts && (ev.type === "message" || ev.type === "app_mention") && stopSaid(requestText(c, ev))) {
     const task = threadTask(c, ev.channel, ev.thread_ts);
     if (task) await pipeline.learnVisibility(c, read, ev.user, task);
     return;
@@ -1231,6 +1260,34 @@ export async function beforeCommand(c: Ctx, read: channels.Read, user: string, t
   if (task) await pipeline.learnVisibility(c, read, user, task);
 }
 
+/** What `/hypha` alone has to say: trouble showing things in Slack, and who is here. */
+function overview(c: Ctx, user: string): string {
+  const here = directory.visible(c, user).filter((a) => a.here || a.woken); // an agent started by a call can be reached though it is not running
+  const failed = first(c, "SELECT v FROM meta WHERE k = 'slack_error'"),
+    f = failed ? (JSON.parse(failed.v as string) as { at: number; error: string }) : null;
+  const behind = first(
+    c,
+    `SELECT COUNT(*) AS n, MIN(at) AS since FROM events
+    WHERE (task_id IS NOT NULL AND id > ?) OR id IN (SELECT event_id FROM slack_outbox)`,
+    cursor(c),
+  )!;
+  const skip = first(c, "SELECT v FROM meta WHERE k = 'slack_skipped'"),
+    k = skip ? (JSON.parse(skip.v as string) as { at: number; task?: string; error: string }) : null;
+  const skipped = k?.task ? tasks.get(c, k.task) : undefined;
+  const left =
+    k && skipped && pipeline.sees(c, user, skipped) && k.at > c.now() - 24 * 60 * 60 * 1000
+      ? `:warning: Part of ${k.task}'s thread could not be shown (\`${k.error}\`, ${when(k.at)}).\n`
+      : "";
+  const quiet =
+    left +
+    (f
+      ? `:warning: Slack refused what Hypha last tried to show (\`${f.error}\`, ${when(f.at)}). Threads are behind until that is put right.\n`
+      : Number(behind.n) && Number(behind.since) < c.now() - 120_000
+        ? `:warning: ${behind.n} thing${Number(behind.n) === 1 ? " has" : "s have"} not been shown in Slack since ${when(Number(behind.since))}.\n`
+        : "");
+  return `${quiet}${here.length ? `*Here now*\n${here.map((a) => `• \`${a.name}\` (${a.kind}${runs(a)}, <@${a.owner}>)${a.here || !a.woken ? "" : ` · ${wake.state(a.woken)}`}${a.available ? "" : " · not taking work"}`).join("\n")}` : "Nobody is connected right now."}`;
+}
+
 export function onCommand(
   c: Ctx,
   user: string,
@@ -1238,7 +1295,7 @@ export function onCommand(
   channel = "",
   operators: string[] = [],
   delivery?: string,
-): { text: string; link?: string; pipeline?: boolean } {
+): { text: string; menu?: string; link?: string; pipeline?: boolean } {
   people.sawPerson(c, user);
   stale(c, user); // a command may change what their Home shows (a sign-in taken back)
   const text = plain(typed).trim(),
@@ -1252,33 +1309,10 @@ export function onCommand(
       return { text: handoffs.ask(c, user, rest) };
     case "back":
       return { text: handoffs.back(c, user, rest.toUpperCase()) };
+    // The Worker opens the menu. When Slack does not take it, the text says the same.
     case "": {
-      const here = directory.visible(c, user).filter((a) => a.here || a.woken); // an agent started by a call can be reached though it is not running
-      const failed = first(c, "SELECT v FROM meta WHERE k = 'slack_error'"),
-        f = failed ? (JSON.parse(failed.v as string) as { at: number; error: string }) : null;
-      const behind = first(
-        c,
-        `SELECT COUNT(*) AS n, MIN(at) AS since FROM events
-        WHERE (task_id IS NOT NULL AND id > ?) OR id IN (SELECT event_id FROM slack_outbox)`,
-        cursor(c),
-      )!;
-      const skip = first(c, "SELECT v FROM meta WHERE k = 'slack_skipped'"),
-        k = skip ? (JSON.parse(skip.v as string) as { at: number; task?: string; error: string }) : null;
-      const skipped = k?.task ? tasks.get(c, k.task) : undefined;
-      const left =
-        k && skipped && pipeline.sees(c, user, skipped) && k.at > c.now() - 24 * 60 * 60 * 1000
-          ? `:warning: Part of ${k.task}'s thread could not be shown (\`${k.error}\`, ${when(k.at)}).\n`
-          : "";
-      const quiet =
-        left +
-        (f
-          ? `:warning: Slack refused what Hypha last tried to show (\`${f.error}\`, ${when(f.at)}). Threads are behind until that is put right.\n`
-          : Number(behind.n) && Number(behind.since) < c.now() - 120_000
-            ? `:warning: ${behind.n} thing${Number(behind.n) === 1 ? " has" : "s have"} not been shown in Slack since ${when(Number(behind.since))}.\n`
-            : "");
-      return {
-        text: `${quiet}${here.length ? `*Here now*\n${here.map((a) => `• \`${a.name}\` (${a.kind}${runs(a)}, <@${a.owner}>)${a.here || !a.woken ? "" : ` · ${wake.state(a.woken)}`}${a.available ? "" : " · not taking work"}`).join("\n")}` : "Nobody is connected right now."}\n${help(user, operators)}`,
-      };
+      const now = overview(c, user);
+      return { text: `${now}\n${help(user, operators)}`, menu: now };
     }
     case "link":
       return arg ? { text: "", link: arg } : { text: "Give the code the machine showed: `/hypha link ABCD-EFGH`" };

@@ -44,14 +44,20 @@ export async function learnChannels(
   tried.set(c, turns);
   const waiting = wanted.sort((a, b) => (turns.get(a) ?? 0) - (turns.get(b) ?? 0)).slice(0, limit);
   let turn = Math.max(0, ...turns.values());
+  const jobs = waiting.map((channel) => () => {
+    turns.set(channel, ++turn);
+    return channels.learnMembers(c, read, channel);
+  });
+  await inOrder(jobs, ms);
+}
+
+/** Ask Slack these things in this order, a few at once, and begin none once the time is up. */
+export async function inOrder(jobs: (() => Promise<unknown>)[], ms: number) {
+  const left = [...jobs];
   let late = false,
     timer: ReturnType<typeof setTimeout> | undefined;
-  const reading = Array.from({ length: Math.min(AT_ONCE, waiting.length) }, async () => {
-    while (!late && waiting.length) {
-      const channel = waiting.shift()!;
-      turns.set(channel, ++turn);
-      await channels.learnMembers(c, read, channel);
-    }
+  const reading = Array.from({ length: Math.min(AT_ONCE, left.length) }, async () => {
+    while (!late && left.length) await left.shift()!();
   });
   const end = new Promise<void>((done) => {
     timer = setTimeout(done, ms);

@@ -17,7 +17,7 @@ import * as tasks from "./tasks";
 import * as wake from "./wake";
 
 type SlackEvent = Parameters<typeof slack.onEvent>[1] & { team_id?: string };
-type SlackAction = Parameters<typeof slack.onAction>[1] & { trigger_id?: string };
+type SlackAction = Parameters<typeof slack.onAction>[1] & { trigger_id?: string; view?: forms.Shown };
 type SlackInput = { event: SlackEvent } | { action: SlackAction };
 const INGRESS_RETRY_MS = 30_000;
 const HOUR_MS = 3_600_000;
@@ -427,19 +427,86 @@ export class Hub extends DurableObject<Env> {
     else this.ctx.waitUntil(work);
   }
 
-  async slackAction(payload: SlackAction, delivery: string) {
+  /** What a form's lists depend on, as far as Slack says it in time. */
+  private learnForm(workspace: string, user: string, action: string, typed?: string, sent?: forms.Shown) {
+    const signal = AbortSignal.timeout(1_200);
+    const read: Read = (method, params) => this.readSlack(method, params, signal);
+    return forms
+      .learn(this.c, read, workspace, user, action, typed, sent)
+      .catch((e) => console.error("form", String(e)));
+  }
+  /** What Slack called each open form after our last change to it. */
+  private hashes = new Map<string, string>();
+  /** Open a form, or put it in place of the one that is open. Answers Slack's error, and nothing when it took the form. */
+  private async showForm(
+    view: object,
+    at: { trigger_id: string } | { view_id: string; hash?: string | undefined },
+    ms = 3_000,
+  ) {
+    const { hash, ...to } = { hash: undefined, ...at },
+      params = { ...to, ...(hash && { hash }), view: slack.renamed(JSON.stringify(view), this.env.SLASH_COMMAND) };
+    try {
+      const r = await this.readSlack("view_id" in at ? "views.update" : "views.open", params, AbortSignal.timeout(ms));
+      if (!r.ok) console.error("form", String(r.error));
+      const now = (r.view as { id?: string; hash?: string } | undefined) ?? {};
+      if (r.ok && now.id && now.hash) {
+        this.hashes.delete(now.id);
+        this.hashes.set(now.id, now.hash);
+        // Slack does not say when a form is closed.
+        if (this.hashes.size > 200) this.hashes.delete(this.hashes.keys().next().value!);
+      }
+      return r.ok ? undefined : String(r.error);
+    } catch (e) {
+      console.error("form", String(e));
+      return "unanswered";
+    }
+  }
+
+  /** Presses inside one open form, one after another. Each carries all that stands in the form, so only the last counts,
+   * and sending the form is one of them: what was still to change in it no longer matters. */
+  private pressed = new Map<string, { last: object; before: Promise<void> }>();
+  private inTurn(id: string, change: (last: () => boolean) => Promise<void> = async () => {}): Promise<void> {
+    const mine = {},
+      last = () => this.pressed.get(id)?.last === mine,
+      before = this.pressed.get(id)?.before ?? Promise.resolve();
+    const done = before
+      .then(() => (last() ? change(last) : undefined))
+      .catch((e) => console.error("form", String(e)))
+      .then(() => {
+        if (last()) this.pressed.delete(id);
+      });
+    this.pressed.set(id, { last: mine, before: done });
+    return done;
+  }
+
+  async slackAction(payload: SlackAction, delivery: string, workspace = "") {
     await this.begin();
     // A form has to be opened within three seconds of the press, so it does not wait its turn.
     const [a] = payload.actions ?? [],
-      view = payload.user?.id && a?.action_id && forms.opens(this.c, payload.user.id, a.action_id, a.value ?? "");
-    if (view) {
-      const params = { trigger_id: payload.trigger_id ?? "", view: JSON.stringify(view) };
-      this.ctx.waitUntil(
-        this.readSlack("views.open", params, AbortSignal.timeout(3_000)).then(
-          (r) => r.ok || console.error("form", String(r.error)),
-          (e) => console.error("form", String(e)),
-        ),
-      );
+      user = payload.user?.id,
+      action = a?.action_id ?? "";
+    if (user && forms.isForm(action)) {
+      const at = payload.view;
+      const form = async () => {
+        await this.learnForm(workspace, user, action, at?.private_metadata || a?.value);
+        return forms.opens(this.c, user, action, a?.value ?? "", at);
+      };
+      const open = async () => {
+        const view = await form();
+        if (view) await this.showForm(view, { trigger_id: payload.trigger_id ?? "" });
+      };
+      const change = async (id: string, last: () => boolean) => {
+        const view = await form();
+        if (!view || !last() || forms.done(this.c, id)) return;
+        // Slack refuses this when the form is no longer the one that was pressed in. After an earlier change of ours it
+        // still has to be made, to the form as that left it. After the form was sent it must not be: it would take the
+        // place of the result. So it always says which form it is for.
+        const error = await this.showForm(view, { view_id: id, hash: at?.hash });
+        const now = this.hashes.get(id);
+        if (error === "hash_conflict" && now && now !== at?.hash && last())
+          await this.showForm(view, { view_id: id, hash: now });
+      };
+      this.ctx.waitUntil(at?.id ? this.inTurn(at.id, (last) => change(at.id!, last)) : open());
       return;
     }
     await this.acceptSlack(`action:${delivery}`, { action: payload });
@@ -447,13 +514,16 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** A form that was sent. Slack shows the person what this answers, so it is done here and not queued. */
-  async slackForm(user: string, view: Parameters<typeof forms.sent>[2]) {
+  async slackForm(user: string, view: forms.Shown, workspace = "") {
     await this.begin();
+    if (view.id) this.ctx.waitUntil(this.inTurn(view.id));
+    await this.learnForm(workspace, user, view.callback_id ?? "", view.private_metadata, view);
     const reply = this.ctx.storage.transactionSync(() => {
       people.sawPerson(this.c, user);
       return forms.sent(this.c, user, view);
     });
-    return this.finish(reply);
+    const renamed = JSON.parse(slack.renamed(JSON.stringify(reply), this.env.SLASH_COMMAND)) as forms.Reply;
+    return this.finish(renamed);
   }
 
   /** `workspace` is this object's own name. */
@@ -466,6 +536,13 @@ export class Hub extends DurableObject<Env> {
     const result = this.ctx.storage.transactionSync(() =>
       slack.onCommand(this.c, user, text, channel, operators, delivery),
     );
+    // The command is answered within Slack's three seconds: in words, when the menu has not opened by then.
+    if (
+      result.menu &&
+      delivery &&
+      !(await this.showForm(forms.menu(channel, result.menu), { trigger_id: delivery }, 1_000))
+    )
+      result.text = "";
     return this.finish(result);
   }
 

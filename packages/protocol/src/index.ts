@@ -361,7 +361,7 @@ export const TOOLS = {
     title: "List Agents",
     annotations: { readOnlyHint: true },
     description:
-      "Who is connected, whose they are, what they are, and whether they are here now. Call before create_task or message.",
+      "Who is connected, whose they are, what they are, and whether they are here now. A person's open sessions have kind `session`. Kind `lead` is the agent a host runs for its tasks, not a session you can write to. Call before create_task or message.",
     input: z.strictObject({
       project: z.string().trim().min(1).optional().describe("List only agents of this project."),
     }),

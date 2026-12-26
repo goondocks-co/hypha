@@ -216,7 +216,7 @@ describe("a workspace that is in use", () => {
     const now = await columns();
     expect(now).toMatchObject({ checkpoint: 1, agreements: 1, session: 1, work: 1 });
 
-    // As a release before the last seven changes to the tables left it: without that change, and with no alarm.
+    // As a release before the last eight changes to the tables left it: without that change, and with no alarm.
     await runInDurableObject(env.HUB.getByName(team), async (_obj, state) => {
       state.storage.sql.exec(`
         DROP TABLE handoff_news;
@@ -238,10 +238,10 @@ describe("a workspace that is in use", () => {
         ALTER TABLE agents DROP COLUMN said_at;
         ALTER TABLE tasks DROP COLUMN session;
       `);
-      state.storage.sql.exec("DELETE FROM _migrations WHERE version >= ?", now.done - 6);
+      state.storage.sql.exec("DELETE FROM _migrations WHERE version >= ?", now.done - 7);
       await state.storage.deleteAlarm();
     });
-    expect(await columns()).toEqual({ checkpoint: 0, agreements: 0, session: 0, work: 0, done: now.done - 7 });
+    expect(await columns()).toEqual({ checkpoint: 0, agreements: 0, session: 0, work: 0, done: now.done - 8 });
     await expect(
       runInDurableObject(env.HUB.getByName(team), (_obj, state) => state.abort("a new release")),
     ).rejects.toThrow();
@@ -250,5 +250,42 @@ describe("a workspace that is in use", () => {
     expect((await kept(team)).alarm).not.toBeNull();
     // And it is the same workspace: a person Slack spoke of is still known.
     expect(await env.HUB.getByName(team).known()).toBe(true);
+  });
+});
+
+describe("words kept from before they were kept as typed", () => {
+  it("are read once, in the task and in its offer, and an agent's own words are left alone", async () => {
+    const team = "TWORDS",
+      encoded = "a &amp;&amp; b &amp;lt;",
+      sql = <T>(fn: (s: SqlStorage) => T) =>
+        runInDurableObject(env.HUB.getByName(team), (_obj, state) => fn(state.storage.sql));
+    expect((await command(team, "U1", "")).status).toBe(200);
+    await sql((s) => {
+      for (const [id, by, checkpoint] of [
+        ["T-1", "person:U1", null],
+        ["T-2", "person:U1", "a1b2"],
+        ["T-3", "agent:x", null],
+      ] as const) {
+        s.exec(
+          `INSERT INTO tasks (id, context_id, ask, state, created_by, created_at, updated_at, traceparent, checkpoint)
+          VALUES (?, ?, ?, 'submitted', ?, 1, 1, '', ?)`,
+          ...[id, id, encoded, by, checkpoint],
+        );
+        const body = JSON.stringify({ ask: encoded, resume: false });
+        s.exec("INSERT INTO inbox (agent, kind, task_id, body, at) VALUES ('x', 'offer', ?, ?, 1)", id, body);
+      }
+      s.exec("ALTER TABLE handoffs DROP COLUMN host");
+      s.exec("DELETE FROM _migrations WHERE version = (SELECT MAX(version) FROM _migrations)");
+    });
+    await expect(
+      runInDurableObject(env.HUB.getByName(team), (_obj, state) => state.abort("a new release")),
+    ).rejects.toThrow();
+
+    const now = await sql((s) =>
+      s.exec("SELECT t.ask, i.body FROM tasks t JOIN inbox i ON i.task_id = t.id ORDER BY t.id").toArray(),
+    );
+    expect(now.map((r) => [r.ask, JSON.parse(String(r.body))])).toEqual(
+      ["a && b &lt;", encoded, encoded].map((ask) => [ask, { ask, resume: false }]),
+    );
   });
 });
