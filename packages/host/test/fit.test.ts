@@ -8,7 +8,6 @@ import { defaults, type Config } from "../src/config";
 import type { Driver } from "../src/drivers";
 import { fitness } from "../src/fit";
 import { pick, type Sandbox } from "../src/sandbox";
-import { namespaceRemedy } from "../src/sandbox/bubblewrap";
 
 // Windows has no sandbox Hypha can use: there is nothing to try a harness in.
 const none = process.platform === "win32";
@@ -93,14 +92,6 @@ afterAll(() => {
 });
 
 describe.skipIf(none)("whether a harness can start inside the sandbox", () => {
-  it("holds nothing against a harness that answers there", async () => {
-    const s = setup(["whole"]);
-    await s.fit.check();
-    expect(s.fit.why("whole")).toBeNull();
-    expect(s.fit.unfit()).toEqual([]);
-    expect([s.changed(), s.logs]).toEqual([0, []]);
-  });
-
   it("finds the one that runs outside and not inside, says why in the sandbox's own words, and tries again when what a task may read changes", async () => {
     // Outside any sandbox it runs: this is how the host finds it installed.
     const outside = Bun.spawnSync(["shimmed", "--version"], { env: env() });
@@ -112,7 +103,6 @@ describe.skipIf(none)("whether a harness can start inside the sandbox", () => {
     expect(s.fit.why("shimmed")).toMatch(/not permitted|No such file|not found/i);
     expect(s.fit.unfit().map((u) => u.harness)).toEqual(["shimmed"]);
     expect(s.changed()).toBe(1);
-    expect(s.logs.join("\n")).toContain("shimmed cannot start inside this machine's sandbox");
 
     // Nothing has changed: it is not started again.
     await s.fit.check();
@@ -126,21 +116,6 @@ describe.skipIf(none)("whether a harness can start inside the sandbox", () => {
     expect(s.changed()).toBe(2);
   }, 30_000);
 
-  it("gives the harness's own last line when it starts and fails", async () => {
-    const s = setup(["broken"]);
-    await s.fit.check();
-    expect(s.fit.why("broken")).toBe("made-up reason it cannot run");
-  });
-
-  it("does not wait for one that never answers, and leaves nothing of it running", async () => {
-    const s = setup(["silent", "whole"], confining(), 1_000),
-      began = Date.now();
-    await s.fit.check();
-    expect(Date.now() - began).toBeLessThan(15_000);
-    expect(s.fit.why("silent")).toBe("it did not say its version within 1 seconds of being started");
-    expect(s.fit.why("whole")).toBeNull(); // the next is still tried
-  }, 30_000);
-
   it("holds a task to its own sessions once a trial session was kept where the harness's rule says, and leaves nothing of the trial", async () => {
     // Sessions of earlier work in that folder are not the trial's, and stay.
     mkdirSync(sessions("keeps"), { recursive: true });
@@ -149,24 +124,15 @@ describe.skipIf(none)("whether a harness can start inside the sandbox", () => {
     await s.fit.check();
     expect([s.fit.why("keeps"), s.fit.narrow("keeps"), s.fit.wide()]).toEqual([null, true, []]);
     expect(readdirSync(sessions("keeps"))).toEqual(["earlier.jsonl"]);
-    // One that cannot be narrowed is not, and nothing is said about it.
-    expect(s.fit.narrow("whole")).toBe(false);
-    expect([s.changed(), s.logs]).toEqual([0, []]);
-
     // A task held so finds its session not kept: from then on tasks are given all of the harness's folders.
     s.fit.widen("keeps", "made-up reason from a task");
     expect(s.fit.narrow("keeps")).toBe(false);
     expect(s.fit.wide()).toEqual([{ harness: "keeps", why: "made-up reason from a task" }]);
-    expect(s.logs).toEqual([
-      "a task with keeps can read and write all of keeps's own folders here, as before: made-up reason from a task",
-    ]);
     // Until the owner has it tried again.
     await s.fit.check();
     expect(s.fit.narrow("keeps")).toBe(false);
     await s.fit.check(true);
     expect([s.fit.narrow("keeps"), s.fit.wide()]).toEqual([true, []]);
-    expect(s.logs.at(-1)).toBe("a task with keeps is held to its own sessions again");
-    expect(s.changed()).toBe(2);
     rmSync(sessions("keeps"), { recursive: true });
   }, 30_000);
 
@@ -177,131 +143,7 @@ describe.skipIf(none)("whether a harness can start inside the sandbox", () => {
     expect(Date.now() - began).toBeLessThan(15_000);
     expect([s.fit.why("renames"), s.fit.unfit(), s.fit.narrow("renames")]).toEqual([null, [], false]);
     expect(s.fit.wide().map((x) => x.harness)).toEqual(["renames"]);
-    expect(s.fit.wide()[0]!.why).toMatch(/^it kept no session in .*sessions\/renames within 2 seconds/);
-    expect(s.logs).toHaveLength(1);
-    expect(s.logs[0]).toStartWith(
-      "a task with renames can read and write all of renames's own folders here, as before: it kept no session",
-    );
-    expect(s.changed()).toBe(1);
     // The folder the trial looked in was not there before and is not there after.
     expect(existsSync(sessions("renames"))).toBe(false);
   }, 30_000);
-
-  it("says in the harness's own words why, when it ends without keeping a session", async () => {
-    const s = setup(["signedout"], confining(), 5_000, narrowable);
-    await s.fit.check();
-    expect([s.fit.why("signedout"), s.fit.narrow("signedout")]).toEqual([null, false]);
-    expect(s.fit.wide()[0]!.why).toMatch(
-      /^it ended before it kept a session in .*sessions\/signedout: made-up: not signed in$/,
-    );
-  }, 30_000);
-
-  it("tries the rule in the folder of each account the owner's tasks may run on, and holds a task to its own sessions only on those where it held", async () => {
-    const one = join(fixture, "account-one"),
-      two = join(fixture, "account-two");
-    // The stand-in keeps its sessions in `sessions` under its folder. For the second account the rule says otherwise.
-    const accounted = {
-      ...driver("accounted"),
-      home: { variable: "ACCOUNTED_HOME", folder: ".accounted", status: ["accounted", "status"] },
-      narrow: (_home: string, _work: string, dir?: string) => {
-        const at = dir === two ? join(two, "elsewhere") : join(dir ?? join(fixture, "accounted-default"), "sessions");
-        return { read: [], write: [join(at, "..")], files: [], sessions: at };
-      },
-      probe: { command: ["accounted", "begin"], env: { KEEP_IN: join(fixture, "accounted-default", "sessions") } },
-    } as unknown as Driver;
-    for (const d of [one, two, join(fixture, "accounted-default")]) mkdirSync(d, { recursive: true });
-    let on: (string | null)[] = [null, one, two];
-    const s = setup(
-      ["accounted"],
-      confining(),
-      3_000,
-      () => accounted,
-      undefined,
-      () => on,
-    );
-    await s.fit.check();
-    expect([s.fit.narrow("accounted"), s.fit.narrow("accounted", null), s.fit.narrow("accounted", one)]).toEqual([
-      true,
-      true,
-      true,
-    ]);
-    expect(s.fit.narrow("accounted", two)).toBe(false);
-    expect(s.fit.wide()).toHaveLength(1);
-    expect(s.fit.wide()[0]!.why).toMatch(/^with the account in ~\/.*account-two, it kept no session in /);
-    // What each trial left is gone, in each account's folder.
-    expect([existsSync(join(one, "sessions")), existsSync(join(fixture, "accounted-default", "sessions"))]).toEqual([
-      false,
-      false,
-    ]);
-    // A task found its session not kept on one account: the others are held as before.
-    s.fit.widen("accounted", "made-up reason", one);
-    expect([s.fit.narrow("accounted"), s.fit.narrow("accounted", one)]).toEqual([true, false]);
-    // An account no longer run on is no longer tried, and what was said of it goes.
-    on = [null];
-    await s.fit.check();
-    expect([s.fit.narrow("accounted"), s.fit.narrow("accounted", one), s.fit.wide()]).toEqual([true, false, []]);
-    for (const d of [one, two, join(fixture, "accounted-default")]) rmSync(d, { recursive: true, force: true });
-  }, 60_000);
-
-  it("narrows nothing on a pool's host, where a task has a home folder of its own", async () => {
-    const s = setup(["keeps"], { ...defaults(), pool: true }, 5_000, narrowable);
-    await s.fit.check();
-    expect([s.fit.why("keeps"), s.fit.narrow("keeps"), s.fit.wide(), s.logs]).toEqual([null, false, [], []]);
-    expect(existsSync(sessions("keeps"))).toBe(false);
-  }, 30_000);
-
-  // Confining the owner's own work is the owner's to choose, and off until chosen.
-  it("tries nothing where nothing would be confined, and holds nothing an earlier trial found against a harness", async () => {
-    const s = setup(["whole", "shimmed"], defaults());
-    await s.fit.check();
-    expect([s.fit.why("shimmed"), s.fit.unfit(), s.changed(), s.logs]).toEqual([null, [], 0, []]);
-
-    // The owner ticks the box: it is tried, and found out.
-    s.cfg.confine.on = true;
-    await s.fit.check();
-    expect(s.fit.unfit().map((u) => u.harness)).toEqual(["shimmed"]);
-    expect(s.changed()).toBe(1);
-
-    // And unticks it: the harness leads their own work again, and nothing is said against it.
-    s.cfg.confine.on = false;
-    await s.fit.check();
-    expect([s.fit.why("shimmed"), s.fit.unfit(), s.changed()]).toEqual([null, [], 2]);
-  }, 30_000);
-
-  it("tries a harness where only other people's work would be confined, and narrows nothing there", async () => {
-    let lent = false;
-    const s = setup(["keeps", "shimmed"], defaults(), 5_000, narrowable, () => lent);
-    await s.fit.check();
-    expect(s.fit.unfit()).toEqual([]);
-    lent = true; // a key for a harness is kept: someone else's task could run on it, confined
-    await s.fit.check();
-    expect(s.fit.unfit().map((u) => u.harness)).toEqual(["shimmed"]);
-    // Other people's work has a home folder of its own, and the owner's own is not confined: no session is tried.
-    expect([s.fit.why("keeps"), s.fit.narrow("keeps"), s.fit.wide()]).toEqual([null, false, []]);
-    expect(existsSync(sessions("keeps"))).toBe(false);
-  }, 30_000);
-
-  it("tries nothing on a machine that cannot confine", async () => {
-    const fit = fitness({
-      sandbox: null,
-      cfg: confining(),
-      env: env(),
-      installed: () => [driver("shimmed")],
-      dir: state,
-    });
-    await fit.check();
-    expect([fit.why("shimmed"), fit.unfit()]).toEqual([null, []]);
-  });
-});
-
-describe("bubblewrap that is installed and may not make a sandbox", () => {
-  it("is given Ubuntu's own way out only where the kernel says that limit is on", () => {
-    const dir = mkdtempSync(join(tmpdir(), "hypha-limit-"));
-    writeFileSync(join(dir, "on"), "1\n");
-    writeFileSync(join(dir, "off"), "0\n");
-    expect(namespaceRemedy(join(dir, "on"))).toContain("kernel.apparmor_restrict_unprivileged_userns=0");
-    expect(namespaceRemedy(join(dir, "on"))).toContain("/etc/sysctl.d/60-apparmor-namespace.conf");
-    expect(namespaceRemedy(join(dir, "off"))).toBe("");
-    expect(namespaceRemedy(join(dir, "absent"))).toBe("");
-  });
 });

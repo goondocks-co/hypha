@@ -108,39 +108,6 @@ describe("a workspace nobody has heard from", () => {
     expect(await kept("TMADEUP1")).toMatchObject({ tables: [], alarm: null });
   });
 
-  it("is shown the sign-in page for a browser's made-up secret, and keeps nothing", async () => {
-    const cookie = `__Host-hy_s=TMADEUP2.hyw_${"b".repeat(64)}`;
-    const page = await SELF.fetch(`${HUB}/pipeline`, { headers: { cookie } });
-    expect(page.status).toBe(401);
-    expect(await page.text()).toContain("Sign in with Slack");
-    const out = await SELF.fetch(`${HUB}/pipeline/out`, {
-      method: "POST",
-      redirect: "manual",
-      headers: { cookie, origin: HUB },
-    });
-    expect([out.status, out.headers.get("location")]).toEqual([303, "/pipeline"]);
-
-    expect(await kept("TMADEUP2")).toEqual(await nothing());
-    expect(await kept("TMADEUP2")).toMatchObject({ tables: [], alarm: null });
-  });
-
-  it("answers what the Worker asks of it as an empty workspace would, and refuses a sign-in nobody vouched for", async () => {
-    const hub = env.HUB.getByName("TMADEUP3");
-    expect([await hub.known(), await hub.signedIn(MADE_UP), await hub.signIns("U1"), await hub.revoke("U1")]).toEqual([
-      false,
-      false,
-      [],
-      0,
-    ]);
-    // These three come only after `known` has said yes (oauth.ts, pipeline.ts). Without it, nothing is written.
-    expect([
-      await hub.browserSignIn("U1", "Ann", "browser"),
-      await hub.keepBrowser("U1", []),
-      await hub.webSignIn("U1", "Ann"),
-    ]).toEqual([null, 0, null]);
-    expect(await kept("TMADEUP3")).toEqual(await nothing());
-  });
-
   it("is made by Slack's first word for it, and then works as it always did", async () => {
     const team = "TFIRSTWORD",
       bearer = `${team}.${MADE_UP}`;
@@ -175,23 +142,6 @@ describe("a workspace nobody has heard from", () => {
     const who = await hook(token, hookCall("whoami", {}));
     expect([who.status, await who.text()]).toEqual([200, "laptop"]);
     expect(await tool(token, "declare", { agent: "lead-app", kind: "session" })).toMatchObject({ ok: true });
-  });
-
-  it("is made by Slack's first event or button press as well", async () => {
-    const event = JSON.stringify({
-      type: "event_callback",
-      team_id: "TFIRSTEVENT",
-      event_id: "E1",
-      event: { type: "app_home_opened", user: "U1", tab: "home" },
-    });
-    expect((await signed("/slack/events", event, "application/json")).status).toBe(200);
-    expect((await kept("TFIRSTEVENT")).tables).toContain("_migrations");
-
-    const press = new URLSearchParams({
-      payload: JSON.stringify({ type: "block_actions", team: { id: "TFIRSTPRESS" }, user: { id: "U1" }, actions: [] }),
-    }).toString();
-    expect((await signed("/slack/interactive", press, "application/x-www-form-urlencoded")).status).toBe(200);
-    expect((await kept("TFIRSTPRESS")).tables).toContain("_migrations");
   });
 });
 

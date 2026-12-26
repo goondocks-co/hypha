@@ -14,4 +14,8 @@ odd or needlessly strict: it is often there for a reason. Open a result that mat
 
 If the tools are missing or don't answer, review as usual.
 
+Report what would go wrong for someone who uses Hypha: lost work, a stuck task, something private shown, a broken flow.
+Don't ask for more tests, don't report missing coverage, and leave out cases that need several unlikely things at once.
+The suite is kept small on purpose. Do say so when a change adds tests of wording, of internals or of a single finding.
+
 What a change must hold to is in [CONTRIBUTING.md](../CONTRIBUTING.md).

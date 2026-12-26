@@ -103,9 +103,13 @@ jobs:
             packages/hub/dist/hub.json
           if-no-files-found: error
 
-  # The same checks a pull request passes, on the commit the tag names.
+  # The same checks a pull request passes, on the commit the tag names. They are skipped, and count as passed, when
+  # exactly these files have passed them already.
   checks:
     needs: [tag, hub]
+    permissions:
+      actions: read
+      contents: read
     uses: ./.github/workflows/ci.yml
     with:
       version: ${{ needs.tag.outputs.version }}
@@ -113,6 +117,7 @@ jobs:
 
   sign-hub:
     needs: [hub, checks]
+    if: ${{ !cancelled() && needs.hub.result == 'success' && needs.checks.result == 'success' }}
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 5
@@ -142,6 +147,7 @@ jobs:
   build-linux:
     name: build ${{ matrix.target }}
     needs: [tag, hub, checks]
+    if: ${{ !cancelled() && needs.hub.result == 'success' && needs.checks.result == 'success' }}
     strategy:
       matrix:
         include:
@@ -180,6 +186,7 @@ jobs:
   build-windows:
     name: build ${{ matrix.target }}
     needs: [tag, hub, checks]
+    if: ${{ !cancelled() && needs.hub.result == 'success' && needs.checks.result == 'success' }}
     strategy:
       matrix:
         include:
@@ -221,6 +228,7 @@ jobs:
   build-macos:
     name: build ${{ matrix.target }} (signed, notarized)
     needs: [tag, hub, checks]
+    if: ${{ !cancelled() && needs.hub.result == 'success' && needs.checks.result == 'success' }}
     environment: release
     strategy:
       matrix:
@@ -343,6 +351,10 @@ jobs:
   publish:
     name: GitHub release
     needs: [tag, hub, sign-hub, build-linux, build-macos, build-windows]
+    if: >-
+      ${{ !cancelled() && needs.tag.result == 'success' && needs.hub.result == 'success'
+      && needs.sign-hub.result == 'success' && needs.build-linux.result == 'success'
+      && needs.build-macos.result == 'success' && needs.build-windows.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

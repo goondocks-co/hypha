@@ -1,8 +1,8 @@
 name: ci
 
-# Every pull request and push to main runs all of it. It also runs once a week, so a fault that arrives
-# without a change here (an advisory against a locked package, a new runner image) still shows. A release
-# runs it too, on the commit its tag names, before it publishes anything (release.yml).
+# Every pull request runs all of it. It also runs once a week, so a fault that arrives without a change here (an
+# advisory against a locked package, a new runner image) still shows. A push to main and a release (release.yml) run it
+# only when exactly these files have not passed it yet: a pull request's merge gives main what was just checked.
 on:
   push: { branches: [main] }
   pull_request:
@@ -26,13 +26,44 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Have these very files passed all of this before? Then the jobs below are skipped, and that is a pass.
+  passed:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      before: ${{ steps.look.outputs.before }}
+    steps:
+      - id: look
+        # No answer is no reason to stop: everything runs then.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # `tested` below leaves the name. One from a fork is not taken: its author decides what the checks are there.
+        run: |
+          set -euo pipefail
+          TREE=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.tree.sha)
+          [ -n "$TREE" ]
+          RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$TREE" --jq '[.artifacts[]
+            | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)
+            | .workflow_run.id][0] // ""')
+          if [ -n "$RUN" ]; then
+            echo "before=true" >> "$GITHUB_OUTPUT"
+            echo "These files passed in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   # The branch rules on main name this job's two legs and `lint`: renaming one means changing them too.
   test:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.before != 'true' }}
     strategy:
       fail-fast: false
       matrix: { os: [ubuntu-latest, macos-latest] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -46,7 +77,9 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bun install --frozen-lockfile
       - run: bun run check
+      # The tests are to stay quick: over the limit is a failure, and a reason to look at them and not at the limit.
       - run: bun run test
+        timeout-minutes: 5
       - name: The install script runs from a clean checkout
         env:
           HYPHA_BIN: ${{ runner.temp }}/bin
@@ -84,11 +117,13 @@ jobs:
   # stands between a confined task and the network do not run here. The hub is a Worker, the same wherever
   # it is built, and its tests stay on the two legs above.
   windows:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.before != 'true' }}
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-arm] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 12
     defaults:
       run: { shell: bash }
     steps:
@@ -98,6 +133,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run --filter @hypha/protocol --filter @hypha/ui --filter @hypha/host --filter @hypha/plugin --filter @hypha/codex check
       - run: bun run --filter @hypha/ui --filter @hypha/host --filter @hypha/plugin --filter @hypha/codex test
+        timeout-minutes: 5
       - uses: actions/download-artifact@v8
         if: inputs.version
         with: { name: hub, path: packages/hub/dist }
@@ -152,11 +188,13 @@ jobs:
   # story has a machine of its own, and `bun run test` leaves them out. On your own machine:
   #   cd packages/host && bun run test:stops
   stops:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.before != 'true' }}
     strategy:
       fail-fast: false
       matrix: { story: [asks a person, it opened, is stopped, handed over] }
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -171,6 +209,8 @@ jobs:
   # each is shown. It starts no harness. On your own machine:
   #   cd packages/hub && bun scripts/second-person.ts
   walks:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.before != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -182,6 +222,8 @@ jobs:
         working-directory: packages/hub
 
   lint:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.before != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -206,6 +248,8 @@ jobs:
   # Not one of the checks a pull request must pass: an advisory published against an unchanged lockfile
   # should show red here without holding up unrelated work.
   audit:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.before != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -214,3 +258,24 @@ jobs:
         with: { bun-version-file: package.json }
       - run: bun install --frozen-lockfile
       - run: bun audit --audit-level=high
+
+  # All of it passed: remembered by the files that were tested, which for a pull request are those it gives main.
+  tested:
+    needs: [test, windows, stops, walks, lint, audit]
+    if: >-
+      ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+      && !contains(needs.*.result, 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v7
+      - id: tree
+        run: |
+          echo "sha=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          date -u > tested.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tested-${{ steps.tree.outputs.sha }}
+          path: tested.txt
+          retention-days: 14
+          overwrite: true

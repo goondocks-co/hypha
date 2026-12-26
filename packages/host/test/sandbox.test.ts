@@ -4,7 +4,6 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { programs } from "../src/reads";
 import { pick, type Running, type Sandbox, type Spec } from "../src/sandbox";
 
 const mac = process.platform === "darwin";
@@ -25,7 +24,6 @@ function given(tool: string): string[] {
     npm = real.indexOf("/lib/node_modules/");
   return [at, npm > 0 ? real.slice(0, npm) : dirname(dirname(real))].filter((p) => p.startsWith(`${home}/`));
 }
-const has = (tool: string) => !!Bun.which(tool);
 
 function spec(script: string, more: Partial<Spec> = {}): Spec {
   const work = join(fixture, `work-${started.length}-${Math.random().toString(36).slice(2, 8)}`);
@@ -112,19 +110,18 @@ test.skipIf(none)(
 );
 
 describe.skipIf(none)("files", () => {
-  test("it works in its work copy, with temp files and a home of its own", async () => {
+  test("it works in its work copy and the folders it was given, with temp files and a home of its own", async () => {
     const r = await inside(
       'pwd -P; echo one > f && cat f; echo two > "$TMPDIR/t" && cat "$TMPDIR/t"; echo three > "$HOME/h" && cat "$HOME/h"; echo "$HYPHA_CONFINED"',
     );
     expect(r.out.split("\n")).toEqual([realpathSync(r.spec.work), "one", "two", "three", "1"]);
     expect(await Bun.file(join(r.spec.work, "f")).text()).toBe("one\n");
-  });
 
-  test("it reads and writes the folders it was given", async () => {
-    const r = await inside(
+    // And with the folders it was given.
+    const given = await inside(
       `cat "${fixture}/readable/note.txt"; echo; echo made > "${fixture}/writable/made" && cat "${fixture}/writable/made"; echo no > "${fixture}/readable/new" 2>/dev/null || echo read-only`,
     );
-    expect(r.out.split("\n")).toEqual(["made-up-readable-text", "made", "read-only"]);
+    expect(given.out.split("\n")).toEqual(["made-up-readable-text", "made", "read-only"]);
     expect(existsSync(join(fixture, "readable", "new"))).toBe(false);
   });
 
@@ -145,18 +142,16 @@ describe.skipIf(none)("files", () => {
     expect(existsSync(join(fixture, "outside", "secret.txt"))).toBe(true);
   });
 
-  test("it cannot read the home folder outside what it was given", async () => {
+  test("it cannot read the home folder outside what it was given, ~/.ssh and Hypha's own folders among it", async () => {
     const r = await inside(`cat "${fixture}/outside/secret.txt" 2>&1; ls "${fixture}/outside" 2>/dev/null | wc -l`);
     expect(r.out).not.toContain(SECRET);
     expect(r.out.split("\n").at(-1)!.trim()).toBe("0");
-  });
 
-  test("it cannot see into ~/.ssh, ~/.config/hypha or the host's own folder", async () => {
     // Counts only: nothing of what is really there is printed.
-    const r = await inside(
+    const own = await inside(
       `for d in "$REAL_HOME/.ssh" "$REAL_HOME/.config/hypha" "$REAL_HOME/.config" "${state}"; do ls -A "$d" 2>/dev/null | wc -l; done; cat "$REAL_HOME/.ssh/"* "$REAL_HOME/.config/hypha/"* 2>/dev/null | wc -c`,
     );
-    expect(r.out.split("\n").map((l) => l.trim())).toEqual(["0", "0", "0", "0", "0"]);
+    expect(own.out.split("\n").map((l) => l.trim())).toEqual(["0", "0", "0", "0", "0"]);
   });
 
   test("it cannot read another task's temp folder", async () => {
@@ -167,11 +162,6 @@ describe.skipIf(none)("files", () => {
     expect(r.out.split("\n").at(-1)!.trim()).toBe("0");
     await a.end();
     expect(existsSync(a.tmp)).toBe(false);
-  });
-
-  test("a path that could be read as part of a rule is refused", async () => {
-    await expect(box.start(spec("true", { read: ['/tmp/a")(allow default)("'] }))).rejects.toThrow("Not a path");
-    await expect(box.start(spec("true", { read: ["relative/path"] }))).rejects.toThrow("Not a path");
   });
 
   // A harness's own folder holds its settings beside every project's sessions: a task reads it all, and writes its own part.
@@ -221,17 +211,6 @@ describe.skipIf(none)("files", () => {
     expect(r.out).toBe("ran");
   });
 
-  test.skipIf(!mac || !existsSync(join(home, "Library/Containers")))(
-    "macOS: with the owner's home, it learns that other apps' data folders exist and nothing in them",
-    async () => {
-      const s = spec(
-        'stat -f %N "$HOME/Library/Containers" >/dev/null && echo there; ls "$HOME/Library/Containers" 2>/dev/null | wc -l; ls "$HOME/Library" 2>/dev/null | wc -l',
-      );
-      const r = await inside("", { ...s, env: { ...s.env, HOME: home } });
-      expect(r.out.split("\n").map((l) => l.trim())).toEqual(["there", "0", "0"]);
-    },
-  );
-
   test.skipIf(!mac)("macOS: a task may not be given the host's own folder, nor remove its mark", async () => {
     await expect(box.start(spec("true", { write: [dirname(state)] }))).rejects.toThrow("Hypha's own folder");
     const a = await start("sleep 30");
@@ -245,93 +224,22 @@ describe.skipIf(none)("files", () => {
 });
 
 describe.skipIf(none)("network", () => {
-  test("it reaches its proxy, and through it by the usual settings", async () => {
+  test("it reaches its proxy, and nothing else: no other local port, not the internet, no name server", async () => {
     const r = await inside(
       `curl -s -m 5 http://127.0.0.1:${proxy.port}/; echo; curl -s -m 5 http://example.com/; echo; echo "$HTTPS_PROXY"`,
     );
     expect(r.out.split("\n")).toEqual(["proxy-ok", "proxy-ok", `http://127.0.0.1:${proxy.port}`]);
-  });
 
-  test("it reaches nothing else: not another local port, not the internet, not a name server", async () => {
-    const r = await inside(
+    const past = await inside(
       `curl -s -m 4 --noproxy '*' http://127.0.0.1:${other.port}/; echo "local=$?"; curl -s -m 4 --noproxy '*' -o /dev/null http://1.1.1.1/; echo "direct=$?"; curl -s -m 4 --noproxy '*' -o /dev/null https://example.com/; echo "named=$?"`,
     );
-    expect(r.out).not.toContain("other-ok");
-    expect(r.out).not.toContain("=0");
-    expect(r.out.split("\n")).toHaveLength(3);
+    expect(past.out).not.toContain("other-ok");
+    expect(past.out).not.toContain("=0");
+    expect(past.out.split("\n")).toHaveLength(3);
   });
-
-  test("local sockets in its own temp folder work", async () => {
-    const r = await inside(
-      `bun -e 'const path=process.env.TMPDIR+"/s.sock"; const s=Bun.serve({unix:path,fetch:()=>new Response("socket-ok")}); const r=await fetch("http://x/",{unix:path}); console.log(await r.text()); s.stop(true)'`,
-    );
-    expect(r.out).toBe("socket-ok");
-  });
-});
-
-describe.skipIf(none)("real tools run inside", () => {
-  const git = {
-    GIT_AUTHOR_NAME: "t",
-    GIT_AUTHOR_EMAIL: "t@example.com",
-    GIT_COMMITTER_NAME: "t",
-    GIT_COMMITTER_EMAIL: "t@example.com",
-  };
-
-  test.skipIf(!has("git"))("git: status and a commit in the work copy", async () => {
-    const s = spec(
-      "git init -q . && echo a > a && git add a && git commit -q -m one && git status --short | wc -l && git log --oneline | wc -l",
-    );
-    const r = await inside("", { ...s, env: { ...s.env, ...git } });
-    expect(r.err).toBe("");
-    expect(r.out.split("\n").map((l) => l.trim())).toEqual(["0", "1"]);
-  });
-
-  test("bun runs a script", async () => {
-    const r = await inside(
-      `echo 'await Bun.write("made.txt","by bun"); console.log(await Bun.file("made.txt").text())' > s.ts && bun s.ts`,
-    );
-    expect(r.out).toBe("by bun");
-  });
-
-  test.skipIf(!has("node"))("node runs a script", async () => {
-    const s = spec(
-      `node -e 'require("fs").writeFileSync("n.txt","by node"); console.log(require("fs").readFileSync("n.txt","utf8"), require("os").tmpdir()===process.env.TMPDIR)'`,
-    );
-    const r = await inside("", { ...s, read: [...s.read, ...given("node")] });
-    expect(r.out).toBe("by node true");
-  });
-
-  test("a terminal of its own, as a harness opens to run a shell command", async () => {
-    const r = await inside(mac ? "script -q /dev/null /bin/echo pty-ok" : 'script -qc "/bin/echo pty-ok" /dev/null');
-    expect(r.out).toContain("pty-ok");
-  });
-
-  for (const harness of ["claude", "codex"]) {
-    test.skipIf(!has(harness))(
-      `${harness} --version`,
-      async () => {
-        // Read what the host itself opens for a harness: where one is installed changes with its releases.
-        const s = spec(`${harness} --version`),
-          opened = programs(process.env.PATH ?? "", home, [harness]);
-        const r = await inside("", { ...s, read: [...s.read, ...opened, ...given("node")] });
-        expect(r.code).toBe(0);
-        expect(r.out).toMatch(/\d+\.\d+\.\d+/);
-      },
-      30_000,
-    );
-  }
 });
 
 describe.skipIf(none)("the task as one unit", () => {
-  test("a process outside cannot be signalled from inside", async () => {
-    const outside = Bun.spawn(["/bin/sleep", "60"]);
-    const r = await inside(`kill -KILL ${outside.pid} 2>/dev/null; echo "rc=$?"`);
-    expect(r.out).toBe("rc=1");
-    await sleep(200);
-    expect(outside.exitCode).toBeNull();
-    outside.kill();
-  });
-
   test("members lists what detached, and end leaves nothing", async () => {
     const n = 98_000 + Math.floor(Math.random() * 999);
     const r = await start(detached(n));

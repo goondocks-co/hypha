@@ -1,6 +1,6 @@
 // A machine for a task to run on in the tests: a project with a remote, and a stand-in harness whose turns
 // are shell scripts. Used by the tests of the runner, and of a whole task on a hub's kept answers.
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Driver } from "../src/drivers";
@@ -54,19 +54,35 @@ export function harness(
   };
 }
 
-export function world(driver: Driver, h: Hub, more: Partial<Settings> = {}) {
-  const top = mkdtempSync(join(tmpdir(), "hypha-run-")),
-    remote = join(top, "remotes", "acme", "app.git"),
-    checkout = join(top, "code", "app"),
-    logs: string[] = [];
-  sh(top, "init", "-q", "--bare", "-b", "main", remote);
-  sh(top, "clone", "-q", remote, checkout);
+/** Made once, and copied for each test: git is started eight times for it, and each start is slow on Windows. */
+let made: string | undefined;
+function template(): string {
+  if (made) return made;
+  const top = mkdtempSync(join(tmpdir(), "hypha-start-")),
+    checkout = join(top, "code", "app");
+  sh(top, "init", "-q", "--bare", "-b", "main", join(top, "remotes", "acme", "app.git"));
+  sh(top, "clone", "-q", join(top, "remotes", "acme", "app.git"), checkout);
   sh(checkout, "config", "user.name", "Pat Example");
   sh(checkout, "config", "user.email", "pat@example.test");
   writeFileSync(join(checkout, "README.md"), "hello\n");
   sh(checkout, "add", "-A");
   sh(checkout, "commit", "-q", "-m", "start");
   sh(checkout, "push", "-q", "origin", "main");
+  return (made = top);
+}
+/** A remote (a bare repository standing in for one), and a person's checkout of it. */
+export function repositories() {
+  const top = mkdtempSync(join(tmpdir(), "hypha-run-")),
+    remote = join(top, "remotes", "acme", "app.git"),
+    checkout = join(top, "code", "app");
+  cpSync(template(), top, { recursive: true });
+  sh(checkout, "remote", "set-url", "origin", remote);
+  return { top, remote, checkout, project: { name: "acme/app", path: checkout, remote } };
+}
+
+export function world(driver: Driver, h: Hub, more: Partial<Settings> = {}) {
+  const { top, remote, checkout, project } = repositories(),
+    logs: string[] = [];
   const settings: Settings = {
     hub: h,
     hubUrl: "http://hub.example.test/mcp",
@@ -76,7 +92,7 @@ export function world(driver: Driver, h: Hub, more: Partial<Settings> = {}) {
     driver,
     sandbox: null,
     guest: false,
-    project: { name: "acme/app", path: checkout, remote },
+    project,
     tasksDir: join(top, "tasks"),
     secretsDir: join(top, "secrets"),
     reach: [],

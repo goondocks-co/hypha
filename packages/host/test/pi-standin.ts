@@ -93,16 +93,6 @@ const model = (text: string, more: Record<string, unknown> = {}) =>
 say({ type: "agent_start" });
 say({ type: "turn_start" });
 say({ type: "message_end", message: { role: "user", content: prompt } });
-if (prompt === "hang") {
-  // At work until it is ended.
-  await new Promise(() => setInterval(() => {}, 1_000));
-}
-if (prompt === "fail") {
-  model("", { stopReason: "error", errorMessage: "the provider said no", usage: usage(0, 0, 0) });
-  say({ type: "agent_end", messages: [], willRetry: false });
-  say({ type: "agent_settled", aborted: false });
-  process.exit(0);
-}
 // A call that ends in a tool, then the one that answers: two messages of the model's in one turn.
 model("Looking.", { stopReason: "toolUse" });
 say({ type: "tool_execution_end", toolCallId: "c-1", toolName: "bash", isError: false });

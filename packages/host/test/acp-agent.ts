@@ -1,27 +1,23 @@
 // A stand-in agent for the tests of the ACP driver: a small program that speaks the Agent Client Protocol on
 // its own input and output, as a harness does. It keeps its sessions as files in the folder named in
-// ACP_STANDIN_DIR, so that a session outlives the process, as a harness's does. What it can do is in
-// ACP_STANDIN_CAN (words among: resume, load, quiet-model), and what a turn does is in the prompt's own words:
+// ACP_STANDIN_DIR, so that a session outlives the process, as a harness's does. What a turn does is in the
+// prompt's own words:
 //   ASK    ask leave for a tool before going on, and say what was answered
 //   TOOLS  call the first tool server it was handed, and say how that went
 //   SERVE  ask the client for a file, which a host does not serve, and say what came back
 //   HANG   say a word and wait to be cancelled
-//   DIE    end in the middle of the turn
-//   LIMIT  stop at the model's limit
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const dir = process.env.ACP_STANDIN_DIR!,
-  can = (process.env.ACP_STANDIN_CAN ?? "resume").split(",");
+const dir = process.env.ACP_STANDIN_DIR!;
 mkdirSync(dir, { recursive: true });
 appendFileSync(join(dir, "pids"), `${process.pid}\n`);
 
 interface Kept {
   id: string;
   /** What it was last opened with: the client's own words. */
-  opened: { how: string; params: Record<string, any>; config: string | null };
+  opened: { how: string; params: Record<string, any> };
   prompts: string[];
-  model: string;
   usd: number;
 }
 const file = (id: string) => join(dir, `${id}.json`);
@@ -64,7 +60,7 @@ async function prompt(id: number, p: any) {
     kind: "execute",
     status: "pending",
   });
-  const said: string[] = [`turn ${s.prompts.length}`, `model ${s.model}`];
+  const said: string[] = [`turn ${s.prompts.length}`];
   if (text.includes("ASK")) {
     const a = await ask("session/request_permission", {
       sessionId: s.id,
@@ -91,10 +87,6 @@ async function prompt(id: number, p: any) {
     said.push(`tools ${server.name} ${server.type} ${r.status}`);
   }
   update(s.id, { sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed" });
-  if (text.includes("DIE")) {
-    console.error("the stand-in agent fell over");
-    process.exit(3);
-  }
   if (text.includes("HANG")) {
     chunk(s.id, "Working on it.");
     hanging = { id, session: s.id };
@@ -111,7 +103,7 @@ async function prompt(id: number, p: any) {
   send({
     id,
     result: {
-      stopReason: text.includes("LIMIT") ? "max_tokens" : "end_turn",
+      stopReason: "end_turn",
       usage: { inputTokens: 100, outputTokens: 20, thoughtTokens: 5, cachedReadTokens: 900, totalTokens: 1025 },
     },
   });
@@ -128,35 +120,24 @@ async function handle(m: any) {
         protocolVersion: 1,
         agentInfo: { name: "stand-in", version: "0" },
         agentCapabilities: {
-          loadSession: can.includes("load"),
-          mcpCapabilities: { http: !can.includes("no-http"), sse: false },
-          sessionCapabilities: can.includes("resume") ? { resume: {} } : {},
+          loadSession: false,
+          mcpCapabilities: { http: true, sse: false },
+          sessionCapabilities: { resume: {} },
         },
       },
     });
-  const opened = (how: string) => ({ how, params: p, config: process.env.STANDIN_CONFIG_CONTENT ?? null });
+  const opened = (how: string) => ({ how, params: p });
   if (method === "session/new") {
     const n = readFileSync(join(dir, "pids"), "utf8").split("\n").filter(Boolean).length;
-    const s: Kept = { id: `s-${n}`, opened: opened(method), prompts: [], model: "small", usd: 0 };
+    const s: Kept = { id: `s-${n}`, opened: opened(method), prompts: [], usd: 0 };
     keep(s);
     return send({ id, result: { sessionId: s.id } });
   }
-  if (method === "session/resume" || method === "session/load") {
+  if (method === "session/resume") {
     const s = kept(p.sessionId);
     if (!s) return fail(-32002, `no session ${p.sessionId}`);
-    if (!can.includes(method.slice(8))) return fail(-32601, "Method not found");
-    // What was said before is said again by one that loads, before it answers.
-    if (method === "session/load") for (const old of s.prompts) chunk(s.id, `OLD ${old}`);
     keep({ ...s, opened: opened(method) });
     return send({ id, result: {} });
-  }
-  if (method === "session/set_config_option") {
-    const s = kept(p.sessionId)!;
-    if (p.configId !== "model") return fail(-32602, `no option ${p.configId}`);
-    if (p.value === "none-such" && !can.includes("quiet-model")) return fail(-32602, "unknown model");
-    if (p.value !== "none-such") s.model = p.value;
-    keep(s);
-    return send({ id, result: { configOptions: [{ id: "model", currentValue: s.model }] } });
   }
   if (method === "session/prompt") return prompt(id, p);
   if (method === "session/cancel" && hanging) {

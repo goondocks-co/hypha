@@ -27,7 +27,7 @@ export function finished(c: Ctx, person: string, id: string): Result<{ task: Tas
   if (whose !== person)
     return no(
       "not_yours",
-      `Only ${whose ? `<@${whose}>` : "whoever opened it"} can ask for changes to ${id}: the work is theirs. You can start work of your own from \`/hypha\`.`,
+      `Only ${whose ? `<@${whose}>` : "whoever opened it"} can ask for changes to ${id}: the work is theirs. To start work of your own, mention Hypha and say what you want done.`,
     );
   const same = tasks.thread(c, pressed.contextId).filter((t) => t.id === t.contextId || t.follows);
   const open = same.find((t) => !isTerminal(t.state));

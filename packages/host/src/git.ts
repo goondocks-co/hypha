@@ -1047,12 +1047,14 @@ export async function arrived(w: Work): Promise<void> {
 /** Is a pull request open on the remote from where the task's branch is now? Only remotes that list them as refs can say. */
 export async function pullRequest(w: Work): Promise<boolean> {
   const at = await tryGit(w.hostGit, ["rev-parse", `refs/heads/${w.branch}`]);
-  return (
-    at !== "" &&
-    (await tryGit(w.hostGit, ["ls-remote", "origin", "refs/pull/*/head"], 60_000))
-      .split("\n")
-      .some((l) => l.startsWith(at))
-  );
+  if (!at) return false;
+  // GitHub takes some seconds to show there what was pushed to a pull request's branch.
+  for (let tries = 1; ; tries++) {
+    const open = await git(w.hostGit, ["ls-remote", "origin", "refs/pull/*/head"], 60_000).catch(() => null);
+    if (open?.split("\n").some((l) => l.startsWith(at))) return true;
+    if (open === null || tries === 5) return false;
+    await Bun.sleep(2_000);
+  }
 }
 
 /** Give the person's own checkout the task's branch, to look at or merge. Their work tree is not touched. */

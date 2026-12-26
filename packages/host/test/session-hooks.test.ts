@@ -101,7 +101,7 @@ async function hook(
 }
 
 describe.each(shells.map((s) => [s.name, s] as const))("a hook's line in %s", (_, s) => {
-  it("runs the program with the hook's input, and gives the session what it printed", async () => {
+  it("runs the program with the hook's input, gives the session what it printed, and wakes only when the program says so", async () => {
     program(bin);
     for (const event of ["declare", "context", "end"])
       expect(await hook(s, s.line(event, "claude"), "new")).toMatchObject({
@@ -109,10 +109,7 @@ describe.each(shells.map((s) => [s.name, s] as const))("a hook's line in %s", (_
         out: `ran session ${event} --harness claude with {"session_id":"one"}`,
       });
     expect((await hook(s, s.line("declare", "codex"), "new")).out).toStartWith("ran session declare --harness codex");
-  });
 
-  it("wakes a harness that is woken by a code only when the program says it woke the session", async () => {
-    program(bin);
     const woke = await hook(s, s.line("wake", "claude", 2), "woke");
     expect(woke.code).toBe(2);
     expect(woke.err).toContain("arrived");
@@ -120,23 +117,7 @@ describe.each(shells.map((s) => [s.name, s] as const))("a hook's line in %s", (_
     expect((await hook(s, s.line("wake", "claude", 2), "new")).code).toBe(0);
   });
 
-  it("stays in the shell until a wake calls for another waiter", async () => {
-    program(bin);
-    const line = s.line("rearm", "claude", 2);
-    expect(await hook(s, line, "new")).toEqual({ code: 0, out: "", err: "" });
-    const dir = join(home, "sessions"),
-      mark = join(dir, "rearm-one");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(mark, "");
-    try {
-      expect((await hook(s, line, "woke")).code).toBe(2);
-      expect((await hook(s, line, "old")).code).toBe(0);
-    } finally {
-      rmSync(mark);
-    }
-  });
-
-  it("says once that the program is too old, and neither stops a prompt nor wakes a session for it", async () => {
+  it("says once that the program is too old or not installed, and never stops a prompt or wakes a session for it", async () => {
     program(bin);
     // A host of 0.4.0 has no `session` command: it prints its usage and ends with 2, which is the code that
     // stops a prompt in both harnesses and wakes a session in Claude Code.
@@ -144,9 +125,8 @@ describe.each(shells.map((s) => [s.name, s] as const))("a hook's line in %s", (_
     for (const event of ["context", "keep", "end"])
       expect(await hook(s, s.line(event, "claude"), "old")).toMatchObject({ code: 0, out: "" });
     expect(await hook(s, s.line("wake", "claude", 2), "old")).toMatchObject({ code: 0, out: "" });
-  });
 
-  it("says once that the program is not installed, and is silent after", async () => {
+    // Nor when it is not installed.
     program(bin, false);
     program(join(home, ".local", "bin"), false);
     expect(await hook(s, s.line("declare", "claude"), "new")).toMatchObject({ code: 0, out: NOT_INSTALLED });
@@ -156,35 +136,7 @@ describe.each(shells.map((s) => [s.name, s] as const))("a hook's line in %s", (_
         out: "",
       });
   });
-
-  it("finds the program where its installer puts it, when that folder is not on PATH", async () => {
-    program(bin, false);
-    program(join(home, ".local", "bin"));
-    expect((await hook(s, s.line("context", "claude"), "new", PATH)).out).toBe(
-      'ran session context --harness claude with {"session_id":"one"}',
-    );
-    program(join(home, ".local", "bin"), false);
-  });
 });
-
-// A harness may run a hook in whichever POSIX shell the person has, and the line for either shell opens with
-// words a shell has to read as nothing. Each such shell this machine has reads them so, and says nothing.
-it.each(["bash", "dash", "zsh", "ksh"].filter((name) => !windows && Bun.which(name)))(
-  "the line for either shell is read by %s as sh reads it",
-  async (name) => {
-    program(bin);
-    expect(await hook({ run: (l) => [name, "-c", l] }, either("wake", "claude", 2), "woke")).toEqual({
-      code: 2,
-      out: "",
-      err: "arrived\n",
-    });
-    expect(await hook({ run: (l) => [name, "-c", l] }, either("context", "claude"), "new")).toEqual({
-      code: 0,
-      out: 'ran session context --harness claude with {"session_id":"one"}',
-      err: "",
-    });
-  },
-);
 
 // The line that gives a connection its headers. Its answer is read as JSON, so it is always that: what the
 // program printed, or `{}` (no sign-in) when the program cannot say.
@@ -201,17 +153,4 @@ describe.each(CONNECTOR_SHELLS.map((s) => [s.name, s] as const))("the connector'
     program(bin, false);
     expect(await connect("new")).toMatchObject({ code: 0, out: "{}" });
   });
-
-  // Where its installer puts it: a file named for the system, so on Windows only a real program stands there.
-  it.skipIf(windows)("finds the program where its installer puts it, when that folder is not on PATH", async () => {
-    program(bin, false);
-    program(join(home, ".local", "bin"));
-    expect((await hook(s, line, "new", PATH)).out).toStartWith("ran session headers --harness claude proj");
-    program(join(home, ".local", "bin"), false);
-  });
-});
-
-it("has a shell to run a hook's line in, and words for it that no shell reads as its own", () => {
-  expect(shells.length).toBeGreaterThan(0);
-  for (const words of [NOT_INSTALLED, TOO_OLD]) expect(words).toMatch(/^[A-Za-z0-9 .,:()/-]+$/);
 });

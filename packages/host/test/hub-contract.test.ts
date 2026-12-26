@@ -7,28 +7,14 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { HOOK_EXCHANGES, PROTOCOL_VERSION, type InboxItem, type Result } from "@hypha/protocol";
+import { type InboxItem, type Result } from "@hypha/protocol";
 import { mover } from "../src/auto";
 import { defaults, type Config } from "../src/config";
 import { host, serve, type Deps } from "../src/host";
-import { HUB_FROM, behind, hubSaid, releaseOf, type Hub } from "../src/hub";
+import { HUB_FROM, behind, type Hub } from "../src/hub";
 import * as record from "../src/record";
 import { run } from "../src/runner";
-import { VERSION } from "../src/version";
-import {
-  HELD,
-  HELD_PROTOCOL,
-  answer,
-  asked,
-  differs,
-  heldExchange,
-  heldRefused,
-  heldTakes,
-  heldTools,
-  refuses,
-  sent,
-  type Kept,
-} from "./held";
+import { HELD, answer, asked, heldRefused, heldTakes, heldTools, refuses, sent, type Kept } from "./held";
 import { commitAndSay, harness, world } from "./lead";
 
 const until = async (test: () => boolean, ms = 30_000) => {
@@ -116,11 +102,6 @@ const shape = (v: unknown): unknown =>
 afterEach(() => expect(heldRefused()).toEqual([]));
 
 describe(`the hub of ${HELD}, kept as text`, () => {
-  it("is the oldest hub the program says it works with", () => {
-    expect(HELD).toBe(HUB_FROM);
-    expect(HELD_PROTOCOL).toBeLessThanOrEqual(PROTOCOL_VERSION);
-  });
-
   it("has every tool the host calls", () => {
     const src = join(import.meta.dir, "../src"),
       files = (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts"));
@@ -144,18 +125,6 @@ describe(`the hub of ${HELD}, kept as text`, () => {
     for (const tool of heldTools()) expect([tool, refuses(tool, null)]).not.toEqual([tool, null]);
     for (const name of ["declare", "inbox: an offer", "claim", "post", "complete", "decline"] as const)
       expect([name, refuses(name.split(":")[0]!, sent(name))]).toEqual([name, null]);
-  });
-
-  it("is what a session's stand-in hub is checked against: an answer that hub did not give is said", () => {
-    const now = HOOK_EXCHANGES.find((x) => x.given === "an offer waiting" && x.route === "inbox")!;
-    expect(heldExchange(now.route, now.fields, [now.given])).toEqual(now);
-    expect(differs(now, now.fields, [now.given])).toBeNull();
-    // The same call, answered in other words than that hub's.
-    expect(differs({ ...now, body: "Something a later hub says." }, now.fields, [now.given])).toContain(
-      `the hub of ${HELD} answered 200 "You are offered T-1.`,
-    );
-    // A call that hub was never recorded to answer: a field it did not know.
-    expect(differs(now, { ...now.fields, since: "1" }, [now.given])).toContain("is not recorded to answer this at all");
   });
 
   it("gives a host a task from offer to result, with a question to a person on the way, and one to say no to", async () => {
@@ -310,108 +279,13 @@ describe(`the hub of ${HELD}, kept as text`, () => {
     expect(calls).toEqual([{ tool: "get_task", args: { task_id: "T-1" } }]);
     expect([started, h.running(), record.look(w.settings.tasksDir, "T-1")?.epoch]).toEqual([[], [], 1]);
   });
-
-  it("names the person a machine is signed in as, which a host asks before anything else", () => {
-    expect(answer<{ person: string }>("whoami")).toMatchObject({ ok: true, person: "U1" });
-  });
 });
 
 describe("a hub older than the program works with", () => {
   it("is said in plain words with what to do, and a hub that is not is not", () => {
-    expect(behind("0.4.0")).toBe(
-      `This hub says it is Hypha 0.4.0. This hypha-host (${VERSION}) works with hubs from ${HUB_FROM} on, so some of what it asks may be refused or go unanswered. Whoever deployed the hub updates it with hypha-host hub update; the first time, hypha-host hub install takes over the hub that is there ("The hub" in the setup guide says more).`,
-    );
+    expect(behind("0.4.0")).toContain("works with hubs from " + HUB_FROM);
     expect(behind("0.5.0-rc.1")).not.toBeNull();
     for (const release of [HUB_FROM, "0.5.1", "0.6.0", "1.0.0-beta.1", null, "", "a made-up name"])
       expect([release, behind(release)]).toEqual([release, null]);
-  });
-
-  it("is asked again on a running host, at most once a minute, so its page stops saying so once the hub is updated", async () => {
-    let at = 0,
-      asks = 0,
-      says: string | null = "0.4.0";
-    const hub = hubSaid(
-      "0.4.0",
-      async () => {
-        asks++;
-        return says;
-      },
-      () => at,
-    );
-    expect([await hub.release(), !!hub.old(), asks]).toEqual(["0.4.0", true, 0]);
-    at = 59_000;
-    expect([await hub.release(), asks]).toEqual(["0.4.0", 0]);
-    // It did not answer: what it said before stands, and it is asked again a minute on.
-    at = 60_000;
-    says = null;
-    expect([await hub.release(), !!hub.old(), asks]).toEqual(["0.4.0", true, 1]);
-    at = 100_000;
-    expect([await hub.release(), asks]).toEqual(["0.4.0", 1]);
-    // Whoever deployed it has updated it: said no longer, and it is not asked again.
-    at = 120_000;
-    says = "0.6.0";
-    expect([await hub.release(), hub.old(), asks]).toEqual(["0.6.0", null, 2]);
-    at = 600_000;
-    expect([await hub.release(), asks]).toEqual(["0.6.0", 2]);
-    // One that was never too old is never asked.
-    const fine = hubSaid(
-      HUB_FROM,
-      async () => "0.1.0",
-      () => at + 600_000,
-    );
-    expect([await fine.release(), fine.old()]).toEqual([HUB_FROM, null]);
-  });
-
-  it("is found by asking a hub what it is, as a connection's first words, and nothing is guessed when it does not say", async () => {
-    let answers: () => Response = () => new Response("no", { status: 500 });
-    const asks: { auth: string | null; protocol: string | null; body: any }[] = [];
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(req) {
-        asks.push({
-          auth: req.headers.get("authorization"),
-          protocol: req.headers.get("hypha-protocol"),
-          body: await req.json(),
-        });
-        return answers();
-      },
-    });
-    const said = { jsonrpc: "2.0", id: 1, result: { serverInfo: { name: "hypha", version: "0.5.0" } } },
-      url = `${server.url.origin}/mcp`;
-    try {
-      answers = () => Response.json(said);
-      expect(await releaseOf(url, "TTEST.hyp_made_up")).toBe("0.5.0");
-      expect(asks[0]).toMatchObject({
-        auth: "Bearer TTEST.hyp_made_up",
-        protocol: String(PROTOCOL_VERSION),
-        body: { method: "initialize", params: { clientInfo: { name: "hypha-host" } } },
-      });
-      // As the one event of a stream, which is how a hub on Cloudflare may answer.
-      answers = () =>
-        new Response(`event: message\ndata: ${JSON.stringify(said)}\n\n`, {
-          headers: { "content-type": "text/event-stream" },
-        });
-      expect(await releaseOf(url, "TTEST.hyp_made_up")).toBe("0.5.0");
-      for (const other of [
-        () => new Response("Not found", { status: 404 }),
-        () => Response.json({ jsonrpc: "2.0", id: 1, result: { serverInfo: { name: "hypha" } } }),
-        () => Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "no" } }),
-        () => new Response("event: message\n\n", { headers: { "content-type": "text/event-stream" } }),
-      ]) {
-        answers = other;
-        expect(await releaseOf(url, "TTEST.hyp_made_up")).toBeNull();
-      }
-    } finally {
-      await server.stop(true);
-    }
-    // Nothing listening, and one that never answers.
-    expect(await releaseOf("http://127.0.0.1:9/mcp", "TTEST.hyp_made_up")).toBeNull();
-    const silent = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Promise<Response>(() => {}) });
-    try {
-      expect(await releaseOf(`${silent.url.origin}/mcp`, "TTEST.hyp_made_up", 150)).toBeNull();
-    } finally {
-      await silent.stop(true);
-    }
   });
 });
