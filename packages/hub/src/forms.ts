@@ -320,6 +320,9 @@ const shown = (blocks: unknown): string => {
     if (typeof x === "string") return x;
     if (Array.isArray(x)) return x.map(said).join("");
     if (x?.type === "user") return `<@${x.user_id}>`;
+    // What was typed, as it was typed: the rest of this is in Slack's own markup.
+    if (x?.type === "text") return escape(String(x.text ?? ""));
+    if (x?.type === "link") return `<${x.url}${x.text ? `|${escape(String(x.text))}` : ""}>`;
     if (!x || x.type === "button") return "";
     const parts = [x.text ?? x.url, ...(x.elements ?? []), ...(x.fields ?? [])].map(said).filter((y) => y.trim());
     // What a line is made of stands beside each other; everything else is a line of its own.
@@ -332,8 +335,8 @@ const shown = (blocks: unknown): string => {
     .filter((y) => y.trim())
     .join("\n");
 };
-/** Letters and digits alone: the same words can be marked up in more than one way. */
-const plainly = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+/** A line without what only marks it up: the same words can be marked up in more than one way. */
+const plainly = (line: string) => line.toLowerCase().replace(/[\s*_~`•]/g, "");
 /** The message in words. One an app posted may say a part of it, or everything, in blocks or in what is attached. */
 const words = (m: Message) => {
   const all: string[] = [],
@@ -346,13 +349,13 @@ const words = (m: Message) => {
     for (const line of lines) had.add(plainly(line));
   };
   const text = m.text?.trim() ?? "";
-  // Without a letter or a digit it is still what was said.
-  if (text && !plainly(text)) all.push(text);
   add(text);
   // Slack gives what was typed as text and as rich text both, each spelled its own way.
   add(shown(text && Array.isArray(m.blocks) ? m.blocks.filter((b: any) => b?.type !== "rich_text") : m.blocks));
-  for (const a of m.attachments ?? [])
-    add([a.pretext, a.title, a.text].filter(Boolean).join("\n") || shown(a.blocks) || a.fallback || "");
+  for (const a of m.attachments ?? []) {
+    const parts = [[a.pretext, a.title, a.text].filter(Boolean).join("\n"), shown(a.blocks)].filter(Boolean);
+    for (const part of parts.length ? parts : [a.fallback ?? ""]) add(part);
+  }
   return all.join("\n\n");
 };
 /** Who a message names, to be asked for before the form shows their names. */

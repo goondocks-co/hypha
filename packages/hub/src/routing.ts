@@ -276,7 +276,8 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
   const approved = parent ? approvals(c, parent) : [];
   let project = a.project ?? parent?.project ?? null;
   // Work opened in a channel with one project attached is for that project unless it says otherwise.
-  if (!project && !parent && who.channel) {
+  // Changes to work that named none are for whatever that was, and not for one attached since.
+  if (!project && !parent && !a.follows && who.channel) {
     const here = channels.projects(c, who.channel);
     if (here.length === 1) project = here[0]!;
   }

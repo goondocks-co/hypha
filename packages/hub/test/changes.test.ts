@@ -165,6 +165,17 @@ describe("Ask for changes", () => {
       ).toMatchObject({ ok: false, error: "no_host" });
     }));
 
+  it("does not take a project attached since for that of work that named none", () =>
+    world(async (c) => {
+      await channels.learn(c, read, "T0", "C1", "U1");
+      host(c, "studio");
+      const id = start(c, { channel: "C1", project: null, assignee: "studio" });
+      end(c, id);
+      channels.command(c, "U1", "C1", "project", `add ${APP}`);
+      expect(change(c, id)).toBeNull();
+      expect(tasks.get(c, "T-2")).toMatchObject({ project: null, assignee: "studio" });
+    }));
+
   it("lets any machine take a part of the changes, with the approval of the changes and not of the first work", () =>
     world(async (c) => {
       channels.command(c, "U1", "C1", "project", `add ${APP}`);
@@ -255,6 +266,11 @@ describe("Ask for changes", () => {
       expect(change(c, id)).toBeNull();
       expect(tasks.get(c, "T-3")!.assignee).toBe("docs");
       end(c, "T-3");
+      // Its old name may be a machine's by now.
+      host(c, "web");
+      expect(change(c, id)).toBeNull();
+      expect(tasks.get(c, "T-4")!.assignee).toBe("docs");
+      end(c, "T-4");
       c.sql.exec("UPDATE agents SET available = 0 WHERE name = 'docs'");
       expect(why(change(c, id))).toContain("only that session can go on with it");
     }));

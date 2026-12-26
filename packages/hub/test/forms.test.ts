@@ -548,6 +548,27 @@ describe("Hand to Hypha, in a message's own menu", () => {
       expect(await said({ text: "app-10 is slow :pray:", attachments: [{ text: "app-1\napp-2" }] })).toBe(
         "app-10 is slow :pray:\n\napp-1\napp-2",
       );
+      const typedAs = (...elements: object[]) => [
+        { type: "rich_text", elements: [{ type: "rich_text_section", elements }] },
+      ];
+      expect(
+        await said({
+          text: "",
+          blocks: typedAs(
+            { type: "text", text: "Use Array<T> &amp; ask " },
+            { type: "user", user_id: "U2" },
+            { type: "text", text: " " },
+            { type: "link", url: "https://example.test/log", text: "the log" },
+          ),
+        }),
+      ).toBe("Use Array<T> &amp; ask @Ben the log (https://example.test/log)");
+      const more = [{ type: "section", text: { type: "mrkdwn", text: "no such file" } }];
+      expect(
+        await said({
+          text: "Fails when a &lt; b",
+          attachments: [{ text: "Fails when a &gt; b", blocks: more, fallback: "x" }],
+        }),
+      ).toBe("Fails when a < b\n\nFails when a > b\n\nno such file");
       // What a person wrote stands in both, and is there once.
       const line = [
         { type: "text", text: "Fix search & replace " },
