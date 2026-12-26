@@ -147,9 +147,7 @@ describe("Ask for changes", () => {
       expect(change(c, kept)).toBeNull();
       expect(tasks.get(c, "T-4")!.assignee).toBe("studio");
       // One that was taken off the list was a host all the same: its work can go on elsewhere.
-      const { epoch } = routing.claim(c, "T-3", "tower") as any;
-      tasks.session(c, "T-3", "tower", epoch, JSON.stringify({ harness: "claude", id: "s1" }));
-      tasks.complete(c, "T-3", "tower", epoch, "completed", "Done.");
+      end(c, "T-3");
       host(c, "studio");
       people.forget(c, "U1", ["tower"], (name) => people.agent(c, name));
       expect(people.agent(c, "tower")).toBeUndefined();
@@ -165,6 +163,28 @@ describe("Ask for changes", () => {
           follows: tasks.get(c, pushed)!,
         }),
       ).toMatchObject({ ok: false, error: "no_host" });
+    }));
+
+  it("lets any machine take a part of the changes, with the approval of the changes and not of the first work", () =>
+    world(async (c) => {
+      channels.command(c, "U1", "C1", "project", `add ${APP}`);
+      for (const p of ["U1", "U2"]) await channels.learn(c, read, "T0", "C1", p);
+      for (const name of ["tower", "older"]) {
+        host(c, name, "U2", name === "older" ? { changes: undefined } : {});
+        channels.command(c, "U2", "C1", "offer", name);
+      }
+      const id = start(c, { channel: "C1", assignee: "tower" });
+      routing.settle(c, id, "U2", true);
+      end(c, id);
+      expect(change(c, id)).toBeNull();
+      expect(tasks.get(c, "T-2")!.gate).toBe("tower");
+      routing.settle(c, "T-2", "U2", true);
+      routing.claim(c, "T-2", "tower");
+      const part = (assignee: string) =>
+        routing.open(c, { ask: "The half of it", createdBy: "agent:tower", parentId: "T-2", assignee }) as any;
+      // The yes was for tower. The other one has to be asked for, and may do it though it cannot take changes.
+      expect(part("tower").task).toMatchObject({ gate: null, assignee: "tower" });
+      expect(part("older").task).toMatchObject({ gate: "older" });
     }));
 
   it("asks the owner of someone else's machine again, for the new words", () =>
@@ -269,8 +289,10 @@ describe("Ask for changes", () => {
     for (const [url, project] of [
       ["https://github.com/acme/app/pull/7", APP],
       ["https://git.example.test/group/acme/app/-/merge_requests/3", APP],
+      ["https://dev.azure.com/org/My%20Team/_git/app/pullrequest/12", "My-Team/app"],
     ] as const)
-      expect(of(`Done.\nPR: ${url}`, project)).toBe(url);
+      for (const label of ["PR", "**PR:**", "Pull request"])
+        expect(of(`Done.\n${label.replace(/:?(\**)$/, ":$1")} ${url}`, project)).toBe(url);
     expect(of("PR: https://github.com/other/app/pull/7")).toBeUndefined();
     expect(of("PR: https://github.com/notacme/app/pull/7")).toBeUndefined();
     expect(of("PR: https://github.com/acme/app/pull/7/files?x=<!here>")).toBeUndefined();

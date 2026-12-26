@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { Subprocess } from "bun";
-import { branchOf, isTerminal, type Task } from "@hypha/protocol";
+import { branchOf, isTerminal, nameOf, type Task } from "@hypha/protocol";
 import { syncFolder } from "./record";
 import { endTree } from "./tree";
 
@@ -70,6 +70,8 @@ export interface Before {
   branches: string[];
   /** The latest of them was not on the remote when its task ended: only the machine it ran on has it. */
   here: boolean;
+  /** The folder of the latest on this machine. It is there still when its commits reached neither the remote nor the checkout. */
+  folder?: string;
 }
 
 export class GitError extends Error {
@@ -404,28 +406,6 @@ export async function git(cwd: string | null, args: string[], ms = 120_000): Pro
   return r.out.trim();
 }
 const tryGit = (cwd: string | null, args: string[], ms?: number) => git(cwd, args, ms).catch(() => "");
-
-/** `owner/name` from a remote's address, whatever its form. */
-export function nameOf(remote: string): string {
-  const parts = remote
-    .trim()
-    .replace(/\/+$/, "")
-    .replace(/\.git$/, "")
-    .split(/[/:\\]/); // a remote that is a folder on Windows is written with backslashes
-  return (azure(parts) ?? parts.slice(-2)).join("/");
-}
-/** Azure DevOps: project and repository. Its address over HTTPS has `_git` between them, and leaves the project out when
- * both have one name. A project's name may hold spaces there, and a project's name in Hypha holds none. */
-function azure(parts: string[]): string[] | undefined {
-  const [before = "", at, repo = ""] = parts.slice(-3),
-    ssh = parts.some((x) => /(^|@)(ssh\.dev\.azure\.com|vs-ssh\.visualstudio\.com)$/i.test(x));
-  if (!ssh && at !== "_git") return;
-  // What stands before `_git` is not a project when it is the address, a collection, or the organization after it.
-  const alone =
-    /\.visualstudio\.com$|^DefaultCollection$/i.test(before) || /(^|@)dev\.azure\.com$/i.test(parts.at(-4)!);
-  const words = [ssh ? at! : alone ? repo : before, repo];
-  return words.map((x) => x.replace(/%[0-9a-f]{2}/gi, "-").replace(/[^A-Za-z0-9._-]/g, "-"));
-}
 
 /** A folder the host was told to look in and could not: which, and why, in words for its owner. */
 export interface Unread {
@@ -765,8 +745,20 @@ async function copy(
   if (changes) {
     const [latest = ""] = changes.branches,
       local = async (b: string) => ((await has(b)) ? await git(hostGit, ["rev-parse", `refs/heads/${b}`]) : undefined),
-      // The clone brought the checkout's branches: where a push was refused, that is where the commits are.
-      kept = changes.here ? await local(latest) : undefined;
+      left = changes.here && changes.folder ? join(changes.folder, "host.git") : "";
+    // The clone brought the checkout's branches: where a push was refused, that is where the commits are. The checkout
+    // does not get them while it has that branch checked out: they are in the task's folder then.
+    if (left && existsSync(left))
+      await tryGit(hostGit, [
+        "-c",
+        "protocol.file.allow=always",
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        `file://${left}`,
+        `refs/heads/${latest}:refs/heads/${latest}`,
+      ]);
+    const kept = changes.here ? await local(latest) : undefined;
     const there = (await far(["ls-remote", "--heads", "origin", ...changes.branches.map((b) => `refs/heads/${b}`)]))
       .split("\n")
       .filter(Boolean)
@@ -780,12 +772,9 @@ async function copy(
         `the work to be changed is on the branch ${latest}, which its host could not push to the project's remote, and this machine's checkout has no branch of that name`,
       );
     // It starts from the latest. Somebody may have added to the branch of the pull request since: then from there.
-    const whole = changes.branches.filter((b) => there.includes(b) || b === latest);
-    let first = (await has(latest))
-      ? latest
-      : there.length
-        ? changes.branches.find((b) => there.includes(b))
-        : undefined;
+    // What is no longer on the remote was merged or removed, also when the checkout has an old copy of it.
+    const whole = changes.branches.filter((b) => there.includes(b) || (kept && b === latest));
+    let first = whole[0];
     if (!begun) for (const b of there) if (first && (await within(hostGit, first, b))) first = b;
     // What one of them holds that this task's branch will not is there to be merged.
     const mineNow = begun ? branch : first;
@@ -878,11 +867,12 @@ export const unmerged = async (w: Work): Promise<string[]> =>
 /**
  * Put this task's commits on the branches of the finished work it changes too, so that its pull request shows them. Commits
  * are only ever added there: a branch that holds any this task's does not is left as it is. One that is no longer there
- * was merged or taken away, and stays away. Says which have them now, and which were left.
+ * was merged or taken away, and stays away. Says which have them now, which were left, and which the remote would not
+ * let this host add to.
  */
-export async function bringAlong(w: Work): Promise<{ at: string; moved: string[]; left: string[] }> {
+export async function bringAlong(w: Work): Promise<{ at: string; moved: string[]; left: string[]; refused: string[] }> {
   const at = await git(w.hostGit, ["rev-parse", `refs/heads/${w.branch}`]),
-    out = { at, moved: [] as string[], left: [] as string[] };
+    out = { at, moved: [] as string[], left: [] as string[], refused: [] as string[] };
   if (!w.along?.length || w.shared[w.branch] !== at) return out;
   const origin = await git(w.hostGit, ["remote", "get-url", "origin"]);
   const look = async (branches: string[]) =>
@@ -897,7 +887,8 @@ export async function bringAlong(w: Work): Promise<{ at: string; moved: string[]
       .map((l) => l.split("\trefs/heads/") as [sha: string, branch: string]);
   for (const [was, b] of await look(w.along)) {
     let now: string | undefined = was;
-    if (was !== at && (await within(w.hostGit, was, at)))
+    const adds = was !== at && (await within(w.hostGit, was, at));
+    if (adds)
       // Only from where it was just seen, so that git neither makes it again nor goes over what came meanwhile.
       now = await during(
         origin,
@@ -910,7 +901,7 @@ export async function bringAlong(w: Work): Promise<{ at: string; moved: string[]
         () => at,
         async () => (await look([b]))[0]?.[0],
       );
-    if (now) out[now === at ? "moved" : "left"].push(b);
+    if (now) out[now === at ? "moved" : adds && now === was ? "refused" : "left"].push(b);
   }
   return out;
 }

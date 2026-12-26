@@ -147,6 +147,35 @@ export interface TaskSession {
   account?: string;
 }
 
+/** `owner/name` from a remote's address, whatever its form. */
+export function nameOf(remote: string): string {
+  const parts = remote
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "")
+    .split(/[/:\\]/); // a remote that is a folder on Windows is written with backslashes
+  return (azure(parts) ?? parts.slice(-2)).join("/");
+}
+/** Azure DevOps: project and repository. Its address over HTTPS has `_git` between them, and leaves the project out when
+ * both have one name. A project's name may hold spaces there, and a project's name in Hypha holds none. */
+function azure(parts: string[]): string[] | undefined {
+  const [before = "", at, repo = ""] = parts.slice(-3),
+    ssh = parts.some((x) => /(^|@)(ssh\.dev\.azure\.com|vs-ssh\.visualstudio\.com)$/i.test(x));
+  if (!ssh && at !== "_git") return;
+  // What stands before `_git` is not a project when it is the address, a collection, or the organization after it.
+  const alone =
+    /\.visualstudio\.com$|^DefaultCollection$/i.test(before) || /(^|@)dev\.azure\.com$/i.test(parts.at(-4)!);
+  const words = [ssh ? at! : alone ? repo : before, repo];
+  const plain = (x: string) => {
+    try {
+      return decodeURIComponent(x);
+    } catch {
+      return x;
+    }
+  };
+  return words.map((x) => plain(x).replace(/[^A-Za-z0-9._-]/g, "-"));
+}
+
 /** A task's branch on its project's remote: `hypha/t-12`. A helper's branch inside a task is `hypha/t-12.<name>`. */
 export const branchOf = (task: string) => `hypha/${task.toLowerCase()}`;
 /** What a host says of a branch in a task's result when the project's remote does not have it. */

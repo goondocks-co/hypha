@@ -852,6 +852,18 @@ describe("a task on a host", () => {
     expect(readdirSync(w.settings.tasksDir).filter((x) => /^T-\d+$/.test(x))).toEqual([]);
   });
 
+  it("finds such work in the task's folder too, where the checkout could not take it", async () => {
+    const w = work();
+    await w.go("T-1", "one.txt");
+    sh(w.checkout, "switch", "-q", "-c", "hypha/t-2");
+    w.refuse(true);
+    await w.go("T-2", "two.txt", ["T-1"]);
+    expect(w.log(w.checkout, "hypha/t-2")).toEqual(["start"]);
+    w.refuse(false);
+    await w.go("T-3", "three.txt", ["T-2", "T-1"]);
+    expect(w.log(w.remote, "hypha/t-3")).toEqual(["add three.txt", "add two.txt", "start"]);
+  });
+
   it("still has finished work that only it holds after a change that committed nothing", async () => {
     const w = work();
     w.refuse(true);
@@ -867,8 +879,8 @@ describe("a task on a host", () => {
     const w = work();
     await w.go("T-1", "one.txt");
     w.refuse(true);
-    const { result } = await w.go("T-2", "two.txt", ["T-1"], "a".repeat(13_000));
-    expect(result.length).toBe(12_000);
+    const { result } = await w.go("T-2", "two.txt", ["T-1"], `'"$(printf '%013000d' 0)"'`);
+    expect(result.length).toBe(11_000);
     expect(result).toEndWith("on this host only.");
   });
 

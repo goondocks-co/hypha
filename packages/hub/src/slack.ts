@@ -2,7 +2,7 @@
 //  out: what happened to a task is shown in its thread, from the event log, in order, each event once;
 //  in:  what a person says to Hypha (a mention, a reply in a task's thread, a command, a button) becomes a
 //       call on the core. Agents never read Slack; they get inbox items.
-import { hex, isTerminal, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
+import { hex, isTerminal, nameOf, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
 import { cut, richText, escape, typed, when } from "./slack-text";
@@ -120,13 +120,13 @@ const choose = (about: string, choices: string[]) => ({
 });
 const stoppable = (t: Task) => !isTerminal(t.state) && t.stopBy === null;
 
-/** A task's pull request, when its result names one of its own project. */
+/** A task's pull request, when its result names one of its own project: as its lead says it, or its host. */
 export function pullRequest(t: Task): string | undefined {
-  const url = t.result?.match(/^\**PR:\**\s*(https:\/\/[^\s<>|]+)/im)?.[1],
-    [, project = ""] =
-      url?.match(/^https:\/\/[^/]+\/(.+?)\/(?:-\/)?(?:pull|pulls|merge_requests|pull-requests)\/\d+$/) ?? [];
-  // A project is known by the last two parts of its address: a group may stand in others.
-  return t.project && `/${project}`.toLowerCase().endsWith(`/${t.project}`.toLowerCase()) ? url : undefined;
+  const url = t.result?.match(/^\**(?:PR|Pull request):\**\s*(https:\/\/[^\s<>|]+)/im)?.[1],
+    repo = url?.match(
+      /^(https:\/\/[^/]+\/.+?)\/(?:-\/)?(?:pull|pulls|merge_requests|pull-requests|pullrequest)\/\d+$/,
+    )?.[1];
+  return t.project && repo && nameOf(repo).toLowerCase() === t.project.toLowerCase() ? url : undefined;
 }
 /** What can be done with finished work, under its result. */
 function finishedButtons(t: Task): Record<string, unknown>[] {

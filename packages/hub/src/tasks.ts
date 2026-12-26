@@ -443,6 +443,14 @@ const heard = (c: Ctx, t: Task, agent: string) => {
 export const claimedBy = (c: Ctx, taskId: string) =>
   (first(c, "SELECT claimed_by FROM tasks WHERE id = ?", taskId)?.claimed_by as string | null | undefined) ?? null;
 
+/** What kind of agent claimed it last. */
+export const claimedKind = (c: Ctx, taskId: string) =>
+  first(
+    c,
+    "SELECT json_extract(data, '$.kind') AS kind FROM events WHERE task_id = ? AND type = 'claimed' ORDER BY id DESC LIMIT 1",
+    taskId,
+  )?.kind as string | null | undefined;
+
 /** Who claimed it last, and since which epoch nobody else has: its claims are written down with it, and go with it. */
 export function last(c: Ctx, taskId: string): NonNullable<Task["last"]> | null {
   const claims = rows(
@@ -517,9 +525,19 @@ export function claim(
   // Whose the agent was and which pool it was in when it took this run, and who the work was for: a name
   // can pass to someone else and a host can change pools, and what the run used is still that person's to
   // say, that pool's to pay and that asker's share.
-  const owner = (first(c, "SELECT owner FROM agents WHERE name = ?", agent)?.owner as string | undefined) ?? null,
+  const by = first(c, "SELECT owner, kind FROM agents WHERE name = ?", agent),
+    owner = (by?.owner as string | undefined) ?? null,
+    kind = (by?.kind as string | undefined) ?? null,
     pool = (first(c, "SELECT pool FROM pool_hosts WHERE host = ?", agent)?.pool as string | undefined) ?? null;
-  record(c, task, "claimed", `agent:${agent}`, { epoch, resume, ...(back && { again: true }), owner, pool, ...more });
+  record(c, task, "claimed", `agent:${agent}`, {
+    epoch,
+    resume,
+    ...(back && { again: true }),
+    owner,
+    kind,
+    pool,
+    ...more,
+  });
   return { ok: true, epoch, expires, resume, task };
 }
 

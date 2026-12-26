@@ -56,8 +56,10 @@ export function ask(c: Ctx, person: string, id: string, text: string): Result<{ 
   };
   if (channels.isChannel(before.channel) && !channels.inChannel(c, before.channel, person))
     return no("not_yours", "Slack did not confirm that you are still in the channel of this work.");
-  // Only a host says which session of its harness a task was worked on in. It may have been taken off the list since.
-  const hosted = had ? had.kind === "host" || !!pools.of(c, had.name) : !!before.session;
+  // A host may have been taken off the list since. Only a host says which session of its harness a task was worked on in.
+  const hosted = had
+    ? had.kind === "host" || !!pools.of(c, had.name)
+    : tasks.claimedKind(c, before.id) === "host" || !!before.session;
   if (name && !hosted) {
     if (!had || !conversations.reachable(had))
       return no(

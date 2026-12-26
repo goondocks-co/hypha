@@ -804,6 +804,7 @@ async function go(
                 before && {
                   branches: task.follows!.map(branchOf),
                   here: !!before.result?.includes(`, ${ON_THIS_HOST}.`),
+                  folder: join(s.tasksDir, task.follows![0]!),
                 },
               ));
         // A push of the run before may arrive yet, and is this host's own.
@@ -981,15 +982,18 @@ async function go(
     /** As `where`, for work that is done: the pull request of finished work it changed gets the commits first. */
     const landed = async () => {
       let along = "";
-      if (task.follows && branchChecked)
+      // Not for work that a person has stopped meanwhile.
+      if (task.follows && branchChecked && !over)
         try {
-          const { at, moved, left } = await bringAlong(work!),
+          const { at, moved, left, refused } = await bringAlong(work!),
             names = (list: string[]) => listed(list.map((b) => `\`${b}\``));
           for (const id of task.follows)
             if (moved.includes(branchOf(id))) rememberMoved(join(s.tasksDir, "shared"), s.project, id, at);
           if (moved.length && progress?.ahead) along = `\nThese commits are on ${names(moved)} too.`;
           if (left.length)
             along += `\nLeft as it was, because it holds commits that \`${work!.branch}\` does not: ${names(left)}.`;
+          if (refused.length)
+            along += `\nThe remote did not let this host add these commits to ${names(refused)}. They are on \`${work!.branch}\`.`;
         } catch (e) {
           log(`could not bring the finished work's branches along: ${String((e as Error).message)}`);
           along = `\nThis host could not see whether these commits are on the branch of the work they change. They are on \`${work!.branch}\`.`;
@@ -1379,7 +1383,7 @@ const shared = (w: Work, p: Progress | undefined) =>
   !!p && Object.entries(p.heads).every(([b, sha]) => w.shared[b] === sha);
 
 /** The longest result a host gives a task. */
-const MOST_RESULT = 12_000;
+const MOST_RESULT = 11_000;
 
 /** In a task's folder: where its package managers keep what they download, from its first turn to its last. */
 const CACHE = "cache";

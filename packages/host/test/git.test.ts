@@ -1,6 +1,6 @@
-import type { TaskState } from "@hypha/protocol";
+import { nameOf, type TaskState } from "@hypha/protocol";
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -14,7 +14,6 @@ import {
   git,
   handBack,
   hostOf,
-  nameOf,
   plain,
   prepare,
   projects,
@@ -78,6 +77,8 @@ describe("projects", () => {
     for (const [address, name] of [
       ["https://dev.azure.com/org/My%20Team/_git/app", "My-Team/app"],
       ["git@ssh.dev.azure.com:v3/org/My%20Team/app", "My-Team/app"],
+      ["https://dev.azure.com/org/M%C3%BCnchen/_git/app", "M-nchen/app"],
+      ["git@ssh.dev.azure.com:v3/org/München/app", "M-nchen/app"],
       ["https://org@dev.azure.com/org/_git/app", "app/app"],
       ["git@ssh.dev.azure.com:v3/org/app/app", "app/app"],
       ["https://org.visualstudio.com/_git/app", "app/app"],
@@ -885,8 +886,8 @@ describe("a task's copy", () => {
 
   /** What became of the finished work's branches. */
   const along = async (w: Awaited<ReturnType<typeof change>>) => {
-    const { moved, left } = await bringAlong(w);
-    return { moved, left };
+    const { at: _, refused, ...is } = await bringAlong(w);
+    return { ...is, ...(refused.length && { refused }) };
   };
   /** Somebody else adds a commit to a branch at the remote. */
   const review = (w: ReturnType<typeof world>, branch: string) => {
@@ -973,11 +974,21 @@ describe("a task's copy", () => {
     const last = await change(w, "T-53", ["t-52", "t-51", "t-50"]);
     commit(last.dir, "three.txt", "3");
     await share(last);
+    // A branch that the remote protects is not said to hold something else.
+    const hook = join(w.remote, "hooks", "update");
+    writeFileSync(hook, '#!/bin/sh\n[ "$1" != refs/heads/hypha/t-50 ]\n', { mode: 0o700 });
+    expect(await along(last)).toEqual({
+      moved: ["hypha/t-51", "hypha/t-52"],
+      left: [],
+      refused: ["hypha/t-50"],
+    });
+    rmSync(hook);
     for (const b of ["t-52", "t-51", "t-50"]) sh(w.remote, "branch", "-D", `hypha/${b}`);
     expect(await along(last)).toEqual({ moved: [], left: [] });
     expect(sh(w.remote, "branch", "--list", "hypha/*").trim()).toBe("hypha/t-53");
-    // With none left it begins at the project's default branch.
+    // With none left it begins at the project's default branch, whatever old copies the checkout has.
     sh(w.remote, "branch", "-D", "hypha/t-53");
+    sh(w.checkout, "branch", "hypha/t-53", "review");
     expect(await change(w, "T-54", ["t-53", "t-52"])).toMatchObject({ from: [], base: "main" });
   });
 
