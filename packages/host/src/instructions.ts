@@ -121,29 +121,27 @@ Read the branch, then continue from there.`;
 export interface Finished {
   task: string;
   base: string;
-  /** The branch this one starts from. Undefined: none of the finished work's is left. */
-  from?: string;
-  /** The finished work's commits that the project's default branch does not have, newest first. */
+  /** Is there a branch of the finished work that this one starts from? */
+  started: boolean;
+  /** The commits on the branch that the project's default branch does not have, newest first. */
   log: string[];
-  /** Its branches on the remote. */
+  /** The finished work's branches. */
   open: string[];
-  ask: string;
-  result: string | null;
+  /** Left out when the hub did not say. */
+  ask?: string;
+  result?: string | null;
 }
 /** The first prompt of a task that changes finished work. What was asked and reported before is quoted: it is not the ask. */
 export const changePrompt = (ask: string, b: Finished): string => `${ask}
 
 This asks for changes to ${b.task}, which is finished. You go on with that work: do not start it over.
 ${
-  !b.from
+  !b.started
     ? `No branch of that work is left: it was merged and cleared up, or somebody removed it. Your branch starts from ${b.base}. Look there for the work before you change anything, and say so if it is not there.`
-    : b.log.length
-      ? `Your branch starts with its commits (newest first):\n${b.log.map(quote).join("\n")}\nIf that work has been merged into ${b.base} since, merge origin/${b.base} into your branch before anything else, so that a new pull request holds only what is new.`
-      : `It has no commits that ${b.base} does not have.`
-}${b.open.length ? `\nIf a pull request is still open from ${listed(b.open)}, open no other: when you are done the host puts your commits on that branch as well.` : ""}
-What ${b.task} was asked:
-${quote(b.ask)}
-${b.result ? `What it said when it ended:\n${quote(b.result)}\n` : ""}get_task with task_id "${b.task}" gives the rest of its history.`;
+    : `${b.log.length ? `Your branch holds these commits that ${b.base} does not (newest first):\n${b.log.map(quote).join("\n")}\nIf that work has been merged into ${b.base} since, merge origin/${b.base} into your branch before anything else, so that a new pull request holds only what is new.` : `It has no commits that ${b.base} does not have.`}
+If a pull request is still open from ${listed(b.open)}, open no other: when you are done the host puts your commits on that branch as well. It only adds commits there, so do not rewrite or drop any that your branch began with: merge rather than rebase.`
+}
+${b.ask ? `What ${b.task} was asked:\n${quote(b.ask)}\n` : ""}${b.result ? `What it said when it ended:\n${quote(b.result)}\n` : ""}get_task with task_id "${b.task}" gives the rest of its history.`;
 
 export interface Verdict {
   /** `waiting`: the lead opened other tasks and waits for them to end. */

@@ -58,10 +58,10 @@ export interface Work {
    */
   sent?: Record<string, string[]>;
   /**
-   * The branches of the finished work this task changes, and where each stood on the remote when it began: a pull request
-   * may be open from one. They are brought along when this task is completed (`bringAlong`), and not before.
+   * The branches of the finished work this task changes, the latest first: a pull request may be open from one. They are
+   * brought along when this task is completed (`bringAlong`), and not before.
    */
-  along?: Record<string, string>;
+  along?: string[];
 }
 
 /** Finished work that a task changes. */
@@ -762,38 +762,45 @@ async function copy(
       );
     from = found;
   }
-  let along: Record<string, string> | undefined;
   if (changes) {
     const [latest = ""] = changes.branches,
-      at = (b: string) => git(hostGit, ["rev-parse", `refs/heads/${b}`]),
+      local = async (b: string) => ((await has(b)) ? await git(hostGit, ["rev-parse", `refs/heads/${b}`]) : undefined),
       // The clone brought the checkout's branches: where a push was refused, that is where the commits are.
-      kept = changes.here && (await has(latest)) ? await at(latest) : undefined;
-    along = Object.fromEntries(
-      (await far(["ls-remote", "--heads", "origin", ...changes.branches.map((b) => `refs/heads/${b}`)]))
-        .split("\n")
-        .filter(Boolean)
-        .map((l) => l.split("\t"))
-        .map(([sha, ref]) => [ref!.replace("refs/heads/", ""), sha!]),
-    );
-    const there = changes.branches.filter((b) => along![b]);
+      kept = changes.here ? await local(latest) : undefined;
+    const there = (await far(["ls-remote", "--heads", "origin", ...changes.branches.map((b) => `refs/heads/${b}`)]))
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => l.split("\trefs/heads/")[1]!);
     if (there.length) await far(fetching(there.map((b) => `+refs/heads/${b}:refs/heads/${b}`)), MOVING_MS);
-    if (kept) await git(hostGit, ["update-ref", `refs/heads/${latest}`, kept]);
-    if (changes.here && !kept && !begun)
+    // Its owner may have put it on the remote since, and others may have gone on from there.
+    if (kept && !(there.includes(latest) && (await within(hostGit, kept, `refs/heads/${latest}`))))
+      await git(hostGit, ["update-ref", `refs/heads/${latest}`, kept]);
+    if (changes.here && !begun && !(await has(latest)))
       throw new GitError(
         `the work to be changed is on the branch ${latest}, which its host could not push to the project's remote, and this machine's checkout has no branch of that name`,
       );
     // It starts from the latest. Somebody may have added to the branch of the pull request since: then from there.
-    const whole = changes.branches.filter((b) => along![b] || (b === latest && kept));
-    let [first] = (await has(latest)) ? [latest] : whole;
-    if (!begun) for (const b of whole) if (first && (await within(hostGit, first, b))) first = b;
-    // What was added to one of them that the latest does not have is there to be merged.
+    const whole = changes.branches.filter((b) => there.includes(b) || b === latest);
+    let first = (await has(latest))
+      ? latest
+      : there.length
+        ? changes.branches.find((b) => there.includes(b))
+        : undefined;
+    if (!begun) for (const b of there) if (first && (await within(hostGit, first, b))) first = b;
+    // What one of them holds that this task's branch will not is there to be merged.
+    const mineNow = begun ? branch : first;
     from = first ? [first] : [];
-    for (const b of whole) if (first && !(await within(hostGit, b, first))) from.push(b);
+    for (const b of whole) if (mineNow && (await has(b)) && !(await within(hostGit, b, mineNow))) from.push(b);
   }
   // A task that was begun is not started again; a new one starts from the first branch it was given, or the base.
   const start = from[0] ?? base;
   if (!begun) await git(hostGit, ["branch", branch, checkpoint?.commit ?? start]);
-  const baseAt = started ?? (await git(hostGit, ["rev-parse", `refs/heads/${start}`]));
+  const baseAt =
+    started ??
+    // Finished work's branch may have moved since a change to it was begun: that one began where the two part.
+    (changes && begun && from.length
+      ? await git(hostGit, ["merge-base", `refs/heads/${start}`, `refs/heads/${branch}`])
+      : await git(hostGit, ["rev-parse", `refs/heads/${start}`]));
 
   // The last setting for each key wins. A name can itself contain a newline, so ask git to end each
   // setting with a zero byte. No signing key is inside a task.
@@ -851,55 +858,59 @@ async function copy(
     resumed,
     shared,
     ...(checkpoint && { moved: true }),
-    ...(along && { along }),
+    ...(changes && { along: changes.branches }),
   };
 }
 
-/** Does the second hold everything that the first does? */
+/** Does the second hold everything that the first does? Not when this repository does not know the first at all. */
 const within = (repo: string, a: string, b: string) =>
   git(repo, ["merge-base", "--is-ancestor", a, b]).then(
     () => true,
     () => false,
   );
 
-/** The commits of the finished work a task began with, newest first: those that the project's default branch has not. */
-export const begunWith = async (w: Work): Promise<string[]> =>
-  (await git(w.hostGit, ["log", "--format=%h %s", "-50", w.baseAt, `^refs/heads/${w.base}`]))
+/** The commits on the task's branch that the project's default branch does not have, newest first. */
+export const unmerged = async (w: Work): Promise<string[]> =>
+  (await git(w.hostGit, ["log", "--format=%h %s", "-50", `refs/heads/${w.branch}`, `^refs/heads/${w.base}`]))
     .split("\n")
     .filter(Boolean);
 
 /**
- * Put the branches of the finished work this task changed where the task's own now is, so that its pull request shows the
- * changes. Only as each stood when the task began or, if somebody had added to it, when the task took that in: git refuses
- * when it has moved since, and it is then left as it is. One that is no longer there was merged or taken away, and stays
- * away. Says which have the changes and which were left.
+ * Put this task's commits on the branches of the finished work it changes too, so that its pull request shows them. Commits
+ * are only ever added there: a branch that holds any this task's does not is left as it is. One that is no longer there
+ * was merged or taken away, and stays away. Says which have them now, and which were left.
  */
-export async function bringAlong(w: Work): Promise<{ moved: string[]; left: string[] }> {
-  const out = { moved: [] as string[], left: [] as string[] },
-    head = await git(w.hostGit, ["rev-parse", `refs/heads/${w.branch}`]);
-  if (!w.along || w.shared[w.branch] !== head || head === w.baseAt) return out;
+export async function bringAlong(w: Work): Promise<{ at: string; moved: string[]; left: string[] }> {
+  const at = await git(w.hostGit, ["rev-parse", `refs/heads/${w.branch}`]),
+    out = { at, moved: [] as string[], left: [] as string[] };
+  if (!w.along?.length || w.shared[w.branch] !== at) return out;
   const origin = await git(w.hostGit, ["remote", "get-url", "origin"]);
-  const there = async (b: string) =>
-    (await during(origin, git(w.hostGit, ["ls-remote", "--heads", "origin", `refs/heads/${b}`], 60_000))).split(
-      "\t",
-    )[0];
-  for (const [b, was] of Object.entries(w.along)) {
-    if (was !== head && (was === w.baseAt || (await within(w.hostGit, was, head))))
+  const look = async (branches: string[]) =>
+    (
       await during(
+        origin,
+        git(w.hostGit, ["ls-remote", "--heads", "origin", ...branches.map((b) => `refs/heads/${b}`)], 60_000),
+      )
+    )
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => l.split("\trefs/heads/") as [sha: string, branch: string]);
+  for (const [was, b] of await look(w.along)) {
+    let now: string | undefined = was;
+    if (was !== at && (await within(w.hostGit, was, at)))
+      // Only from where it was just seen, so that git neither makes it again nor goes over what came meanwhile.
+      now = await during(
         origin,
         git(
           w.hostGit,
-          ["push", "--quiet", "origin", `--force-with-lease=refs/heads/${b}:${was}`, `${head}:refs/heads/${b}`],
+          ["push", "--quiet", "origin", `--force-with-lease=refs/heads/${b}:${was}`, `${at}:refs/heads/${b}`],
           600_000,
         ),
-      ).catch(() => {}); // What became of it is asked next: an answer can be lost as well as refused.
-    const now = await there(b);
-    if (!now) {
-      delete w.along[b];
-      continue;
-    }
-    if (now === head) w.shared[b] = w.along[b] = head;
-    out[now === head ? "moved" : "left"].push(b);
+      ).then(
+        () => at,
+        async () => (await look([b]))[0]?.[0],
+      );
+    if (now) out[now === at ? "moved" : "left"].push(b);
   }
   return out;
 }
@@ -1114,14 +1125,33 @@ interface Shared {
   branches: Record<string, string>;
 }
 
+const note = (ledger: string, rec: Shared): void => {
+  mkdirSync(ledger, { recursive: true, mode: 0o700 });
+  const f = join(ledger, `${rec.task}.json`);
+  writeFileSync(`${f}.tmp`, JSON.stringify(rec), { mode: 0o600 });
+  renameSync(`${f}.tmp`, f);
+};
+
 /** Note what this host has put on the remote for a task. */
 export function remember(ledger: string, p: Project, w: Work): void {
   if (!Object.keys(w.shared).length) return;
-  mkdirSync(ledger, { recursive: true, mode: 0o700 });
-  const f = join(ledger, `${w.task}.json`),
-    rec: Shared = { task: w.task, project: p.name, remote: p.remote, path: p.path, branches: w.shared };
-  writeFileSync(`${f}.tmp`, JSON.stringify(rec), { mode: 0o600 });
-  renameSync(`${f}.tmp`, f);
+  note(ledger, { task: w.task, project: p.name, remote: p.remote, path: p.path, branches: w.shared });
+}
+
+/**
+ * Note where this host has put a finished task's own branch since. It stays that task's to clear up: it goes when it is
+ * merged, whatever becomes of the task that moved it and of that one's branch.
+ */
+export function rememberMoved(ledger: string, p: Project, task: string, at: string): void {
+  const f = join(ledger, `${task}.json`),
+    had = existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as Shared) : undefined;
+  note(ledger, {
+    task,
+    project: p.name,
+    remote: p.remote,
+    path: p.path,
+    branches: { ...had?.branches, [branchOf(task)]: at },
+  });
 }
 
 export interface Swept {

@@ -26,7 +26,6 @@ import { leaseNow } from "./clock";
 import type { Driver, Setup, Step } from "./drivers";
 import {
   arrived,
-  begunWith,
   branchOf,
   bringAlong,
   collect,
@@ -43,8 +42,10 @@ import {
   type Project,
   type Work,
   remember,
+  rememberMoved,
   remove,
   unlock,
+  unmerged,
 } from "./git";
 import { offerDecided, type Hub } from "./hub";
 import { changePrompt, firstPrompt, requested, instructions, listed, read } from "./instructions";
@@ -625,6 +626,14 @@ async function go(
         if (over?.how === "lost") return { ok: false, error: "stale_epoch", message: over.why };
       }
   };
+  /** The finished work this task changes. Says why when the hub does not give it. */
+  const changes = async (id: string) => {
+    const r = await insist("what the finished work was", () =>
+      s.hub.call<"get_task", { task: Task }>("get_task", { task_id: id }),
+    );
+    if (r.ok) before = r.task;
+    return r.ok ? null : r.message;
+  };
   const finish = async (
     state: "completed" | "failed" | "canceled",
     said: string,
@@ -771,12 +780,9 @@ async function go(
       }
       try {
         if (task.follows && !inPlace) {
-          const r = await insist("what the finished work was", () =>
-            s.hub.call<"get_task", { task: Task }>("get_task", { task_id: task.follows![0]! }),
-          );
-          if (r.ok) before = r.task;
-          else if (!over) throw new Error(`the hub does not give the work to be changed: ${r.message}`);
-          if (over) throw new Error(over.why);
+          const why = await changes(task.follows[0]!);
+          if (over) throw new Error((over as { why: string }).why);
+          if (why) throw new Error(`the hub does not give the work to be changed: ${why}`);
         }
         // Going on where it was cut off: the folder is as it was left, committed or not, and nothing is
         // fetched or made.
@@ -952,7 +958,7 @@ async function go(
         since =
           task.checkpoint?.commit ??
           (work!.from.length
-            ? `${listed(work!.from.map((b) => `\`${b}\``))}, which it started from`
+            ? `${listed([...new Set(work!.from)].map((b) => `\`${b}\``))}, which it started from`
             : `\`${work!.base}\``);
       // The count is for the main branch. A helper can have committed even when it is zero.
       const main = work!.branch;
@@ -963,6 +969,11 @@ async function go(
       )
         return "\n\nA helper committed work on a separate branch.";
       const pushed = task.checkpoint ? work!.shared[main] === progress.heads[main] : shared(work!, progress);
+      const kept = `on the branch \`${main}\`, ${pushed ? "on the remote" : ON_THIS_HOST}`;
+      // A change that was taken up again may have been on the finished work's branch already.
+      if (!n && work!.along && work!.resumed) return `\n\nThe work is ${kept}.`;
+      // Where only this host has the finished work, that is still so.
+      if (!n && work!.along && !pushed) return `\n\nNothing was committed. The work it was to change is ${kept}.`;
       return n
         ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${pushed ? ", on the remote" : `, ${ON_THIS_HOST}`}.`
         : "\n\nNothing was committed.";
@@ -972,16 +983,16 @@ async function go(
       let along = "";
       if (task.follows && branchChecked)
         try {
-          const { moved, left } = await bringAlong(work!),
+          const { at, moved, left } = await bringAlong(work!),
             names = (list: string[]) => listed(list.map((b) => `\`${b}\``));
-          remember(join(s.tasksDir, "shared"), s.project, work!);
-          kept.note({ work: work! });
-          if (moved.length) along = `\nThese commits are on ${names(moved)} too.`;
+          for (const id of task.follows)
+            if (moved.includes(branchOf(id))) rememberMoved(join(s.tasksDir, "shared"), s.project, id, at);
+          if (moved.length && progress?.ahead) along = `\nThese commits are on ${names(moved)} too.`;
           if (left.length)
-            along += `\n${names(left)} ${left.length === 1 ? "has" : "have"} other commits since, and ${left.length === 1 ? "was" : "were"} left alone. To have these there, merge \`${work!.branch}\` into it.`;
+            along += `\nLeft as it was, because it holds commits that \`${work!.branch}\` does not: ${names(left)}.`;
         } catch (e) {
           log(`could not bring the finished work's branches along: ${String((e as Error).message)}`);
-          along = `\nThese commits could not be put on the branch of the work they change: they are on \`${work!.branch}\`.`;
+          along = `\nThis host could not see whether these commits are on the branch of the work they change. They are on \`${work!.branch}\`.`;
         }
       return where() + along;
     };
@@ -1027,18 +1038,18 @@ async function go(
     /** The ask, with what a lead that picks the task up needs to know of what was done before. */
     const ask = requested(task.ask, task.createdBy, s.guest && !task.checkpoint);
     /** What to do first. Finished work that is to be changed: with what it was asked and what it said when it ended. */
-    const first = async () =>
-      before
-        ? changePrompt(ask, {
-            task: task.follows![0]!,
-            base: copy.base,
-            ...(copy.from[0] && { from: copy.from[0] }),
-            log: copy.from.length ? await begunWith(copy) : [],
-            open: Object.keys(copy.along ?? {}),
-            ask: before.ask,
-            result: before.result,
-          })
-        : ask;
+    const first = async () => {
+      if (!task.follows) return ask;
+      if (!before) await changes(task.follows[0]!);
+      return changePrompt(ask, {
+        task: task.follows[0]!,
+        base: copy.base,
+        started: copy.from.length > 0,
+        log: copy.from.length ? await unmerged(copy) : [],
+        open: copy.along ?? [],
+        ...(before && { ask: before.ask, result: before.result }),
+      });
+    };
     const picked = async () => {
       const history = await s.hub.call<"get_task", { events: TaskEvent[] }>("get_task", { task_id: taskId });
       const decisions = history.ok
@@ -1316,9 +1327,15 @@ async function cleanWork(
   log: Settings["log"],
   rec: Kept,
 ): Promise<boolean> {
+  // A change that committed nothing may still hold the only copy of the work it was to change.
+  const alone = !!work.along && !!progress && !shared(work, progress);
   // Give the person's own checkout the branch when there is work on it.
   const handed =
-    checked && !!progress?.ahead && !!project && mayHandBack() && (await handBack(project, work).catch(() => false));
+    checked &&
+    (!!progress?.ahead || alone) &&
+    !!project &&
+    mayHandBack() &&
+    (await handBack(project, work).catch(() => false));
   // What the task's package managers downloaded goes with the task, whatever becomes of its commits.
   try {
     remove(join(work.root, CACHE));
@@ -1330,7 +1347,7 @@ async function cleanWork(
     progress && Object.entries(progress.heads).some(([b, sha]) => b !== work.branch && work.shared[b] !== sha);
   // Moved work is named where it is taken back, whether it went on, went back or stood still. Its checkpoint may be
   // gone from the branch it was on since, so nothing but a copy on the remote stands in for this one.
-  const kept = !!work.moved || !!progress?.ahead;
+  const kept = !!work.moved || !!progress?.ahead || alone;
   if (!checked) {
     log(`work that could not be checked is kept in ${work.root}`);
     return true;
@@ -1445,7 +1462,7 @@ async function setUpLead(
       branch: work.branch,
       base: work.base,
       from: work.from,
-      ...(work.along && { along: Object.keys(work.along) }),
+      ...(work.along && { along: work.along }),
       ...(task.checkpoint && { checkpoint: task.checkpoint.commit }),
       ...(task.handoff && { underHandoff: !task.checkpoint }),
       confined: !!s.sandbox,

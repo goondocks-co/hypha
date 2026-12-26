@@ -105,8 +105,8 @@ A finished task stays finished. When its person asks for changes, the hub opens 
 same thread, and for the same agent when it can take it. As every task it has a branch of its own. That starts where the
 finished work's branch stands on the remote, with whatever somebody added to its pull request, and the prompt says what
 was asked, what was said at the end and which commits are there. Only when the change is completed does the host
-put its commits on the finished work's branch too, so that the open pull request shows them; if that branch has moved
-since, it is left alone and the result says so. A change that is stopped or fails so leaves the finished work as it was,
+put its commits on the finished work's branch too, so that the open pull request shows them. Commits are only ever added
+there: a branch that holds any which the change does not is left alone, and the result says so. A change that is stopped or fails so leaves the finished work as it was,
 and nobody who builds on that work meets half of a change. One change is open at a time, and the next one starts from the
 last that completed. Work whose push was refused can only go on where its commits are. A part of other work, and work
 that was moved from a session, cannot be changed this way: the first belongs to its lead, the second goes back to the

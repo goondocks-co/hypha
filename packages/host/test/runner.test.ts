@@ -785,9 +785,10 @@ describe("a task on a host", () => {
   const work = () => {
     const w = world(harness([]), hub().h),
       said: Record<string, string> = {};
-    const go = async (id: string, file: string, follows?: string[], more = "") => {
+    /** `does`: what the lead runs in place of committing the file. */
+    const go = async (id: string, file: string, follows?: string[], more = "", does?: string) => {
       const lead = harness([
-          `echo x > ${file}; git add -A; git commit -q -m 'add ${file}'; printf '%s\\n' 'SAY Did ${file}.${more}\\nVERDICT: done'`,
+          `${does ?? `echo x > ${file}; git add -A; git commit -q -m 'add ${file}'`}; printf '%s\\n' 'SAY Did ${file}.${more}\\nVERDICT: done'`,
         ]),
         h = hub({
           claim: () =>
@@ -823,7 +824,7 @@ describe("a task on a host", () => {
     sh(w.checkout, "switch", "-q", "main");
     const { prompt, result } = await w.go("T-2", "two.txt", ["T-1"]);
     expect(prompt).toStartWith("Do two.txt\n\nThis asks for changes to T-1, which is finished.");
-    expect(prompt).toContain("Your branch starts with its commits (newest first):");
+    expect(prompt).toContain("Your branch holds these commits that main does not (newest first):");
     expect(prompt).toContain("If a pull request is still open from hypha/t-1, open no other");
     expect(prompt).toContain("> Do T-1\n> \n> with words");
     expect(prompt).toContain("> Did one.txt.");
@@ -849,6 +850,17 @@ describe("a task on a host", () => {
     const all = ["add three.txt", "add two.txt", "add one.txt", "start"];
     for (const b of ["hypha/t-1", "hypha/t-3"]) expect(w.log(w.remote, b)).toEqual(all);
     expect(readdirSync(w.settings.tasksDir).filter((x) => /^T-\d+$/.test(x))).toEqual([]);
+  });
+
+  it("still has finished work that only it holds after a change that committed nothing", async () => {
+    const w = work();
+    w.refuse(true);
+    await w.go("T-1", "one.txt");
+    const { result } = await w.go("T-2", "-", ["T-1"], "", "true");
+    expect(result).toEndWith("The work it was to change is on the branch `hypha/t-2`, on this host only.");
+    w.refuse(false);
+    expect((await w.go("T-3", "three.txt", ["T-2", "T-1"])).prompt).toContain("add one.txt");
+    expect(w.log(w.remote, "hypha/t-3")).toEqual(["add three.txt", "add one.txt", "start"]);
   });
 
   it("keeps what the host adds when a report is too long", async () => {
@@ -1951,8 +1963,8 @@ describe("a wait that is written down", () => {
   const ask = say("I looked at both.\\nVERDICT: blocked\\nQUESTION: Tabs or spaces?");
   const answered = (id = 1): InboxItem => ({ ...item("answer", { by: "person:U1", text: "Spaces." }), id });
   /** A run that has asked its question and been ended as a stopping host ends it. Gives what was kept of it. */
-  async function stoppedWhileItWaited(d: Driver, more: Partial<Settings> = {}) {
-    const first = hub(),
+  async function stoppedWhileItWaited(d: Driver, more: Partial<Settings> = {}, over: Parameters<typeof hub>[0] = {}) {
+    const first = hub(over),
       w = world(d, first.h, more),
       r = run(w.settings, "T-1");
     await until(() => !!waiting(w));
@@ -2125,6 +2137,25 @@ describe("a wait that is written down", () => {
     expect(waiting(w2)).toMatchObject({ wait: { question: "Tabs or spaces?" }, session: "s-1" });
     expect(existsSync(join(w2.settings.tasksDir, "T-1", "work"))).toBe(true);
     expect(w2.logs).toContain("T-1 its wait is kept here, to be taken up again");
+  }, 30_000);
+
+  it("tells such a new session that it changes finished work", async () => {
+    const d = harness([ask, "exit 1", say("Used spaces.\\nVERDICT: done")]),
+      get_task = () => ({ ok: true as const, task: { ask: "Add the first file", result: "Done." }, events: [] });
+    const { w } = await stoppedWhileItWaited(
+      d,
+      {},
+      {
+        get_task,
+        claim: () =>
+          ({ ok: true, epoch: 1, resume: false, task: { id: "T-1", ask: "Shorter", follows: ["T-0"] } }) as any,
+      },
+    );
+    const again = run({ ...w.settings, hub: hub({ get_task }).h }, "T-1", true);
+    again.deliver(answered());
+    expect((await again.done).ended).toBe("completed");
+    expect(d.prompts[2]).toContain("This asks for changes to T-0, which is finished.");
+    expect(d.prompts[2]).toContain("> Add the first file");
   }, 30_000);
 
   it("begins a new session, told what the old one knew, when the session that waited cannot be continued", async () => {
