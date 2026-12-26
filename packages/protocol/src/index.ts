@@ -105,6 +105,12 @@ export interface Task {
   /** True while it is held back for them: nobody has been offered it yet. */
   waiting?: boolean;
   /**
+   * Its person asked for changes to finished work: `task` is what they asked to change, and `first` the task that
+   * work began as, whose branch this one goes on with (`branchFor`). It is in the thread of `first`, and is not a part
+   * of any task. Not there for any other task, nor from a hub before 0.23.0.
+   */
+  follows?: { task: string; first: string };
+  /**
    * The harness session a host's lead works on it in, as its holder last said: what to continue it by, on
    * that machine. Null: none has been said yet. A hub before this was kept does not say, and is not told.
    */
@@ -143,6 +149,10 @@ export interface TaskSession {
 
 /** A task's branch on its project's remote: `hypha/t-12`. A helper's branch inside a task is `hypha/t-12.<name>`. */
 export const branchOf = (task: string) => `hypha/${task.toLowerCase()}`;
+/** The branch a task works on: its own, or that of the finished work it changes. */
+export const branchFor = (t: Pick<Task, "id" | "follows">) => branchOf(t.follows?.first ?? t.id);
+/** What a host says of a branch in a task's result when the project's remote does not have it. */
+export const ON_THIS_HOST = "on this host only";
 
 /** One task of a thread, as `get_task` lists them under `thread`: enough to see who is doing what and in what order. */
 export interface ThreadTask {
@@ -157,6 +167,8 @@ export interface ThreadTask {
   from: string[];
   after: string[];
   waiting: boolean;
+  /** See `Task.follows`. */
+  follows?: Task["follows"];
   /** The start of its result, once it has ended. */
   result: string | null;
 }

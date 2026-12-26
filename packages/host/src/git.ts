@@ -393,14 +393,24 @@ export async function git(cwd: string | null, args: string[], ms = 120_000): Pro
 const tryGit = (cwd: string | null, args: string[], ms?: number) => git(cwd, args, ms).catch(() => "");
 
 /** `owner/name` from a remote's address, whatever its form. */
-export const nameOf = (remote: string) =>
-  remote
+export function nameOf(remote: string): string {
+  const parts = remote
     .trim()
     .replace(/\/+$/, "")
     .replace(/\.git$/, "")
-    .split(/[/:\\]/) // a remote that is a folder on Windows is written with backslashes
-    .slice(-2)
-    .join("/");
+    .split(/[/:\\]/); // a remote that is a folder on Windows is written with backslashes
+  // Azure DevOps puts `_git` between a project and its repository. A project's name may hold spaces there.
+  if (parts.length > 3 && parts.at(-2) === "_git")
+    parts.splice(
+      -3,
+      2,
+      parts
+        .at(-3)!
+        .replace(/%20/g, "-")
+        .replace(/[^A-Za-z0-9._-]/g, "-"),
+    );
+  return parts.slice(-2).join("/");
+}
 
 /** A folder the host was told to look in and could not: which, and why, in words for its owner. */
 export interface Unread {
@@ -560,6 +570,7 @@ export async function prepare(
   base?: string,
   again?: (why: string) => void,
   checkpoint?: Task["checkpoint"],
+  branch = branchOf(task),
 ): Promise<Work> {
   putBack(root);
   // A copy left here by an earlier run of this task may hold commits that reached nowhere else. It is set
@@ -570,7 +581,7 @@ export async function prepare(
   mkdirSync(root, { recursive: true, mode: 0o700 });
   let work: Work;
   try {
-    work = await copy(p, task, root, before, from, base, again, checkpoint);
+    work = await copy(p, task, root, before, from, base, again, checkpoint, branch);
   } catch (e) {
     // A copy that could not be made holds nothing of the task's own that the one set aside does not. It goes,
     // so a task that failed here leaves nothing, and the one set aside is put back as it was, to be brought
@@ -608,11 +619,11 @@ async function copy(
   from: string[],
   base: string | undefined,
   again: ((why: string) => void) | undefined,
-  checkpoint?: Task["checkpoint"],
+  checkpoint: Task["checkpoint"],
+  branch: string,
 ): Promise<Work> {
   const hostGit = join(root, "host.git"),
-    dir = join(root, "work"),
-    branch = branchOf(task);
+    dir = join(root, "work");
   // From the person's checkout, which is on this machine and is the owner's: quick, and nothing is downloaded twice.
   // Copied, not linked: nothing in a task's folder shares a file with the checkout.
   await git(null, ["clone", "--bare", "--no-hardlinks", "--quiet", p.path, hostGit], 600_000);
@@ -871,7 +882,10 @@ export async function share(w: Work, mayPush = () => true, save = () => {}): Pro
       // One of this host's own that was still on its way may have arrived just before this one: then this one goes on
       // top of it.
       const had = JSON.stringify(w.shared);
-      if (!again && !(e as GitError).network) await arrived(w).catch(() => {});
+      if (!again && !(e as GitError).network) {
+        await arrived(w).catch(() => {});
+        await gone(w).catch(() => {});
+      }
       if (JSON.stringify(w.shared) === had) throw e;
       continue;
     }
@@ -918,6 +932,21 @@ export async function arrived(w: Work): Promise<void> {
     if (!w.sent[b].length) delete w.sent[b];
   }
   if (!Object.keys(w.sent).length) delete w.sent;
+}
+
+/**
+ * A branch that is no longer on the remote was taken off there, as a forge does once its pull request is merged. It is
+ * put there again: git still refuses if one of that name has come back meanwhile.
+ */
+async function gone(w: Work): Promise<void> {
+  const had = Object.keys(w.shared).filter((b) => w.shared[b]);
+  if (!had.length) return;
+  const origin = await git(w.hostGit, ["remote", "get-url", "origin"]);
+  const there = await during(
+    origin,
+    git(w.hostGit, ["ls-remote", "--heads", "origin", ...had.map((b) => `refs/heads/${b}`)], 60_000),
+  );
+  for (const b of had) if (!there.split("\n").some((l) => l.endsWith(`\trefs/heads/${b}`))) delete w.shared[b];
 }
 
 /** Is a pull request open on the remote from where the task's branch is now? Only remotes that list them as refs can say. */
@@ -994,6 +1023,8 @@ interface Shared {
   project: string;
   remote: string;
   path: string;
+  /** The branch it worked on, when that was the branch of finished work it changed. */
+  branch?: string;
   branches: Record<string, string>;
 }
 
@@ -1002,7 +1033,14 @@ export function remember(ledger: string, p: Project, w: Work): void {
   if (!Object.keys(w.shared).length) return;
   mkdirSync(ledger, { recursive: true, mode: 0o700 });
   const f = join(ledger, `${w.task}.json`),
-    rec: Shared = { task: w.task, project: p.name, remote: p.remote, path: p.path, branches: w.shared };
+    rec: Shared = {
+      task: w.task,
+      project: p.name,
+      remote: p.remote,
+      path: p.path,
+      ...(w.branch !== branchOf(w.task) && { branch: w.branch }),
+      branches: w.shared,
+    };
   writeFileSync(`${f}.tmp`, JSON.stringify(rec), { mode: 0o600 });
   renameSync(`${f}.tmp`, f);
 }
@@ -1025,7 +1063,8 @@ export interface Swept {
 export async function sweep(
   ledger: string,
   o: {
-    stateOf(task: string): Promise<Pick<Task, "state" | "updatedAt" | "handoff"> | null>;
+    /** `changing`: another task is at work on its branch now. */
+    stateOf(task: string): Promise<(Pick<Task, "state" | "updatedAt" | "handoff"> & { changing?: boolean }) | null>;
     running(task: string): boolean;
     keepMs: number;
     scratch: string;
@@ -1039,13 +1078,13 @@ export async function sweep(
     const f = join(ledger, name);
     try {
       const rec = JSON.parse(readFileSync(f, "utf8")) as Shared,
-        main = branchOf(rec.task);
+        main = rec.branch ?? branchOf(rec.task);
       if (o.running(rec.task)) continue;
       const t = await o.stateOf(rec.task);
       if (!t || !isTerminal(t.state)) continue;
       // The handback card still points to these branches even after a run ends or fails.
       // The hub counts the task from there again.
-      if (t.handoff === "open") continue;
+      if (t.handoff === "open" || t.changing) continue;
       const old = (o.now ?? Date.now()) - t.updatedAt > o.keepMs;
       const there = new Map(
         (await git(null, ["ls-remote", "--heads", rec.remote, ...Object.keys(rec.branches)], 60_000))
@@ -1064,7 +1103,8 @@ export async function sweep(
 
       let go: [string, string][] = [],
         why: Swept["why"] = "merged";
-      if (t.state === "completed") {
+      // A task that changed finished work may have been stopped. The branch still holds that work, and goes only as it would.
+      if (t.state === "completed" || rec.branch) {
         const stands = there.has(main);
         if (stands && rec.branches[main] !== there.get(main)) continue;
         if (await merged(o.scratch, rec, still)) go = still;

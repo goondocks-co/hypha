@@ -316,6 +316,26 @@ function firstWords(c: Ctx, h: Handoff) {
       reportAdvice(current),
   ].join("\n");
 }
+function movedAs(c: Ctx, t: Task): Handoff | undefined {
+  const r = t.checkpoint && first(c, "SELECT * FROM handoffs WHERE task=? ORDER BY number DESC LIMIT 1", t.id);
+  return r && details(c, r);
+}
+/** What a task is about, in the words a person knows it by. What an agent is asked for moved work begins with the
+ * same instructions each time. */
+export function about(c: Ctx, t: Task): string {
+  const h = movedAs(c, t);
+  return h ? `The work of ${h.name}, moved here (${h.id})${h.work ? `: ${h.work}` : ""}` : t.ask;
+}
+/** What the card of moved work says: whose work it is and what comes next. The whole instruction is for the agent. */
+export function movedWork(c: Ctx, t: Task): Line[] {
+  const h = movedAs(c, t);
+  if (!h?.answer) return [t.ask];
+  return [
+    about(c, t),
+    ["Next steps:", h.answer.next ?? ""],
+    ["Starts from:", `${identifier(h.answer.branch!)} at ${h.answer.commit!.slice(0, 7)}`],
+  ];
+}
 const able = (c: Ctx, owner: string, project: string) =>
   routing
     .candidates(c, { person: owner, channel: null }, project, [])

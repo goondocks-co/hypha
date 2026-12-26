@@ -26,6 +26,9 @@ tell it is done.
 - **With a form.** Press **Start work** on Hypha's Home, or type `/hypha` and press it there. Say what you want
   done, choose the project, and Hypha lists the machines and open sessions that can take it now. Choose a
   channel to show it in, or keep it to yourself. If it cannot start, the form says why and keeps what you wrote.
+- **From any message.** Choose **Hand to Hypha** in a message's own menu (**⋯**, then **More message shortcuts**). The
+  form opens with what the message says, for you to change. The card links to the message where its readers can open it.
+  An app from before 0.23.0 needs its manifest pasted once more: see [setup](setup.md#add-hand-to-hypha).
 - **Just for you.** A message sent to the Hypha app itself opens work that is yours alone: only your own
   hosts are picked, unless you name an agent.
 
@@ -47,6 +50,11 @@ request the work is on (or a note that nothing was committed).
 - **Stop.** Press **Stop** on the task's card or on Home; Slack asks you first. Or type `/hypha cancel T-n`, or reply `stop` or `cancel` in the thread. All of them work for anyone who
   may see the task. Only the one word stops it. Any other reply is the answer when the agent is waiting for
   one, and otherwise is between people: no agent sees it.
+- **Ask for changes.** A result has **Open pull request**, when it names one, and **Ask for changes…**. Say what should
+  change: the work goes on in the same thread and on the same branch, from everything that was done and said. It
+  is a task of its own number, one at a time, and only the person the work was for can ask. A session goes on itself.
+  A host's work goes back to the same host if it can take it, and otherwise to one you may use. When nobody can, the
+  form says why. The owner of a host that is not yours is asked again.
 - **Everything in flight.** `/hypha pipeline` gives the address of Board for open work, Leads for who is
   working on what, Agreements for commitments, Finished for the last seven days and Hosts for the machines.
   In Leads choose **Away 24h+** to see leads last heard from a day or more ago. 

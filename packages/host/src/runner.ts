@@ -6,9 +6,11 @@ import { join } from "node:path";
 import type { Subprocess } from "bun";
 import {
   LEASE_MS,
+  ON_THIS_HOST,
   RENEW_EVERY_MS,
   STOP_GRACE_MS,
   USAGE_EVERY_MS,
+  branchFor,
   isTerminal,
   messageWords,
   quote,
@@ -44,7 +46,7 @@ import {
   unlock,
 } from "./git";
 import { offerDecided, type Hub } from "./hub";
-import { firstPrompt, requested, instructions, listed, read } from "./instructions";
+import { changePrompt, firstPrompt, requested, instructions, listed, read } from "./instructions";
 import { lead as startLead, type Finished, type Lead } from "./lead";
 import { start as startProxy, type Proxy, type ProxyEvent } from "./proxy";
 import type { Running, Sandbox } from "./sandbox";
@@ -774,6 +776,7 @@ async function go(
                 undefined,
                 (why) => log(`making its copy of ${s.project.name} did not get through (${why}): trying once more`),
                 task.checkpoint,
+                branchFor({ ...task, id: taskId }),
               ));
         // A push of the run before may arrive yet, and is this host's own.
         if (!inPlace && was.work?.sent) work.sent = was.work.sent;
@@ -939,7 +942,7 @@ async function go(
         return "\n\nA helper committed work on a separate branch.";
       const pushed = task.checkpoint ? work!.shared[main] === progress.heads[main] : shared(work!, progress);
       return n
-        ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${pushed ? ", on the remote" : ", on this host only"}.`
+        ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${pushed ? ", on the remote" : `, ${ON_THIS_HOST}`}.`
         : "\n\nNothing was committed.";
     };
     // Usage is reported as totals for this run of the task, so the latest report replaces the one before.
@@ -983,21 +986,33 @@ async function go(
     const copy = work;
     /** The ask, with what a lead that picks the task up needs to know of what was done before. */
     const ask = requested(task.ask, task.createdBy, s.guest && !task.checkpoint);
+    /** What to do first. Finished work that is to be changed: with what it was asked and what it said when it ended. */
+    const first = async () => {
+      if (!task.follows) return ask;
+      const { task: id } = task.follows;
+      const r = await s.hub.call<"get_task", { task: Task }>("get_task", { task_id: id });
+      return changePrompt(ask, {
+        task: id,
+        base: copy.base,
+        log: (await collect(copy)).log,
+        ...(r.ok && { ask: r.task.ask, result: r.task.result }),
+      });
+    };
     const picked = async () => {
       const history = await s.hub.call<"get_task", { events: TaskEvent[] }>("get_task", { task_id: taskId });
       const decisions = history.ok
         ? history.events.filter((e) => e.type === "post" && e.data.kind === "decision").map((e) => String(e.data.text))
         : [];
-      return firstPrompt(ask, { decisions, log: (await collect(copy)).log });
+      return firstPrompt(await first(), { decisions, log: (await collect(copy)).log });
     };
     // A run taken up again has no first prompt: its next turn is what it waited for.
     const prompt = paused
       ? ""
       : inPlace
         ? "The host this task runs on stopped, or lost its hold on the task, while you were at work on it, and has it again now. You are in the same session and the same folder, and what you changed is here as you left it, committed or not. A command that was running then did not finish. Carry on from where you were, and finish as before."
-        : claimed.resume || work.resumed
+        : claimed.resume || (work.resumed && !task.follows)
           ? await picked()
-          : firstPrompt(ask);
+          : firstPrompt(await first());
 
     const turns = await runTurns(s, work, prompt, {
       lead: ready.lead,

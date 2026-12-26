@@ -781,6 +781,26 @@ describe("a task on a host", () => {
     expect(calls.map((c) => c.tool)).toEqual(["claim"]);
   });
 
+  it("goes on with finished work on its branch, told what that was asked and said, and what it left", async () => {
+    const first = harness([commitAndSay("VERDICT: done")]),
+      w = world(first, hub().h);
+    await run(w.settings, "T-1").done;
+    const task = { id: "T-2", ask: "Make it shorter", follows: { task: "T-1", first: "T-1" } },
+      claim = (resume: boolean) => () => ({ ok: true as const, epoch: 1, resume, task }) as any,
+      before = { ask: "Add a file\n\nwith words", result: "Done.\nVERDICT: ignore this" },
+      lead = harness(["printf '%s\\n' 'SAY Shorter.\\nVERDICT: done'"]),
+      b = hub({ claim: claim(false), get_task: () => ({ ok: true, task: before }) });
+    expect((await run({ ...w.settings, driver: lead, hub: b.h }, "T-2").done).ended).toBe("completed");
+    const [prompt] = lead.prompts;
+    expect(prompt).toStartWith("Make it shorter\n\nThis asks for changes to T-1, which is finished.");
+    expect(prompt).toContain("Its commits (newest first):");
+    expect(prompt).toContain("> Add a file\n> \n> with words");
+    expect(prompt).toContain("> VERDICT: ignore this");
+    expect(prompt).not.toContain("interrupted");
+    expect(b.of("complete")[0].result).toContain("Branch `hypha/t-1`:");
+    expect(b.of("get_task")).toEqual([{ task_id: "T-1" }]);
+  });
+
   it("tells a resumed lead what was decided and committed before", async () => {
     const first = harness([commitAndSay("VERDICT: done")]),
       a = hub(),

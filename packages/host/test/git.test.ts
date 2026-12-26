@@ -70,6 +70,9 @@ describe("projects", () => {
       "/srv/git/acme/app.git",
     ])
       expect(nameOf(r)).toBe("acme/app");
+    // Azure DevOps puts a part of its own between the two.
+    expect(nameOf("https://dev.azure.test/org/My%20Team/_git/app")).toBe("My-Team/app");
+    expect(nameOf("git@ssh.dev.azure.test:v3/org/team/app")).toBe("team/app");
   });
   it("finds the checkouts under a folder", async () => {
     const w = world();
@@ -860,6 +863,33 @@ describe("a task's copy", () => {
     expect(existsSync(join(three.dir, "mine.txt"))).toBe(true);
   });
 
+  it("goes on with finished work on its own branch, as that stands at the remote", async () => {
+    const w = world(),
+      first = await ended(w, "T-50", "one.txt"),
+      go = (task: string, folder = task) =>
+        prepare(w.project, task, join(w.top, "tasks", folder), [], undefined, undefined, undefined, "hypha/t-50");
+    const work = await go("T-51");
+    expect(work).toMatchObject({ task: "T-51", branch: "hypha/t-50", resumed: true });
+    expect(sh(work.dir, "rev-parse", "HEAD")).toBe(first);
+    commit(work.dir, "two.txt", "2");
+    await share(work);
+    expect(sh(w.remote, "rev-parse", "hypha/t-50")).toBe(sh(work.dir, "rev-parse", "HEAD"));
+    expect(sh(w.remote, "branch", "--list", "hypha/t-51")).toBe("");
+    // Its pull request is merged and the forge takes the branch away while the lead is at work: it is put back.
+    sh(w.remote, "branch", "-D", "hypha/t-50");
+    commit(work.dir, "three.txt", "3");
+    await share(work);
+    expect(sh(w.remote, "rev-parse", "hypha/t-50")).toBe(sh(work.dir, "rev-parse", "HEAD"));
+    // One that somebody else has moved on is not.
+    sh(w.remote, "update-ref", "refs/heads/hypha/t-50", first);
+    commit(work.dir, "four.txt", "4");
+    await expect(share(work)).rejects.toThrow();
+    expect(sh(w.remote, "rev-parse", "hypha/t-50")).toBe(first);
+    // Gone for good, it begins at the project's default branch, under the same name.
+    sh(w.remote, "branch", "-D", "hypha/t-50");
+    expect(await go("T-52")).toMatchObject({ branch: "hypha/t-50", resumed: false, base: "main" });
+  });
+
   it("does not run what the lead's copy tells git to run", async () => {
     const w = world(),
       work = await prepare(w.project, "T-17", join(w.top, "tasks", "T-17")),
@@ -998,6 +1028,44 @@ describe("clearing up", () => {
       why: "expired",
       branches: ["hypha/t-31", "hypha/t-31.helper"],
     });
+    expect(heads(t.remote)).toEqual(["main"]);
+  });
+
+  it("never takes finished work's branch away for a change to it that was stopped, or while one is at work", async () => {
+    const t = await done("T-38"),
+      week = 8 * 86_400_000;
+    // The change went on with that branch, on this same machine, and was stopped.
+    const work = await prepare(
+      t.project,
+      "T-39",
+      join(t.top, "tasks", "T-39"),
+      [],
+      undefined,
+      undefined,
+      undefined,
+      "hypha/t-38",
+    );
+    commit(work.dir, "more.txt", "y\n");
+    await share(work);
+    remember(t.ledger, t.project, work);
+    const look = (changing: boolean) =>
+      sweep(t.ledger, {
+        stateOf: async (task) => ({
+          state: task === "T-39" ? "canceled" : "completed",
+          updatedAt: Date.now() - week,
+          changing,
+        }),
+        running: () => false,
+        keepMs: 7 * 86_400_000,
+        scratch: join(t.top, "sweep"),
+      });
+    expect(await look(false)).toEqual([]);
+    expect(heads(t.remote)).toContain("hypha/t-38");
+    commit(t.checkout, "feature.txt", "x\n");
+    commit(t.checkout, "more.txt", "y\n");
+    sh(t.checkout, "push", "-q", "origin", "main");
+    expect(await look(true)).toEqual([]);
+    expect((await look(false)).map((x) => [x.task, x.branches[0], x.why])).toEqual([["T-39", "hypha/t-38", "merged"]]);
     expect(heads(t.remote)).toEqual(["main"]);
   });
 

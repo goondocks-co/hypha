@@ -1,0 +1,237 @@
+// Asking for changes to finished work, from the button under its result to the task that makes them.
+import { env, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import * as channels from "../src/channels";
+import type { Ctx } from "../src/db";
+import * as forms from "../src/forms";
+import { words } from "../src/hook";
+import * as people from "../src/people";
+import * as routing from "../src/routing";
+import * as slack from "../src/slack";
+import * as tasks from "../src/tasks";
+import { used } from "./used";
+
+const APP = "acme/app";
+let n = 0;
+async function world(fn: (c: Ctx, at: { now: number }) => Promise<void> | void) {
+  const stub = await used(env.HUB.getByName(`changes-${++n}`));
+  await runInDurableObject(stub, (_obj, state) => {
+    const at = { now: 1_800_000_000_000 };
+    return fn({ sql: state.storage.sql, now: () => at.now }, at);
+  });
+}
+const read: channels.Read = async (method, p) =>
+  method === "conversations.members"
+    ? { ok: true, members: ["U1", "U2"] }
+    : { ok: true, user: { id: p.user, team_id: "T0" }, channel: { name: "dev", is_member: true } };
+const host = (c: Ctx, name: string, owner = "U1", card: object = {}) =>
+  people.declare(c, owner, {
+    name,
+    kind: "host",
+    available: true,
+    card: { projects: [APP], startsFrom: true, changes: true, tasks: { limit: 2 }, ...card },
+  });
+const session = (c: Ctx, name: string, available = true) =>
+  people.declare(c, "U1", { name, kind: "session", available, card: { project: APP } });
+const start = (c: Ctx, more: Partial<tasks.NewTask> = {}) => {
+  const r = routing.open(c, { ask: "Add the export", createdBy: "person:U1", project: APP, ...more });
+  if (!r.ok) throw new Error(r.message);
+  return r.task.id;
+};
+const end = (c: Ctx, id: string, result = "It is there.", state: "completed" | "failed" = "completed") => {
+  const by = tasks.get(c, id)!.assignee!,
+    r = routing.claim(c, id, by);
+  if (!r.ok) throw new Error(r.message);
+  tasks.complete(c, id, by, r.epoch, state, result);
+};
+let sentForms = 0;
+const change = (c: Ctx, id: string, text = "Make it faster", person = "U1") =>
+  forms.sent(c, person, {
+    id: `V${++sentForms}`,
+    type: "modal",
+    callback_id: "change",
+    private_metadata: id,
+    state: { values: { text: { text: { value: text } } } },
+  });
+const why = (r: forms.Reply) => (r?.response_action === "errors" ? r.errors.text : r);
+const shown = (c: Ctx, id: string, person = "U1") => JSON.stringify(forms.opens(c, person, "change", id));
+/** Everything Slack was sent, as it stands. */
+function window() {
+  const posts: any[] = [];
+  const send: slack.Send = async (method, body: any) => {
+    if (method === "chat.postMessage") posts.push({ ...body, ts: `${posts.length + 1}.0` });
+    if (method === "chat.update") Object.assign(posts.find((p) => p.ts === body.ts) ?? {}, body);
+    return { ok: true, ts: `${posts.length}.0`, channel: body.channel };
+  };
+  return { posts, send };
+}
+const buttons = (post: any) =>
+  (post.blocks ?? []).filter((b: any) => b.type === "actions").flatMap((b: any) => b.elements);
+
+describe("Ask for changes", () => {
+  it("goes on in the same thread and on the same branch, and tells the person when it has ended", () =>
+    world(async (c) => {
+      const { posts, send } = window();
+      host(c, "studio");
+      const id = start(c);
+      end(c, id, `Done.\nPR: https://git.example.test/${APP}/pull/7`);
+      await slack.project(c, send);
+      expect(buttons(posts.at(-1)).map((b: any) => [b.text.text, b.url ?? b.value])).toEqual([
+        ["Open pull request", `https://git.example.test/${APP}/pull/7`],
+        ["Ask for changes…", id],
+      ]);
+      expect(forms.opens(c, "U1", "change", id)).toMatchObject({
+        callback_id: "change",
+        title: { text: "Ask for changes" },
+        submit: { text: "Send" },
+      });
+      expect(change(c, id, "Handle <@U2> too")).toBeNull();
+      const next = tasks.get(c, "T-2")!;
+      expect(next).toMatchObject({
+        contextId: id,
+        parentId: null,
+        assignee: "studio",
+        project: APP,
+        createdBy: "person:U1",
+        follows: { task: id, first: id },
+      });
+      expect(tasks.inbox(c, "studio").at(-1)).toMatchObject({ kind: "offer", taskId: "T-2", body: { changes: id } });
+      const { epoch } = routing.claim(c, "T-2", "studio") as any;
+      await slack.project(c, send);
+      const said = posts.map((p) => p.text);
+      expect(said).toContain("*T-2* <@U1> asks for changes to T-1: Handle &lt;@U2&gt; too");
+      expect(said.at(-1)).toBe("*T-2* `studio` picked this up again on `hypha/t-1`.");
+      expect(new Set(posts.slice(1).map((p) => p.thread_ts))).toEqual(new Set([posts[0].ts]));
+      // The card at the top says so, and its button stops the changes: the first work has ended.
+      expect(JSON.stringify(posts[0].blocks)).toContain("changes in *T-2*: being worked on");
+      expect(buttons(posts[0])[0]).toMatchObject({ action_id: "stop", value: "T-2" });
+
+      tasks.complete(c, "T-2", "studio", epoch, "completed", "Faster.");
+      await slack.project(c, send);
+      expect(posts.at(-1).text).toMatch(/^<@U1> \*T-2\* done/);
+      expect(JSON.stringify(posts[0].blocks)).toContain("changes in *T-2*: done");
+      // Any result in the thread leads on from where the work stands now, on the branch it began on.
+      expect(change(c, id)).toBeNull();
+      expect(tasks.get(c, "T-3")!.follows).toEqual({ task: "T-2", first: id });
+    }));
+
+  it("is one at a time, and only for whoever the work is for", () =>
+    world((c) => {
+      host(c, "studio");
+      const id = start(c);
+      expect(shown(c, id)).toContain("T-1 is at work on this now");
+      end(c, id);
+      expect(shown(c, id, "U2")).toContain("Only <@U1> can ask for changes to T-1");
+      expect(why(change(c, id, "x", "U2"))).toContain("Nothing was sent.");
+      expect(change(c, id)).toBeNull();
+      expect(why(change(c, id))).toContain("T-2 is at work on this now");
+      // One that failed leaves the work as it was: the next goes on from what was finished.
+      end(c, "T-2", "No.", "failed");
+      expect(change(c, id)).toBeNull();
+      expect(tasks.get(c, "T-3")!.follows).toEqual({ task: id, first: id });
+    }));
+
+  it("goes to another machine when the first is away, unless only that one has the commits", () =>
+    world((c, at) => {
+      host(c, "studio");
+      const pushed = start(c),
+        kept = start(c);
+      end(c, pushed);
+      end(c, kept, "Done.\n\nBranch `hypha/t-2`: 1 commit ahead of `main`, on this host only.");
+      at.now += 3_600_000;
+      host(c, "tower");
+      host(c, "older", "U1", { changes: undefined });
+      expect(change(c, pushed)).toBeNull();
+      expect(tasks.get(c, "T-3")!.assignee).toBe("tower");
+      expect(change(c, kept)).toBeNull();
+      expect(tasks.get(c, "T-4")!.assignee).toBe("studio");
+      // An offer to a program that would begin a branch of its own is refused, whoever makes it.
+      expect(
+        routing.open(c, {
+          ask: "x",
+          createdBy: "person:U1",
+          project: APP,
+          assignee: "older",
+          follows: tasks.get(c, pushed)!,
+        }),
+      ).toMatchObject({ ok: false, error: "no_host" });
+    }));
+
+  it("asks the owner of someone else's machine again, for the new words", () =>
+    world(async (c) => {
+      channels.command(c, "U1", "C1", "project", `add ${APP}`);
+      for (const p of ["U1", "U2"]) await channels.learn(c, read, "T0", "C1", p);
+      host(c, "tower", "U2");
+      channels.command(c, "U2", "C1", "offer", "tower");
+      const id = start(c, { channel: "C1" });
+      expect(tasks.get(c, id)!.gate).toBe("tower");
+      routing.settle(c, id, "U2", true);
+      end(c, id);
+      expect(change(c, id)).toBeNull();
+      expect(tasks.get(c, "T-2")).toMatchObject({ gate: "tower", state: "auth-required" });
+      expect(tasks.inbox(c, "tower").filter((i) => i.taskId === "T-2")).toEqual([]);
+    }));
+
+  it("goes back to the session that did the work, and to no other", () =>
+    world((c) => {
+      host(c, "studio");
+      session(c, "web");
+      const id = start(c, { assignee: "web" });
+      end(c, id);
+      expect(change(c, id)).toBeNull();
+      const offer = tasks.inbox(c, "web").at(-1)!;
+      expect(words(offer)).toContain("It asks for changes to T-1, which is finished: read that with get_task");
+      end(c, "T-2");
+      session(c, "web", false);
+      expect(why(change(c, id))).toContain("only that session can go on with it");
+    }));
+
+  it("stops and answers by a reply in the thread, as the first work did", () =>
+    world(async (c) => {
+      const { posts, send } = window();
+      host(c, "studio");
+      channels.command(c, "U1", "C1", "project", `add ${APP}`);
+      const say = (text: string, more: object = {}) =>
+        slack.onEvent(c, {
+          event_id: `E${Math.random()}`,
+          event: { type: "message", user: "U1", channel: "C1", ts: "50.0", text, ...more },
+        });
+      say("<@UBOT> Add the export", { type: "app_mention" });
+      await slack.project(c, send);
+      const reply = (text: string) => say(text, { thread_ts: posts[0].ts, ts: `${60 + Math.random()}` });
+      end(c, "T-1");
+      expect(change(c, "T-1")).toBeNull();
+      const { epoch } = routing.claim(c, "T-2", "studio") as any;
+      tasks.ask(c, "T-2", "studio", epoch, "Which?");
+      reply("The second");
+      expect(tasks.get(c, "T-2")!.state).toBe("working");
+      reply("stop");
+      expect(tasks.get(c, "T-2")!.stopBy).not.toBeNull();
+      expect(tasks.get(c, "T-1")!.state).toBe("completed");
+    }));
+
+  it("shows as a pull request only what is one of the task's own project", () => {
+    const of = (result: string, project = APP) => slack.pullRequest({ result, project } as any);
+    for (const [url, project] of [
+      ["https://github.com/acme/app/pull/7", APP],
+      ["https://git.example.test/group/acme/app/-/merge_requests/3", "group/acme/app"],
+    ] as const)
+      expect(of(`Done.\nPR: ${url}`, project)).toBe(url);
+    expect(of("PR: https://github.com/other/app/pull/7")).toBeUndefined();
+    expect(of("PR: https://github.com/acme/app/pull/7/files?x=<!here>")).toBeUndefined();
+    expect(of("See https://github.com/acme/app/pull/7")).toBeUndefined();
+  });
+});
+
+describe("an answer", () => {
+  it("reaches the agent under the name of whoever gave it", () =>
+    world((c) => {
+      host(c, "studio");
+      people.sawPerson(c, "U1", "Ann");
+      const id = start(c),
+        { epoch } = routing.claim(c, id, "studio") as any;
+      tasks.ask(c, id, "studio", epoch, "Which?");
+      tasks.answer(c, id, "person:U1", "The second");
+      expect(words(tasks.inbox(c, "studio").at(-1)!)).toMatch(/^Ann answered your question in T-1/);
+    }));
+});

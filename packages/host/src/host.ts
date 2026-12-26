@@ -222,6 +222,7 @@ export function host(d: Deps): Host {
         pool: cfg.pool,
         // It can start a task from other tasks' branches (`from`): a hub gives such a task only to a host that says so.
         startsFrom: true,
+        changes: true, // goes on with finished work on the branch it is on
         checkpoint: true,
         platform: process.platform,
         cannotPush,

@@ -3,7 +3,7 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { PROTOCOL_VERSION, isTerminal, type Task } from "@hypha/protocol";
+import { PROTOCOL_VERSION, isTerminal, type Task, type ThreadTask } from "@hypha/protocol";
 import { home, isToken, load, save, saveToken, signedInAt, state, token } from "./config";
 import { harnessFacts, installed } from "./drivers";
 import { fitness } from "./fit";
@@ -679,8 +679,13 @@ if (cmd === "run") {
   const tidy = async () => {
     const gone = await sweep(join(at.tasksDir, "shared"), {
       stateOf: async (task) => {
-        const r = await hub.call<"get_task", { task: Task }>("get_task", { task_id: task });
-        return r.ok ? r.task : null;
+        const r = await hub.call<"get_task", { task: Task; thread?: ThreadTask[] }>("get_task", { task_id: task });
+        if (!r.ok) return null;
+        const first = r.task.follows?.first ?? task;
+        return {
+          ...r.task,
+          changing: !!r.thread?.some((t) => t.id !== task && t.follows?.first === first && !isTerminal(t.state)),
+        };
       },
       // A task that waits here and has not been taken up again yet is one this host still has.
       running: h.here,

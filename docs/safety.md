@@ -333,6 +333,8 @@ By running a host you trust:
   operators they name in `OPERATORS` cannot: that name gives one command and no reading);
 - Slack, which is shown each task's ask, questions, answers, posts and result, and which decides
   who is in a channel;
+  **Hand to Hypha** sends the hub the one message you chose, wherever you can read it. The hub keeps what you send in
+  the form, and where that message is;
 - the model providers, whose services see the work;
 - the sandbox: macOS Seatbelt or Linux bubblewrap and the kernel under it. A flaw in either is a way out;
 - yourself, when you lend a key, and for your own tasks, which run with your reach unless you tick "Sandbox

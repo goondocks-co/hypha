@@ -5,7 +5,10 @@
 import { hex, type AgentKind, type Result } from "@hypha/protocol";
 import { first, rows, type Ctx, type Row } from "./db";
 import { get, leaseCurrent, OPEN_SQL } from "./tasks";
+import { nameOf } from "./names";
 import { WAKE_AGAIN_MS, WAKE_TRIES } from "./wake";
+
+export { nameOf };
 
 export { keepBrowser, revoke, revokeForTask } from "./token-revocation";
 
@@ -27,17 +30,6 @@ export function sawPerson(c: Ctx, id: string, name?: string): void {
     name ?? null,
     c.now(),
   );
-}
-
-/**
- * What a person is called. They choose it in Slack, and it stands in Hypha's own sentences to agents: so it is
- * one line, and one that passes for the words by which an agent knows its own person is not used.
- */
-export function nameOf(c: Ctx, person: string): string {
-  const name = String(first(c, "SELECT name FROM people WHERE id = ?", person)?.name ?? "")
-    .replace(/[\p{C}\p{Z}\s]+/gu, " ")
-    .trim();
-  return !name || /\b(your|own)\s+person\b|verified by slack/i.test(name) ? person : name;
 }
 
 export const whose = (c: Ctx, viewer: string, person: string) => (viewer === person ? "yours" : nameOf(c, person));

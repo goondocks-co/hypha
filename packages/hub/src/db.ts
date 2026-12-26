@@ -276,6 +276,13 @@ const MIGRATIONS: string[] = [
     AND task_id IN (SELECT id FROM tasks WHERE created_by LIKE 'person:%' AND checkpoint IS NULL);
   UPDATE tasks SET ask = replace(replace(replace(ask, '&lt;', '<'), '&gt;', '>'), '&amp;', '&')
     WHERE created_by LIKE 'person:%' AND checkpoint IS NULL;`,
+  // follows: the finished task a person asked to change, and the one whose branch it is on: {task, first} as JSON.
+  // source: the message in Slack that work was started from: its channel and the time that names it there.
+  `
+  ALTER TABLE tasks ADD COLUMN follows TEXT;
+  CREATE INDEX tasks_following ON tasks (context_id) WHERE follows IS NOT NULL;
+  ALTER TABLE slack_threads ADD COLUMN source TEXT;
+  `,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

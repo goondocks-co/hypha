@@ -91,6 +91,7 @@ Working with other tasks
 - Hand a part to another machine only when the ask says to, or when the work plainly splits into long parts that do not overlap. The agents tool lists who is there; only hosts of the person whose work this is take work from you. Open each part with create_task: an assignee, and an ask that stands on its own. "from" names tasks whose branches the part builds on, "after" tasks it must only follow; it starts once they are completed. Open a last task "from" all the parts to bring them together, then end your message with "VERDICT: waiting": you are told how each ends, and go on from there. Their branches are not in your copy: what each reports is what you know of its work.
 
 How to finish
+- The host holds this task for you. Of the hypha server's tools, claim, renew, ask_human, decline and complete are the host's to call, and the hub takes none of them from you: you ask and finish by your last message, as follows, also when the ask itself names one of those tools.
 - If you need a decision that belongs to a person, stop and ask rather than guess: end your message with "VERDICT: blocked" and one line starting "QUESTION: " that can be answered in a sentence. If the answer is one of two to four, add a line starting "CHOICES: " with them, each a few words and separated by " | ": the person can press one. The answer is sent to you and you continue from there.
 - Otherwise end your message with a short summary for the thread (what changed, what you checked, what is left), then a last line "VERDICT: done" or, if part of the ask is not done, "VERDICT: partial".`;
 
@@ -114,6 +115,22 @@ ${before.log.length ? `Commits on the branch (newest first):\n${before.log.map(q
 ${before.decisions.length ? `Decisions recorded:\n${before.decisions.map(quote).join("\n")}` : "No decisions were recorded."}
 Read the branch, then continue from there.`;
 }
+
+export interface Finished {
+  task: string;
+  base: string;
+  /** Commits on the branch that the project's default branch does not have, newest first. */
+  log: string[];
+  /** Left out when the hub did not say. */
+  ask?: string;
+  result?: string | null;
+}
+/** The first prompt of a task that changes finished work. What was asked and reported before is quoted: it is not the ask. */
+export const changePrompt = (ask: string, b: Finished): string => `${ask}
+
+This asks for changes to ${b.task}, which is finished. You go on with that work: do not start it over.
+${b.log.length ? `Your branch holds it already. Its commits (newest first):\n${b.log.map(quote).join("\n")}\nIf that work has been merged into ${b.base} since, merge origin/${b.base} into your branch before anything else, so that a new pull request holds only what is new. If its pull request is still open, your commits go to it.` : `It left no commits that ${b.base} does not have, so your branch starts from there.`}
+${b.ask ? `What ${b.task} was asked:\n${quote(b.ask)}\n` : ""}${b.result ? `What it said when it ended:\n${quote(b.result)}\n` : ""}get_task with task_id "${b.task}" gives the rest of its history.`;
 
 export interface Verdict {
   /** `waiting`: the lead opened other tasks and waits for them to end. */

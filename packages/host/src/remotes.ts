@@ -130,6 +130,13 @@ export function remotes(w: Want): Remotes {
   let git: { at: number; why: string | null } | undefined, gh: { at: number; why: string | null } | undefined;
   let turn: Promise<void> = Promise.resolve(),
     moved = false;
+  /** By forge: its calls, one after another. A task that is taken waits for the one under way, never for all the rest. */
+  const lines = new Map<string, Promise<unknown>>();
+  function inLine<T>(host: string, call: () => Promise<T>): Promise<T> {
+    const mine = (lines.get(host) ?? Promise.resolve()).then(call, call);
+    lines.set(host, mine);
+    return mine;
+  }
   /** Say a change once: `was` and `is` are why it failed before and now. */
   const say = (was: string | null | undefined, is: string | null, failed: (why: string) => string, back: string) => {
     if (is && is !== was) w.log?.(failed(is));
@@ -162,8 +169,13 @@ export function remotes(w: Want): Remotes {
     return { at: now(), why: await how().catch(failed) };
   }
 
-  /** Read one project's remote and ask whether it would take a push. */
-  async function one(p: Project): Promise<Answer> {
+  /** Read one project's remote and ask whether it would take a push. `unless`: its answer is wanted no more when its turn comes. */
+  const one = (p: Project, unless?: (now: Answer | undefined) => boolean): Promise<Answer> =>
+    inLine(forge(p), async () => {
+      const now = asked.get(p.name);
+      return now && unless?.(now) ? now : await call(p);
+    });
+  async function call(p: Project): Promise<Answer> {
     const before = asked.get(p.name),
       why = brief(await ask(p).catch(failed));
     // One that cannot be read is not asked whether it would take a push: the same answer twice.
@@ -189,8 +201,10 @@ export function remotes(w: Want): Remotes {
     });
     let worked = false,
       reached = false;
+    const had = new Map(first.map((p) => [p, asked.get(p.name)]));
     for (const [i, p] of first.entries()) {
-      const is = await one(p);
+      // A task taken meanwhile may have asked it already.
+      const is = await one(p, (x) => x !== had.get(p) && x?.remote === p.remote);
       worked ||= fine(is);
       reached ||= !unreached(is);
       if (reached) continue;
@@ -271,16 +285,18 @@ export function remotes(w: Want): Remotes {
     gh: () => gh?.why ?? null,
     failing: () => [...asked].flatMap(([project, a]) => (a.why ? [{ project, why: a.why }] : [])),
     unpushed: () => [...asked].flatMap(([project, a]) => (a.push ? [{ project, why: a.push }] : [])),
-    sure: (project) =>
-      (turn = turn
-        .then(async () => {
-          if (git?.why) return;
-          const p = (await w.projects()).find((x) => x.name === project),
-            before = p && asked.get(p.name);
-          if (p && !(before && before.remote === p.remote && now() - before.at < HOUR)) await one(p);
-        })
-        .catch(() => {})
-        .then(tell)),
+    // Not in turn behind a look at every project: that one takes a while when a host starts, and the task would wait.
+    sure: async (project) => {
+      try {
+        if (git?.why) return;
+        const p = (await w.projects()).find((x) => x.name === project),
+          fresh = (a: Answer | undefined) => !!p && a?.remote === p.remote && now() - a.at < HOUR;
+        if (p && !fresh(asked.get(p.name))) await one(p, fresh);
+      } catch {
+        // The next look asks it again.
+      }
+      tell();
+    },
     cannotPush: (project) => asked.get(project)?.push ?? null,
     pushed(project, why) {
       const before = asked.get(project),

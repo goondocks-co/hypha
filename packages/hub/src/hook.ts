@@ -42,10 +42,13 @@ export function words(i: InboxItem): string {
         builds = from.length
           ? ` It builds on other tasks' work: start its branch from ${from[0]}${from.length > 1 ? ` and merge ${from.slice(1).join(", ")} into it` : ""}.`
           : "";
-      return `You are offered ${i.taskId}${b.resume ? ", which someone began and could not finish" : ""}.${builds} Take it with claim, or say no with decline and the reason:\n${quoted(b.ask)}`;
+      const changes = b.changes
+        ? ` It asks for changes to ${b.changes}, which is finished: read that with get_task, and go on with the same work on the branch it is on.`
+        : "";
+      return `You are offered ${i.taskId}${b.resume ? ", which someone began and could not finish" : ""}.${changes || builds} Take it with claim, or say no with decline and the reason:\n${quoted(b.ask)}`;
     }
     case "answer":
-      return `${b.by} answered your question in ${i.taskId}:\n${quoted(b.text)}`;
+      return `${b.name ?? b.by} answered your question in ${i.taskId}:\n${quoted(b.text)}`;
     case "stop":
       return `Stop work on ${i.taskId} now and report what you have with complete. The reason given:\n${quoted(b.why)}`;
     case "result":

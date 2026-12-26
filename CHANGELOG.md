@@ -7,6 +7,21 @@ release they lead to.
 
 ## Unreleased
 
+## v0.23.0 — 2026-12-26
+
+[Full notes](docs/releases/v0.23.0.md)
+
+- **Ask for changes…** stands under a finished result. Say what should change, and the work goes on in the same thread
+  and on the same branch, by the same session or host when it can. **Open pull request** stands beside it.
+- **Hand to Hypha**, in the menu of any message in Slack, opens the form to start work with that message's words in it.
+  An app you already have needs its manifest pasted once more for this.
+- A host claims work at once after it starts. Before, a new task could wait until the host had looked at all its
+  projects.
+- The card of moved work says whose work it is and what comes next, not the whole instruction for the agent.
+- An agent hears who answered it by name.
+- The menu lists a machine once, and **I'm stepping away** lists your sessions by name.
+- Projects on Azure DevOps are named the same whether they were cloned over SSH or HTTPS.
+
 ## v0.22.0 — 2026-12-25
 
 [Full notes](docs/releases/v0.22.0.md)

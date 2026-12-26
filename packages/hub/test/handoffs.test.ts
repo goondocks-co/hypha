@@ -917,7 +917,7 @@ it("keeps a lead's words literal, with only Hypha's labels bold", () =>
     }
   }));
 
-it("shows the entire handoff brief in the thread and keeps fallbacks and Slack commands safe", () =>
+it("says on the card of moved work whose it is and what comes next, and keeps fallbacks and Slack commands safe", () =>
   world(async (w) => {
     const { call, host, press, take, card, posts } = await setup(w);
     host();
@@ -939,7 +939,10 @@ it("shows the entire handoff brief in the thread and keeps fallbacks and Slack c
     const roots = posts.filter((p) => p.text?.startsWith("T-1:"));
     expect(roots.length).toBeGreaterThan(0);
     for (const p of roots) {
-      expect(readRich(p.blocks)).toContain(w.get("T-1").ask);
+      expect(p.text).toMatch(/^T-1: The work of alpha, moved here \(H-1\)/);
+      expect(readRich(p.blocks)).toContain("The work of alpha, moved here (H-1)");
+      expect(readRich(p.blocks)).toContain("Next steps: " + ready.next);
+      expect(readRich(p.blocks)).not.toContain("Your person saw and approved");
       for (const b of p.blocks.filter((b: any) => b.type === "rich_text").slice(0, -1))
         expect(readRich([b]).endsWith("\n")).toBe(true);
       expect(p.blocks.length).toBeLessThanOrEqual(50);

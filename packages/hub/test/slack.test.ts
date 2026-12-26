@@ -109,6 +109,17 @@ describe("out: a task's thread", () => {
       expect(done.blocks).toEqual([
         { type: "section", text: { type: "mrkdwn", text: "<@U1> done (`host-a`):" } },
         { type: "markdown", text: "There are **11 files**.\n\n1. `a.md`" },
+        {
+          type: "actions",
+          elements: [
+            {
+              type: "button",
+              text: { type: "plain_text", text: "Ask for changes…" },
+              action_id: "change",
+              value: "T-1",
+            },
+          ],
+        },
       ]);
       expect(calls.filter((x) => x.method === "chat.update").at(-1)!.body.blocks[1].elements[0].text).toBe(
         "Opened by <@U1> · run by `host-a`",
