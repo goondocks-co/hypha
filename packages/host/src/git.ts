@@ -1050,9 +1050,9 @@ export async function pullRequest(w: Work): Promise<boolean> {
   if (!at) return false;
   // GitHub takes some seconds to show there what was pushed to a pull request's branch.
   for (let tries = 1; ; tries++) {
-    const open = await tryGit(w.hostGit, ["ls-remote", "origin", "refs/pull/*/head"], 60_000);
-    if (open.split("\n").some((l) => l.startsWith(at))) return true;
-    if (!open || tries === 5) return false;
+    const open = await git(w.hostGit, ["ls-remote", "origin", "refs/pull/*/head"], 60_000).catch(() => null);
+    if (open?.split("\n").some((l) => l.startsWith(at))) return true;
+    if (open === null || tries === 5) return false;
     await Bun.sleep(2_000);
   }
 }

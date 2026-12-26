@@ -1928,10 +1928,10 @@ async function runTurns(
     // What the lead says, and beside it what this host could see for itself.
     // The pull request's address is said once, by the host, which knows whether it is open.
     const summary = said.pullRequest
-      ? said.summary.replace(/^\s*\**PR:\**\s*https?:\/\/\S+\s*$/gim, "").trim()
-      : said.summary;
+      ? said.summary.replace(/^\s*\**PR:\**\s*https?:\/\/\S+\s*$/gim, "").trim() || "Done."
+      : said.summary || last.text;
     return {
-      outcome: await finish("completed", summary || last.text, async () => {
+      outcome: await finish("completed", summary, async () => {
         let checked = await landed();
         if (said.pullRequest)
           checked += `\nPull request: ${said.pullRequest}${(await pullRequest(work)) ? "" : " (this host could not confirm that it is open from the branch as it is now)"}`;

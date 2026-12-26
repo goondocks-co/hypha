@@ -42,13 +42,18 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+        # `tested` below leaves the name. One from a fork is not taken: its author decides what the checks are there.
         run: |
           set -euo pipefail
           TREE=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.tree.sha)
           [ -n "$TREE" ]
-          RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?status=success&per_page=50" |
-            jq -r --arg tree "$TREE" '[.workflow_runs[] | select(.head_commit.tree_id == $tree)][0].html_url // ""')
-          if [ -n "$RUN" ]; then echo "before=true" >> "$GITHUB_OUTPUT"; echo "These files passed in $RUN" >> "$GITHUB_STEP_SUMMARY"; fi
+          RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$TREE" --jq '[.artifacts[]
+            | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)
+            | .workflow_run.id][0] // ""')
+          if [ -n "$RUN" ]; then
+            echo "before=true" >> "$GITHUB_OUTPUT"
+            echo "These files passed in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   # The branch rules on main name this job's two legs and `lint`: renaming one means changing them too.
   test:
@@ -253,3 +258,24 @@ jobs:
         with: { bun-version-file: package.json }
       - run: bun install --frozen-lockfile
       - run: bun audit --audit-level=high
+
+  # All of it passed: remembered by the files that were tested, which for a pull request are those it gives main.
+  tested:
+    needs: [test, windows, stops, walks, lint, audit]
+    if: >-
+      ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+      && !contains(needs.*.result, 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v7
+      - id: tree
+        run: |
+          echo "sha=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          date -u > tested.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tested-${{ steps.tree.outputs.sha }}
+          path: tested.txt
+          retention-days: 14
+          overwrite: true
