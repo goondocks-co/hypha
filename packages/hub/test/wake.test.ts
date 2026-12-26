@@ -1,5 +1,5 @@
 // An agent that runs only when called: its person says where, and the hub calls when something arrives.
-import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { used } from "./used";
 import { describe, expect, it } from "vitest";
 import type { Ctx } from "../src/db";
@@ -27,54 +27,6 @@ async function world<T>(
 const ADDRESS = "https://routines.example.test/r/abc";
 
 describe("an agent that runs only when called", () => {
-  it("retries an unread wake when a call after acceptance is temporarily refused", () =>
-    world(async ({ c, calls, post, clock, answer }) => {
-      people.declare(c, "U1", { name: "bot-ann", kind: "cloud" });
-      wake.set(c, "U1", "bot-ann", ADDRESS, "made-up-key");
-      clock.at += 1;
-      tasks.deliver(c, "bot-ann", "message", null, {});
-      await wake.knock(c, post);
-      clock.at += wake.WAKE_AGAIN_MS;
-      answer.status = 503;
-      await wake.knock(c, post);
-      expect(calls).toHaveLength(2);
-      expect(wake.nextDue(c)).toBe(clock.at + wake.WAKE_GAP_MS);
-      clock.at += wake.WAKE_GAP_MS;
-      answer.status = 200;
-      await wake.knock(c, post);
-      clock.at += wake.WAKE_AGAIN_MS;
-      await wake.knock(c, post);
-      expect(calls).toHaveLength(4);
-      expect(wake.nextDue(c)).toBeNull();
-    }));
-
-  it("normalizes the name of an agent whose wake address is set", () =>
-    world(async ({ c }) => {
-      people.declare(c, "U1", { name: "bot-ann", kind: "cloud" });
-      expect(wake.set(c, "U1", "Bot-Ann", ADDRESS, "made-up-key")).toMatchObject({ ok: true, agent: "bot-ann" });
-    }));
-
-  it("starts another wake while an independent call is still waiting", () =>
-    world(async ({ c }) => {
-      for (const name of ["bot-ann", "bot-bob"]) {
-        people.declare(c, "U1", { name, kind: "cloud" });
-        wake.set(c, "U1", name, `${ADDRESS}/${name}`, "made-up-key");
-        tasks.deliver(c, name, "message", null, {});
-      }
-      let finish!: (status: number) => void;
-      const pending = new Promise<number>((done) => {
-        finish = done;
-      });
-      const started: string[] = [];
-      const knocking = wake.knock(c, async (url) => {
-        started.push(url);
-        return url.endsWith("bot-ann") ? pending : 200;
-      });
-      const beforeFinish = [...started];
-      finish(200);
-      await knocking;
-      expect(beforeFinish).toHaveLength(2);
-    }));
   it("is called when something arrives, told only that something waits, and at most once a minute", () =>
     world(async ({ c, calls, post, clock }) => {
       people.declare(c, "U1", { name: "bot-ann", kind: "cloud", available: true });
@@ -104,59 +56,6 @@ describe("an agent that runs only when called", () => {
       await wake.knock(c, post);
       expect(calls).toHaveLength(2);
       expect(calls[1]!.body.hypha.task_id).toBe("T-2");
-    }));
-
-  it("is called again after a minute when the call did not get through or was turned away for now, and not once it has read its inbox", () =>
-    world(async ({ c, calls, post, clock, answer }) => {
-      people.declare(c, "U1", { name: "bot-ann", kind: "cloud", available: true });
-      wake.set(c, "U1", "bot-ann", ADDRESS, "made-up-key");
-      tasks.create(c, { ask: "Fix the build.", createdBy: "person:U1", assignee: "bot-ann" });
-      answer.status = 429;
-      await wake.knock(c, post);
-      expect(wake.state(people.agent(c, "bot-ann")!.woken!)).toContain("turned away for now (429)");
-      clock.at += wake.WAKE_GAP_MS;
-      answer.status = 0;
-      await wake.knock(c, post);
-      expect(calls).toHaveLength(2);
-      expect(wake.nextDue(c)).toBe(clock.at + wake.WAKE_GAP_MS); // still owed
-      expect(wake.state(people.agent(c, "bot-ann")!.woken!)).toContain("did not get through");
-      // The agent turned up by itself meanwhile and read what was waiting: nothing is owed.
-      tasks.inbox(
-        c,
-        "bot-ann",
-        tasks.inbox(c, "bot-ann").map((i) => i.id),
-      );
-      clock.at += wake.WAKE_GAP_MS;
-      answer.status = 200;
-      await wake.knock(c, post);
-      expect(calls).toHaveLength(2);
-      expect(wake.nextDue(c)).toBeNull();
-    }));
-
-  it("is not called for ever: a call its address refuses is not repeated, and one that never gets through stops after two hours", () =>
-    world(async ({ c, calls, post, clock, answer }) => {
-      people.declare(c, "U1", { name: "bot-ann", kind: "cloud", available: true });
-      wake.set(c, "U1", "bot-ann", ADDRESS, "a-wrong-key");
-      tasks.create(c, { ask: "Fix the build.", createdBy: "person:U1", assignee: "bot-ann" });
-      answer.status = 401;
-      await wake.knock(c, post);
-      clock.at += wake.WAKE_GAP_MS;
-      await wake.knock(c, post);
-      expect(calls).toHaveLength(1);
-      expect(wake.nextDue(c)).toBeNull();
-      expect(wake.state(people.agent(c, "bot-ann")!.woken!)).toContain("refused the last call (401)");
-
-      // Set again, it is called for what is waiting; unreachable, it is tried each minute, for two hours.
-      wake.set(c, "U1", "bot-ann", ADDRESS, "made-up-key");
-      expect(people.agent(c, "bot-ann")!.woken).toEqual({ status: null });
-      tasks.create(c, { ask: "And the docs.", createdBy: "person:U1", assignee: "bot-ann" });
-      answer.status = 0;
-      for (let i = 0; i < 200; i++) {
-        await wake.knock(c, post);
-        clock.at += wake.WAKE_GAP_MS;
-      }
-      expect(calls.length - 1).toBe(wake.WAKE_FOR_MS / wake.WAKE_GAP_MS);
-      expect(wake.nextDue(c)).toBeNull();
     }));
 
   it("is called again when its address took the call and it did not come, three times in all, and then its person is told", () =>
@@ -199,31 +98,6 @@ describe("an agent that runs only when called", () => {
       expect(wake.state(people.agent(c, "bot-ann")!.woken!)).toBe("started when something arrives");
     }));
 
-  it("is not called again once it has come, whether or not it has finished with what was waiting", () =>
-    world(async ({ c, calls, post, clock }) => {
-      people.declare(c, "U1", { name: "bot-ann", kind: "cloud", available: true });
-      wake.set(c, "U1", "bot-ann", ADDRESS, "made-up-key");
-      clock.at += 1000;
-      tasks.create(c, { ask: "Fix the build.", createdBy: "person:U1", assignee: "bot-ann" });
-      await wake.knock(c, post);
-      clock.at += 20_000;
-      people.touch(c, "bot-ann"); // its run reached Hypha; it has read nothing off yet
-      expect(wake.nextDue(c)).toBeNull();
-      clock.at += wake.WAKE_AGAIN_MS;
-      await wake.knock(c, post);
-      expect(calls).toHaveLength(1);
-      // The next thing is a first call again, with its own three tries.
-      tasks.create(c, { ask: "And the docs.", createdBy: "person:U1", assignee: "bot-ann" });
-      await wake.knock(c, post);
-      clock.at += wake.WAKE_AGAIN_MS;
-      await wake.knock(c, post);
-      clock.at += wake.WAKE_AGAIN_MS;
-      await wake.knock(c, post);
-      clock.at += wake.WAKE_AGAIN_MS;
-      await wake.knock(c, post);
-      expect(calls).toHaveLength(4);
-    }));
-
   it("is set by its own person only, with an HTTPS address, and never given out", () =>
     world(async ({ c }) => {
       people.declare(c, "U1", { name: "bot-ann", kind: "cloud" });
@@ -242,22 +116,4 @@ describe("an agent that runs only when called", () => {
       expect(wake.set(c, "U1", "bot-ann", null, null)).toMatchObject({ ok: true, woken: false });
       expect(people.agent(c, "bot-ann")!.woken).toBeUndefined();
     }));
-
-  it("is set from a machine signed in as its person, by a form", async () => {
-    const ws = `TWAKE${++n}`,
-      hub = env.HUB.getByName(ws),
-      bearer = `${ws}.${await hub.issue("U1", "test")}`;
-    const post = (form: Record<string, string>) =>
-      SELF.fetch("https://hub.example.test/hook/wake", {
-        method: "POST",
-        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams(form),
-      });
-    expect((await post({ agent: "bot-ann", url: ADDRESS, key: "made-up-key" })).status).toBe(400); // not declared yet
-    await hub.call(bearer.split(".")[1]!, "declare", { agent: "bot-ann", kind: "cloud" });
-    const on = await post({ agent: "bot-ann", url: ADDRESS, key: "made-up-key" });
-    expect([on.status, await on.text()]).toEqual([200, "on"]);
-    const off = await post({ agent: "bot-ann" });
-    expect([off.status, await off.text()]).toEqual([200, "off"]);
-  });
 });

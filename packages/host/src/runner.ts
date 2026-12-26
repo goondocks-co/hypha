@@ -1926,13 +1926,15 @@ async function runTurns(
     }
 
     // What the lead says, and beside it what this host could see for itself.
+    // The pull request's address is said once, by the host, which knows whether it is open.
+    const summary = said.pullRequest
+      ? said.summary.replace(/^\s*\**PR:\**\s*https?:\/\/\S+\s*$/gim, "").trim()
+      : said.summary;
     return {
-      outcome: await finish("completed", said.summary || last.text, async () => {
+      outcome: await finish("completed", summary || last.text, async () => {
         let checked = await landed();
         if (said.pullRequest)
-          checked += (await pullRequest(work))
-            ? `\nPull request: ${said.pullRequest}`
-            : `\nThe lead gave a pull request (${said.pullRequest}); this host could not confirm one is open from the branch as it is now.`;
+          checked += `\nPull request: ${said.pullRequest}${(await pullRequest(work)) ? "" : " (this host could not confirm that it is open from the branch as it is now)"}`;
         if (said.verdict === "partial") checked += "\nThe lead says part of the ask is not done.";
         return checked;
       }),

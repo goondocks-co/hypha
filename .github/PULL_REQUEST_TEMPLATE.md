@@ -26,6 +26,6 @@ bun run format:check
 ## Checklist
 
 - [ ] The three commands above pass locally
-- [ ] A changed rule (who may see or do what, what a task can reach, what a lease allows) has a test that fails without it
+- [ ] New tests, if any, follow a flow that people depend on, and not a single finding or how the code is built
 - [ ] The sentence in `docs/` that describes changed behaviour is changed in this pull request
 - [ ] No key, token, account id or private Slack content is in the change

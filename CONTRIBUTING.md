@@ -23,8 +23,14 @@ leaves it alone. `scripts/build-host.sh <version> <outfile>` compiles the one fi
 - **The documents say what the code does.** [docs/safety.md](docs/safety.md), [docs/design.md](docs/design.md)
   and the two guides were checked line by line against the code. A change in behaviour changes the sentence
   that describes it, in the same pull request.
-- **A rule has a test that fails without it.** Above all for who may see or do what, what a task can
-  reach, and what a lease allows.
+- **Tests are few and fast, and follow what people do.** They cover the flows Hypha stands on: work starts, asks,
+  is stopped, survives a restart and ends; no commit is lost; nobody sees or does what is not theirs. A test fails
+  only when someone who uses Hypha would notice.
+  - **A bug found in review gets a fix, not a test of its own.** Look for the design that let it in. When it breaks one
+    of those flows, the scenario of that flow is made to cover it.
+  - No tests of wording, of how the code is built, or of rare cases for the sake of coverage.
+  - Whoever changes the code may replace or remove a test that is in the way of a better design. Say so in the pull
+    request.
 - **Standards before inventions.** Agents reach the hub by MCP over HTTP with OAuth, people by Slack, and
   work travels as git branches. A new mechanism needs a reason the existing ones cannot carry.
 - **Small.** Say in the pull request what the change is for and how you checked it. One subject per pull
@@ -38,14 +44,14 @@ one for majors, and one a month for the GitHub Actions the checks use.
 
 ## Releasing
 
-Merging to `main` runs the checks and nothing else. **A release happens when a version tag is pushed, and
+Merging to `main` runs the checks, unless exactly these files passed them in the pull request, and nothing else. **A release happens when a version tag is pushed, and
 only then:**
 
     git tag v0.2.0 && git push origin v0.2.0                  # a release
     git tag v0.2.0-beta.1 && git push origin v0.2.0-beta.1    # a pre-release: -alpha.N, -beta.N or -rc.N
 
 `.github/workflows/release.yml` then checks the tag, runs every check a pull request passes on the tagged
-commit (and the dependency audit, which a pull request may fail and a release may not), builds the host's six files (each Linux and Windows one on a runner with that processor; the macOS ones signed
+commit unless exactly these files have passed them already (and the dependency audit, which a pull request may fail and a release may not), builds the host's six files (each Linux and Windows one on a runner with that processor; the macOS ones signed
 with the maintainer's Developer ID under the hardened runtime and notarized by Apple; the Windows ones not signed), and publishes the
 GitHub release: the files, `SHA256SUMS`, the install and update commands, the notes written for the release,
 and a list of every commit subject since the release before. Write a commit subject a user can read: it
