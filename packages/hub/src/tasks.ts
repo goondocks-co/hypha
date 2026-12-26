@@ -308,7 +308,7 @@ export function offer(c: Ctx, t: Task, to: string, resume = t.reoffers > 0): voi
     ask: t.ask,
     resume,
     ...(t.from?.length ? { from: t.from } : {}),
-    ...(t.follows && { changes: t.follows.task }),
+    ...(t.follows && { changes: t.follows[0] }),
   });
 }
 
@@ -329,8 +329,6 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
     after = [...new Set([...from, ...(a.after ?? [])])];
   const follows = mayFollow(c, after, from, parent, project);
   if (!follows.ok) return follows;
-  // A task that changed finished work left it on the branch that work began on.
-  const starts = [...new Set(from.map((id) => get(c, id)?.follows?.first ?? id))];
   const n = Number(first(c, "SELECT v FROM meta WHERE k = 'next_task'")?.v ?? 1);
   c.sql.exec(
     "INSERT INTO meta (k, v) VALUES ('next_task', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
@@ -353,10 +351,10 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
     traceparent(parent?.traceparent ?? a.follows?.traceparent ?? a.traceparent),
     now,
     now,
-    JSON.stringify(starts),
+    JSON.stringify(from),
     JSON.stringify(after),
     follows.waits.length ? 1 : 0,
-    a.follows ? JSON.stringify({ task: a.follows.id, first: a.follows.follows?.first ?? a.follows.id }) : null,
+    a.follows ? JSON.stringify([a.follows.id, ...(a.follows.follows ?? [])]) : null,
   );
   if (a.checkpoint) c.sql.exec("UPDATE tasks SET checkpoint=? WHERE id=?", JSON.stringify(a.checkpoint), id);
   // A part opened after its handoff was closed is not waited for by anyone.
@@ -366,7 +364,7 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
   record(c, task, "created", a.createdBy, {
     assignee: task.assignee,
     parentId: task.parentId,
-    ...(task.follows && { changes: task.follows.task }),
+    ...(task.follows && { changes: task.follows[0] }),
     ...(follows.waits.length ? { waits: follows.waits } : {}),
   });
   if (task.assignee && !a.hold) offer(c, task, task.assignee, false);

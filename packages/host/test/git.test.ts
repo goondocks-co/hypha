@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   putBack,
+  begunWith,
+  bringAlong,
   emptyOld,
   GitError,
   branchOf,
@@ -45,6 +47,7 @@ const commit = (dir: string, file: string, text: string) => {
   writeFileSync(join(dir, file), text);
   sh(dir, "add", "-A");
   sh(dir, "commit", "-q", "-m", `add ${file}`);
+  return sh(dir, "rev-parse", "HEAD");
 };
 
 /** A remote (a bare repository standing in for one), and a person's checkout of it. */
@@ -70,9 +73,17 @@ describe("projects", () => {
       "/srv/git/acme/app.git",
     ])
       expect(nameOf(r)).toBe("acme/app");
-    // Azure DevOps puts a part of its own between the two.
-    expect(nameOf("https://dev.azure.test/org/My%20Team/_git/app")).toBe("My-Team/app");
-    expect(nameOf("git@ssh.dev.azure.test:v3/org/team/app")).toBe("team/app");
+    // Azure DevOps: one name for a project, however it was cloned.
+    for (const [address, name] of [
+      ["https://dev.azure.com/org/My%20Team/_git/app", "My-Team/app"],
+      ["git@ssh.dev.azure.com:v3/org/My%20Team/app", "My-Team/app"],
+      ["https://org@dev.azure.com/org/_git/app", "app/app"],
+      ["git@ssh.dev.azure.com:v3/org/app/app", "app/app"],
+      ["https://org.visualstudio.com/_git/app", "app/app"],
+      ["https://org.visualstudio.com/DefaultCollection/team/_git/app", "team/app"],
+      ["org@vs-ssh.visualstudio.com:v3/org/team/app", "team/app"],
+    ] as const)
+      expect(nameOf(address)).toBe(name);
   });
   it("finds the checkouts under a folder", async () => {
     const w = world();
@@ -863,31 +874,86 @@ describe("a task's copy", () => {
     expect(existsSync(join(three.dir, "mine.txt"))).toBe(true);
   });
 
-  it("goes on with finished work on its own branch, as that stands at the remote", async () => {
+  /** A task that changes finished work, whose branches are these, the latest first. */
+  const change = (w: ReturnType<typeof world>, task: string, branches: string[], here = false) =>
+    prepare(w.project, task, join(w.top, "tasks", task), [], undefined, undefined, undefined, {
+      branches: branches.map((x) => `hypha/${x}`),
+      here,
+    });
+  const at = (repo: string, ref: string) => sh(repo, "rev-parse", ref);
+
+  it("begins a change where finished work stands, and brings that work's branch along only once it is done", async () => {
     const w = world(),
       first = await ended(w, "T-50", "one.txt"),
-      go = (task: string, folder = task) =>
-        prepare(w.project, task, join(w.top, "tasks", folder), [], undefined, undefined, undefined, "hypha/t-50");
-    const work = await go("T-51");
-    expect(work).toMatchObject({ task: "T-51", branch: "hypha/t-50", resumed: true });
-    expect(sh(work.dir, "rev-parse", "HEAD")).toBe(first);
+      work = await change(w, "T-51", ["t-50"]);
+    expect(work).toMatchObject({ branch: "hypha/t-51", resumed: false, from: ["hypha/t-50"], baseAt: first });
+    expect(await begunWith(work)).toHaveLength(1);
     commit(work.dir, "two.txt", "2");
     await share(work);
-    expect(sh(w.remote, "rev-parse", "hypha/t-50")).toBe(sh(work.dir, "rev-parse", "HEAD"));
-    expect(sh(w.remote, "branch", "--list", "hypha/t-51")).toBe("");
-    // Its pull request is merged and the forge takes the branch away while the lead is at work: it is put back.
-    sh(w.remote, "branch", "-D", "hypha/t-50");
-    commit(work.dir, "three.txt", "3");
+    // Nobody who builds on the finished work meets half of a change.
+    expect(at(w.remote, "hypha/t-50")).toBe(first);
+    expect(await bringAlong(work)).toEqual({ moved: ["hypha/t-50"], left: [] });
+    const two = at(work.dir, "HEAD");
+    expect([at(w.remote, "hypha/t-50"), at(w.remote, "hypha/t-51")]).toEqual([two, two]);
+    expect(await bringAlong(work)).toEqual({ moved: ["hypha/t-50"], left: [] }); // asked again, nothing changes
+
+    // Somebody adds to the pull request: the next change starts from there, and may rewrite what it started from.
+    sh(w.checkout, "fetch", "-q", "origin", "hypha/t-50:review");
+    sh(w.checkout, "switch", "-q", "review");
+    const theirs = commit(w.checkout, "theirs.txt", "t");
+    sh(w.checkout, "push", "-q", "origin", "review:hypha/t-50");
+    const next = await change(w, "T-52", ["t-51", "t-50"]);
+    expect(next.baseAt).toBe(theirs);
+    sh(next.dir, "commit", "-q", "--amend", "-m", "Theirs, in better words");
+    await share(next);
+    // The older branch is behind by now, and gets there too.
+    expect(await bringAlong(next)).toEqual({ moved: ["hypha/t-50", "hypha/t-51"], left: [] });
+    expect(at(w.remote, "hypha/t-50")).toBe(at(next.dir, "HEAD"));
+  });
+
+  it("leaves finished work's branch alone when somebody moved it on meanwhile, and away once it is gone", async () => {
+    const w = world();
+    await ended(w, "T-50", "one.txt");
+    const work = await change(w, "T-51", ["t-50"]);
+    commit(work.dir, "two.txt", "2");
     await share(work);
-    expect(sh(w.remote, "rev-parse", "hypha/t-50")).toBe(sh(work.dir, "rev-parse", "HEAD"));
-    // One that somebody else has moved on is not.
-    sh(w.remote, "update-ref", "refs/heads/hypha/t-50", first);
-    commit(work.dir, "four.txt", "4");
-    await expect(share(work)).rejects.toThrow();
-    expect(sh(w.remote, "rev-parse", "hypha/t-50")).toBe(first);
-    // Gone for good, it begins at the project's default branch, under the same name.
-    sh(w.remote, "branch", "-D", "hypha/t-50");
-    expect(await go("T-52")).toMatchObject({ branch: "hypha/t-50", resumed: false, base: "main" });
+    sh(w.checkout, "fetch", "-q", "origin", "hypha/t-50:review");
+    sh(w.checkout, "switch", "-q", "review");
+    const theirs = commit(w.checkout, "theirs.txt", "t");
+    sh(w.checkout, "push", "-q", "origin", "review:hypha/t-50");
+    expect(await bringAlong(work)).toEqual({ moved: [], left: ["hypha/t-50"] });
+    expect(at(w.remote, "hypha/t-50")).toBe(theirs);
+    // The next change has both: what it does not start from is there to be merged.
+    const next = await change(w, "T-52", ["t-51", "t-50"]);
+    expect(next.from).toEqual(["hypha/t-51", "hypha/t-50"]);
+    sh(next.dir, "merge", "-q", "--no-edit", "origin/hypha/t-50");
+    await share(next);
+    expect(await bringAlong(next)).toEqual({ moved: ["hypha/t-50", "hypha/t-51"], left: [] });
+
+    const last = await change(w, "T-53", ["t-52", "t-51", "t-50"]);
+    commit(last.dir, "three.txt", "3");
+    await share(last);
+    for (const b of ["t-52", "t-51", "t-50"]) sh(w.remote, "branch", "-D", `hypha/${b}`);
+    expect(await bringAlong(last)).toEqual({ moved: [], left: [] });
+    expect(sh(w.remote, "branch", "--list", "hypha/*").trim()).toBe("hypha/t-53");
+    // With none left it begins at the project's default branch.
+    sh(w.remote, "branch", "-D", "hypha/t-53");
+    expect(await change(w, "T-54", ["t-53", "t-52"])).toMatchObject({ from: [], base: "main" });
+  });
+
+  it("starts from commits that only this machine has, and says so where they are missing", async () => {
+    const w = world();
+    await ended(w, "T-50", "one.txt");
+    const work = await change(w, "T-51", ["t-50"]);
+    commit(work.dir, "early.txt", "e");
+    await share(work);
+    commit(work.dir, "late.txt", "l"); // refused at the remote, and handed to the checkout
+    await collect(work);
+    expect(await handBack(w.project, work)).toBe(true);
+    const next = await change(w, "T-52", ["t-51", "t-50"], true);
+    expect(next.baseAt).toBe(at(work.dir, "HEAD"));
+    sh(w.checkout, "branch", "-D", "hypha/t-51");
+    await expect(change(w, "T-53", ["t-51", "t-50"], true)).rejects.toThrow("could not push");
   });
 
   it("does not run what the lead's copy tells git to run", async () => {
@@ -1031,41 +1097,44 @@ describe("clearing up", () => {
     expect(heads(t.remote)).toEqual(["main"]);
   });
 
-  it("never takes finished work's branch away for a change to it that was stopped, or while one is at work", async () => {
+  it("clears up finished work and its changes as it does any other", async () => {
     const t = await done("T-38"),
-      week = 8 * 86_400_000;
-    // The change went on with that branch, on this same machine, and was stopped.
-    const work = await prepare(
-      t.project,
-      "T-39",
-      join(t.top, "tasks", "T-39"),
-      [],
-      undefined,
-      undefined,
-      undefined,
-      "hypha/t-38",
-    );
-    commit(work.dir, "more.txt", "y\n");
-    await share(work);
-    remember(t.ledger, t.project, work);
-    const look = (changing: boolean) =>
+      week = 8 * 86_400_000,
+      change = async (task: string, file: string) => {
+        const work = await prepare(t.project, task, join(t.top, "tasks", task), [], undefined, undefined, undefined, {
+          branches: ["hypha/t-38"],
+          here: false,
+        });
+        commit(work.dir, file, "y\n");
+        await share(work);
+        return work;
+      };
+    const look = () =>
       sweep(t.ledger, {
         stateOf: async (task) => ({
           state: task === "T-39" ? "canceled" : "completed",
           updatedAt: Date.now() - week,
-          changing,
         }),
         running: () => false,
         keepMs: 7 * 86_400_000,
         scratch: join(t.top, "sweep"),
       });
-    expect(await look(false)).toEqual([]);
+    // One that was stopped goes, and takes nothing of the finished work with it.
+    remember(t.ledger, t.project, await change("T-39", "no.txt"));
+    expect((await look()).map((x) => [x.task, x.branches, x.why])).toEqual([["T-39", ["hypha/t-39"], "expired"]]);
     expect(heads(t.remote)).toContain("hypha/t-38");
+    // One that is done answers for the branch it brought along, which goes once all of it is merged.
+    const work = await change("T-40", "more.txt");
+    await bringAlong(work);
+    remember(t.ledger, t.project, work);
+    expect(await look()).toEqual([]);
     commit(t.checkout, "feature.txt", "x\n");
     commit(t.checkout, "more.txt", "y\n");
     sh(t.checkout, "push", "-q", "origin", "main");
-    expect(await look(true)).toEqual([]);
-    expect((await look(false)).map((x) => [x.task, x.branches[0], x.why])).toEqual([["T-39", "hypha/t-38", "merged"]]);
+    expect((await look()).map((x) => [x.task, x.branches.sort()])).toEqual([
+      ["T-40", ["hypha/t-38", "hypha/t-40"]],
+      ["T-38", ["hypha/t-38.helper"]],
+    ]);
     expect(heads(t.remote)).toEqual(["main"]);
   });
 

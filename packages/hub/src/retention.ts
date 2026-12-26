@@ -56,12 +56,16 @@ function dropHandoffs(c: Ctx, cutoff: number, projectingThread: string | null): 
 }
 
 function dropTasks(c: Ctx, cutoff: number, projectingThread: string | null): boolean {
+  // Finished work that was changed since is kept with the last change: whose it is, and what it was, stand there.
   // A Slack send can be suspended on the network. Let it finish updating this thread's delivery state first.
   const candidates = rows(
     c,
     `SELECT id FROM tasks WHERE state IN (${TERMINAL}) AND updated_at < ?
     AND NOT EXISTS (SELECT 1 FROM handoffs WHERE task=tasks.context_id AND moved IS NOT NULL AND closed IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM tasks later WHERE later.context_id=tasks.context_id AND later.follows IS NOT NULL
+      AND (later.updated_at >= ? OR later.state NOT IN (${TERMINAL})))
     AND context_id IS NOT ? ORDER BY updated_at, id LIMIT ${BATCH}`,
+    cutoff,
     cutoff,
     projectingThread,
   );

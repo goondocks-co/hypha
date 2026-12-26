@@ -1,6 +1,7 @@
-// Asking for changes to finished work. The work goes on in its own thread and on its own branch, as a new task:
+// Asking for changes to finished work. The work goes on in its own thread, as a new task that starts from what was done:
 // a task that ended stays as it ended.
 import { isTerminal, ON_THIS_HOST, type Result, type Task } from "@hypha/protocol";
+import * as channels from "./channels";
 import * as conversations from "./conversations";
 import type { Ctx } from "./db";
 import * as people from "./people";
@@ -50,7 +51,11 @@ export function ask(c: Ctx, person: string, id: string, text: string): Result<{ 
     project: before.project,
     follows: before,
   };
-  if (name && !(had?.kind === "host" || pools.of(c, name))) {
+  if (channels.isChannel(before.channel) && !channels.inChannel(c, before.channel, person))
+    return no("not_yours", "Slack did not confirm that you are still in the channel of this work.");
+  // Only a host says which session of its harness a task was worked on in. It may have been taken off the list since.
+  const hosted = had ? had.kind === "host" || !!pools.of(c, had.name) : !!before.session;
+  if (name && !hosted) {
     if (!had || !conversations.reachable(had))
       return no(
         "no_host",
@@ -65,5 +70,5 @@ export function ask(c: Ctx, person: string, id: string, text: string): Result<{ 
   const able = routing.candidates(c, { person, channel: before.channel, changes: true }, before.project, []);
   // The machine that did it before knows it best. One that is away is waited for only when nobody else can go on.
   const same = only || !able.length || able.some((x) => x.host.name === name);
-  return routing.open(c, { ...more, assignee: same ? name : null });
+  return routing.open(c, { ...more, assignee: same && had ? name : null });
 }

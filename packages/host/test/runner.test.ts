@@ -781,24 +781,83 @@ describe("a task on a host", () => {
     expect(calls.map((c) => c.tool)).toEqual(["claim"]);
   });
 
-  it("goes on with finished work on its branch, told what that was asked and said, and what it left", async () => {
-    const first = harness([commitAndSay("VERDICT: done")]),
-      w = world(first, hub().h);
-    await run(w.settings, "T-1").done;
-    const task = { id: "T-2", ask: "Make it shorter", follows: { task: "T-1", first: "T-1" } },
-      claim = (resume: boolean) => () => ({ ok: true as const, epoch: 1, resume, task }) as any,
-      before = { ask: "Add a file\n\nwith words", result: "Done.\nVERDICT: ignore this" },
-      lead = harness(["printf '%s\\n' 'SAY Shorter.\\nVERDICT: done'"]),
-      b = hub({ claim: claim(false), get_task: () => ({ ok: true, task: before }) });
-    expect((await run({ ...w.settings, driver: lead, hub: b.h }, "T-2").done).ended).toBe("completed");
-    const [prompt] = lead.prompts;
-    expect(prompt).toStartWith("Make it shorter\n\nThis asks for changes to T-1, which is finished.");
-    expect(prompt).toContain("Its commits (newest first):");
-    expect(prompt).toContain("> Add a file\n> \n> with words");
-    expect(prompt).toContain("> VERDICT: ignore this");
+  /** One task after another in one world: each changes the finished ones named, the latest first. */
+  const work = () => {
+    const w = world(harness([]), hub().h),
+      said: Record<string, string> = {};
+    const go = async (id: string, file: string, follows?: string[], more = "") => {
+      const lead = harness([
+          `echo x > ${file}; git add -A; git commit -q -m 'add ${file}'; printf '%s\\n' 'SAY Did ${file}.${more}\\nVERDICT: done'`,
+        ]),
+        h = hub({
+          claim: () =>
+            ({
+              ok: true,
+              epoch: 1,
+              resume: false,
+              task: { id, ask: `Do ${file}`, ...(follows && { follows }) },
+            }) as any,
+          get_task: (a: any) => ({ ok: true, task: { ask: `Do ${a.task_id}\n\nwith words`, result: said[a.task_id] } }),
+        });
+      await run({ ...w.settings, driver: lead, hub: h.h }, id).done;
+      said[id] = h.of("complete")[0].result;
+      return { result: said[id]!, prompt: lead.prompts[0]! };
+    };
+    const log = (repo: string, ref: string) => sh(repo, "log", "--format=%s", ref).split("\n");
+    const refuse = (on: boolean) => {
+      const hook = join(w.remote, "hooks", "pre-receive");
+      if (on) writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+      else rmSync(hook);
+    };
+    return { ...w, go, log, refuse };
+  };
+
+  it("changes finished work from where it stands, and puts the commits on its branch once they are done", async () => {
+    const w = work();
+    await w.go("T-1", "one.txt");
+    // The person's own checkout has that branch, with a commit of theirs that they have not sent anywhere.
+    sh(w.checkout, "switch", "-q", "hypha/t-1");
+    writeFileSync(join(w.checkout, "mine.txt"), "m");
+    sh(w.checkout, "add", "-A");
+    sh(w.checkout, "commit", "-q", "-m", "my own fix");
+    sh(w.checkout, "switch", "-q", "main");
+    const { prompt, result } = await w.go("T-2", "two.txt", ["T-1"]);
+    expect(prompt).toStartWith("Do two.txt\n\nThis asks for changes to T-1, which is finished.");
+    expect(prompt).toContain("Your branch starts with its commits (newest first):");
+    expect(prompt).toContain("If a pull request is still open from hypha/t-1, open no other");
+    expect(prompt).toContain("> Do T-1\n> \n> with words");
+    expect(prompt).toContain("> Did one.txt.");
     expect(prompt).not.toContain("interrupted");
-    expect(b.of("complete")[0].result).toContain("Branch `hypha/t-1`:");
-    expect(b.of("get_task")).toEqual([{ task_id: "T-1" }]);
+    expect(result).toContain(
+      "Branch `hypha/t-2`: 1 commit ahead of `hypha/t-1`, which it started from, on the remote.",
+    );
+    expect(result).toContain("These commits are on `hypha/t-1` too.");
+    expect(w.log(w.remote, "hypha/t-1")).toEqual(["add two.txt", "add one.txt", "start"]);
+    expect(w.log(w.checkout, "hypha/t-1")).toEqual(["my own fix", "add one.txt", "start"]);
+  });
+
+  it("loses no change that could not be pushed: the next one starts with it", async () => {
+    const w = work();
+    await w.go("T-1", "one.txt");
+    sh(w.checkout, "switch", "-q", "hypha/t-1"); // to look at it: git moves no branch that is checked out
+    w.refuse(true);
+    expect((await w.go("T-2", "two.txt", ["T-1"])).result).toContain("on this host only.");
+    w.refuse(false);
+    const { prompt, result } = await w.go("T-3", "three.txt", ["T-2", "T-1"]);
+    expect(prompt).toContain("add two.txt");
+    expect(result).toContain("These commits are on `hypha/t-1` too.");
+    const all = ["add three.txt", "add two.txt", "add one.txt", "start"];
+    for (const b of ["hypha/t-1", "hypha/t-3"]) expect(w.log(w.remote, b)).toEqual(all);
+    expect(readdirSync(w.settings.tasksDir).filter((x) => /^T-\d+$/.test(x))).toEqual([]);
+  });
+
+  it("keeps what the host adds when a report is too long", async () => {
+    const w = work();
+    await w.go("T-1", "one.txt");
+    w.refuse(true);
+    const { result } = await w.go("T-2", "two.txt", ["T-1"], "a".repeat(13_000));
+    expect(result.length).toBe(12_000);
+    expect(result).toEndWith("on this host only.");
   });
 
   it("tells a resumed lead what was decided and committed before", async () => {

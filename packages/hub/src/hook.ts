@@ -43,7 +43,7 @@ export function words(i: InboxItem): string {
           ? ` It builds on other tasks' work: start its branch from ${from[0]}${from.length > 1 ? ` and merge ${from.slice(1).join(", ")} into it` : ""}.`
           : "";
       const changes = b.changes
-        ? ` It asks for changes to ${b.changes}, which is finished: read that with get_task, and go on with the same work on the branch it is on.`
+        ? ` It asks for changes to ${b.changes}, which is finished: read that with get_task, and go on with the same work.`
         : "";
       return `You are offered ${i.taskId}${b.resume ? ", which someone began and could not finish" : ""}.${changes || builds} Take it with claim, or say no with decline and the reason:\n${quoted(b.ask)}`;
     }

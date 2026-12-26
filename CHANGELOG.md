@@ -11,8 +11,8 @@ release they lead to.
 
 [Full notes](docs/releases/v0.23.0.md)
 
-- **Ask for changes…** stands under a finished result. Say what should change, and the work goes on in the same thread
-  and on the same branch, by the same session or host when it can. **Open pull request** stands beside it.
+- **Ask for changes…** stands under a finished result. Say what should change, and the work goes on in the same thread,
+  by the same session or host when it can. An open pull request gets the new commits. **Open pull request** stands beside it.
 - **Hand to Hypha**, in the menu of any message in Slack, opens the form to start work with that message's words in it.
   An app you already have needs its manifest pasted once more for this.
 - A host claims work at once after it starts. Before, a new task could wait until the host had looked at all its
@@ -20,7 +20,8 @@ release they lead to.
 - The card of moved work says whose work it is and what comes next, not the whole instruction for the agent.
 - An agent hears who answered it by name.
 - The menu lists a machine once, and **I'm stepping away** lists your sessions by name.
-- Projects on Azure DevOps are named the same whether they were cloned over SSH or HTTPS.
+- A project on Azure DevOps has one name, `project/repository`, whether it was cloned over SSH or HTTPS. It was
+  `_git/repository` over HTTPS: attach it to its channels again under the new name.
 
 ## v0.22.0 — 2026-12-25
 

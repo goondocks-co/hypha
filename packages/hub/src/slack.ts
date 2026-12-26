@@ -2,7 +2,7 @@
 //  out: what happened to a task is shown in its thread, from the event log, in order, each event once;
 //  in:  what a person says to Hypha (a mention, a reply in a task's thread, a command, a button) becomes a
 //       call on the core. Agents never read Slack; they get inbox items.
-import { branchFor, hex, isTerminal, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
+import { hex, isTerminal, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
 import { cut, richText, escape, typed, when } from "./slack-text";
@@ -217,7 +217,7 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
   switch (e.type) {
     // A first task has its card. One opened under it gets a line, which says what it is held back for, if anything.
     case "created":
-      if (t.follows) return said(`${sub}${who(e.actor)} asks for changes to ${t.follows.task}:`, t.ask, 2800, true);
+      if (t.follows) return said(`${sub}${who(e.actor)} asks for changes to ${t.follows[0]}:`, t.ask, 2800, true);
       return child
         ? said(
             `${sub}opened by ${who(e.actor)}${t.assignee ? ` for \`${t.assignee}\`` : ""}${Array.isArray(d.waits) && d.waits.length ? `, to be offered once ${tasks.listed(d.waits)} ${are(d.waits)} completed` : ""}:`,
@@ -231,14 +231,10 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
         text: `${sub}${tasks.listed(after)} ${are(after)} completed: ${d.gate ? `this is offered to \`${d.gate}\` once its owner has said yes` : d.assignee ? `offered to \`${d.assignee}\`` : "this can be taken now"}.`,
       };
     }
-    case "claimed": {
-      // A machine works on the branch that Hypha names. A session has whatever branch it chose.
-      const host = people.agent(c, e.actor.slice("agent:".length))?.kind === "host";
-      const again = `picked this up again${host && t.project ? ` on \`${branchFor(t)}\`` : ""}`;
+    case "claimed":
       return {
-        text: `${sub}${who(e.actor)} ${d.resume ? "picked this up where it was left" : t.follows ? again : "took this"}.`,
+        text: `${sub}${who(e.actor)} ${d.resume ? "picked this up where it was left" : t.follows ? "picked this up again" : "took this"}.`,
       };
-    }
     case "post":
       return d.kind === "usage" ? null : said(`${sub}${who(e.actor)}:`, String(d.text), 2900, !!t.checkpoint);
     case "message":

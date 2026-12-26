@@ -6,6 +6,7 @@ import type { Ctx } from "../src/db";
 import * as forms from "../src/forms";
 import { words } from "../src/hook";
 import * as people from "../src/people";
+import * as retention from "../src/retention";
 import * as routing from "../src/routing";
 import * as slack from "../src/slack";
 import * as tasks from "../src/tasks";
@@ -69,7 +70,7 @@ const buttons = (post: any) =>
   (post.blocks ?? []).filter((b: any) => b.type === "actions").flatMap((b: any) => b.elements);
 
 describe("Ask for changes", () => {
-  it("goes on in the same thread and on the same branch, and tells the person when it has ended", () =>
+  it("goes on in the same thread, and tells the person when it has ended", () =>
     world(async (c) => {
       const { posts, send } = window();
       host(c, "studio");
@@ -93,14 +94,14 @@ describe("Ask for changes", () => {
         assignee: "studio",
         project: APP,
         createdBy: "person:U1",
-        follows: { task: id, first: id },
+        follows: [id],
       });
       expect(tasks.inbox(c, "studio").at(-1)).toMatchObject({ kind: "offer", taskId: "T-2", body: { changes: id } });
       const { epoch } = routing.claim(c, "T-2", "studio") as any;
       await slack.project(c, send);
       const said = posts.map((p) => p.text);
       expect(said).toContain("*T-2* <@U1> asks for changes to T-1: Handle &lt;@U2&gt; too");
-      expect(said.at(-1)).toBe("*T-2* `studio` picked this up again on `hypha/t-1`.");
+      expect(said.at(-1)).toBe("*T-2* `studio` picked this up again.");
       expect(new Set(posts.slice(1).map((p) => p.thread_ts))).toEqual(new Set([posts[0].ts]));
       // The card at the top says so, and its button stops the changes: the first work has ended.
       expect(JSON.stringify(posts[0].blocks)).toContain("changes in *T-2*: being worked on");
@@ -110,9 +111,9 @@ describe("Ask for changes", () => {
       await slack.project(c, send);
       expect(posts.at(-1).text).toMatch(/^<@U1> \*T-2\* done/);
       expect(JSON.stringify(posts[0].blocks)).toContain("changes in *T-2*: done");
-      // Any result in the thread leads on from where the work stands now, on the branch it began on.
+      // Any result in the thread leads on from where the work stands now.
       expect(change(c, id)).toBeNull();
-      expect(tasks.get(c, "T-3")!.follows).toEqual({ task: "T-2", first: id });
+      expect(tasks.get(c, "T-3")!.follows).toEqual(["T-2", id]);
     }));
 
   it("is one at a time, and only for whoever the work is for", () =>
@@ -128,7 +129,7 @@ describe("Ask for changes", () => {
       // One that failed leaves the work as it was: the next goes on from what was finished.
       end(c, "T-2", "No.", "failed");
       expect(change(c, id)).toBeNull();
-      expect(tasks.get(c, "T-3")!.follows).toEqual({ task: id, first: id });
+      expect(tasks.get(c, "T-3")!.follows).toEqual([id]);
     }));
 
   it("goes to another machine when the first is away, unless only that one has the commits", () =>
@@ -145,6 +146,15 @@ describe("Ask for changes", () => {
       expect(tasks.get(c, "T-3")!.assignee).toBe("tower");
       expect(change(c, kept)).toBeNull();
       expect(tasks.get(c, "T-4")!.assignee).toBe("studio");
+      // One that was taken off the list was a host all the same: its work can go on elsewhere.
+      const { epoch } = routing.claim(c, "T-3", "tower") as any;
+      tasks.session(c, "T-3", "tower", epoch, JSON.stringify({ harness: "claude", id: "s1" }));
+      tasks.complete(c, "T-3", "tower", epoch, "completed", "Done.");
+      host(c, "studio");
+      people.forget(c, "U1", ["tower"], (name) => people.agent(c, name));
+      expect(people.agent(c, "tower")).toBeUndefined();
+      expect(change(c, pushed)).toBeNull();
+      expect(tasks.get(c, "T-5")).toMatchObject({ assignee: "studio", follows: ["T-3", pushed] });
       // An offer to a program that would begin a branch of its own is refused, whoever makes it.
       expect(
         routing.open(c, {
@@ -172,6 +182,41 @@ describe("Ask for changes", () => {
       expect(tasks.inbox(c, "tower").filter((i) => i.taskId === "T-2")).toEqual([]);
     }));
 
+  it("is not for someone who has left the channel of the work", () =>
+    world(async (c) => {
+      channels.command(c, "U1", "C1", "project", `add ${APP}`);
+      await channels.learn(c, read, "T0", "C1", "U1");
+      host(c, "studio");
+      const id = start(c, { channel: "C1" });
+      end(c, id);
+      c.sql.exec("DELETE FROM slack_members WHERE channel = 'C1'");
+      expect(why(change(c, id))).toContain("did not confirm that you are still in the channel");
+    }));
+
+  it("keeps finished work for as long as what changed it", () =>
+    world((c, at) => {
+      host(c, "studio");
+      const day = 86_400_000,
+        id = start(c);
+      end(c, id);
+      const clear = () => {
+        c.sql.exec("DELETE FROM meta WHERE k = 'retention_due'");
+        retention.nextDue(c);
+        at.now += 3_600_000;
+        for (let i = 0; i < 5; i++, at.now += 1_000) retention.sweep(c, 30 * day, null);
+      };
+      at.now += 20 * day;
+      host(c, "studio");
+      expect(change(c, id)).toBeNull();
+      end(c, "T-2");
+      at.now += 20 * day;
+      clear();
+      expect(tasks.thread(c, id).map((t) => t.id)).toEqual([id, "T-2"]);
+      at.now += 20 * day;
+      clear();
+      expect(tasks.thread(c, id)).toEqual([]);
+    }));
+
   it("goes back to the session that did the work, and to no other", () =>
     world((c) => {
       host(c, "studio");
@@ -188,6 +233,7 @@ describe("Ask for changes", () => {
 
   it("stops and answers by a reply in the thread, as the first work did", () =>
     world(async (c) => {
+      await channels.learn(c, read, "T0", "C1", "U1");
       const { posts, send } = window();
       host(c, "studio");
       channels.command(c, "U1", "C1", "project", `add ${APP}`);

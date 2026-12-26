@@ -102,12 +102,16 @@ be of the new task's project. A host is given a task with `from` only if its car
 way (`startsFrom`); an older host is refused by name, with the command that updates it.
 
 A finished task stays finished. When its person asks for changes, the hub opens a new task that `follows` it: in the
-same thread, for the same agent when it can take it, on the branch of the task the work began as. What a host starts
-from is that branch as it now stands, and the prompt says what was asked, what was said at the end and which commits are
-there. One change is open at a time, and the next one follows the last that completed. A change that is stopped or fails
-never takes the finished work's branch with it. Work whose result stayed on one host's disk can only go on there.
-A part of other work, and work that was moved from a session, cannot be changed this way: the first belongs
-to its lead, the second goes back to the session. A host says on its card that it can do this (`changes`).
+same thread, and for the same agent when it can take it. As every task it has a branch of its own. That starts where the
+finished work's branch stands on the remote, with whatever somebody added to its pull request, and the prompt says what
+was asked, what was said at the end and which commits are there. Only when the change is completed does the host
+put its commits on the finished work's branch too, so that the open pull request shows them; if that branch has moved
+since, it is left alone and the result says so. A change that is stopped or fails so leaves the finished work as it was,
+and nobody who builds on that work meets half of a change. One change is open at a time, and the next one starts from the
+last that completed. Work whose push was refused can only go on where its commits are. A part of other work, and work
+that was moved from a session, cannot be changed this way: the first belongs to its lead, the second goes back to the
+session. A host says on its card that it can do this (`changes`). The hub keeps finished work for as long as what
+changed it.
 
 While a task waits it is `submitted` and says so (`waiting`), with its assignee already set and no offer made:
 nobody can claim it, and it is not closed for sitting untaken, because the wait is not its own. When the last

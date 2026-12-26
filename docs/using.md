@@ -51,8 +51,8 @@ request the work is on (or a note that nothing was committed).
   may see the task. Only the one word stops it. Any other reply is the answer when the agent is waiting for
   one, and otherwise is between people: no agent sees it.
 - **Ask for changes.** A result has **Open pull request**, when it names one, and **Ask for changes…**. Say what should
-  change: the work goes on in the same thread and on the same branch, from everything that was done and said. It
-  is a task of its own number, one at a time, and only the person the work was for can ask. A session goes on itself.
+  change: the work goes on in the same thread, from everything that was done and said, and when it is done an open pull
+  request gets the new commits. It is a task of its own number, one at a time, and only the person the work was for can ask. A session goes on itself.
   A host's work goes back to the same host if it can take it, and otherwise to one you may use. When nobody can, the
   form says why. The owner of a host that is not yours is asked again.
 - **Everything in flight.** `/hypha pipeline` gives the address of Board for open work, Leads for who is
