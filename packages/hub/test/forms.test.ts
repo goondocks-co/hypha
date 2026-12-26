@@ -541,11 +541,25 @@ describe("Hand to Hypha, in a message's own menu", () => {
       ];
       expect(await said({ text: "", blocks })).toBe("Deploy\nby @Ben\na < b");
       // A short text beside them is only what a notification says.
-      expect(await said({ text: "*Deploy*", blocks })).toBe("*Deploy*\n\nby @Ben\na < b");
+      expect(await said({ text: "*Deploy*", blocks })).toBe("*Deploy*\n\na < b");
       const list = ["one", "two"].map((text) => ({ type: "rich_text_section", elements: [{ type: "text", text }] }));
       const typed = [{ type: "rich_text", elements: [{ type: "rich_text_list", elements: list }] }];
       expect(await said({ text: "", blocks: typed })).toBe("one\ntwo");
+      expect(await said({ text: "app-10 is slow :pray:", attachments: [{ text: "app-1\napp-2" }] })).toBe(
+        "app-10 is slow :pray:\n\napp-1\napp-2",
+      );
       // What a person wrote stands in both, and is there once.
+      const line = [
+        { type: "text", text: "Fix search & replace " },
+        { type: "emoji", name: "pray" },
+        { type: "link", url: "https://example.test", text: "here" },
+      ];
+      expect(
+        await said({
+          text: "Fix search &amp; replace :pray:<https://example.test|here>",
+          blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: line }] }],
+        }),
+      ).toBe("Fix search & replace :pray:here (https://example.test)");
       expect(await said({ text: "• *one*\n• two", blocks: typed })).toBe("• *one*\n• two");
     }));
 });

@@ -859,6 +859,10 @@ describe("a task on a host", () => {
     w.refuse(true);
     await w.go("T-2", "two.txt", ["T-1"]);
     expect(w.log(w.checkout, "hypha/t-2")).toEqual(["start"]);
+    // Also where the person has gone on with what the checkout has.
+    writeFileSync(join(w.checkout, "mine.txt"), "m");
+    sh(w.checkout, "add", "-A");
+    sh(w.checkout, "commit", "-q", "-m", "mine");
     w.refuse(false);
     await w.go("T-3", "three.txt", ["T-2", "T-1"]);
     expect(w.log(w.remote, "hypha/t-3")).toEqual(["add three.txt", "add two.txt", "start"]);

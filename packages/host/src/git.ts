@@ -747,17 +747,22 @@ async function copy(
       local = async (b: string) => ((await has(b)) ? await git(hostGit, ["rev-parse", `refs/heads/${b}`]) : undefined),
       left = changes.here && changes.folder ? join(changes.folder, "host.git") : "";
     // The clone brought the checkout's branches: where a push was refused, that is where the commits are. The checkout
-    // does not get them while it has that branch checked out: they are in the task's folder then.
-    if (left && existsSync(left))
-      await tryGit(hostGit, [
+    // does not get them while it has that branch checked out: then the task's folder has the work as it was finished.
+    if (left && existsSync(left)) {
+      const copy = "refs/hypha/finished";
+      await git(hostGit, [
         "-c",
         "protocol.file.allow=always",
         "fetch",
         "--quiet",
         "--no-tags",
         `file://${left}`,
-        `refs/heads/${latest}:refs/heads/${latest}`,
+        `+refs/heads/${latest}:${copy}`,
       ]);
+      if (!(await within(hostGit, copy, `refs/heads/${latest}`)))
+        await git(hostGit, ["update-ref", `refs/heads/${latest}`, copy]);
+      await git(hostGit, ["update-ref", "-d", copy]);
+    }
     const kept = changes.here ? await local(latest) : undefined;
     const there = (await far(["ls-remote", "--heads", "origin", ...changes.branches.map((b) => `refs/heads/${b}`)]))
       .split("\n")

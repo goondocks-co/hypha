@@ -336,14 +336,21 @@ const shown = (blocks: unknown): string => {
 const plainly = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 /** The message in words. One an app posted may say a part of it, or everything, in blocks or in what is attached. */
 const words = (m: Message) => {
-  const all: string[] = [];
+  const all: string[] = [],
+    had = new Set<string>();
+  /** What is not there yet, line by line. */
   const add = (more: string) => {
-    const said = plainly(all.join(" "));
-    const lines = more.split("\n").filter((line) => !plainly(line) || !said.includes(plainly(line)));
-    if (lines.some((line) => plainly(line))) all.push(lines.join("\n").trim());
+    const lines = more.split("\n").filter((line) => !plainly(line) || !had.has(plainly(line)));
+    if (!lines.some(plainly)) return;
+    all.push(lines.join("\n").trim());
+    for (const line of lines) had.add(plainly(line));
   };
-  if (m.text?.trim()) all.push(m.text.trim());
-  add(shown(m.blocks));
+  const text = m.text?.trim() ?? "";
+  // Without a letter or a digit it is still what was said.
+  if (text && !plainly(text)) all.push(text);
+  add(text);
+  // Slack gives what was typed as text and as rich text both, each spelled its own way.
+  add(shown(text && Array.isArray(m.blocks) ? m.blocks.filter((b: any) => b?.type !== "rich_text") : m.blocks));
   for (const a of m.attachments ?? [])
     add([a.pretext, a.title, a.text].filter(Boolean).join("\n") || shown(a.blocks) || a.fallback || "");
   return all.join("\n\n");
