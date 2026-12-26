@@ -973,7 +973,7 @@ async function go(
       // A change that was taken up again may have been on the finished work's branch already.
       if (!n && work!.along && work!.resumed) return `\n\nThe work is ${kept}.`;
       // Where only this host has the finished work, that is still so.
-      if (!n && work!.along && !pushed) return `\n\nNothing was committed. The work it was to change is ${kept}.`;
+      if (!n && work!.from.length && !pushed) return `\n\nNothing was committed. The work it started from is ${kept}.`;
       return n
         ? `\n\nBranch \`${work!.branch}\`: ${n} commit${n === 1 ? "" : "s"} ahead of ${since}${pushed ? ", on the remote" : `, ${ON_THIS_HOST}`}.`
         : "\n\nNothing was committed.";
@@ -1327,8 +1327,8 @@ async function cleanWork(
   log: Settings["log"],
   rec: Kept,
 ): Promise<boolean> {
-  // A change that committed nothing may still hold the only copy of the work it was to change.
-  const alone = !!work.along && !!progress && !shared(work, progress);
+  // A task that committed nothing may still hold the only copy of the work it started from.
+  const alone = work.from.length > 0 && !!progress && !shared(work, progress);
   // Give the person's own checkout the branch when there is work on it.
   const handed =
     checked &&
@@ -1684,7 +1684,7 @@ async function runTurns(
   const note = (m: InboxItem, question = m.body.question) => {
     const asked = m.body.question ? `You had asked:\n${quote(String(m.body.question))}\n` : "";
     if (m.kind === "answer")
-      return `${asked}The answer to your question, from ${String(m.body.by).replace(/^person:/, "a person, ")}:\n${quote(String(m.body.text))}`;
+      return `${asked}The answer to your question, from ${m.body.name ?? String(m.body.by).replace(/^person:/, "a person, ")}:\n${quote(String(m.body.text))}`;
     if (!m.body.finishHandoff) return messageWords(m);
     return `${asked}Your own person (verified by Slack) asks you to finish:\n${quote(String(m.body.text))}${question ? "\nYour question is still unanswered. This request gives no approval. Finish with what you can do without that answer." : ""}`;
   };

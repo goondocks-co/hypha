@@ -221,6 +221,7 @@ describe("a workspace that is in use", () => {
       state.storage.sql.exec(`
         DROP INDEX tasks_following;
         ALTER TABLE tasks DROP COLUMN follows;
+        ALTER TABLE tasks DROP COLUMN claimed_by;
         ALTER TABLE slack_threads DROP COLUMN source;
         DROP TABLE handoff_news;
         DROP TABLE handoffs;
@@ -279,6 +280,7 @@ describe("words kept from before they were kept as typed", () => {
       }
       s.exec("DROP INDEX tasks_following");
       s.exec("ALTER TABLE tasks DROP COLUMN follows");
+      s.exec("ALTER TABLE tasks DROP COLUMN claimed_by");
       s.exec("ALTER TABLE slack_threads DROP COLUMN source");
       s.exec("ALTER TABLE handoffs DROP COLUMN host");
       s.exec("DELETE FROM _migrations WHERE version >= (SELECT MAX(version) - 1 FROM _migrations)");

@@ -857,7 +857,7 @@ describe("a task on a host", () => {
     w.refuse(true);
     await w.go("T-1", "one.txt");
     const { result } = await w.go("T-2", "-", ["T-1"], "", "true");
-    expect(result).toEndWith("The work it was to change is on the branch `hypha/t-2`, on this host only.");
+    expect(result).toEndWith("The work it started from is on the branch `hypha/t-2`, on this host only.");
     w.refuse(false);
     expect((await w.go("T-3", "three.txt", ["T-2", "T-1"])).prompt).toContain("add one.txt");
     expect(w.log(w.remote, "hypha/t-3")).toEqual(["add three.txt", "add one.txt", "start"]);

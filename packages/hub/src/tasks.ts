@@ -439,6 +439,10 @@ const heard = (c: Ctx, t: Task, agent: string) => {
     c.sql.exec("UPDATE tasks SET lease_expires = ? WHERE id = ?", c.now() + CLOUD_LEASE_MS, t.id);
 };
 
+/** The address of whoever claimed it last. Null: nobody has, or a hub before 0.23.0 did not write it down. */
+export const claimedBy = (c: Ctx, taskId: string) =>
+  (first(c, "SELECT claimed_by FROM tasks WHERE id = ?", taskId)?.claimed_by as string | null | undefined) ?? null;
+
 /** Who claimed it last, and since which epoch nobody else has: its claims are written down with it, and go with it. */
 export function last(c: Ctx, taskId: string): NonNullable<Task["last"]> | null {
   const claims = rows(
@@ -498,13 +502,15 @@ export function claim(
   // What was given to the run before (its lead's own access to the task) goes with that run's epoch.
   revokeForTask(c, taskId);
   c.sql.exec(
-    "UPDATE tasks SET state = 'working', question = NULL, holder = ?, assignee = ?, epoch = ?, lease_expires = ?, reoffers = reoffers + ?, updated_at = ? WHERE id = ?",
+    `UPDATE tasks SET state = 'working', question = NULL, holder = ?, assignee = ?, epoch = ?, lease_expires = ?,
+       reoffers = reoffers + ?, updated_at = ?, claimed_by = (SELECT address FROM directory WHERE name = ?) WHERE id = ?`,
     agent,
     agent,
     epoch,
     expires,
     back ? 1 : 0,
     c.now(),
+    agent,
     taskId,
   );
   const task = get(c, taskId)!;

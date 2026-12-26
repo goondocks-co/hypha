@@ -43,7 +43,10 @@ export function ask(c: Ctx, person: string, id: string, text: string): Result<{ 
   if (!now.ok) return now;
   const before = now.task,
     name = tasks.last(c, before.id)?.holder ?? before.assignee,
-    had = name ? people.agent(c, name) : undefined;
+    named = name ? people.agent(c, name) : undefined,
+    // A session may have another name by now, and its name may be another session's. A machine keeps its own.
+    address = tasks.claimedBy(c, before.id),
+    had = address && named?.kind !== "host" ? people.byAddress(c, address) : named;
   const more = {
     ask: text,
     createdBy: `person:${person}` as const,
@@ -61,12 +64,13 @@ export function ask(c: Ctx, person: string, id: string, text: string): Result<{ 
         "no_host",
         `\`${name}\` did this in a session that has ended, and only that session can go on with it.`,
       );
-    return routing.open(c, { ...more, assignee: name });
+    return routing.open(c, { ...more, assignee: had.name });
   }
-  // The host says so when its push was refused: then no other machine has the commits.
-  const only = !!before.result?.includes(`, ${ON_THIS_HOST}.`);
+  // A host says so when its push was refused: then no other machine has the commits. Nor does the hub know which project
+  // a host took for work that named none.
+  const only = !before.project || !!before.result?.includes(`, ${ON_THIS_HOST}.`);
   if (only && !had?.available)
-    return no("no_host", `The commits of ${before.id} are only on \`${name}\`, which takes no work now.`);
+    return no("no_host", `Only \`${name}\` can go on with ${before.id}, and it takes no work now.`);
   const able = routing.candidates(c, { person, channel: before.channel, changes: true }, before.project, []);
   // The machine that did it before knows it best. One that is away is waited for only when nobody else can go on.
   const same = only || !able.length || able.some((x) => x.host.name === name);

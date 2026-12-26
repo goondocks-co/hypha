@@ -125,7 +125,8 @@ export function pullRequest(t: Task): string | undefined {
   const url = t.result?.match(/^\**PR:\**\s*(https:\/\/[^\s<>|]+)/im)?.[1],
     [, project = ""] =
       url?.match(/^https:\/\/[^/]+\/(.+?)\/(?:-\/)?(?:pull|pulls|merge_requests|pull-requests)\/\d+$/) ?? [];
-  return t.project && project.toLowerCase() === t.project.toLowerCase() ? url : undefined;
+  // A project is known by the last two parts of its address: a group may stand in others.
+  return t.project && `/${project}`.toLowerCase().endsWith(`/${t.project}`.toLowerCase()) ? url : undefined;
 }
 /** What can be done with finished work, under its result. */
 function finishedButtons(t: Task): Record<string, unknown>[] {
@@ -825,8 +826,10 @@ function about(c: Ctx, t: Task, root: Task): Set<string> {
 }
 
 /** The agent a host runs for its tasks (`studio-lead`) is part of that host, and not a machine of its own. */
-const partOf = (names: Set<string>) => (a: people.Agent) =>
-  a.kind === "lead" && names.has(a.name.replace(/-lead(-\d+)?$/, ""));
+const partOf = (names: Set<string>) => (a: people.Agent) => {
+  const host = a.name.match(/^(.+)-lead(-\d+)?$/)?.[1];
+  return a.kind === "lead" && !!host && names.has(host);
+};
 
 const HOME_LIST = 15;
 const listed = (lines: string[], none: string) =>

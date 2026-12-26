@@ -57,11 +57,11 @@ export default {
           return reply ? Response.json(reply) : new Response("");
         }
         if (p.type === "message_action" && p.callback_id === HAND && p.team?.id && p.user?.id && p.channel?.id) {
-          const { ts, thread_ts, text, files, attachments } = p.message ?? {};
+          const { ts, thread_ts, text, files, blocks, attachments } = p.message ?? {};
           await env.HUB.getByName(p.team.id).slackMessage(
             p.user.id,
             p.channel.id,
-            { ts, thread_ts, text, files, attachments },
+            { ts, thread_ts, text, files, blocks, attachments },
             p.trigger_id ?? "",
             p.team.id,
           );

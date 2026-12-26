@@ -518,6 +518,28 @@ describe("Hand to Hypha, in a message's own menu", () => {
       // An alert says everything in what is attached to it.
       const alert = await hand(c, "C1", { ts: "9.0", text: "", attachments: [{ title: "Down", text: "app is down" }] });
       expect(field(alert, "text").element.initial_value).toBe("Down\napp is down");
+      const said = async (m: object) => field(await hand(c, "C1", { ts: "9.0", ...m }), "text").element.initial_value;
+      expect(
+        await said({ text: "Build failed", attachments: [{ text: "Build failed" }, { text: "no such file" }] }),
+      ).toBe("Build failed\n\nno such file");
+      const blocks = [
+        { type: "header", text: { type: "plain_text", text: "Deploy" } },
+        {
+          type: "rich_text",
+          elements: [
+            {
+              type: "rich_text_section",
+              elements: [
+                { type: "text", text: "by " },
+                { type: "user", user_id: "U2" },
+              ],
+            },
+          ],
+        },
+        { type: "section", fields: [{ type: "mrkdwn", text: "a &lt; b" }] },
+        { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "Retry" } }] },
+      ];
+      expect(await said({ text: "", blocks })).toBe("Deploy\nby @Ben\na < b");
     }));
 });
 

@@ -135,10 +135,6 @@ const waitsFor = (c: Ctx, person: string, id: string, asked: string | undefined)
     ? t
     : undefined;
 };
-const byAddress = (c: Ctx, address: string) => {
-  const name = first(c, "SELECT name FROM directory WHERE address = ?", address)?.name;
-  return name ? people.agent(c, String(name)) : undefined;
-};
 
 // ---------- Start work ----------
 
@@ -314,16 +310,36 @@ export type Message = {
   thread_ts?: string;
   text?: string;
   files?: unknown[];
-  attachments?: { pretext?: string; title?: string; text?: string; fallback?: string }[];
+  blocks?: unknown[];
+  attachments?: { pretext?: string; title?: string; text?: string; fallback?: string; blocks?: unknown[] }[];
 };
 const mentioned = (m: Message) => [...words(m).matchAll(/<@([UW][A-Z0-9]+)/g)].map((x) => x[1]!);
-/** The message in words. One an app posted may say everything in its attachments. */
-const words = (m: Message) =>
-  m.text?.trim() ||
-  (m.attachments ?? [])
-    .map((a) => [a.pretext, a.title, a.text].filter(Boolean).join("\n") || a.fallback || "")
-    .join("\n\n")
-    .trim();
+/** The words that blocks show, a line for each. What stands on a button says nothing of the message. */
+const shown = (blocks: unknown): string => {
+  const said = (x: any): string =>
+    typeof x === "string"
+      ? x
+      : Array.isArray(x)
+        ? x.map(said).join("")
+        : x?.type === "user"
+          ? `<@${x.user_id}>`
+          : x?.type === "button"
+            ? ""
+            : [x?.text ?? x?.url, x?.elements].map((y) => (y ? said(y) : "")).join("");
+  return (Array.isArray(blocks) ? blocks : [])
+    .flatMap((b: any) => [said(b), ...(Array.isArray(b?.fields) ? b.fields.map(said) : [])])
+    .filter((line) => line.trim())
+    .join("\n");
+};
+/** The message in words. One an app posted may say a part of it, or everything, in blocks or in what is attached. */
+const words = (m: Message) => {
+  const all = [m.text?.trim() || shown(m.blocks)];
+  for (const a of m.attachments ?? []) {
+    const more = [a.pretext, a.title, a.text].filter(Boolean).join("\n") || shown(a.blocks) || a.fallback || "";
+    if (more && !all.some((x) => x.includes(more))) all.push(more);
+  }
+  return all.filter(Boolean).join("\n\n").trim();
+};
 /** Who a message names, to be asked for before the form shows their names. */
 export const named = (m: Message) => [...new Set(mentioned(m))];
 /** What Slack calls the entry in a message's own menu (`callback_id` in the app's manifest). */
@@ -563,7 +579,7 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
     );
   }
   if (action === "write") {
-    const a = byAddress(c, value);
+    const a = people.byAddress(c, value);
     if (!a || a.owner !== person || !conversations.reachable(a))
       return note(
         "Message a session",
@@ -615,7 +631,7 @@ function take(c: Ctx, person: string, view: Shown): Reply {
     if (!made.ok) return wrong(`${bare(c, made.message)} Nothing was sent.`);
   }
   if (view.callback_id === "write") {
-    const a = byAddress(c, about);
+    const a = people.byAddress(c, about);
     if (!a || a.owner !== person || !conversations.reachable(a))
       return wrong("That session has ended, or no longer takes messages. Nothing was sent.");
     conversations.write(c, person, a, text);

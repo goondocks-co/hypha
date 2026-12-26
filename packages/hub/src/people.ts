@@ -268,6 +268,12 @@ export function agent(c: Ctx, name: string): Agent | undefined {
   return r && listed(c, r);
 }
 
+/** The agent at an address, whatever its name is by now. */
+export function byAddress(c: Ctx, address: string): Agent | undefined {
+  const name = first(c, "SELECT name FROM directory WHERE address = ?", address)?.name;
+  return name ? agent(c, String(name)) : undefined;
+}
+
 function listed(c: Ctx, r: Row): Agent {
   const card = JSON.parse(r.card as string);
   return {

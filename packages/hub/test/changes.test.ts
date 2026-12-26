@@ -227,7 +227,15 @@ describe("Ask for changes", () => {
       const offer = tasks.inbox(c, "web").at(-1)!;
       expect(words(offer)).toContain("It asks for changes to T-1, which is finished: read that with get_task");
       end(c, "T-2");
-      session(c, "web", false);
+      // Another session under the same name is another session. The same one under another name is the same.
+      c.sql.exec("UPDATE agents SET session = 'one' WHERE name = 'web'");
+      expect(why(change(c, id))).toContain("only that session can go on with it");
+      c.sql.exec("UPDATE agents SET name = 'docs' WHERE name = 'web'");
+      c.sql.exec("UPDATE tasks SET claimed_by = (SELECT address FROM directory WHERE name = 'docs') WHERE id = 'T-2'");
+      expect(change(c, id)).toBeNull();
+      expect(tasks.get(c, "T-3")!.assignee).toBe("docs");
+      end(c, "T-3");
+      c.sql.exec("UPDATE agents SET available = 0 WHERE name = 'docs'");
       expect(why(change(c, id))).toContain("only that session can go on with it");
     }));
 
@@ -260,10 +268,11 @@ describe("Ask for changes", () => {
     const of = (result: string, project = APP) => slack.pullRequest({ result, project } as any);
     for (const [url, project] of [
       ["https://github.com/acme/app/pull/7", APP],
-      ["https://git.example.test/group/acme/app/-/merge_requests/3", "group/acme/app"],
+      ["https://git.example.test/group/acme/app/-/merge_requests/3", APP],
     ] as const)
       expect(of(`Done.\nPR: ${url}`, project)).toBe(url);
     expect(of("PR: https://github.com/other/app/pull/7")).toBeUndefined();
+    expect(of("PR: https://github.com/notacme/app/pull/7")).toBeUndefined();
     expect(of("PR: https://github.com/acme/app/pull/7/files?x=<!here>")).toBeUndefined();
     expect(of("See https://github.com/acme/app/pull/7")).toBeUndefined();
   });
