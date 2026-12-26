@@ -97,7 +97,7 @@ there as an Ed25519 PKCS8 PEM. The matching public key in `deploy/hub/public-key
 containing base64 SPKI DER.
 The signing job refuses a missing or mismatched key. Each release includes the same `hub.bundle` carried
 by every host, its `hub.json` manifest and `hub.sig`, the signature over the manifest including its final newline.
-In `scripts/hub-manifest.ts`, map each target version in `rollbackReviewed` to the list of source versions
+In `scripts/hub-manifest.ts`, name the new version in `reviewed`, with the list of source versions
 tested for that upgrade. Use versions without the leading v. Include a source only after proving its Worker
 can still read and write data left by the target. An empty list allows fresh installs and manual review only.
 

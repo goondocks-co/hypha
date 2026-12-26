@@ -205,20 +205,23 @@ jobs:
         env:
           STOPS_STORY: ${{ matrix.story }}
 
-  # A hub, a real host process and made-up people in a stand-in for Slack: what each presses and types, and what
-  # each is shown. It starts no harness. On your own machine:
-  #   cd packages/hub && bun scripts/second-person.ts
+  # Whole flows, each from the first press in Slack to its result: a hub, real host processes, sessions through the
+  # plugin's hooks, a scripted agent, and a stand-in for Slack. No account and no model. On your own machine:
+  #   cd packages/hub && bun scripts/walks.ts          the ways work starts and moves
+  #   cd packages/hub && bun scripts/second-person.ts  who may ask for what, and pools
   walks:
     needs: passed
     if: ${{ !cancelled() && needs.passed.outputs.before != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with: { bun-version-file: package.json }
       - run: bun install --frozen-lockfile
       - run: bun scripts/second-person.ts --no-run --debug
+        working-directory: packages/hub
+      - run: bun scripts/walks.ts --debug
         working-directory: packages/hub
 
   lint:
@@ -262,9 +265,11 @@ jobs:
   # All of it passed: remembered by the files that were tested, which for a pull request are those it gives main.
   tested:
     needs: [test, windows, stops, walks, lint, audit]
+    # Each by name: `needs.*` here also sees `passed`, which is skipped for a pull request.
     if: >-
-      ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
-      && !contains(needs.*.result, 'skipped') }}
+      ${{ !cancelled() && needs.test.result == 'success' && needs.windows.result == 'success'
+      && needs.stops.result == 'success' && needs.walks.result == 'success'
+      && needs.lint.result == 'success' && needs.audit.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
