@@ -1,54 +1,24 @@
-// Only list a release here after reviewing whether the previous Worker can still use its stored data.
-const rollbackReviewed = new Map<string, string[]>([
-  ["0.17.0", ["0.16.0"]],
-  ["0.17.1", ["0.16.0", "0.17.0"]],
-  ["0.18.0", ["0.16.0", "0.17.0", "0.17.1"]],
-  ["0.19.0", ["0.16.0", "0.17.0", "0.17.1", "0.18.0"]],
-  ["0.20.0", ["0.16.0", "0.17.0", "0.17.1", "0.18.0", "0.19.0"]],
-  ["0.20.1", ["0.16.0", "0.17.0", "0.17.1", "0.18.0", "0.19.0", "0.20.0"]],
-  ["0.20.2", ["0.16.0", "0.17.0", "0.17.1", "0.18.0", "0.19.0", "0.20.0", "0.20.1"]],
-  ["0.20.3", ["0.16.0", "0.17.0", "0.17.1", "0.18.0", "0.19.0", "0.20.0", "0.20.1", "0.20.2"]],
-  ["0.20.4", ["0.16.0", "0.17.0", "0.17.1", "0.18.0", "0.19.0", "0.20.0", "0.20.1", "0.20.2", "0.20.3"]],
-  [
+// The next release, and the releases a hub can go to it from by itself. List one only after reviewing whether its Worker
+// can still use the data that this one stores.
+const reviewed = {
+  release: "0.23.1",
+  from: [
+    "0.16.0",
+    "0.17.0",
+    "0.17.1",
+    "0.18.0",
+    "0.19.0",
+    "0.20.0",
+    "0.20.1",
+    "0.20.2",
+    "0.20.3",
+    "0.20.4",
+    "0.21.0",
     "0.21.1",
-    ["0.16.0", "0.17.0", "0.17.1", "0.18.0", "0.19.0", "0.20.0", "0.20.1", "0.20.2", "0.20.3", "0.20.4", "0.21.0"],
-  ],
-  [
     "0.22.0",
-    [
-      "0.16.0",
-      "0.17.0",
-      "0.17.1",
-      "0.18.0",
-      "0.19.0",
-      "0.20.0",
-      "0.20.1",
-      "0.20.2",
-      "0.20.3",
-      "0.20.4",
-      "0.21.0",
-      "0.21.1",
-    ],
-  ],
-  [
     "0.23.0",
-    [
-      "0.16.0",
-      "0.17.0",
-      "0.17.1",
-      "0.18.0",
-      "0.19.0",
-      "0.20.0",
-      "0.20.1",
-      "0.20.2",
-      "0.20.3",
-      "0.20.4",
-      "0.21.0",
-      "0.21.1",
-      "0.22.0",
-    ],
   ],
-]);
+};
 
 function requireShape(condition: unknown): asserts condition {
   if (!condition) throw new Error("The hub configuration or bundle does not match release format 1.");
@@ -136,6 +106,6 @@ export function manifest(config: unknown, release: string, bundle: Buffer) {
     compatibility_flags,
     migration: tags.at(-1)!,
     bindings,
-    rollbackFrom: rollbackReviewed.get(release) ?? [],
+    rollbackFrom: release === reviewed.release ? reviewed.from : [],
   };
 }

@@ -1,0 +1,298 @@
+// The ways work starts and moves, each walked from its first press to its result on this machine: a hub, two machines
+// of one person, a scripted agent on them, that person's sessions through the plugin's own hooks, and a stand-in for
+// Slack (stage.ts). No account, no model. Someone else asking for work is walked in second-person.ts, and a machine
+// that freezes and loses its task to another in the host's stop stories (packages/host/test/stops.test.ts).
+//
+//   bun scripts/walks.ts [--only <words>] [--debug] [--keep]
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import hooks from "../../plugin/hooks/hooks.json";
+import {
+  A,
+  B,
+  a,
+  agents,
+  b,
+  buttons,
+  channel,
+  check,
+  click,
+  cmd,
+  event,
+  expect,
+  finish,
+  homeOf,
+  interact,
+  lines,
+  machine,
+  mention,
+  posts,
+  PROJECT,
+  remote,
+  run,
+  said,
+  shows,
+  slack,
+  task,
+  tmp,
+  until,
+  type Card,
+} from "./stage";
+
+const notes = join(tmp, "notes");
+run(["mkdir", "-p", notes], tmp);
+const agent = `#!/bin/sh\nexec "${process.execPath}" "${join(import.meta.dir, "scripted-agent.ts")}" "${notes}" "$@"\n`;
+const [desk, laptop] = await Promise.all([machine(A, "desk", agent), machine(A, "laptop", agent)]);
+await Promise.all([desk.ready(), laptop.ready()]);
+const here = await channel([A, B], { offer: false });
+
+/** The text of a file on a branch of the remote, or null. */
+const onRemote = (branch: string, file: string) => {
+  const r = Bun.spawnSync(["git", "--git-dir", remote, "show", `${branch}:${file}`], { stderr: "ignore" });
+  return r.exitCode ? null : r.stdout.toString().trim();
+};
+const branchOf = (id: string) => `hypha/${id.toLowerCase()}`;
+const ends = (k: Card, how = "done") => until(`${k.id} to show ${how}`, () => shows(k).includes(how), 40_000);
+/** What a message shows now: as it was posted, or as it was last changed. */
+const now = (post: (typeof slack.calls)[number]): any[] =>
+  slack.calls
+    .filter((x) => x === post || (x.method === "chat.update" && x.answer.ok && x.params.ts === post.answer.ts))
+    .at(-1)!.params.blocks ?? [];
+
+type Hook = keyof typeof hooks.hooks;
+/** A session that A opens in a checkout: each hook of the plugin is run by its own line, as Claude Code does. */
+async function session(m: typeof desk, env: Record<string, string> = {}, cwd = m.app) {
+  const id = crypto.randomUUID();
+  const hook = async (on: Hook, nth = 0) => {
+    const p = Bun.spawn(["sh", "-c", hooks.hooks[on][0]!.hooks[nth]!.command], {
+      cwd,
+      env: { ...m.env, CLAUDE_CODE_SESSION_ID: id, ...env },
+      stdin: new Blob([JSON.stringify({ session_id: id, cwd, hook_event_name: on })]),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return out + err;
+  };
+  const told = await hook("SessionStart"),
+    name = told.match(/in Hypha as agent "([^"]+)"/)?.[1] ?? "";
+  const call = async (tool: string, fields: object) => {
+    const r = await a.call<any, any>(tool as any, { agent: name, ...fields } as any);
+    if (!r.ok) throw new Error(`${name}, ${tool}: ${r.message}`);
+    return r;
+  };
+  return {
+    name,
+    told,
+    call,
+    /** What it is shown as its person sends a prompt. */
+    prompt: () => hook("UserPromptSubmit"),
+    /** Waits as an idle session does, and gives what woke it. */
+    woken: () => hook("SessionStart", 1),
+    close: () => hook("SessionEnd"),
+  };
+}
+const openHome = () => event({ type: "app_home_opened", user: A, tab: "home", channel: `D${A.slice(1)}` });
+
+await check("Start a session: it is on Home at once, then with what it does, and gone once it is closed", async () => {
+  const s = await session(desk);
+  expect(s.name, `the session was told: ${s.told}`);
+  await openHome();
+  const shown = (words: string) => JSON.stringify(homeOf(A)).includes(words);
+  await until("the session on Home", () => shown(s.name), 5_000);
+  await s.call("declare", { working_on: "The search page" });
+  await until("what it does on Home", () => shown("The search page"), 5_000);
+  await s.close();
+  await until("it to leave Home", () => !shown("The search page"), 5_000);
+});
+
+await check(
+  "Ask from Slack: a machine takes it, the branch is on the remote and the result is in the thread",
+  async () => {
+    const k = await mention(A, here, "Play greet");
+    await ends(k);
+    expect(onRemote(branchOf(k.id), "hello.txt") === "Hello.", "its branch does not hold the change");
+    expect(said(k).includes("Wrote hello.txt."), `the thread says: ${said(k)}`);
+  },
+);
+
+await check("One piece on another machine: a session opens it there, and is woken by the result", async () => {
+  const s = await session(desk);
+  const { task: t } = await s.call("create_task", { ask: "Play greet", assignee: "laptop", project: PROJECT });
+  const woken = await s.woken();
+  expect(woken.includes(t.id) && woken.includes("Wrote hello.txt."), `the session was woken with: ${woken}`);
+  const at = (await task(t.id)).task;
+  expect(at.assignee === "laptop" && onRemote(branchOf(t.id), "hello.txt"), `it ran on ${at.assignee}`);
+  await s.close();
+});
+
+await check("Answer a question: the task waits, and finishes with the answer pressed in its thread", async () => {
+  const k = await mention(A, here, "Play colour");
+  const asked = await until("the question", () =>
+    lines(k).find((x) => String(x.params.text).startsWith(`<@${A}>`) && buttons(x.params.blocks ?? []).length),
+  );
+  await click(
+    A,
+    buttons(asked.params.blocks).find((x) => x.text.text === "Blue"),
+  );
+  await ends(k);
+  expect(onRemote(branchOf(k.id), "colour.txt") === "Blue", "the answer is not in its work");
+});
+
+await check("Stop: the agent has ended, and so has the part under it on the other machine", async () => {
+  const k = await mention(A, here, "desk: Play split. Parts: endless on laptop, endless on desk, join on desk");
+  const pids = await until("both parts to run", () => {
+    const all = existsSync(join(notes, "endless"))
+      ? readFileSync(join(notes, "endless"), "utf8").trim().split("\n")
+      : [];
+    return all.length === 2 && all.map(Number);
+  });
+  const top = slack.calls.find((x) => x.answer.ts === k.ts)!;
+  await click(A, await until("Stop on the card", () => buttons(now(top)).find((x) => x.action_id === "stop")));
+  await ends(k, "stopped");
+  const runs = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  await until("both agents to end", () => !pids.some(runs), 60_000);
+});
+
+await check("Lose a machine: killed at work and started again, it goes on, and nothing is done twice", async () => {
+  const k = await mention(A, here, "desk: Play two");
+  await until("the first commit on the remote", () => onRemote(branchOf(k.id), "one.txt"), 40_000);
+  desk.process.kill("SIGKILL");
+  await desk.process.exited;
+  desk.start();
+  writeFileSync(join(notes, "go"), "");
+  await ends(k);
+  const log = run(["git", "--git-dir", remote, "log", "--format=%s", `main..${branchOf(k.id)}`], tmp);
+  expect(log === "Add two.txt\nAdd one.txt", `its branch holds: ${log}`);
+});
+
+await check("Job in parts: the last waits for both and holds both; when one fails, the last is canceled", async () => {
+  const parts = async (words: string) => {
+    const k = await mention(A, here, `desk: Play split. Parts: ${words}, join on desk`);
+    await ends(k);
+    const all = (await a.call<"get_task", any>("get_task", { task_id: k.id })).thread as Record<string, any>[];
+    expect(all.length === 4, `${all.length} tasks`);
+    return all.at(-1)!;
+  };
+  const last = await parts("one on desk, other on laptop");
+  expect(
+    onRemote(branchOf(last.id), "part-one.txt") && onRemote(branchOf(last.id), "part-other.txt"),
+    "the last does not hold both parts",
+  );
+  const canceled = await parts("one on desk, broken on laptop");
+  expect(canceled.state === "canceled", `with a part that failed, the last is ${canceled.state}`);
+});
+
+await check(
+  "Two leads: each learns of the other's work by itself, they settle it, and the agreement ends confirmed",
+  async () => {
+    const one = await session(desk);
+    await one.prompt();
+    await one.call("declare", { working_on: "The sign-in page" });
+    const two = await session(laptop);
+    expect((two.told + (await two.prompt())).includes("The sign-in page"), "the second does not hear of the first");
+    await two.call("declare", { working_on: "The session store" });
+    await until("the first to hear of the second", async () => (await one.prompt()).includes("The session store"));
+
+    await two.call("message", { to: one.name, text: "Who changes the cookie?" });
+    const heard = await one.prompt(),
+      conversation = heard.match(/C-\d+/)?.[0];
+    expect(heard.includes("Who changes the cookie?") && conversation, `the first was shown: ${heard}`);
+    const { agreement } = await one.call("agreement", { conversation, terms: "I change the cookie, you read it." });
+    expect((await two.prompt()).includes("I change the cookie, you read it."), "the terms did not arrive");
+    const say = { id: agreement.id, version: 1 };
+    await two.call("agreement", { ...say, say: "accept" });
+    const done = await one.call("agreement", { ...say, say: "done" });
+    const settled = await two.call("agreement", { ...say, say: "confirm", report: done.agreement.report ?? 1 });
+    expect(settled.agreement.status === "settled", `it ended ${settled.agreement.status}`);
+    await Promise.all([one.close(), two.close()]);
+  },
+);
+
+await check(
+  "Close the laptop, come back: the work moves with its commits, asks on the way, and is taken back with what was added",
+  async () => {
+    const s = await session(laptop);
+    const git = (...x: string[]) => run(["git", ...x], laptop.app);
+    git("checkout", "-q", "-B", "save/search", "origin/main");
+    writeFileSync(join(laptop.app, "search.txt"), "half\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "Half of the search");
+    git("push", "-q", "-f", "origin", "save/search");
+    await cmd(A, here, "away");
+    expect((await s.prompt()).includes("checkpoint"), "the session was not asked for a checkpoint");
+    await s.call("handoff", {
+      can_go: true,
+      next: "Play colour",
+      brief: "The search is half done.",
+      branch: "save/search",
+      commit: git("rev-parse", "HEAD"),
+      stays: "none",
+    });
+    const card = await until("the card", () => posts().find((x) => String(x.params.text).startsWith("Your handoffs")));
+    const pressed = async (action: string, host?: string) => {
+      const button = await until(`${action} on the card`, () => buttons(now(card)).find((x) => x.action_id === action));
+      await interact(A, {
+        type: "block_actions",
+        actions: [button],
+        ...(host && {
+          state: { values: { x: { [`host-${button.value}`]: { selected_option: { value: host } } } } },
+        }),
+      });
+      return button;
+    };
+    await pressed("move", "desk");
+    const from = slack.calls.length;
+    const blue = await until(
+      "the question of the moved work",
+      () =>
+        slack.calls
+          .slice(from - 1)
+          .flatMap((x) => (x.method === "chat.postMessage" ? buttons(x.params.blocks ?? []) : []))
+          .find((x) => x.text?.text === "Blue"),
+      40_000,
+    );
+    expect((await s.prompt()).includes("Do not go on with it"), "the session was not told that its work moved");
+    await click(A, blue);
+    await pressed("back");
+    const back = await until("the session to have it back", async () => {
+      const words = await s.prompt();
+      return words.includes("back to you") && words;
+    });
+    const branch = back.match(/hypha\/t-\d+/)?.[0] ?? "";
+    expect(onRemote(branch, "search.txt") === "half" && onRemote(branch, "colour.txt") === "Blue", `lost on ${branch}`);
+    await s.close();
+  },
+);
+
+await check(
+  "Private stays private: a project switched off never appears, a worker cannot be written to, and work outside a shared project is hidden from others",
+  async () => {
+    const mine = async () => (await agents()).filter((x) => x.here).map((x) => x.name);
+    writeFileSync(join(laptop.home, "projects"), `${PROJECT}\toff\n`);
+    const before = await mine();
+    const off = await session(laptop);
+    expect(!off.name && (await mine()).join() === before.join(), "a session of a project that is off is listed");
+    writeFileSync(join(laptop.home, "projects"), "");
+
+    const lead = await session(desk);
+    const worker = await session(desk, { BAGGAGE: `hypha.agent=${lead.name}` });
+    expect(worker.name, `the worker was told: ${worker.told}`);
+    const r = await a.call("message", { agent: lead.name, to: worker.name, text: "Hello" });
+    expect(!r.ok, "a worker could be written to");
+
+    const alone = await session(desk, {}, tmp);
+    expect(alone.name, `the session outside a project was told: ${alone.told}`);
+    const seen = await b.call<"agents", any>("agents", {});
+    expect(!JSON.stringify(seen).includes(`"${alone.name}"`), "somebody else sees work outside a shared project");
+    await Promise.all([lead.close(), worker.close(), alone.close()]);
+  },
+);
+
+await finish();

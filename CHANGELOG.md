@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+## v0.23.1 — 2026-12-26
+
+[Full notes](docs/releases/v0.23.1.md)
+
+- A result names its pull request once, and no longer says that it could not confirm one that was just pushed to.
+- Someone who presses **Ask for changes…** on another person's work is told how to start their own, in words that hold
+  for guests too.
+
 ## v0.23.0 — 2026-12-26
 
 [Full notes](docs/releases/v0.23.0.md)
