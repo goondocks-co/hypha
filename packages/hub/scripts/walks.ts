@@ -66,15 +66,20 @@ async function session(m: typeof desk, env: Record<string, string> = {}, cwd = m
   const hook = async (on: Hook, nth = 0) => {
     const p = Bun.spawn(["sh", "-c", hooks.hooks[on][0]!.hooks[nth]!.command], {
       cwd,
-      env: { ...m.env, CLAUDE_CODE_SESSION_ID: id, ...env },
+      // A session waits for hours to be woken. Here that would hide which walk it was that nothing came of.
+      env: { ...m.env, CLAUDE_CODE_SESSION_ID: id, HYPHA_WAKE_MIN: "0.7", ...env },
       stdin: new Blob([JSON.stringify({ session_id: id, cwd, hook_event_name: on })]),
       stdout: "pipe",
       stderr: "pipe",
     });
-    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-    return out + err;
+    const [out, err, code] = await Promise.all([
+      new Response(p.stdout).text(),
+      new Response(p.stderr).text(),
+      p.exited,
+    ]);
+    return { out, err, code };
   };
-  const told = await hook("SessionStart"),
+  const told = (await hook("SessionStart")).out,
     name = told.match(/in Hypha as agent "([^"]+)"/)?.[1] ?? "";
   const call = async (tool: string, fields: object) => {
     const r = await a.call<any, any>(tool as any, { agent: name, ...fields } as any);
@@ -86,9 +91,12 @@ async function session(m: typeof desk, env: Record<string, string> = {}, cwd = m
     told,
     call,
     /** What it is shown as its person sends a prompt. */
-    prompt: () => hook("UserPromptSubmit"),
-    /** Waits as an idle session does, and gives what woke it. */
-    woken: () => hook("SessionStart", 1),
+    prompt: async () => (await hook("UserPromptSubmit")).out,
+    /** Waits as an idle session does, and gives what woke it: Claude Code wakes on code 2, with what is on stderr. */
+    woken: async () => {
+      const { err, code } = await hook("SessionStart", 1);
+      return code === 2 ? err : "";
+    },
     close: () => hook("SessionEnd"),
   };
 }
@@ -103,7 +111,7 @@ await check("Start a session: it is on Home at once, then with what it does, and
   await s.call("declare", { working_on: "The search page" });
   await until("what it does on Home", () => shown("The search page"), 5_000);
   await s.close();
-  await until("it to leave Home", () => !shown("The search page"), 5_000);
+  await until("it to leave Home", () => !shown("The search page") && !shown(s.name), 5_000);
 });
 
 await check(
@@ -112,7 +120,7 @@ await check(
     const k = await mention(A, here, "Play greet");
     await ends(k);
     expect(onRemote(branchOf(k.id), "hello.txt") === "Hello.", "its branch does not hold the change");
-    expect(said(k).includes("Wrote hello.txt."), `the thread says: ${said(k)}`);
+    await until("the result in the thread", () => said(k).includes("Wrote hello.txt."));
   },
 );
 
@@ -166,7 +174,6 @@ await check("Lose a machine: killed at work and started again, it goes on, and n
   desk.process.kill("SIGKILL");
   await desk.process.exited;
   desk.start();
-  writeFileSync(join(notes, "go"), "");
   await ends(k);
   const log = run(["git", "--git-dir", remote, "log", "--format=%s", `main..${branchOf(k.id)}`], tmp);
   expect(log === "Add two.txt\nAdd one.txt", `its branch holds: ${log}`);

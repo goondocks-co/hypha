@@ -235,7 +235,9 @@ export const homeOf = (user: string): any[] =>
 // ---------- the pieces ----------
 
 export const run = (argv: string[], cwd: string): string => {
-  const r = Bun.spawnSync(argv, { cwd, stdout: "pipe", stderr: "pipe" });
+  // Nothing of git's own settings on this machine: a signing key or a hook of the person who runs this has no part here.
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const r = Bun.spawnSync(argv, { cwd, env, stdout: "pipe", stderr: "pipe" });
   if (r.exitCode !== 0) throw new Error(`${argv.join(" ")}: ${r.stderr.toString().trim()}`);
   return r.stdout.toString().trim();
 };

@@ -25,10 +25,11 @@ const git = (...a: string[]) => {
   if (r.exitCode) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
   return r.stdout.toString().trim();
 };
+const me = ["-c", "user.name=Lead", "-c", "user.email=lead@example.invalid"];
 const commit = (file: string, text: string) => {
   writeFileSync(file, `${text}\n`);
   git("add", file);
-  git("-c", "user.name=Lead", "-c", "user.email=lead@example.invalid", "commit", "-q", "-m", `Add ${file}`);
+  git(...me, "commit", "-q", "-m", `Add ${file}`);
 };
 const until = async (there: () => boolean) => {
   while (!there()) await Bun.sleep(100);
@@ -62,10 +63,12 @@ const PARTS: Record<string, (turn: number) => Promise<string> | string> = {
     await until(() => false);
     return "";
   },
-  // Cut off by the end of its machine: it goes on from what is on its branch.
+  // Its first run is cut off by the end of its machine, and never does the second half. The next goes on from there.
   async two() {
-    if (!existsSync("one.txt")) commit("one.txt", "1");
-    await until(() => existsSync(join(notes, "go")));
+    if (!existsSync("one.txt")) {
+      commit("one.txt", "1");
+      await until(() => false);
+    }
     commit("two.txt", "2");
     return "Wrote both.\nVERDICT: done";
   },
@@ -79,10 +82,9 @@ const PARTS: Record<string, (turn: number) => Promise<string> | string> = {
   broken() {
     throw new Error("This part breaks.");
   },
-  join() {
-    const parts = git("branch", "-r", "--list", "origin/hypha/*", "--format=%(refname:short)").split("\n");
-    for (const p of parts)
-      git("-c", "user.name=Lead", "-c", "user.email=lead@example.invalid", "merge", "-q", "--no-edit", p);
+  async join() {
+    const { task } = await (await tools())("get_task", { task_id: process.env.HYPHA_TASK_ID });
+    for (const id of task.from) git(...me, "merge", "-q", "--no-edit", `origin/hypha/${id.toLowerCase()}`);
     return "Brought together.\nVERDICT: done";
   },
   /** Opens parts, and one from all before it. "Parts: one on desk, other on laptop, join on desk" says which, and where. */
