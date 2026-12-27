@@ -20,7 +20,7 @@ import { relay } from "./sandbox/relay";
 import { acpTurn } from "./acp-turn";
 import { leftElsewhere, tasksDirOf } from "./tasks-dir";
 import { machineAgent } from "./standing";
-import { tether, TETHER } from "./tether";
+import { endTethered, tether, TETHER } from "./tether";
 import { program as findProgram, STORED_PATHS, storedFolders, withFolders } from "./tree";
 import { STOP, kept, startsSoon, stepFailure, unit } from "./service";
 import { leave, session } from "./session";
@@ -569,6 +569,7 @@ if (cmd === "run") {
         stderr: "pipe",
       });
     },
+    end: endTethered,
     dir: join(at.tasksDir, "agent"),
     log,
   });

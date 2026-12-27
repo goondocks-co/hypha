@@ -21,7 +21,7 @@ export const HARNESS_PRODUCTS = {
 export const harnessProduct = (id: string): string =>
   Object.hasOwn(HARNESS_PRODUCTS, id) ? HARNESS_PRODUCTS[id as keyof typeof HARNESS_PRODUCTS] : id;
 
-export const AGENT_KINDS = ["session", "host", "lead", "worker", "cloud"] as const;
+export const AGENT_KINDS = ["session", "host", "lead", "worker", "cloud", "standing"] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 
 /** A2A 1.0 task states. */
@@ -375,7 +375,7 @@ export const TOOLS = {
         .enum(AGENT_KINDS)
         .optional()
         .describe(
-          "session: a person's interactive agent. host: a machine that takes work. cloud: an agent that runs on its vendor's machines, in runs that start and end.",
+          "session: a person's interactive agent. host: a machine that takes work. cloud: an agent that runs on its vendor's machines, in runs that start and end. standing: the agent that answers for its person's host.",
         ),
       card: z
         .record(z.string(), z.unknown())
@@ -400,7 +400,7 @@ export const TOOLS = {
     title: "List Agents",
     annotations: { readOnlyHint: true },
     description:
-      "Who is connected, whose they are, what they are, and whether they are here now. A person's open sessions have kind `session`. Kind `lead` is the agent a host runs for its tasks, not a session you can write to. A host of your person's with `agent` on its card answers messages: write to the host by its name, to ask about that machine or have work started there. `capabilities` on a card is what its person lets their agents use on that machine: `browser` is their own browser, signed in as they are. Call before create_task or message.",
+      "Who is connected, whose they are, what they are, and whether they are here now. A person's open sessions have kind `session`. Kind `lead` is the agent a host runs for its tasks, not a session you can write to. A host of your person's with `agent` on its card answers messages: write to the host by its name and without a task, to ask about that machine or have work started there. `capabilities` on a card is what its person lets their agents use on that machine: `browser` is their own browser, signed in as they are. Call before create_task or message.",
     input: z.strictObject({
       project: z.string().trim().min(1).optional().describe("List only agents of this project."),
     }),

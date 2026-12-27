@@ -89,6 +89,7 @@ export function visible(c: Ctx, person: string, project?: string, name?: string)
   const seen = new Map<string, boolean>();
   function show(a: Agent): Agent[] {
     if (a.owner === person) return [a];
+    if (a.kind === "standing") return []; // it answers its owner, about all there is on their machine
     const known = (p: string) => {
       const key = JSON.stringify([a.owner, p.toLowerCase()]);
       if (!seen.has(key)) seen.set(key, knows(c, person, a.owner, p));
@@ -129,17 +130,17 @@ export function visible(c: Ctx, person: string, project?: string, name?: string)
 /** The page and the hooks agree on who is leading, and who to show first. */
 export function leads(list: Agent[]) {
   return list
-    .filter((a) => a.kind === "session" && !a.card.host && !(a.card.ended === true && !a.available))
+    .filter((a) => a.kind === "session" && !(a.card.ended === true && !a.available))
     .sort((a, b) => Number(b.here) - Number(a.here) || b.seenAt - a.seenAt || a.name.localeCompare(b.name));
 }
 
 /**
- * The agent that answers for a machine: a session its host keeps, under a name of its own that the host says in its
- * card. Only that machine's owner is told of it, since only they and their agents are answered.
+ * The agent that answers for a machine, under a name of its own that the host says in its card. It is of a kind of its
+ * own, so that a hub that does not keep it to its owner refuses to list it, and it never speaks there.
  */
 export const answers = (c: Ctx, host: Agent): Agent | undefined => {
   const a = host.kind === "host" && typeof host.card.agent === "string" ? agent(c, host.card.agent) : undefined;
-  return a?.owner === host.owner && a.card.host === host.name ? a : undefined;
+  return a?.kind === "standing" && a.owner === host.owner ? a : undefined;
 };
 
 /** Does its person let their agents use their browser there? */

@@ -979,7 +979,7 @@ export function homeView(
   if (more.length) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: `and ${more.join(", ")}` }] });
 
   const part = partOf(names),
-    machines = agents.filter((a) => a.kind !== "session" && a.kind !== "worker" && !part(a));
+    machines = agents.filter((a) => !["session", "worker", "standing"].includes(a.kind) && !part(a));
   blocks.push(
     { type: "divider" },
     header("Your machines"),
@@ -1312,7 +1312,7 @@ export async function beforeCommand(c: Ctx, read: channels.Read, user: string, t
 function overview(c: Ctx, user: string): string {
   const all = directory.visible(c, user),
     part = partOf(new Set(all.map((a) => a.name)));
-  const here = all.filter((a) => (a.here || a.woken) && !part(a)); // an agent started by a call can be reached though it is not running
+  const here = all.filter((a) => (a.here || a.woken) && a.kind !== "standing" && !part(a)); // an agent started by a call can be reached though it is not running
   const failed = first(c, "SELECT v FROM meta WHERE k = 'slack_error'"),
     f = failed ? (JSON.parse(failed.v as string) as { at: number; error: string }) : null;
   const behind = first(

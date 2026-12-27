@@ -222,8 +222,9 @@ function open(c: Ctx, from: people.Agent, to: people.Agent, project: string) {
 
   // What a machine's own agent says can be of any project there: it is for its person alone.
   const channel =
-    (from.card.host || to.card.host ? null : directory.shared(c, project, [from.owner, to.owner])) ??
-    (from.owner === to.owner ? from.owner : null);
+    (from.kind === "standing" || to.kind === "standing"
+      ? null
+      : directory.shared(c, project, [from.owner, to.owner])) ?? (from.owner === to.owner ? from.owner : null);
   if (channel) c.sql.exec("INSERT INTO slack_threads(context_id,channel) VALUES(?,?)", id, channel);
   return id;
 }
@@ -298,7 +299,7 @@ export async function send(
     if (members.some((p) => p.original === to && p.address.startsWith("T-"))) return missing(id!);
     if (takesTasksOnly(a)) return { ok: false, error: "invalid", message: useTask };
     const previous = members.find((p) => p.address === intended);
-    if (id && a.card.host && !previous)
+    if (id && a.kind === "standing" && !previous)
       return {
         ok: false,
         error: "invalid",

@@ -603,7 +603,7 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
         "Message a session",
         "That session has ended, or no longer takes messages. Open Home again to see who is here.",
       );
-    const machine = typeof a.card.host === "string" && a.card.host;
+    const machine = a.kind === "standing" && String(a.card.host ?? a.name);
     return form(
       "write",
       value,

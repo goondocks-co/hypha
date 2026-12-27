@@ -7,25 +7,33 @@
 //
 // What arrived stays unread at the hub until the turn that was given it has ended. A host that stops meanwhile is given
 // it again, in the same session, which knows what it had done.
+//
+// What it remembers does not hang on that session. The last things asked, and its own line on what came of each, are kept
+// here, and every new session begins with them: after so many turns, with another harness or account, or when the old one
+// cannot be gone on with.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MAX_WAIT_MS, type InboxItem } from "@hypha/protocol";
-import type { Account } from "./accounts";
+import { keyOf, type Account } from "./accounts";
 import type { Config } from "./config";
 import type { Driver, Setup } from "./drivers";
 import type { Hub } from "./hub";
-import { lead as startLead, type Finished, type Lead, type Start } from "./lead";
+import { lead as startLead, type Finished, type Start } from "./lead";
 
 export const agentName = (host: string) => `${host.slice(0, 34).replace(/-+$/, "")}-agent`;
 
-/** After so many turns it begins a new session from a note of its own: every turn reads all that came before it. */
+/** After so many turns it begins a new session: every turn reads all that came before it. */
 const TURNS = 30;
-/** Its turns are short. One that is not is stuck, or doing work it should have passed on. */
-const TURN_MS = 10 * 60_000;
+/** So much is kept of what was asked and what came of it. */
+const RECORD = 30,
+  LINE = 500;
+/** Its turns are short. One that is not is stuck, or doing work it should have passed on. It is asked to end, and then ended. */
+const TURN_MS = 10 * 60_000,
+  GRACE_MS = 15_000;
 
 export const standingInstructions = (
   host: string,
-) => `You are ${agentName(host)}, the agent that answers for the machine "${host}" in Hypha. It and you belong to one person, and only that person and their agents write to you. You are started when something arrives for you, once for each arrival, and you remember what came before. Nobody sees your final message: people and agents see only what you send with the hypha server's tools, where "agent" is always "${agentName(host)}".
+) => `You are ${agentName(host)}, the agent that answers for the machine "${host}" in Hypha. It and you belong to one person, and only that person and their agents write to you. You are started when something arrives for you, once for each arrival, and you remember what came before. People and agents see only what you send with the hypha server's tools, where "agent" is always "${agentName(host)}". End each turn with one line for yourself: what was asked, by whom, in which conversation, what you did, and what you still owe. It is kept, and your next session begins with it.
 
 - Answer what you are asked about this machine and what goes on in Hypha here. Look it up: the agents, get_task and conversation tools, and this machine itself. Reply with the message tool and the same conversation, in a few plain sentences.
 - Do not do longer work yourself: you must stay free to answer. If an open session on this machine fits the work and is free, ask it with message. Otherwise open a task with create_task, assignee "${host}", and an ask that stands on its own: that starts a new lead here. The work must be on a project the card of "${host}" lists; if the ask fits none, name any one it lists and say so in the ask. Tell whoever asked the task's number at once, and end your turn. You are started again when the task ends: then tell them what came of it.
@@ -43,20 +51,21 @@ export interface StandingDeps {
   driver(): Driver | null;
   account(harness: string): Account | null;
   env: Record<string, string>;
-  /** Start a harness's command outside the sandbox, held to this host. */
-  start(command: string[], cwd: string, env: Record<string, string>): ReturnType<Start>;
+  /** Start a harness's command outside the sandbox, held to this host, and end it with all it started. */
+  start(command: string[], cwd: string, env: Record<string, string>): Awaited<ReturnType<Start>>;
+  end(process: Awaited<ReturnType<Start>>): void;
   /** A folder of its own, kept between runs of the host. */
   dir: string;
   log(text: string): void;
 }
 
-/** What is kept of it between turns. */
+/** What is kept of it between turns. `session` is of one harness, on one account. */
 interface Kept {
   harness?: string;
+  account?: string;
   session?: string;
   turns: number;
-  /** What the session before this one left for it. */
-  note?: string | undefined;
+  record: string[];
 }
 
 /** Can it answer here? Work that must stay in the sandbox, and a pool's machine, have none. */
@@ -73,9 +82,9 @@ export function machineAgent(d: StandingDeps) {
   const read = (): Kept => {
     try {
       const k = JSON.parse(readFileSync(file, "utf8")) as Partial<Kept>;
-      return { ...k, turns: Number(k.turns) || 0 };
+      return { ...k, turns: Number(k.turns) || 0, record: Array.isArray(k.record) ? k.record : [] };
     } catch {
-      return { turns: 0 }; // none yet, or not readable: it begins anew
+      return { turns: 0, record: [] }; // none yet, or not readable: it begins anew
     }
   };
   const keep = (k: Kept) => {
@@ -83,11 +92,10 @@ export function machineAgent(d: StandingDeps) {
     renameSync(`${file}.tmp`, file);
   };
 
-  /** One turn of the kept session, or of a new one. */
-  async function turn(driver: Driver, kept: Kept, prompt: string): Promise<Finished> {
+  /** One turn of the session in `kept`, or of a new one when it has none. */
+  async function turn(driver: Driver, account: Account | null, kept: Kept, prompt: string): Promise<Finished> {
     const model = d.cfg.agent.model || d.cfg.models[driver.name],
-      effort = d.cfg.agent.model ? undefined : d.cfg.efforts[driver.name],
-      account = d.account(driver.name);
+      effort = d.cfg.agent.model ? undefined : d.cfg.efforts[driver.name];
     const setup: Setup = {
       cwd,
       dir: d.dir,
@@ -104,46 +112,54 @@ export function machineAgent(d: StandingDeps) {
       HYPHA_MODE: "off",
       HYPHA_TASK_TOKEN: d.token,
     };
-    const l: Lead = startLead(
+    let running: Awaited<ReturnType<Start>> | undefined;
+    const l = startLead(
       driver,
       setup,
-      (command) => d.start(command, cwd, env),
-      { session: (session) => keep(Object.assign(kept, { harness: driver.name, session })) },
+      (command) => (running = d.start(command, cwd, env)),
+      { session: (session) => keep(Object.assign(kept, { session })) },
       kept.session,
     );
-    const timer = setTimeout(() => l.interrupt(), TURN_MS);
+    const ends = [
+      setTimeout(() => l.interrupt(), TURN_MS),
+      setTimeout(() => running && d.end(running), TURN_MS + GRACE_MS),
+    ];
     try {
       return await l.turn(prompt);
     } finally {
-      clearTimeout(timer);
-      keep(Object.assign(kept, { turns: kept.turns + 1 }));
+      ends.forEach(clearTimeout);
     }
   }
 
   async function answer(driver: Driver, items: InboxItem[]): Promise<void> {
-    const arrived = `This arrived for you in Hypha. If you have dealt with any of it already, do not do that again.\n${JSON.stringify(
+    const arrived = JSON.stringify(
       items.map((i) => ({ kind: i.kind, ...(i.taskId && { task: i.taskId }), ...i.body })),
-    )}`;
-    let kept = read();
-    // A session is one harness's own. What it knew goes to the next in its own words.
-    if (kept.harness !== driver.name) kept = { turns: 0, note: kept.note };
-    else if (kept.turns >= TURNS) {
-      const r = await turn(
-        driver,
-        kept,
-        "This session ends here and a new one takes your place. Write what it must know, for itself alone, in at most 150 words: who asked for what, what came of it, what is still open and whom you still owe an answer. Send nothing.",
-      );
-      kept = { turns: 0, note: r.status === "ok" ? r.text : kept.note };
-    }
-    const fresh = () =>
-      kept.note ? `What you noted at the end of your last session:\n${kept.note}\n\n${arrived}` : arrived;
-    let r = await turn(driver, kept, kept.session ? arrived : fresh());
-    // A session can be gone (its harness clears old ones up), and is then begun again.
-    if (r.status === "error" && kept.session) {
+    );
+    const prompt = `This arrived for you in Hypha. If you have dealt with any of it already, do not do that again.\n${arrived}`;
+    const account = d.account(driver.name),
+      of = { harness: driver.name, account: account ? keyOf(account) : "" };
+    const before = read(),
+      anew = (): Kept => ({ ...of, turns: 0, record: before.record }),
+      goesOn = before.session && before.harness === of.harness && before.account === of.account && before.turns < TURNS;
+    const begin = before.record.length
+      ? `You begin a new session. What you noted in the ones before, oldest first:\n${before.record.join("\n")}\n\n${prompt}`
+      : prompt;
+    let kept = goesOn ? before : anew(),
+      r = await turn(driver, account, kept, goesOn ? prompt : begin);
+    // Its session may be gone: a harness clears old ones up. When a new one fails too the fault is another, and the old one is kept.
+    if (r.status === "error" && goesOn) {
       d.log(`${name}: ${r.error ?? r.status}; trying once more in a new session`);
-      kept = { turns: 0, note: kept.note };
-      r = await turn(driver, kept, fresh());
+      const next = anew();
+      r = await turn(driver, account, next, begin);
+      if (r.status === "ok") kept = next;
     }
+    const said = r.status === "ok" ? r.text : `not dealt with: ${r.error ?? r.status}`;
+    kept.turns++;
+    kept.record = [
+      ...before.record,
+      `- ${new Date().toISOString().slice(0, 16)} arrived: ${arrived.slice(0, LINE)} You: ${said.replace(/\s+/g, " ").slice(-LINE)}`,
+    ].slice(-RECORD);
+    keep(kept);
     if (r.status === "ok") return;
     d.log(`${name} could not answer: ${r.error ?? r.status}`);
     for (const conversation of new Set(items.map((i) => i.body.conversation)))
@@ -160,24 +176,29 @@ export function machineAgent(d: StandingDeps) {
     /** Is a turn under way? A host that moves to a new release waits for it. */
     busy: () => busy,
     /** The name the machine's card gives, when it answers now. */
-    answering: () => (canAnswer(d.cfg) && d.driver() ? name : null),
+    answering: () => (listed === "" && canAnswer(d.cfg) && d.driver() ? name : null),
 
-    /** Say to the hub whether it is there. */
+    /** Say to the hub whether it is there. Never throws: the machine itself is listed whatever becomes of this. */
     async declare(): Promise<void> {
       const driver = canAnswer(d.cfg) ? d.driver() : null;
       // One that was never on is not made known to the hub at all.
-      if (!driver && listed === undefined && read().turns === 0) return;
-      const r = await d.hub.call("declare", {
-        agent: name,
-        kind: "session",
-        available: !!driver,
-        card: {
-          description: `Answers for ${d.cfg.name}.`,
-          host: d.cfg.name,
-          ...(driver ? { harness: driver.name } : { ended: true }),
-        },
-      });
-      const said = r.ok ? "" : r.message;
+      if (!driver && listed === undefined && !read().record.length) return;
+      // A hub from before 0.24.0 does not know this kind and answers with an error: nothing answers here until it is updated.
+      const said = await d.hub
+        .call("declare", {
+          agent: name,
+          kind: "standing",
+          available: !!driver,
+          card: {
+            description: `Answers for ${d.cfg.name}.`,
+            host: d.cfg.name,
+            ...(driver && { harness: driver.name }),
+          },
+        })
+        .then(
+          (r) => (r.ok ? "" : r.message),
+          (e) => (/\bkind\b/.test(String(e)) ? "the hub is older than 0.24.0" : String(e).slice(0, 160)),
+        );
       if (said && said !== listed) d.log(`${name} is not listed: ${said}`);
       listed = said;
     },

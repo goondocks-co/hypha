@@ -302,7 +302,7 @@ describe("controls", () => {
       // What is written to a machine reaches the agent that answers for it, and only from its own person's side.
       const mac = { name: "mac", kind: "host" as const, available: true, card: { agent: "mac-agent" } };
       people.declare(c, "U1", mac);
-      people.declare(c, "U1", { name: "mac-agent", available: true, card: { host: "mac" } });
+      people.declare(c, "U1", { name: "mac-agent", kind: "standing", available: true, card: { host: "mac" } });
       const [first, ...rest] = buttons(slack.homeView(c, "U1").blocks);
       expect([first!.value, rest.map((b) => b.action_id)]).toEqual([at, ["write"]]);
       const asked = await conversations.send(c, "U1", "web-lead", { agent: "web-lead", to: "mac", text: "Busy?" });

@@ -53,13 +53,16 @@ it("answers in one session from message to message, and counts one as read only 
     start() {
       // The third message finds its session gone, and is answered in a new one.
       const gone = turns.length === 3 && !fails++;
-      const line = gone ? { status: "error", error: "no such session" } : { status: "ok", text: "ok", session: "s1" };
+      const line = gone
+        ? { status: "error", error: "no such session" }
+        : { status: "ok", text: `noted ${turns.length}`, session: "s1" };
       return Bun.spawn([process.execPath, "-e", `console.log(${JSON.stringify(JSON.stringify(line))})`], {
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
       });
     },
+    end: (p) => p.kill(),
     dir: mkdtempSync(join(tmpdir(), "hypha-agent-")),
     log() {},
   };
@@ -71,11 +74,12 @@ it("answers in one session from message to message, and counts one as read only 
   expect(turns.map((t) => t.session)).toEqual([undefined, "s1", "s1", undefined]);
   for (const [i, text] of ["What can you do?", "And now?", "Still there?", "Still there?"].entries())
     expect(turns[i]!.prompt).toContain(text);
+  expect(turns[3]!.prompt).toContain("noted 2"); // a new session begins with what the one before had noted
   expect(calls.filter((x) => x.tool === "decline").map((x) => x.args.task_id)).toEqual(["T-7"]); // work is the machine's
 
   // A machine that takes no work, or keeps its owner's work in the sandbox, has none.
   d.cfg.available = false;
   expect(agent.answering()).toBeNull();
   await agent.declare();
-  expect(calls.at(-1)!.args).toMatchObject({ available: false, card: { ended: true } });
+  expect(calls.at(-1)!.args).toMatchObject({ kind: "standing", available: false });
 });

@@ -196,6 +196,8 @@ export function host(d: Deps): Host {
   // What the machine says it leads with. While the owner's own tasks run in the sandbox every task here is, so a
   // harness that cannot start in the sandbox leads nothing; with that off it still leads the owner's own.
   const offered = () => usable().filter((l) => !(cfg.confine.on || cfg.pool) || confinable(l));
+  /** Has every account the owner lets it run on here said that it is signed out? */
+  const signedOut = (l: Driver) => !!d.accounts && d.accounts(l.name).every((a) => a.signedIn === false);
   /** Of these, the one that leads when a task names none: the owner's choice, or the first there is when that is not here. */
   const byDefault = (leads: Driver[]) => leads.find((l) => l.name === cfg.lead) ?? leads[0];
   const taken = async () =>
@@ -259,10 +261,10 @@ export function host(d: Deps): Host {
     if (why && why !== unlisted) d.log(why);
     unlisted = why;
   }
-  /** Listed with the machine: what is written to the one goes to the other. */
+  /** The agent that answers here first: the machine's card names it only once the hub has listed it. */
   const both = async () => {
-    await declare();
     await d.standing?.().declare();
+    await declare();
   };
   /** The hub sends work to the host with room, so it is told when how much is running here changes. */
   const changed = () => void both().catch((e) => d.log(`declare: ${String(e).slice(0, 160)}`));
@@ -501,7 +503,7 @@ export function host(d: Deps): Host {
       leads = own ? (harness ? able : able.filter(signedIn)) : able.filter(lent);
     // A harness whose every account has said it is signed out leads the owner's work only when no other can:
     // its default account is still run on when it is all there is, and then the harness says what is wrong.
-    const out = (l: Driver) => own && !lent(l) && !!d.accounts && d.accounts(l.name).every((a) => a.signedIn === false);
+    const out = (l: Driver) => own && !lent(l) && signedOut(l);
     const ready = leads.filter((l) => !out(l)),
       first = ready.length ? ready : leads;
     const driver = harness ? leads.find((l) => l.name === harness) : byDefault(first);
@@ -727,7 +729,11 @@ export function host(d: Deps): Host {
 
   return {
     harnesses: () => offered().map((l) => l.name),
-    leader: () => byDefault(offered()) ?? null,
+    leader() {
+      const there = offered(),
+        ready = there.filter((l) => !signedOut(l));
+      return byDefault(ready.length ? ready : there) ?? null;
+    },
     running: () => [...runs.keys()],
     waiting: () => queue.map((q) => q.taskId),
     parked: () => [...parked],

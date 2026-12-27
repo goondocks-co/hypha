@@ -339,7 +339,7 @@ export function forget(c: Ctx, person: string, names: string[], visible: (name: 
       // The agent that answers for a machine goes with it.
       for (const r of rows(
         c,
-        "SELECT name FROM agents WHERE owner = ? AND json_extract(card, '$.host') = ?",
+        "SELECT name FROM agents WHERE owner = ? AND kind = 'standing' AND json_extract(card, '$.host') = ?",
         person,
         name,
       ))
