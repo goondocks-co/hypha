@@ -228,7 +228,8 @@ describe.skipIf(none)("network", () => {
     const r = await inside(
       `curl -s -m 5 http://127.0.0.1:${proxy.port}/; echo; curl -s -m 5 http://example.com/; echo; echo "$HTTPS_PROXY"`,
     );
-    expect(r.out.split("\n")).toEqual(["proxy-ok", "proxy-ok", `http://127.0.0.1:${proxy.port}`]);
+    const how = `ended with ${r.code}: ${r.err}`; // what the sandbox itself said, when the command never ran
+    expect(r.out.split("\n"), how).toEqual(["proxy-ok", "proxy-ok", `http://127.0.0.1:${proxy.port}`]);
 
     const past = await inside(
       `curl -s -m 4 --noproxy '*' http://127.0.0.1:${other.port}/; echo "local=$?"; curl -s -m 4 --noproxy '*' -o /dev/null http://1.1.1.1/; echo "direct=$?"; curl -s -m 4 --noproxy '*' -o /dev/null https://example.com/; echo "named=$?"`,
