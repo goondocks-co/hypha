@@ -83,10 +83,12 @@ Use your own tools first: whatever they can do, do here. Only when they have no 
 person must be signed in to, say) look in `agents` for one of your person's with it under `capabilities`
 (`browser`: their own browser, signed in as they are):
 
-- An open session has it: ask it with `message` whether it can take the step now. When it says yes, `create_task`
-  for that step with its name as `assignee`.
-- None is open, or it is busy or does not answer: `create_task` with the host that has it as `assignee`. That
-  starts a new lead there. If its card does not list your project, name one it does list.
+- Its machine has an `agent` on its card: `message` the machine by its name with the step, all it needs, and what you
+  want back. It passes the step to a session there or starts a new lead, and tells you what came of it.
+- It has none: `create_task` with that machine as `assignee`, which starts a new lead there. If its card does not list
+  your project, name one it does list.
+
+Write to a machine the same way to learn what it can do or what is going on there.
 
 Asked whether you can take a step, say yes only if you can do it now with the tools you have.
 

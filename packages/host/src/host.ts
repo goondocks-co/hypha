@@ -15,6 +15,7 @@ import type { Sandbox } from "./sandbox";
 import { forgetOld } from "./logs";
 import * as record from "./record";
 import type { Rec } from "./record";
+import type { Standing } from "./standing";
 import { VERSION } from "./version";
 
 export interface Deps {
@@ -58,6 +59,8 @@ export interface Deps {
     Partial<Pick<Remotes, "sure">>;
   /** Run a task from an offer, or (`waited`) take one up again that waited here when the host stopped. */
   start(s: Settings, taskId: string, waited?: boolean): Run;
+  /** The agent that answers for this machine (standing.ts). Left out: none does. */
+  standing?(): Pick<Standing, "answering" | "declare" | "busy">;
   /** Folders the host keeps: tasks' copies, and secrets. */
   tasksDir: string;
   secretsDir: string;
@@ -86,6 +89,8 @@ export interface Host {
   take(items: InboxItem[]): Promise<number[]>;
   /** The harnesses this machine says it leads with, by name. */
   harnesses(): string[];
+  /** The one that leads when a task names none. */
+  leader(): Driver | null;
   /** The tasks begun here and not ended, and those waiting for room. */
   running(): string[];
   waiting(): string[];
@@ -191,6 +196,8 @@ export function host(d: Deps): Host {
   // What the machine says it leads with. While the owner's own tasks run in the sandbox every task here is, so a
   // harness that cannot start in the sandbox leads nothing; with that off it still leads the owner's own.
   const offered = () => usable().filter((l) => !(cfg.confine.on || cfg.pool) || confinable(l));
+  /** Has every account the owner lets it run on here said that it is signed out? */
+  const signedOut = (l: Driver) => !!d.accounts && d.accounts(l.name).every((a) => a.signedIn === false);
   /** Of these, the one that leads when a task names none: the owner's choice, or the first there is when that is not here. */
   const byDefault = (leads: Driver[]) => leads.find((l) => l.name === cfg.lead) ?? leads[0];
   const taken = async () =>
@@ -199,6 +206,7 @@ export function host(d: Deps): Host {
     );
 
   async function declare(): Promise<void> {
+    const answering = d.standing?.().answering();
     const mine = await taken(),
       leads = offered();
     // What it cannot do now is in its card, for whoever chooses where work goes: a project it cannot push
@@ -230,6 +238,8 @@ export function host(d: Deps): Host {
         // What its person lets their own work use here. Work in the sandbox gets none of it, and only the harness that leads is asked.
         capabilities: cfg.browser && !cfg.pool && !cfg.confine.on && byDefault(leads)?.browser ? ["browser"] : [],
         cannotPush,
+        // Who to write to about this machine. The hub passes on to it what is written to the machine by its owner's side.
+        ...(answering && { agent: answering }),
         // The release of this program that runs here (an agent card's `version`), and what each harness's own
         // program says its version is, where it has said: read by whoever chooses where work goes, and by
         // its owner looking at their hosts from somewhere else.
@@ -251,8 +261,13 @@ export function host(d: Deps): Host {
     if (why && why !== unlisted) d.log(why);
     unlisted = why;
   }
+  /** The agent that answers here first: the machine's card names it only once the hub has listed it. */
+  const both = async () => {
+    await d.standing?.().declare();
+    await declare();
+  };
   /** The hub sends work to the host with room, so it is told when how much is running here changes. */
-  const changed = () => void declare().catch((e) => d.log(`declare: ${String(e).slice(0, 160)}`));
+  const changed = () => void both().catch((e) => d.log(`declare: ${String(e).slice(0, 160)}`));
 
   /** Fill the places that are free: runs coming back first, then offers that were held for room. */
   // A sign-in that ran out is found by the lead that needed it. After a task fails each harness is asked
@@ -488,7 +503,7 @@ export function host(d: Deps): Host {
       leads = own ? (harness ? able : able.filter(signedIn)) : able.filter(lent);
     // A harness whose every account has said it is signed out leads the owner's work only when no other can:
     // its default account is still run on when it is all there is, and then the harness says what is wrong.
-    const out = (l: Driver) => own && !lent(l) && !!d.accounts && d.accounts(l.name).every((a) => a.signedIn === false);
+    const out = (l: Driver) => own && !lent(l) && signedOut(l);
     const ready = leads.filter((l) => !out(l)),
       first = ready.length ? ready : leads;
     const driver = harness ? leads.find((l) => l.name === harness) : byDefault(first);
@@ -714,6 +729,11 @@ export function host(d: Deps): Host {
 
   return {
     harnesses: () => offered().map((l) => l.name),
+    leader() {
+      const there = offered(),
+        ready = there.filter((l) => !signedOut(l));
+      return byDefault(ready.length ? ready : there) ?? null;
+    },
     running: () => [...runs.keys()],
     waiting: () => queue.map((q) => q.taskId),
     parked: () => [...parked],
@@ -734,7 +754,7 @@ export function host(d: Deps): Host {
         log: d.log,
       }),
     // A parked run is not in the way of a stop: it is written down, and this host takes it up again.
-    quiet: () => !busy() && !queue.length && !taking,
+    quiet: () => !busy() && !queue.length && !taking && !d.standing?.().busy(),
     idle: () => (runs.size || queue.length ? new Promise((r) => quiet.push(r)) : Promise.resolve()),
 
     async leave(why) {
@@ -744,7 +764,7 @@ export function host(d: Deps): Host {
       await Promise.all(all.map((r) => r.done));
     },
 
-    declare,
+    declare: both,
     changed,
     unlisted: () => unlisted,
 
@@ -811,7 +831,12 @@ export function host(d: Deps): Host {
 }
 
 /** Keep a host going: stay listed, and read what arrives for the machine and for its leads, until `signal` aborts. */
-export async function serve(h: Host, d: Pick<Deps, "hub" | "cfg" | "log">, signal: AbortSignal): Promise<void> {
+export async function serve(
+  h: Host,
+  d: Pick<Deps, "hub" | "cfg" | "log">,
+  signal: AbortSignal,
+  standing?: Pick<Standing, "serve">,
+): Promise<void> {
   const sleep = (ms: number) =>
     new Promise<void>((resolve) => {
       if (signal.aborted) {
@@ -866,5 +891,10 @@ export async function serve(h: Host, d: Pick<Deps, "hub" | "cfg" | "log">, signa
       }
     }
   };
-  await Promise.all([listed, read(d.cfg.name), read(leadName(d.cfg.name))]);
+  await Promise.all([
+    listed,
+    read(d.cfg.name),
+    read(leadName(d.cfg.name)),
+    ...(standing ? [standing.serve(signal, sleep)] : []),
+  ]);
 }

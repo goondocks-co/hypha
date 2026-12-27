@@ -60,7 +60,7 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.23.2 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.24.0 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -79,7 +79,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.23.2" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.24.0" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -1192,6 +1192,7 @@ workspace's and the project's, and stay.
 | Tasks at once | 2 | 1 to 16. More wait, and the thread says nothing: **Overview** lists them under "Waiting", and the log says "T-n waits". A task begun here that waits for a person's answer, or for tasks its lead opened, is parked and does not count: **Overview** lists it under "Parked" |
 | This is a pool's host | off | See "Pools" |
 | Let agents here use your browser | off | For your own work only: the extension Claude Code or Codex has for Chrome, Brave or Edge must be installed and connected; Hypha does not check. Claude Code is then started with it. Codex uses its own whether this is on or not. The machine and its sessions show `browser` under `capabilities`, so a lead on another of your machines can pass a step here that it cannot do itself. It is `browser` in `host.json`; a session shows it from its next start |
+| Messages to this machine | on | One agent on the default harness answers what you and your other agents write to this machine by its name, and has work started here. It keeps one session, runs only when something arrives, works as an open session of yours does, and answers nobody else. It is there while the machine takes work, unless it is a pool's or your own tasks run in the sandbox. **Its model** is another than the harness uses for tasks here. They are `agent.on` and `agent.model` in `host.json` |
 | Keep hypha-host current by itself | on | See "Updating a host". Unticked, the program changes only when you run `hypha-host update`. It is `autoUpdate` in `host.json`, which sessions on a machine with no host read too; `hypha-host update --auto on\|off` sets it there |
 | Sandbox my own tasks too | off | Off, a task of your own runs as you do, with your whole set-up. On, it runs in the sandbox ([safety.md](safety.md)). Other people's tasks and a pool's run in the sandbox either way. Turning this on in Windows leaves the host unable to run tasks |
 | Network access | none | Add one at a time: `registry.npmjs.org`, `*.example.com`, `host:port` for a port other than 443. Needed when a build fetches packages (what it fetches is kept in the task's own folder until the task ends, not in your `~/.npm` or `~/.cache`) |

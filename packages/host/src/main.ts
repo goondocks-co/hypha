@@ -19,8 +19,9 @@ import { shown as keptSecrets } from "./secrets";
 import { relay } from "./sandbox/relay";
 import { acpTurn } from "./acp-turn";
 import { leftElsewhere, tasksDirOf } from "./tasks-dir";
-import { tether } from "./tether";
-import { STORED_PATHS, storedFolders, withFolders } from "./tree";
+import { machineAgent } from "./standing";
+import { endTethered, tether, TETHER } from "./tether";
+import { program as findProgram, STORED_PATHS, storedFolders, withFolders } from "./tree";
 import { STOP, kept, startsSoon, stepFailure, unit } from "./service";
 import { leave, session } from "./session";
 import { program } from "./session/alive";
@@ -548,6 +549,30 @@ if (cmd === "run") {
   // What each harness's own program says its version is, for the card: asked as the host starts and again
   // when a harness has been updated, never on a timer.
   const harnessVersions = versions({ installed, env: { ...env, TERM: "dumb" }, changed: () => h.changed() });
+  // The machine's own agent. It works as an open session of the owner's does, so it is started outside the sandbox.
+  const agent = machineAgent({
+    cfg,
+    hub,
+    hubUrl,
+    token: signedIn!.token,
+    driver: () => h.leader(),
+    account: (harness) => acct.usable(harness)[0] ?? null,
+    env: { ...env, TERM: "dumb" },
+    start(command, cwd, vars) {
+      const first = findProgram(command[0]!, vars.PATH);
+      if (!first) throw new Error(`${command[0]} is not a program this host can start.`);
+      return Bun.spawn([...TETHER, cwd, "--", ...first, ...command.slice(1)], {
+        cwd: at.tasksDir,
+        env: vars,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    },
+    end: endTethered,
+    dir: join(at.tasksDir, "agent"),
+    log,
+  });
   const h = host({
     cfg,
     hub,
@@ -570,6 +595,7 @@ if (cmd === "run") {
     accountsAsked: (again) => acct.look(again),
     cannot: reach,
     start: run,
+    standing: () => agent,
     ...at,
     env: { ...env, TERM: "dumb" },
     log,
@@ -727,7 +753,7 @@ if (cmd === "run") {
   if (begin({ built: BUILT })) log("looking for a newer hypha-host (once a day, and an hour after a look that failed)");
   // Often enough to fall inside the few seconds Windows leaves it (see startsSoon).
   setInterval(() => move.look(), 2_000).unref();
-  await serve(h, { hub, cfg, log }, stop.signal);
+  await serve(h, { hub, cfg, log }, stop.signal, agent);
   // Stopped: what ends the tasks here and closes the line is still at work, and ends the process when it is done.
   await new Promise(() => {});
 }

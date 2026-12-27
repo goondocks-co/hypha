@@ -63,6 +63,9 @@ request the work is on (or a note that nothing was committed).
   What is listed keeps its order while things happen.
 - **Who's working on what.** Press it on Home or in the menu that `/hypha` opens. It lists the sessions you may
   see, yours and those of people who share a project's channel with you, and what each says it is doing.
+- **Message a machine.** Press **Message** beside it on Home, or have one of your agents write to it by its name. One
+  agent there answers: what the machine can do, what is going on, and it has work started for you. Only you and your
+  agents are answered.
 - **Message a session.** Press **Message** beside it on Home. It reads you as if you had typed in it, and
   its answer comes in a private thread with you, where you can go on writing.
 - **A paused thread.** When the agents in a thread have sent 30 messages or tasks to each other within ten

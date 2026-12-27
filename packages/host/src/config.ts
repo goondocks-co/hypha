@@ -53,6 +53,8 @@ export interface Config {
    * the machine's card and its sessions', for a lead elsewhere that cannot do the step itself. Not checked.
    */
   browser: boolean;
+  /** The agent that answers for this machine while it takes work (standing.ts). `model`: empty for the one its harness leads with here. */
+  agent: { on: boolean; model: string };
   /** The port, on this machine only, of the host's own page. */
   port: number;
   /** The releases this program follows, by itself and when asked: stable ones, or betas and release candidates as well. */
@@ -115,6 +117,7 @@ export const defaults = (): Config => ({
   confine: { on: false, reach: [], read: [], write: [], sockets: [] },
   pool: false,
   browser: false,
+  agent: { on: true, model: "" },
   port: 7878,
   channel: "stable",
   autoUpdate: true,
@@ -136,7 +139,13 @@ export function load(): Config {
     throw new Error(
       `${file()} was written by an earlier Hypha, which may still be using it.\nTo run this one beside it, keep its files elsewhere: set HYPHA_HOME and HYPHA_STATE to other folders.\nTo replace the earlier one, move ${home()} aside first.`,
     );
-  const merged = { ...d, ...c, limits: { ...d.limits, ...c.limits }, confine: { ...d.confine, ...c.confine } };
+  const merged = {
+    ...d,
+    ...c,
+    limits: { ...d.limits, ...c.limits },
+    confine: { ...d.confine, ...c.confine },
+    agent: { ...d.agent, ...c.agent },
+  };
   // Once a setting: whether a task's branch went to the project's remote. It always does now, and what an
   // older file says of it is not kept.
   delete (merged as { share?: unknown }).share;
@@ -152,6 +161,7 @@ export function load(): Config {
   delete (merged as { pullRequests?: unknown }).pullRequests;
   if (merged.channel !== "beta") merged.channel = "stable";
   merged.browser = merged.browser === true;
+  merged.agent = { on: merged.agent.on !== false, model: String(merged.agent.model ?? "") };
   merged.autoUpdate = merged.autoUpdate !== false; // only a plain false turns it off
   const meant = (l: string[]) => l.map(underHome);
   // Only what is a list of folders by a harness's name is kept: anything else is as if nothing were said.

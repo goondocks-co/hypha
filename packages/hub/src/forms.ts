@@ -603,11 +603,14 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
         "Message a session",
         "That session has ended, or no longer takes messages. Open Home again to see who is here.",
       );
+    const machine = a.kind === "standing" && String(a.card.host ?? a.name);
     return form(
       "write",
       value,
-      "Message a session",
-      `To *${a.name}*${directory.projectOf(a) ? ` · ${escape(directory.projectOf(a))}` : ""}\nThis is a message, not a task. The answer comes in your messages with Hypha.`,
+      machine ? "Message a machine" : "Message a session",
+      machine
+        ? `To *${escape(machine)}*\nIts agent answers what you ask about it, and has work started there. The answer comes in your messages with Hypha.`
+        : `To *${a.name}*${directory.projectOf(a) ? ` · ${escape(directory.projectOf(a))}` : ""}\nThis is a message, not a task. The answer comes in your messages with Hypha.`,
       "Message",
     );
   }
