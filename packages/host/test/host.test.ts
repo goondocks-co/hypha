@@ -100,7 +100,7 @@ function setup(over: Partial<Deps> = {}, cfg: Partial<Config> = {}, tasks: Recor
       { name: "acme/app", path: "/code/app", remote: "git@example.test:acme/app.git" },
       { name: "acme/site", path: "/code/site", remote: "git@example.test:acme/site.git" },
     ],
-    leads: () => [driver("claude"), driver("codex")],
+    leads: () => [{ ...driver("claude"), browser: true }, driver("codex")],
     start(settings, taskId, waited): Run {
       let finish!: (o?: Partial<Outcome>) => void;
       const got: InboxItem[] = [],
