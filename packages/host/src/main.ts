@@ -555,13 +555,7 @@ if (cmd === "run") {
     hub,
     hubUrl,
     token: signedIn!.token,
-    driver: () =>
-      installed().find(
-        (l) =>
-          l.name === cfg.lead &&
-          (!cfg.harnesses || cfg.harnesses.includes(l.name)) &&
-          (!!l.key || acct.usable(l.name).length > 0),
-      ) ?? null,
+    driver: () => h.leader(),
     account: (harness) => acct.usable(harness)[0] ?? null,
     env: { ...env, TERM: "dumb" },
     start(command, cwd, vars) {

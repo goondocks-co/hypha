@@ -89,6 +89,8 @@ export interface Host {
   take(items: InboxItem[]): Promise<number[]>;
   /** The harnesses this machine says it leads with, by name. */
   harnesses(): string[];
+  /** The one that leads when a task names none. */
+  leader(): Driver | null;
   /** The tasks begun here and not ended, and those waiting for room. */
   running(): string[];
   waiting(): string[];
@@ -725,6 +727,7 @@ export function host(d: Deps): Host {
 
   return {
     harnesses: () => offered().map((l) => l.name),
+    leader: () => byDefault(offered()) ?? null,
     running: () => [...runs.keys()],
     waiting: () => queue.map((q) => q.taskId),
     parked: () => [...parked],
