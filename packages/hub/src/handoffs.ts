@@ -666,8 +666,10 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
         );
       }
     }
-    if (d.next) lines.push(["Next:", d.next]);
-    if (d.stays && !(h.moved && t && isTerminal(t.state))) lines.push(["Left behind:", d.stays]);
+    // Once the work has ended, its result says what became of the steps it was given.
+    const over = h.moved && t && isTerminal(t.state);
+    if (d.next && !over) lines.push(["Next:", d.next]);
+    if (d.stays && !over) lines.push(["Left behind:", d.stays]);
   }
   const agreements = open(c, h).map((a) => {
     const others = a.parties.filter((p) => p.name !== (h.moved ? t?.id : h.name)).map((p) => p.name);

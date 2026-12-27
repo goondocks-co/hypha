@@ -957,7 +957,7 @@ async function go(
       const n = progress.ahead,
         // The commits counted are the task's own: what the branches it started from hold is not among them.
         since =
-          task.checkpoint?.commit ??
+          task.checkpoint?.commit.slice(0, 7) ??
           (work!.from.length
             ? `${listed([...new Set(work!.from)].map((b) => `\`${b}\``))}, which it started from`
             : `\`${work!.base}\``);

@@ -3,10 +3,9 @@
 From nothing to a first finished task. Three parts, in this order: the hub (once per Slack workspace),
 a host (once per machine that takes work), and the sessions and other clients that take part.
 
-The steps come from what the people who built Hypha ran on their own macOS, Linux and Windows machines. The hub
-and Slack steps, a first task and taking it all down again were also run from a fresh copy of this
-repository against a new Slack app and a new Worker. Nobody new to Hypha has followed them on a clean machine
-yet. "Not run" means checked against the code and the platform's documentation only.
+The steps come from what the people who built Hypha ran on their own macOS, Linux and Windows machines. On 27
+December 2026 the hub, the Slack app, a host, a first task and a Codex session were also set up by these steps
+alone, with release 0.23.1, for a new user on Ubuntu 26.04. "Not run" means checked against the code and the platform's documentation only.
 
 ## Words used here
 
@@ -963,7 +962,13 @@ itself. You do not need to install the plugin for a host to lead with Codex.
         codex plugin add hypha@hypha
 
 2. Open Codex in a trusted Git checkout with an `origin` remote. Use `/hooks` to review and trust Hypha’s
-   hooks on first installation. Keep your usual tool approvals.
+   hooks on first installation. Keep your usual tool approvals. Where Codex reviews approvals by itself, it may refuse
+   the answer to `/hypha away` while you are not there to allow it. To allow that one tool, add this to
+   `~/.codex/config.toml` and start the session again:
+
+        [mcp_servers.hypha.tools.handoff]
+        approval_mode = "approve"
+
 3. Interactive sessions are reachable by default. To change that, ask the Hypha skill for **listed**
    (visibility only) or **off** for this project. For example, **Use the Hypha skill to set the machine
    default to off** leaves your project choices alone. The same [settings](#claude-code) apply in Claude
