@@ -5,8 +5,8 @@ a host (once per machine that takes work), and the sessions and other clients th
 
 The steps come from what the people who built Hypha ran on their own macOS, Linux and Windows machines. On 27
 December 2026 one of them also followed the guide from a clean start for the hub, the Slack app, a host, a first
-task and a Codex session: a new Worker, a new Slack app and a new user on Ubuntu 26.04, with release 0.23.1. What fell short then is
-corrected here. Nobody new to Hypha has followed it yet. "Not run" means checked against the code and the
+task and a Codex session, and then for removing them all: a new Worker, a new Slack app and a new user on Ubuntu 26.04,
+with release 0.23.1. What fell short then is corrected here. Nobody new to Hypha has followed it yet. "Not run" means checked against the code and the
 platform's documentation only.
 
 ## Words used here
@@ -1145,7 +1145,8 @@ writes nothing into a project. In this order, so that nothing left running puts 
 
    Claude Code keeps a removed plugin's files for a while in its own cache, `~/.claude/plugins/cache/hypha`,
    and a note in its own settings that the plugin was removed. Both are Claude Code's; the folder can be
-   deleted.
+   deleted. Codex leaves a folder, `~/.codex/plugins/cache/hypha`, and in `~/.codex/config.toml` the
+   `[hooks.state."hypha@hypha:…"]` entries that say you trusted the plugin's hooks. Both can be deleted.
 2. **`hypha-host uninstall`.** It stops the host, removes its start-up file (`~/Library/LaunchAgents/hypha-host.plist`
    on macOS, `~/.config/systemd/user/hypha-host.service` on Linux, the `hypha-host` task in Task Scheduler on
    Windows), ends what waits in the background for open sessions, and tells the hub they have gone. It also
