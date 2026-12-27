@@ -336,6 +336,14 @@ export function forget(c: Ctx, person: string, names: string[], visible: (name: 
       if (busy.length)
         return `\`${name}\` still has ${busy.join(", ")}. Stop ${busy.length === 1 ? "it" : "them"} first: \`/hypha cancel ${busy[0]}\`.`;
       drop(c, name);
+      // The agent that answers for a machine goes with it.
+      for (const r of rows(
+        c,
+        "SELECT name FROM agents WHERE owner = ? AND json_extract(card, '$.host') = ?",
+        person,
+        name,
+      ))
+        drop(c, r.name as string);
       return `\`${name}\` is off the list.${a.here ? " It is running now, so it will be listed again when it next reports; stop it where it runs." : ""}`;
     })
     .join("\n");

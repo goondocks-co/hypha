@@ -129,9 +129,18 @@ export function visible(c: Ctx, person: string, project?: string, name?: string)
 /** The page and the hooks agree on who is leading, and who to show first. */
 export function leads(list: Agent[]) {
   return list
-    .filter((a) => a.kind === "session" && !(a.card.ended === true && !a.available))
+    .filter((a) => a.kind === "session" && !a.card.host && !(a.card.ended === true && !a.available))
     .sort((a, b) => Number(b.here) - Number(a.here) || b.seenAt - a.seenAt || a.name.localeCompare(b.name));
 }
+
+/**
+ * The agent that answers for a machine: a session its host keeps, under a name of its own that the host says in its
+ * card. Only that machine's owner is told of it, since only they and their agents are answered.
+ */
+export const answers = (c: Ctx, host: Agent): Agent | undefined => {
+  const a = host.kind === "host" && typeof host.card.agent === "string" ? agent(c, host.card.agent) : undefined;
+  return a?.owner === host.owner && a.card.host === host.name ? a : undefined;
+};
 
 /** Does its person let their agents use their browser there? */
 export const browser = (a: Agent) => list(a.card.capabilities).includes("browser");

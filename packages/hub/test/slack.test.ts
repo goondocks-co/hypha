@@ -298,6 +298,19 @@ describe("controls", () => {
       await slack.project(c, send);
       expect(calls).toHaveLength(before);
       expect(tasks.inbox(c, "web-lead").at(-1)).toMatchObject({ body: { text: "And now?", conversation: "C-1" } });
+
+      // What is written to a machine reaches the agent that answers for it, and only from its own person's side.
+      const mac = { name: "mac", kind: "host" as const, available: true, card: { agent: "mac-agent" } };
+      people.declare(c, "U1", mac);
+      people.declare(c, "U1", { name: "mac-agent", available: true, card: { host: "mac" } });
+      const [first, ...rest] = buttons(slack.homeView(c, "U1").blocks);
+      expect([first!.value, rest.map((b) => b.action_id)]).toEqual([at, ["write"]]);
+      const asked = await conversations.send(c, "U1", "web-lead", { agent: "web-lead", to: "mac", text: "Busy?" });
+      expect(asked).toMatchObject({ ok: true, recipients: [{ name: "mac-agent" }] });
+      expect(tasks.inbox(c, "mac-agent")).toHaveLength(1);
+      expect(await conversations.send(c, "U2", "theirs", { agent: "theirs", to: "mac", text: "Hi" })).toMatchObject({
+        ok: false,
+      });
     }));
 
   it("offers a question's choices as buttons in the thread and on Home, and takes them away once it is answered", () =>

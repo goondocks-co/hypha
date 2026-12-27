@@ -15,6 +15,7 @@ import type { Sandbox } from "./sandbox";
 import { forgetOld } from "./logs";
 import * as record from "./record";
 import type { Rec } from "./record";
+import type { Standing } from "./standing";
 import { VERSION } from "./version";
 
 export interface Deps {
@@ -58,6 +59,8 @@ export interface Deps {
     Partial<Pick<Remotes, "sure">>;
   /** Run a task from an offer, or (`waited`) take one up again that waited here when the host stopped. */
   start(s: Settings, taskId: string, waited?: boolean): Run;
+  /** The agent that answers for this machine (standing.ts). Left out: none does. */
+  standing?(): Pick<Standing, "answering" | "declare" | "busy">;
   /** Folders the host keeps: tasks' copies, and secrets. */
   tasksDir: string;
   secretsDir: string;
@@ -197,6 +200,7 @@ export function host(d: Deps): Host {
     );
 
   async function declare(): Promise<void> {
+    const answering = d.standing?.().answering();
     const mine = await taken(),
       leads = offered();
     // What it cannot do now is in its card, for whoever chooses where work goes: a project it cannot push
@@ -231,6 +235,8 @@ export function host(d: Deps): Host {
             ? ["browser"]
             : [],
         cannotPush,
+        // Who to write to about this machine. The hub passes on to it what is written to the machine by its owner's side.
+        ...(answering && { agent: answering }),
         // The release of this program that runs here (an agent card's `version`), and what each harness's own
         // program says its version is, where it has said: read by whoever chooses where work goes, and by
         // its owner looking at their hosts from somewhere else.
@@ -252,8 +258,13 @@ export function host(d: Deps): Host {
     if (why && why !== unlisted) d.log(why);
     unlisted = why;
   }
+  /** Listed with the machine: what is written to the one goes to the other. */
+  const both = async () => {
+    await declare();
+    await d.standing?.().declare();
+  };
   /** The hub sends work to the host with room, so it is told when how much is running here changes. */
-  const changed = () => void declare().catch((e) => d.log(`declare: ${String(e).slice(0, 160)}`));
+  const changed = () => void both().catch((e) => d.log(`declare: ${String(e).slice(0, 160)}`));
 
   /** Fill the places that are free: runs coming back first, then offers that were held for room. */
   // A sign-in that ran out is found by the lead that needed it. After a task fails each harness is asked
@@ -737,7 +748,7 @@ export function host(d: Deps): Host {
         log: d.log,
       }),
     // A parked run is not in the way of a stop: it is written down, and this host takes it up again.
-    quiet: () => !busy() && !queue.length && !taking,
+    quiet: () => !busy() && !queue.length && !taking && !d.standing?.().busy(),
     idle: () => (runs.size || queue.length ? new Promise((r) => quiet.push(r)) : Promise.resolve()),
 
     async leave(why) {
@@ -747,7 +758,7 @@ export function host(d: Deps): Host {
       await Promise.all(all.map((r) => r.done));
     },
 
-    declare,
+    declare: both,
     changed,
     unlisted: () => unlisted,
 
@@ -814,7 +825,12 @@ export function host(d: Deps): Host {
 }
 
 /** Keep a host going: stay listed, and read what arrives for the machine and for its leads, until `signal` aborts. */
-export async function serve(h: Host, d: Pick<Deps, "hub" | "cfg" | "log">, signal: AbortSignal): Promise<void> {
+export async function serve(
+  h: Host,
+  d: Pick<Deps, "hub" | "cfg" | "log">,
+  signal: AbortSignal,
+  standing?: Pick<Standing, "serve">,
+): Promise<void> {
   const sleep = (ms: number) =>
     new Promise<void>((resolve) => {
       if (signal.aborted) {
@@ -869,5 +885,10 @@ export async function serve(h: Host, d: Pick<Deps, "hub" | "cfg" | "log">, signa
       }
     }
   };
-  await Promise.all([listed, read(d.cfg.name), read(leadName(d.cfg.name))]);
+  await Promise.all([
+    listed,
+    read(d.cfg.name),
+    read(leadName(d.cfg.name)),
+    ...(standing ? [standing.serve(signal, sleep)] : []),
+  ]);
 }

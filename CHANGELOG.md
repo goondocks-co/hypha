@@ -10,6 +10,9 @@ release they lead to.
 - A machine can offer your browser to your own agents: **Let agents here use your browser** on the host's page, off
   at first. Your agents see which machine has it, use their own tools first, and pass on only a step they cannot do, to an
   open session there or to a new lead.
+- Each of your machines answers messages. Write to it by its name, from **Home** in Slack or from any of your agents:
+  one agent there tells you what it can do and what is going on, and has work started. It runs only when something
+  arrives, and answers nobody else. Turn it off, or give it a smaller model, under **Messages to this machine**.
 
 ## v0.23.2 — 2026-12-27
 

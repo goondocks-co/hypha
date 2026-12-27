@@ -143,6 +143,7 @@ describe("the host's own page", () => {
       limits: { tasks: 99 },
       confine: { on: false, reach: ["registry.example.test"] },
       autoUpdate: false,
+      agent: { model: "small" },
       channel: "beta",
       name: "renamed",
       hub: "https://elsewhere.example.test",
@@ -152,6 +153,7 @@ describe("the host's own page", () => {
     expect(cfg).toMatchObject({
       available: true,
       autoUpdate: false, // on until its box is unticked
+      agent: { on: true, model: "small" },
       channel: "beta",
       folders: ["/code"],
       projects: ["acme/app"],

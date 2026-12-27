@@ -983,15 +983,19 @@ export function homeView(
   blocks.push(
     { type: "divider" },
     header("Your machines"),
-    section(
-      listed(
-        machines.map(
-          (a) =>
-            `• \`${a.name}\` (${a.kind}${runs(a)}) · ${a.here ? "here" : a.woken ? wake.state(a.woken) : `away, last heard from ${when(a.seenAt)}`}${a.available ? " · taking work" : ""}${directory.browser(a) ? " · can use your browser" : ""}`,
+    ...machines.slice(0, HOME_LIST).map((a) => {
+      const answers = directory.answers(c, a);
+      return {
+        ...section(
+          `\`${a.name}\` (${a.kind}${runs(a)}) · ${a.here ? "here" : a.woken ? wake.state(a.woken) : `away, last heard from ${when(a.seenAt)}`}${a.available ? " · taking work" : ""}${directory.browser(a) ? " · can use your browser" : ""}`,
         ),
-        "_None yet. A machine appears here once `hypha-host` runs on it with one of your sign-ins._",
-      ),
-    ),
+        ...(answers?.available && { accessory: press("Message", "write", directory.address(c, answers.name)!) }),
+      };
+    }),
+    ...(machines.length
+      ? []
+      : [section("_None yet. A machine appears here once `hypha-host` runs on it with one of your sign-ins._")]),
+    ...(machines.length > HOME_LIST ? [section(`and ${machines.length - HOME_LIST} more`)] : []),
   );
 
   const ended = first(

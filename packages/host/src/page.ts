@@ -123,6 +123,10 @@ function changes(cfg: Config, b: Record<string, any>): Config {
     }
   if ("pool" in b) next.pool = b.pool === true;
   if ("browser" in b) next.browser = b.browser === true;
+  if (b.agent) {
+    if ("on" in b.agent) next.agent.on = b.agent.on === true;
+    if (typeof b.agent.model === "string") next.agent.model = b.agent.model.trim().slice(0, 100);
+  }
   if ("autoUpdate" in b) next.autoUpdate = b.autoUpdate === true;
   if (isChannel(b.channel)) next.channel = b.channel;
   if (b.limits && Object.hasOwn(b.limits, "tasks")) {
@@ -377,6 +381,10 @@ ${toggle("available", "Take work", "Off, this machine stays listed and is given 
 <small>A failed or stopped task's branch stays on the remote this long.</small></div></div></div>
 <div class="card box"><h2>Browser</h2>
 ${toggle("browser", "Let agents here use your browser", "For your own work only, through the extension Claude Code or Codex has for Chrome, Brave and Edge, signed in as you are. Your agents on other machines see it and can pass a step here that they cannot do.")}</div>
+<div class="card box"><h2>Messages to this machine</h2>
+${toggle("agent", "Answer them", "One agent on your default harness answers you and your other agents: what this machine can do, what is going on here, and work you want started. It runs only when something arrives. Off when this machine takes no work, is a pool's, or sandboxes your own tasks.")}
+<div class="field"><label for="agentModel">Its model</label><input type="text" id="agentModel" placeholder="The one your default harness uses" autocomplete="off">
+<small>Its turns are short, so a smaller model does.</small></div></div>
 <div class="card box"><h2>Updates</h2>
 ${toggle("auto", "Keep hypha-host current by itself", "It looks at most once a day and updates when no task is running or waiting. Off, it changes only when you run hypha-host update.")}
 <div class="field"><label for="channel">Releases to follow</label><select id="channel"><option value="stable">Stable</option><option value="beta">Stable, betas and release candidates</option></select></div></div>
@@ -489,6 +497,7 @@ function values() {
     available: $("available").checked,
     pool: $("pool").checked,
     browser: $("browser").checked,
+    agent: { on: $("agent").checked, model: $("agentModel").value.trim() },
     autoUpdate: $("auto").checked,
     channel: $("channel").value,
     limits: { tasks: $("tasks").value, keepDays: $("days").value },
@@ -510,7 +519,7 @@ function patch(now) {
     if (key === "enabled") {
       const absent = (state.config.harnesses || []).filter((h) => !installed.includes(h));
       body.harnesses = installed.every((h) => value[h]) ? null : [...absent, ...installed.filter((h) => value[h])];
-    } else if (["limits", "confine", "accounts", "models", "efforts"].includes(key)) {
+    } else if (["limits", "confine", "agent", "accounts", "models", "efforts"].includes(key)) {
       const changed = {};
       for (const [field, v] of Object.entries(value)) {
         if (same(v, baseline[key][field])) continue;
@@ -1183,7 +1192,7 @@ $("overviewWork").oninput = () => {
   $("available").checked = $("overviewWork").checked;
   edited();
 };
-for (const id of ["tasks", "days", "pool", "browser", "channel", "available", "auto", "confine"])
+for (const id of ["tasks", "days", "pool", "browser", "agent", "agentModel", "channel", "available", "auto", "confine"])
   $(id).oninput = () => {
     $("overviewWork").checked = $("available").checked;
     pool();
@@ -1195,6 +1204,8 @@ function fill() {
   $("auto").checked = c.autoUpdate;
   $("pool").checked = c.pool;
   $("browser").checked = c.browser;
+  $("agent").checked = c.agent.on;
+  $("agentModel").value = c.agent.model;
   $("confine").checked = c.confine.on;
   pool();
   $("tasks").value = c.limits.tasks;
