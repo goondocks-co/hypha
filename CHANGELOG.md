@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.24.0 — 2026-12-27
+
+[Full notes](docs/releases/v0.24.0.md)
+
 - A machine can offer your browser to your own agents: **Let agents here use your browser** on the host's page, off
   at first. Your agents see which machine has it, use their own tools first, and pass on only a step they cannot do, to an
   open session there or to a new lead.
