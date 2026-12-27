@@ -126,7 +126,7 @@ it("wakes one of two waiters with a message, and passes a stop on during a turn 
   const env = { CLAUDE_CODE_SESSION_ID: session };
   await m.run(shell, declare, {}, env);
   const waiters = [m.start(shell, wake, {}, env), m.start(shell, wake, {}, env)];
-  await Bun.sleep(1000);
+  await Promise.race(waiters.map((w) => w.done)); // the later one has taken the earlier one's place
   inbox.pending.set("1", message(1));
   const two = await Promise.all(waiters.map((w) => w.done));
   expect(two.map((x) => x.code).sort()).toEqual([0, 2]);

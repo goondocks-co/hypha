@@ -191,6 +191,8 @@ export function host(d: Deps): Host {
   // What the machine says it leads with. While the owner's own tasks run in the sandbox every task here is, so a
   // harness that cannot start in the sandbox leads nothing; with that off it still leads the owner's own.
   const offered = () => usable().filter((l) => !(cfg.confine.on || cfg.pool) || confinable(l));
+  /** Of these, the one that leads when a task names none: the owner's choice, or the first there is when that is not here. */
+  const byDefault = (leads: Driver[]) => leads.find((l) => l.name === cfg.lead) ?? leads[0];
   const taken = async () =>
     (await d.projects()).filter(
       (p) => !cfg.projects || cfg.projects.some((name) => name.toLowerCase() === p.name.toLowerCase()),
@@ -226,10 +228,7 @@ export function host(d: Deps): Host {
         checkpoint: true,
         platform: process.platform,
         // What its person lets their own work use here. Work in the sandbox gets none of it, and only the harness that leads is asked.
-        capabilities:
-          cfg.browser && !cfg.pool && !cfg.confine.on && leads.find((l) => l.name === cfg.lead)?.browser
-            ? ["browser"]
-            : [],
+        capabilities: cfg.browser && !cfg.pool && !cfg.confine.on && byDefault(leads)?.browser ? ["browser"] : [],
         cannotPush,
         // The release of this program that runs here (an agent card's `version`), and what each harness's own
         // program says its version is, where it has said: read by whoever chooses where work goes, and by
@@ -492,9 +491,7 @@ export function host(d: Deps): Host {
     const out = (l: Driver) => own && !lent(l) && !!d.accounts && d.accounts(l.name).every((a) => a.signedIn === false);
     const ready = leads.filter((l) => !out(l)),
       first = ready.length ? ready : leads;
-    const driver = harness
-      ? leads.find((l) => l.name === harness)
-      : (first.find((l) => l.name === cfg.lead) ?? first[0]);
+    const driver = harness ? leads.find((l) => l.name === harness) : byDefault(first);
     const wanted = !harness && driver && leads.find((l) => l.name === cfg.lead);
     if (say && wanted && wanted !== driver && out(wanted))
       d.log(`${taskId} is led by ${driver.name}: ${wanted.name} says it is signed out`);
