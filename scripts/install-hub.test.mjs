@@ -66,7 +66,7 @@ function trial({ live = before, change = {}, fault = "" } = {}) {
   return { run, urls, count: () => deployed };
 }
 test("the actual installer parses its files and stops before any deployment outside Workers Builds", () => {
-  const r = spawnSync(process.execPath, ["--experimental-strip-types", "deploy.mjs"], {
+  const r = spawnSync(process.execPath, ["deploy.mjs"], {
     cwd: dir,
     encoding: "utf8",
     env: {},

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { serving, view, wrangler } from "./deploy.mjs";
-import { discover, download, releaseByTag, isStable, newer } from "./release.ts";
+import { discover, download, releaseByTag, isStable, newer } from "./release.js";
 import base from "./wrangler.json" with { type: "json" };
 import publicKey from "./public-key.json" with { type: "json" };
 
