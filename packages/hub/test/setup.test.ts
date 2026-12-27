@@ -27,7 +27,7 @@ it("shows how to connect Slack on a hub that is not connected yet", async () => 
   // A second app in a workspace must not take the first one's command.
   const second = await (await get("/setup", { ...fresh, SLASH_COMMAND: "/hypha2" })).text();
   expect(second).toContain("&#34;command&#34;: &#34;/hypha2&#34;");
-  expect(second).not.toContain("&#34;command&#34;: &#34;/hypha&#34;");
+  expect(second).not.toMatch(/(?<!\/)\/hypha\b(?!-)/); // the addresses have two slashes
   expect((await get("/pipeline")).status).toBe(401);
   expect((await get("/pipeline/in")).status).toBe(503);
 });

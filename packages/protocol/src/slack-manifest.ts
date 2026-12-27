@@ -13,6 +13,9 @@ export function slackManifest(url: string, first = false, command = "/hypha"): s
   return renamed(JSON.stringify(m, null, 2), command).replaceAll("YOUR-HUB-ADDRESS", () => host);
 }
 
-/** A workspace may give the command another name (a second install beside the first). Text is written with `/hypha` and renamed on the way out. */
+/**
+ * A workspace may give the command another name (a second install beside the first). Text is written with `/hypha`
+ * and renamed on the way out, also inside JSON, where a new line before it reads `\n`.
+ */
 export const renamed = (text: string, command?: string): string =>
-  command && command !== "/hypha" ? text.replace(/(?<![\w/])\/hypha\b(?!-)/g, command) : text;
+  command && command !== "/hypha" ? text.replace(/(?<!(?<!\\)\w|\/)\/hypha\b(?!-)/g, command) : text;

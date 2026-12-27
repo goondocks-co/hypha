@@ -192,7 +192,7 @@ this program's release, and the command says so first when that also moves the h
 - `SLASH_COMMAND`: the command's name when it is not `/hypha`. A second app in a workspace that already has one
   needs a command of its own. Set this before you make the app, and take both manifests from `<hub>/setup`:
   they have the command in them (`hypha-host hub manifest` always prints `/hypha`). Without `hypha-host`, add
-  it to the Worker in Cloudflare as a **Text** variable, under Settings → Variables and Secrets. Give the
+  it to the Worker in Cloudflare under Settings → Variables and secrets → Add variable, with Secret off. Give the
   second app another name in Slack too, so that people can tell them apart.
 
 **Operators.** Each person takes back their own sign-ins. For the times they cannot (they have left, or the

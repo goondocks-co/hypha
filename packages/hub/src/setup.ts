@@ -64,7 +64,7 @@ export async function setup(env: Env, url: URL): Promise<Response> {
   <p>${
     env.SLASH_COMMAND
       ? `This hub answers to <code>${esc(env.SLASH_COMMAND)}</code>, and the manifests on this page say so.`
-      : "Does this workspace already have a Hypha app? Then this one needs a command of its own. First add a <strong>Text</strong> variable <code>SLASH_COMMAND</code>, such as <code>/hypha2</code>, to the Worker in Cloudflare, select <strong>Deploy</strong>, and refresh this page. Give the app another name in Slack too."
+      : "Does this workspace already have a Hypha app? Then this one needs a command of its own. First add a variable <code>SLASH_COMMAND</code>, such as <code>/hypha2</code>, to the Worker in Cloudflare (step 2 says where; leave <strong>Secret</strong> off), and refresh this page once it is deployed. Give the app another name in Slack too."
   }</p>
   <p><a class="button go" href="${esc(create.href)}" target="_blank" rel="noreferrer">Create app in Slack</a></p>
   <p>Choose your workspace in Slack, select <strong>Next</strong>, then <strong>Create and Install</strong>. If you already installed the app for this hub, continue with that app.</p>
@@ -76,11 +76,11 @@ export async function setup(env: Env, url: URL): Promise<Response> {
 </section>
 <section class="card">
   <h2>2. Add the Slack secrets in Cloudflare</h2>
-  <p>In <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noreferrer">Workers &amp; Pages</a>, select the Worker serving this hub. Open <strong>Settings</strong>, then <strong>Variables and Secrets</strong>, and select <strong>Add</strong>.</p>
-  <p>Select <strong>Secret</strong> as the type. Enter each name below and paste its value from the Slack app’s settings into Cloudflare.</p>
+  <p>In <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noreferrer">Workers &amp; Pages</a>, select the Worker serving this hub. Open <strong>Settings</strong> and, under <strong>Variables and secrets</strong>, select <strong>Add variable</strong>.</p>
+  <p>Tick <strong>Secret</strong>, enter a name below as the key and paste its value from the Slack app’s settings. <strong>Add</strong> makes room for the next one.</p>
   <ul>${secrets.map(([name, where]) => `<li><code>${name}</code> · ${where}</li>`).join("")}</ul>
   <p>If the bot token is missing in Slack, select <strong>Install to Workspace</strong> in <strong>Install App</strong> first.</p>
-  <p>Select <strong>Deploy</strong> in Cloudflare, then <a href="/setup">refresh setup</a>.</p>
+  <p>Select <strong>Add 4 variables and deploy</strong> in Cloudflare, then <a href="/setup">refresh setup</a>.</p>
   <p>${complete ? "All four Slack values are present on the Worker. Their validity still needs to be checked." : "The Worker is still missing one or more Slack values."}</p>
 </section>
 <section class="card">
