@@ -64,6 +64,10 @@ the installer without a host, a fork or a Workers Builds connection.
     npm ci
     npx wrangler login
 
+The last line opens a browser on the same machine. On a machine without one, or over SSH, use
+`npx wrangler login --device`: it prints an address and a code, and you approve them in a browser anywhere
+within five minutes.
+
 Set `CLOUDFLARE_ACCOUNT_ID` in this shell to the account ID shown in Cloudflare. Use
 `export CLOUDFLARE_ACCOUNT_ID=your_account_id` in bash or zsh, or
 `$env:CLOUDFLARE_ACCOUNT_ID = "your_account_id"` in PowerShell. For automation use Wrangler's
@@ -167,7 +171,7 @@ without its events first, and gets them once the hub has the secrets.
 5. In Slack, invite the app to a channel: `/invite @Hypha`.
 
 <a id="add-hand-to-hypha"></a>
-**An app from before 0.23.0** does not have **Hand to Hypha** in the menu of messages. Once the hub runs 0.23.0, do step 4
+**An app from before 0.23.0** does not have **Hand to Hypha** in the menu of messages, under **Connect to apps**. Once the hub runs 0.23.0, do step 4
 again: paste what `hypha-host hub manifest` prints over what is there and save. It asks for no new permission. If you
 gave the app or its command another name, change that in what you paste first.
 
@@ -185,8 +189,11 @@ this program's release, and the command says so first when that also moves the h
 - `RETAIN_DAYS` sets how long the hub keeps a finished task and its events and inbox items after the
   task's last change. The default is 90 days; 1 to 720. The hub keeps usage for this long or 30 days,
   whichever is longer. The hub clears its own records and the messages stay in Slack.
-- `SLASH_COMMAND`: the command's name when it is not `/hypha` (a second app beside a first). Change the
-  manifest's command to match.
+- `SLASH_COMMAND`: the command's name when it is not `/hypha`. A second app in a workspace that already has one
+  needs a command of its own. Set this before you make the app, and take both manifests from `<hub>/setup`:
+  they have the command in them (`hypha-host hub manifest` always prints `/hypha`). Without `hypha-host`, add
+  it to the Worker in Cloudflare as a **Text** variable, under Settings → Variables and Secrets. Give the
+  second app another name in Slack too, so that people can tell them apart.
 
 **Operators.** Each person takes back their own sign-ins. For the times they cannot (they have left, or the
 machine is lost and they are away), name one or two people who can do it for them:
