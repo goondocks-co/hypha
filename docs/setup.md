@@ -952,7 +952,10 @@ itself. You do not need to install the plugin for a host to lead with Codex.
    on your PATH and then in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows), and a session started
    without it says so once. The host service can stay off. Type `/hypha` in Slack first. Replace `HUB_URL` below. Skip the first line if this machine
    is linked and the second if Codex already has the `hypha` MCP server for this hub. Use the same Slack
-   identity for both. If the browser does not open for MCP, run `codex mcp login hypha`.
+   identity for both. If the browser does not open for MCP, run `codex mcp login hypha`. The sign-in ends at an
+   address on this machine and waits five minutes, and Codex's plugin commands wait for it. Over SSH, forward
+   that port first: `ssh -L 38721:127.0.0.1:38721 <machine>`, then there
+   `codex -c mcp_oauth_callback_port=38721 mcp login hypha`, and open the address it prints in your own browser.
 
         hypha-host link HUB_URL
         codex mcp add hypha --url HUB_URL/mcp
