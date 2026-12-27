@@ -2,7 +2,7 @@
 // requested by this installation may replace it. A build has no use for the runtime's secret Deploy Hook.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { discover, download, newer } from "./release.ts";
+import { discover, download, newer } from "./release.js";
 
 export function wrangler(args) {
   const env = {};

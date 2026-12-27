@@ -183,7 +183,7 @@ test("CLI hides Wrangler diagnostics and account", (t) => {
   writeFileSync(join(dir, "wrangler"), '#!/bin/sh\necho "$CLOUDFLARE_ACCOUNT_ID private-detail" >&2\nexit 1\n', {
     mode: 0o700,
   });
-  const result = spawnSync(process.execPath, ["--experimental-strip-types", "installer.mjs", "plan", "example.json"], {
+  const result = spawnSync(process.execPath, ["installer.mjs", "plan", "example.json"], {
     cwd: import.meta.dirname,
     encoding: "utf8",
     env: { PATH: dir, HOME: dir, CLOUDFLARE_ACCOUNT_ID: account },

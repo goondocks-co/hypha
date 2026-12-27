@@ -1,5 +1,9 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"] },
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"]
+  },
   "include": ["worker-configuration.d.ts", "src", "test", "vitest.config.ts"]
 }

@@ -23,6 +23,8 @@ import * as tasks from "./tasks";
 import * as usage from "./usage";
 import * as wake from "./wake";
 
+export { renamed } from "@hypha/protocol/slack-manifest";
+
 type SlackReply = {
   ok: boolean;
   ts?: string;
@@ -1246,10 +1248,6 @@ export function onAction(c: Ctx, p: Press): boolean {
   const text = chosen ? question.choices[Number(n)] : a.action_id === "approve" ? "Approved." : "Declined.";
   return !!text && tasks.answer(c, id, `person:${user}`, text).ok;
 }
-
-/** A workspace may give the command another name (a second install beside the first). Text is written with `/hypha` and renamed on the way out. */
-export const renamed = (text: string, command?: string): string =>
-  command && command !== "/hypha" ? text.replace(/(?<![\w/])\/hypha\b(?!-)/g, command) : text;
 
 const HELP = [
   "`/hypha` who is here · `/hypha link <code>` sign a machine in as you · `/hypha unlink <label>` take a sign-in back (with no label: every sign-in of yours) · `/hypha forget <agent>` take an agent of yours off the list · `/hypha cancel T-n` stop a task · `/hypha go T-n` or `/hypha go C-n` let a paused thread continue",

@@ -3,10 +3,11 @@
 From nothing to a first finished task. Three parts, in this order: the hub (once per Slack workspace),
 a host (once per machine that takes work), and the sessions and other clients that take part.
 
-The steps come from what the people who built Hypha ran on their own macOS, Linux and Windows machines. The hub
-and Slack steps, a first task and taking it all down again were also run from a fresh copy of this
-repository against a new Slack app and a new Worker. Nobody new to Hypha has followed them on a clean machine
-yet. "Not run" means checked against the code and the platform's documentation only.
+The steps come from what the people who built Hypha ran on their own macOS, Linux and Windows machines. On 27
+December 2026 one of them also followed the guide from a clean start for the hub, the Slack app, a host, a first
+task and a Codex session, and then for removing them all: a new Worker, a new Slack app and a new user on Ubuntu 26.04,
+with release 0.23.1. What fell short then is corrected here. Nobody new to Hypha has followed it yet. "Not run" means checked against the code and the
+platform's documentation only.
 
 ## Words used here
 
@@ -59,10 +60,14 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.23.1 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.23.2 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
+
+The last line opens a browser on the same machine. On a machine without one, or over SSH, use
+`npx wrangler login --device`: it prints an address and a code, and you approve them in a browser anywhere
+within five minutes.
 
 Set `CLOUDFLARE_ACCOUNT_ID` in this shell to the account ID shown in Cloudflare. Use
 `export CLOUDFLARE_ACCOUNT_ID=your_account_id` in bash or zsh, or
@@ -74,7 +79,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.23.1" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.23.2" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -161,17 +166,18 @@ without its events first, and gets them once the hub has the secrets.
    If Install App shows no token, the app is not installed yet: press Install to Workspace there first. Run
    again, it asks only for the ones the hub does not have; `--all` asks for all four.
 4. Give the app its events. `hypha-host hub manifest` prints the whole manifest. In the app's settings, App
-   Manifest (under Features): paste it over what is there and Save Changes. Slack asks the hub at
-   `/slack/events` to answer a challenge, and the hub does now that it has the signing secret; Slack then
-   says "Changes saved". If Slack says the address did not answer, check that step 3 ran, then save again.
+   Manifest (under Features): paste it over what is there and press Save Changes. When Slack then says that the
+   events address isn't verified, press **Click here to verify** beside it: Slack asks the hub at `/slack/events`
+   to answer a challenge, and the hub does now that it has the signing secret. The warning goes away. If it
+   stays, check that step 3 ran, then press it again.
 5. In Slack, invite the app to a channel: `/invite @Hypha`.
 
 <a id="add-hand-to-hypha"></a>
-**An app from before 0.23.0** does not have **Hand to Hypha** in the menu of messages. Once the hub runs 0.23.0, do step 4
+**An app from before 0.23.0** does not have **Hand to Hypha** in the menu of messages, under **Connect to apps**. Once the hub runs 0.23.0, do step 4
 again: paste what `hypha-host hub manifest` prints over what is there and save. It asks for no new permission. If you
 gave the app or its command another name, change that in what you paste first.
 
-`/hypha` with nothing after it answers "Nobody is connected right now." The hub is up. Without
+`/hypha` with nothing after it opens a menu that says nobody is connected yet. The hub is up. Without
 `SLACK_BOT_TOKEN` the hub answers commands, but what it would have shown in threads is dropped, and is not
 shown later when you set the token.
 
@@ -185,8 +191,11 @@ this program's release, and the command says so first when that also moves the h
 - `RETAIN_DAYS` sets how long the hub keeps a finished task and its events and inbox items after the
   task's last change. The default is 90 days; 1 to 720. The hub keeps usage for this long or 30 days,
   whichever is longer. The hub clears its own records and the messages stay in Slack.
-- `SLASH_COMMAND`: the command's name when it is not `/hypha` (a second app beside a first). Change the
-  manifest's command to match.
+- `SLASH_COMMAND`: the command's name when it is not `/hypha`. A second app in a workspace that already has one
+  needs a command of its own. Set this before you make the app, and take both manifests from `<hub>/setup`:
+  they have the command in them (`hypha-host hub manifest` always prints `/hypha`). Without `hypha-host`, add
+  it to the Worker in Cloudflare under Settings → Variables and secrets → Add variable, with Secret off. Give the
+  second app another name in Slack too, so that people can tell them apart.
 
 **Operators.** Each person takes back their own sign-ins. For the times they cannot (they have left, or the
 machine is lost and they are away), name one or two people who can do it for them:
@@ -284,13 +293,26 @@ Hosts and hubs update independently. Each release's program works with the hub o
 host's page and a session's status (`/hypha:status`) show it. When it is older than the program works with,
 both say so, with the command to run.
 
-To remove the hub: take every host off first (see "Removing a host"). Then `hypha-host hub remove`. It asks
+**Removing the hub.** Take every host off first (see "Removing a host"). It cannot be undone: every task,
+event and sign-in the hub holds goes with it. A hub made from a configuration file is removed from the same
+`deploy/hub` folder, with `CLOUDFLARE_ACCOUNT_ID` set as before. Always give your Worker's name: without one, Wrangler
+takes `hypha-hub` from the folder's own file.
+
+    npx wrangler delete hypha-hub
+    npx wrangler kv namespace delete hypha-hub-oauth-kv
+    npx wrangler logout          # if nothing else on this machine uses Wrangler
+
+If it had an `UPDATE_TOKEN`, revoke that token in Cloudflare too.
+
+A hub made with `hypha-host hub install` is removed with `hypha-host hub remove`. It asks
 you to type the Worker's name (`--yes` does not stand in for it), then deletes the Worker with its Durable
 Objects, its KV namespace, and what the command kept on the machine: `hub.json` and the Wrangler it
 installed. The namespace is deleted only when it is the one the Worker was bound to and is named after the
 Worker (ending `-oauth-kv`), as the one `hub install` made is; any other is named and left to you. Your
 Cloudflare sign-in is Wrangler's, shared with any other Wrangler on the machine, and stays:
-`hypha-host hub remove --logout` ends it too. Delete the app in Slack at https://api.slack.com/apps: the
+`hypha-host hub remove --logout` ends it too.
+
+Either way, delete the app in Slack at https://api.slack.com/apps: the
 app, Basic Information, Delete App at the foot of the page.
 
 ## 2. A host, once per machine that takes work
@@ -944,7 +966,10 @@ itself. You do not need to install the plugin for a host to lead with Codex.
    on your PATH and then in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows), and a session started
    without it says so once. The host service can stay off. Type `/hypha` in Slack first. Replace `HUB_URL` below. Skip the first line if this machine
    is linked and the second if Codex already has the `hypha` MCP server for this hub. Use the same Slack
-   identity for both. If the browser does not open for MCP, run `codex mcp login hypha`.
+   identity for both. If the browser does not open for MCP, run `codex mcp login hypha`. The sign-in ends at an
+   address on this machine and waits five minutes, and Codex's plugin commands wait for it. Over SSH, forward
+   that port first: `ssh -L 38721:127.0.0.1:38721 <machine>`, then there
+   `codex -c mcp_oauth_callback_port=38721 mcp login hypha`, and open the address it prints in your own browser.
 
         hypha-host link HUB_URL
         codex mcp add hypha --url HUB_URL/mcp
@@ -952,7 +977,13 @@ itself. You do not need to install the plugin for a host to lead with Codex.
         codex plugin add hypha@hypha
 
 2. Open Codex in a trusted Git checkout with an `origin` remote. Use `/hooks` to review and trust Hypha’s
-   hooks on first installation. Keep your usual tool approvals.
+   hooks on first installation. Keep your usual tool approvals. Where Codex reviews approvals by itself, it may refuse
+   the answer to `/hypha away` while you are not there to allow it. To allow that one tool, add this to
+   `~/.codex/config.toml` and start the session again:
+
+        [mcp_servers.hypha.tools.handoff]
+        approval_mode = "approve"
+
 3. Interactive sessions are reachable by default. To change that, ask the Hypha skill for **listed**
    (visibility only) or **off** for this project. For example, **Use the Hypha skill to set the machine
    default to off** leaves your project choices alone. The same [settings](#claude-code) apply in Claude
@@ -1114,7 +1145,8 @@ writes nothing into a project. In this order, so that nothing left running puts 
 
    Claude Code keeps a removed plugin's files for a while in its own cache, `~/.claude/plugins/cache/hypha`,
    and a note in its own settings that the plugin was removed. Both are Claude Code's; the folder can be
-   deleted.
+   deleted. Codex leaves a folder, `~/.codex/plugins/cache/hypha`, and in `~/.codex/config.toml` the
+   `[hooks.state."hypha@hypha:…"]` entries that say you trusted the plugin's hooks. Both can be deleted.
 2. **`hypha-host uninstall`.** It stops the host, removes its start-up file (`~/Library/LaunchAgents/hypha-host.plist`
    on macOS, `~/.config/systemd/user/hypha-host.service` on Linux, the `hypha-host` task in Task Scheduler on
    Windows), ends what waits in the background for open sessions, and tells the hub they have gone. It also

@@ -26,8 +26,8 @@ tell it is done.
 - **With a form.** Press **Start work** on Hypha's Home, or type `/hypha` and press it there. Say what you want
   done, choose the project, and Hypha lists the machines and open sessions that can take it now. Choose a
   channel to show it in, or keep it to yourself. If it cannot start, the form says why and keeps what you wrote.
-- **From any message.** Choose **Hand to Hypha** in a message's own menu (**⋯**, then **More message shortcuts**). The
-  form opens with what the message says, for you to change. The card links to the message where its readers can open it.
+- **From any message.** Open a message's own menu (**⋮**), then **Connect to apps**, and choose **Hand to Hypha**. If it
+  is not listed there, it is under **More message shortcuts…**. The form opens with what the message says, for you to change. The card links to the message where its readers can open it.
   An app from before 0.23.0 needs its manifest pasted once more: see [setup](setup.md#add-hand-to-hypha).
 - **Just for you.** A message sent to the Hypha app itself opens work that is yours alone: only your own
   hosts are picked, unless you name an agent.

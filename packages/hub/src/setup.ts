@@ -43,7 +43,7 @@ function updateReadiness(env: Env): string {
 }
 
 export async function setup(env: Env, url: URL): Promise<Response> {
-  const first = slackManifest(url.href, true);
+  const first = slackManifest(url.href, true, env.SLASH_COMMAND);
   const create = new URL("https://api.slack.com/apps");
   create.searchParams.set("new_app", "1");
   create.searchParams.set("manifest_json", first);
@@ -61,6 +61,11 @@ export async function setup(env: Env, url: URL): Promise<Response> {
 <section class="card">
   <h2>1. Create and install the Slack app</h2>
   <p>The first manifest leaves out Events while you get the app’s signing secret.</p>
+  <p>${
+    env.SLASH_COMMAND
+      ? `This hub answers to <code>${esc(env.SLASH_COMMAND)}</code>, and the manifests on this page say so.`
+      : "Does this workspace already have a Hypha app? Then this one needs a command of its own. First add a variable <code>SLASH_COMMAND</code>, such as <code>/hypha2</code>, to the Worker in Cloudflare (step 2 says where; leave <strong>Secret</strong> off), and refresh this page once it is deployed. Give the app another name in Slack too."
+  }</p>
   <p><a class="button go" href="${esc(create.href)}" target="_blank" rel="noreferrer">Create app in Slack</a></p>
   <p>Choose your workspace in Slack, select <strong>Next</strong>, then <strong>Create and Install</strong>. If you already installed the app for this hub, continue with that app.</p>
   <details>
@@ -71,26 +76,26 @@ export async function setup(env: Env, url: URL): Promise<Response> {
 </section>
 <section class="card">
   <h2>2. Add the Slack secrets in Cloudflare</h2>
-  <p>In <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noreferrer">Workers &amp; Pages</a>, select the Worker serving this hub. Open <strong>Settings</strong>, then <strong>Variables and Secrets</strong>, and select <strong>Add</strong>.</p>
-  <p>Select <strong>Secret</strong> as the type. Enter each name below and paste its value from the Slack app’s settings into Cloudflare.</p>
+  <p>In <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noreferrer">Workers &amp; Pages</a>, select the Worker serving this hub. Open <strong>Settings</strong> and, under <strong>Variables and secrets</strong>, select <strong>Add variable</strong>.</p>
+  <p>Tick <strong>Secret</strong>, enter a name below as the key and paste its value from the Slack app’s settings. <strong>Add</strong> makes room for the next one.</p>
   <ul>${secrets.map(([name, where]) => `<li><code>${name}</code> · ${where}</li>`).join("")}</ul>
   <p>If the bot token is missing in Slack, select <strong>Install to Workspace</strong> in <strong>Install App</strong> first.</p>
-  <p>Select <strong>Deploy</strong> in Cloudflare, then <a href="/setup">refresh setup</a>.</p>
+  <p>Select <strong>Add 4 variables and deploy</strong> in Cloudflare, then <a href="/setup">refresh setup</a>.</p>
   <p>${complete ? "All four Slack values are present on the Worker. Their validity still needs to be checked." : "The Worker is still missing one or more Slack values."}</p>
 </section>
 <section class="card">
   <h2>3. Enable and verify Slack Events</h2>
   <p>After deploying the secrets, open <strong>Features → App Manifest</strong> in the Slack app settings. Switch to JSON, replace the existing manifest with the one below, and select <strong>Save Changes</strong>.</p>
-  <p>If this app uses a custom slash command, keep that name in the manifest.</p>
+  <p>If you gave the app another name, change it in the manifest before you save.</p>
   <label class="label" for="slack-manifest">Full Slack manifest</label>
   <p class="hint" id="copy-manifest">Select all the JSON in the box and copy it.</p>
-  <textarea id="slack-manifest" aria-describedby="copy-manifest" readonly rows="9" spellcheck="false">${esc(slackManifest(url.href))}</textarea>
-  <p>Slack sends a signed challenge to <code>/slack/events</code> when it checks the Events URL. If Slack reports a verification error, check the signing secret and save again.</p>
+  <textarea id="slack-manifest" aria-describedby="copy-manifest" readonly rows="9" spellcheck="false">${esc(slackManifest(url.href, false, env.SLASH_COMMAND))}</textarea>
+  <p>Slack then says that the Events URL isn’t verified: select <strong>Click here to verify</strong> beside it. It sends a signed challenge to <code>/slack/events</code>, and the line below can take a minute to show it. If Slack reports a verification error, check the signing secret and save again.</p>
   <p>${verification} <a href="/setup">Refresh status</a></p>
 </section>
 <section class="card">
   <h2>4. Try it in Slack</h2>
-  <p>In a channel, run <code>/invite @Hypha</code>, then send <code>/hypha</code> by itself or use your custom command. You should get a private reply showing who is connected, or “Nobody is connected right now.”</p>
+  <p>In a channel, run <code>/invite @Hypha</code>, then send <code>${esc(env.SLASH_COMMAND || "/hypha")}</code> by itself. A menu opens that only you see, with who is connected.</p>
   <p>Mention <code>@Hypha</code> with a task and look for a task card in Slack to check Events and bot posting. <a href="/pipeline">Open the pipeline</a> and sign in with Slack to check browser sign-in.</p>
 </section>
 <section class="card">
