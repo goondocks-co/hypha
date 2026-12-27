@@ -90,12 +90,12 @@ export async function setup(env: Env, url: URL): Promise<Response> {
   <label class="label" for="slack-manifest">Full Slack manifest</label>
   <p class="hint" id="copy-manifest">Select all the JSON in the box and copy it.</p>
   <textarea id="slack-manifest" aria-describedby="copy-manifest" readonly rows="9" spellcheck="false">${esc(slackManifest(url.href, false, env.SLASH_COMMAND))}</textarea>
-  <p>Slack sends a signed challenge to <code>/slack/events</code> when it checks the Events URL. If Slack reports a verification error, check the signing secret and save again.</p>
+  <p>Slack then says that the Events URL isn’t verified: select <strong>Click here to verify</strong> beside it. It sends a signed challenge to <code>/slack/events</code>, and the line below can take a minute to show it. If Slack reports a verification error, check the signing secret and save again.</p>
   <p>${verification} <a href="/setup">Refresh status</a></p>
 </section>
 <section class="card">
   <h2>4. Try it in Slack</h2>
-  <p>In a channel, run <code>/invite @Hypha</code>, then send <code>${esc(env.SLASH_COMMAND || "/hypha")}</code> by itself. You should get a private reply showing who is connected, or “Nobody is connected right now.”</p>
+  <p>In a channel, run <code>/invite @Hypha</code>, then send <code>${esc(env.SLASH_COMMAND || "/hypha")}</code> by itself. A menu opens that only you see, with who is connected.</p>
   <p>Mention <code>@Hypha</code> with a task and look for a task card in Slack to check Events and bot posting. <a href="/pipeline">Open the pipeline</a> and sign in with Slack to check browser sign-in.</p>
 </section>
 <section class="card">

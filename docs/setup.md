@@ -165,9 +165,10 @@ without its events first, and gets them once the hub has the secrets.
    If Install App shows no token, the app is not installed yet: press Install to Workspace there first. Run
    again, it asks only for the ones the hub does not have; `--all` asks for all four.
 4. Give the app its events. `hypha-host hub manifest` prints the whole manifest. In the app's settings, App
-   Manifest (under Features): paste it over what is there and Save Changes. Slack asks the hub at
-   `/slack/events` to answer a challenge, and the hub does now that it has the signing secret; Slack then
-   says "Changes saved". If Slack says the address did not answer, check that step 3 ran, then save again.
+   Manifest (under Features): paste it over what is there and press Save Changes. When Slack then says that the
+   events address isn't verified, press **Click here to verify** beside it: Slack asks the hub at `/slack/events`
+   to answer a challenge, and the hub does now that it has the signing secret. The warning goes away. If it
+   stays, check that step 3 ran, then press it again.
 5. In Slack, invite the app to a channel: `/invite @Hypha`.
 
 <a id="add-hand-to-hypha"></a>
@@ -175,7 +176,7 @@ without its events first, and gets them once the hub has the secrets.
 again: paste what `hypha-host hub manifest` prints over what is there and save. It asks for no new permission. If you
 gave the app or its command another name, change that in what you paste first.
 
-`/hypha` with nothing after it answers "Nobody is connected right now." The hub is up. Without
+`/hypha` with nothing after it opens a menu that says nobody is connected yet. The hub is up. Without
 `SLACK_BOT_TOKEN` the hub answers commands, but what it would have shown in threads is dropped, and is not
 shown later when you set the token.
 
