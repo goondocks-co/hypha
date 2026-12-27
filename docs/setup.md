@@ -4,8 +4,10 @@ From nothing to a first finished task. Three parts, in this order: the hub (once
 a host (once per machine that takes work), and the sessions and other clients that take part.
 
 The steps come from what the people who built Hypha ran on their own macOS, Linux and Windows machines. On 27
-December 2026 the hub, the Slack app, a host, a first task and a Codex session were also set up by these steps
-alone, with release 0.23.1, for a new user on Ubuntu 26.04. "Not run" means checked against the code and the platform's documentation only.
+December 2026 one of them also followed the guide from a clean start for the hub, the Slack app, a host, a first
+task and a Codex session: a new Worker, a new Slack app and a new user on Ubuntu 26.04, with release 0.23.1. What fell short then is
+corrected here. Nobody new to Hypha has followed it yet. "Not run" means checked against the code and the
+platform's documentation only.
 
 ## Words used here
 
@@ -291,13 +293,26 @@ Hosts and hubs update independently. Each release's program works with the hub o
 host's page and a session's status (`/hypha:status`) show it. When it is older than the program works with,
 both say so, with the command to run.
 
-To remove the hub: take every host off first (see "Removing a host"). Then `hypha-host hub remove`. It asks
+**Removing the hub.** Take every host off first (see "Removing a host"). It cannot be undone: every task,
+event and sign-in the hub holds goes with it. A hub made from a configuration file is removed from the same
+`deploy/hub` folder, with `CLOUDFLARE_ACCOUNT_ID` set as before. Always give your Worker's name: without one, Wrangler
+takes `hypha-hub` from the folder's own file.
+
+    npx wrangler delete hypha-hub
+    npx wrangler kv namespace delete hypha-hub-oauth-kv
+    npx wrangler logout          # if nothing else on this machine uses Wrangler
+
+If it had an `UPDATE_TOKEN`, revoke that token in Cloudflare too.
+
+A hub made with `hypha-host hub install` is removed with `hypha-host hub remove`. It asks
 you to type the Worker's name (`--yes` does not stand in for it), then deletes the Worker with its Durable
 Objects, its KV namespace, and what the command kept on the machine: `hub.json` and the Wrangler it
 installed. The namespace is deleted only when it is the one the Worker was bound to and is named after the
 Worker (ending `-oauth-kv`), as the one `hub install` made is; any other is named and left to you. Your
 Cloudflare sign-in is Wrangler's, shared with any other Wrangler on the machine, and stays:
-`hypha-host hub remove --logout` ends it too. Delete the app in Slack at https://api.slack.com/apps: the
+`hypha-host hub remove --logout` ends it too.
+
+Either way, delete the app in Slack at https://api.slack.com/apps: the
 app, Basic Information, Delete App at the foot of the page.
 
 ## 2. A host, once per machine that takes work
