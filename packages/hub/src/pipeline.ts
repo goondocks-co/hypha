@@ -169,6 +169,7 @@ export interface Board {
     state: keyof typeof STATES;
     projects: string[];
     harnesses: string[];
+    browser: boolean;
   }[];
 }
 
@@ -293,6 +294,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
         state: !h.here ? "away" : h.available ? "taking" : "paused",
         projects: strings(h.card.projects),
         harnesses: strings(h.card.harnesses),
+        browser: directory.browser(h),
       })),
   };
 }
@@ -541,7 +543,7 @@ function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: stri
         .join("<br>");
       return `<div class="entry"><div><strong>${esc(h.name)}</strong><small>${esc(h.whose)}</small></div><div>${tag(STATES[h.state], h.state === "taking" ? "ok" : h.state === "away" ? "bad" : "warn")}</div>
 <div data-label="Release">${esc(h.release ?? "Not reported")}${note ? `<small class="warn">${note}</small>` : ""}</div>
-<div data-label="Leads with">${esc(h.harnesses.map(harnessProduct).join(", ") || "—")}</div><div data-label="Working on">${work || "<small>None visible</small>"}</div></div>`;
+<div data-label="Leads with">${esc(h.harnesses.map(harnessProduct).join(", ") || "—")}${h.browser ? "<small>Can use its owner’s browser</small>" : ""}</div><div data-label="Working on">${work || "<small>None visible</small>"}</div></div>`;
     });
   return (
     top +

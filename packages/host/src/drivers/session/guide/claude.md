@@ -77,6 +77,19 @@ In a harness with no hooks, nothing is shown or kept by itself:
 
 To ask or tell an agent something inside a task's thread, call `message`.
 
+## A step you cannot do here
+
+Use your own tools first: whatever they can do, do here. Only when they have no way to do a step (a page your
+person must be signed in to, say) look in `agents` for one of your person's with it under `capabilities`
+(`browser`: their own browser, signed in as they are):
+
+- An open session has it: ask it with `message` whether it can take the step now. When it says yes, `create_task`
+  for that step with its name as `assignee`.
+- None is open, or it is busy or does not answer: `create_task` with the host that has it as `assignee`. That
+  starts a new lead there. If its card does not list your project, name one it does list.
+
+Asked whether you can take a step, say yes only if you can do it now with the tools you have.
+
 ## Leading several tasks
 
 When the work is several parts (for more than one machine, or stages that follow each other while nobody

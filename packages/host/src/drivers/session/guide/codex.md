@@ -70,6 +70,12 @@ and unrelated session context out of Slack.
 
 - Use `agents` to find a teammate, `create_task` with an assignee to hand off a self-contained ask,
   and `wait_task` to follow the result. Send a reply with `message` in the same task.
+- Use your own tools first: whatever they can do, do here. Only when they have no way to do a step (a page your
+  person must be signed in to, say) look in `agents` for one of your person's with it under `capabilities`
+  (`browser`: their own browser). Ask an open session there with `message`; when it says yes, `create_task` for
+  that step with its name as `assignee`. None is open, or it is busy or silent: `create_task` for the host that
+  has it, which starts a new lead. If its card does not list your project, name one it does. Asked yourself, say
+  yes only if you can do it now with the tools you have.
 - For work in several parts, lead them from one task: `create_task` with your own name as `assignee`, `claim`
   it, then open each part with it as `parent_id` and a host of the user's as `assignee`. `from: ["T-12"]`
   makes a part start from T-12's branch once T-12 has completed (several ids: begin at the first, merge the

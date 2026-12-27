@@ -18,6 +18,8 @@ export interface Setup {
   /** Left out: the harness's own default. */
   model?: string;
   effort?: string;
+  /** Its person lets their own work use their browser on this machine. */
+  browser?: boolean;
   /** Hypha's tools: the hub's MCP address, and the environment variable that holds the task's own token. */
   hub: { url: string; tokenEnv: string };
 }
@@ -123,6 +125,8 @@ export interface Driver {
    * outside the sandbox, and nothing else.
    */
   open?: boolean;
+  /** True for a harness that has an extension of its own for its person's browser. */
+  browser?: boolean;
   /**
    * The harness's own folders under a home folder: its sign-in, settings and sessions. A sandboxed lead needs
    * them. `dir`: the folder of the account the task runs on, when that is not the harness's default folder.

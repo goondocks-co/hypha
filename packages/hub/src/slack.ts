@@ -987,7 +987,7 @@ export function homeView(
       listed(
         machines.map(
           (a) =>
-            `• \`${a.name}\` (${a.kind}${runs(a)}) · ${a.here ? "here" : a.woken ? wake.state(a.woken) : `away, last heard from ${when(a.seenAt)}`}${a.available ? " · taking work" : ""}`,
+            `• \`${a.name}\` (${a.kind}${runs(a)}) · ${a.here ? "here" : a.woken ? wake.state(a.woken) : `away, last heard from ${when(a.seenAt)}`}${a.available ? " · taking work" : ""}${directory.browser(a) ? " · can use your browser" : ""}`,
         ),
         "_None yet. A machine appears here once `hypha-host` runs on it with one of your sign-ins._",
       ),

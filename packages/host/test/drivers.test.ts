@@ -29,6 +29,8 @@ describe("Claude Code", () => {
     expect(cmd.slice(0, 3)).toEqual(["claude", "-p", "Do the thing"]);
     expect(cmd).toContain("--strict-mcp-config");
     expect(cmd).not.toContain("--resume");
+    expect(cmd).not.toContain("--chrome");
+    expect(claude.turn({ ...s, browser: true }, "Do the thing")).toContain("--chrome");
     expect(readFileSync(cmd[cmd.indexOf("--append-system-prompt-file") + 1]!, "utf8")).toContain("Lead this task");
     const mcp = JSON.parse(readFileSync(cmd[cmd.indexOf("--mcp-config") + 1]!, "utf8"));
     expect(mcp.mcpServers.hypha).toEqual({

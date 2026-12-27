@@ -133,4 +133,7 @@ export function leads(list: Agent[]) {
     .sort((a, b) => Number(b.here) - Number(a.here) || b.seenAt - a.seenAt || a.name.localeCompare(b.name));
 }
 
+/** Does its person let their agents use their browser there? */
+export const browser = (a: Agent) => list(a.card.capabilities).includes("browser");
+
 export const state = (a: Agent, at: number) => (a.here ? "here" : at - a.seenAt >= QUIET_MS ? "quiet" : "away");

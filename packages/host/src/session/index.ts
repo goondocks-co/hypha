@@ -43,6 +43,7 @@ import { clearOld } from "../update";
 import { BUILT, VERSION } from "../version";
 import { exists, program, sessionProcess, session as alive } from "./alive";
 import * as place from "./place";
+import { load } from "../config";
 
 /** What the command is run with. A test gives its own. */
 export interface Io {
@@ -218,6 +219,7 @@ async function enter(
       project: s.project,
       description: `${d.title} on ${hostname().split(".")[0]}`,
       available: s.mode === "reachable" ? "1" : "0",
+      ...(capabilities() && { capabilities: capabilities() }),
       ...(s.lead && { lead: s.lead }),
       // A name asked for is for the session it was set for: one it launched inherits the variable, not the name.
       ...(wish && s.lead !== "" && wish.toLowerCase() !== s.lead && { agent: wish }),
@@ -259,6 +261,15 @@ async function enter(
   // session while this one was not heard from (the hub said so, or this is the session back after a while).
   const asked = !!wish && wish.toLowerCase() === entry.agent;
   return { entry, was: before && !before.off && before.agent !== entry.agent && !asked ? before.agent : "" };
+}
+
+/** What this machine's person lets their agents use here, as the host's page has it. A settings file that cannot be read says nothing. */
+function capabilities(): string {
+  try {
+    return load().browser ? "browser" : "";
+  } catch {
+    return "";
+  }
 }
 
 /**

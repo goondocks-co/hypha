@@ -81,6 +81,8 @@ export interface Settings {
   effort?: string;
   /** Null: the lead runs outside the sandbox. Only for work the host's owner opened themselves. */
   sandbox: Sandbox | null;
+  /** May the lead use the browser of the host's owner? Only for work the owner opened themselves, outside the sandbox. */
+  browser?: boolean;
   /** Opened by someone other than this host's owner: it runs on a key lent for its harness, never on the owner's sign-in. */
   guest: boolean;
   project: Project;
@@ -1474,6 +1476,7 @@ async function setUpLead(
       ...(noPr && { noPullRequest: noPr }),
     }),
     hub: { url: s.hubUrl, tokenEnv: "HYPHA_TASK_TOKEN" },
+    ...(s.browser && { browser: true }),
     ...(s.effort && s.driver.models?.effort && { effort: s.effort }),
     ...(s.model && { model: s.model }),
   };
