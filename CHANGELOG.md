@@ -7,6 +7,16 @@ release they lead to.
 
 ## Unreleased
 
+## v0.23.2 — 2026-12-27
+
+[Full notes](docs/releases/v0.23.2.md)
+
+- The hub's installer runs with the Node that Ubuntu ships. It stopped with `ERR_NO_TYPESCRIPT` before.
+- A hub with a command of its own (`SLASH_COMMAND`) shows that command in the manifests on its setup page.
+- The setup guide and page name Cloudflare's and Slack's buttons as they are now, and say how to sign in over SSH, how
+  to let Codex prepare work to move while you are away, and how to remove a hub made from a configuration file.
+- The card of moved work no longer lists its next steps once the work has ended.
+
 ## v0.23.1 — 2026-12-26
 
 [Full notes](docs/releases/v0.23.1.md)
