@@ -225,6 +225,11 @@ export function host(d: Deps): Host {
         changes: true, // goes on with finished work on the branch it is on
         checkpoint: true,
         platform: process.platform,
+        // What its person lets their own work use here. Work in the sandbox gets none of it, and only the harness that leads is asked.
+        capabilities:
+          cfg.browser && !cfg.pool && !cfg.confine.on && leads.find((l) => l.name === cfg.lead)?.browser
+            ? ["browser"]
+            : [],
         cannotPush,
         // The release of this program that runs here (an agent card's `version`), and what each harness's own
         // program says its version is, where it has said: read by whoever chooses where work goes, and by
@@ -530,6 +535,7 @@ export function host(d: Deps): Host {
       lead: leadName(cfg.name),
       driver,
       sandbox: confined ? d.sandbox : null,
+      browser: cfg.browser && own && !confined,
       guest: !own,
       project,
       ...(task.checkpoint && { checkpoint: task.checkpoint }),

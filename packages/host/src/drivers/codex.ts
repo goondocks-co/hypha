@@ -18,6 +18,7 @@ export const codex: Driver = {
     open: false,
   },
   reports: { cost: false, running: false },
+  browser: true,
 
   // Its docs: it keeps its state under `CODEX_HOME`, `~/.codex` when that is unset. `codex login status` ends
   // with 1 when the folder is not signed in.

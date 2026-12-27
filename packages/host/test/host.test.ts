@@ -236,7 +236,7 @@ describe("a host", () => {
     expect(defaults().confine.on).toBe(false);
     const s = setup(
       { secretsDir: keys(["claude"]) },
-      { confine: defaults().confine, limits: { ...defaults().limits, tasks: 4 } },
+      { browser: true, confine: defaults().confine, limits: { ...defaults().limits, tasks: 4 } },
       {
         "T-2": { createdBy: "person:USOMEONE" },
         "T-3": { createdBy: "agent:owner-session" },
@@ -246,6 +246,11 @@ describe("a host", () => {
     await s.h.take([offer("T-1"), offer("T-2"), offer("T-3"), offer("T-4")]);
     const by = Object.fromEntries(s.started.map((x) => [x.taskId, x.settings.sandbox]));
     expect(by).toEqual({ "T-1": null, "T-2": box, "T-3": null, "T-4": box });
+    // The owner's browser goes with their own work, and is offered to their other agents.
+    const browser = Object.fromEntries(s.started.map((x) => [x.taskId, x.settings.browser]));
+    expect(browser).toEqual({ "T-1": true, "T-2": false, "T-3": true, "T-4": false });
+    await s.h.declare();
+    expect(s.calls.findLast((x) => x.tool === "declare")!.args.card).toMatchObject({ capabilities: ["browser"] });
     expect(Object.fromEntries(s.started.map((x) => [x.taskId, x.settings.guest]))).toEqual({
       "T-1": false,
       "T-2": true,
@@ -291,9 +296,9 @@ describe("a host", () => {
   });
 
   it("as a pool's host says so, and runs even its owner's work confined and only on a key kept here", async () => {
-    const none = setup({}, { pool: true, confine: { ...defaults().confine, on: false } });
+    const none = setup({}, { pool: true, browser: true, confine: { ...defaults().confine, on: false } });
     await none.h.declare();
-    expect(none.calls[0]!.args.card).toMatchObject({ pool: true, confined: true });
+    expect(none.calls[0]!.args.card).toMatchObject({ pool: true, confined: true, capabilities: [] });
     await none.h.take([offer("T-1")]);
     expect(none.started).toEqual([]);
     expect(none.declined()[0]).toContain("only on a key kept here for its pool");

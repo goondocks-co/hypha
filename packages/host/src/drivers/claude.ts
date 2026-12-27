@@ -61,6 +61,7 @@ export const claude: Driver = {
       sessions,
     };
   },
+  browser: true,
   // Its first act in a new session is to begin the session's file, before anything is sent to a model.
   probe: {
     command: ["claude", "-p", "Say OK.", "--strict-mcp-config"],
@@ -107,6 +108,8 @@ export const claude: Driver = {
       "--mcp-config",
       f.mcp,
       "--strict-mcp-config",
+      // Its own browser extension: started this way it leaves that out unless told. Codex has its own without being told.
+      ...(s.browser ? ["--chrome"] : []),
       ...(s.effort ? ["--effort", s.effort] : []),
       ...(s.model ? ["--model", s.model] : []),
       ...(session ? ["--resume", session] : []),

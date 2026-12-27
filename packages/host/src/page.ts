@@ -122,6 +122,7 @@ function changes(cfg: Config, b: Record<string, any>): Config {
       else next.accounts[h] = [...new Set(list(l).map(underHome))];
     }
   if ("pool" in b) next.pool = b.pool === true;
+  if ("browser" in b) next.browser = b.browser === true;
   if ("autoUpdate" in b) next.autoUpdate = b.autoUpdate === true;
   if (isChannel(b.channel)) next.channel = b.channel;
   if (b.limits && Object.hasOwn(b.limits, "tasks")) {
@@ -374,6 +375,8 @@ ${toggle("available", "Take work", "Off, this machine stays listed and is given 
 <small>A task waiting for an answer gives up its place so another can run.</small></div>
 <div class="field"><label for="days">Days a failed task's branch is kept</label><input type="number" id="days" min="0" max="90">
 <small>A failed or stopped task's branch stays on the remote this long.</small></div></div></div>
+<div class="card box"><h2>Browser</h2>
+${toggle("browser", "Let agents here use your browser", "For your own work only, through the extension Claude Code or Codex has for Chrome, Brave and Edge, signed in as you are. Your agents on other machines see it and can pass a step here that they cannot do.")}</div>
 <div class="card box"><h2>Updates</h2>
 ${toggle("auto", "Keep hypha-host current by itself", "It looks at most once a day and updates when no task is running or waiting. Off, it changes only when you run hypha-host update.")}
 <div class="field"><label for="channel">Releases to follow</label><select id="channel"><option value="stable">Stable</option><option value="beta">Stable, betas and release candidates</option></select></div></div>
@@ -485,6 +488,7 @@ function values() {
   return {
     available: $("available").checked,
     pool: $("pool").checked,
+    browser: $("browser").checked,
     autoUpdate: $("auto").checked,
     channel: $("channel").value,
     limits: { tasks: $("tasks").value, keepDays: $("days").value },
@@ -1179,7 +1183,7 @@ $("overviewWork").oninput = () => {
   $("available").checked = $("overviewWork").checked;
   edited();
 };
-for (const id of ["tasks", "days", "pool", "channel", "available", "auto", "confine"])
+for (const id of ["tasks", "days", "pool", "browser", "channel", "available", "auto", "confine"])
   $(id).oninput = () => {
     $("overviewWork").checked = $("available").checked;
     pool();
@@ -1190,6 +1194,7 @@ function fill() {
   $("overviewWork").checked = $("available").checked = c.available;
   $("auto").checked = c.autoUpdate;
   $("pool").checked = c.pool;
+  $("browser").checked = c.browser;
   $("confine").checked = c.confine.on;
   pool();
   $("tasks").value = c.limits.tasks;

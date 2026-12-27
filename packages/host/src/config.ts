@@ -48,6 +48,11 @@ export interface Config {
    * Every task, the owner's own included, then runs in the sandbox and only on a key lent to its project.
    */
   pool: boolean;
+  /**
+   * Its person lets the agents here use their browser, through the extension a harness has for it. Hypha says so on
+   * the machine's card and its sessions', for a lead elsewhere that cannot do the step itself. Not checked.
+   */
+  browser: boolean;
   /** The port, on this machine only, of the host's own page. */
   port: number;
   /** The releases this program follows, by itself and when asked: stable ones, or betas and release candidates as well. */
@@ -109,6 +114,7 @@ export const defaults = (): Config => ({
   // it in the sandbox is theirs to choose. Other people's work always runs in the sandbox.
   confine: { on: false, reach: [], read: [], write: [], sockets: [] },
   pool: false,
+  browser: false,
   port: 7878,
   channel: "stable",
   autoUpdate: true,
@@ -145,6 +151,7 @@ export function load(): Config {
   delete (merged.limits as { unreachableMinutes?: unknown }).unreachableMinutes;
   delete (merged as { pullRequests?: unknown }).pullRequests;
   if (merged.channel !== "beta") merged.channel = "stable";
+  merged.browser = merged.browser === true;
   merged.autoUpdate = merged.autoUpdate !== false; // only a plain false turns it off
   const meant = (l: string[]) => l.map(underHome);
   // Only what is a list of folders by a harness's name is kept: anything else is as if nothing were said.

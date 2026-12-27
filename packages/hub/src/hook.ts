@@ -116,6 +116,7 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
     const card: Record<string, unknown> = Object.fromEntries(
       ["description", "project", "lead", "harness"].flatMap((k) => (f(k) ? [[k, cut(f(k), 300)]] : [])),
     );
+    if (f("capabilities")) card.capabilities = cut(f("capabilities"), 300)!.split(",").filter(Boolean);
     if (kind === "session" && f("ended") === "1" && available === "0") card.ended = true;
     const what = {
       ...(Object.keys(card).length && { card }),

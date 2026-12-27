@@ -16,7 +16,19 @@ export const HOOK = {
   declare: {
     method: "POST",
     path: "/hook/declare",
-    fields: ["agent", "session", "login", "harness", "kind", "project", "description", "lead", "available", "ended"],
+    fields: [
+      "agent",
+      "session",
+      "login",
+      "harness",
+      "kind",
+      "project",
+      "description",
+      "lead",
+      "available",
+      "capabilities",
+      "ended",
+    ],
   },
   /**
    * What arrived, as words for a model, with the ids to acknowledge in `x-hypha-ack`. 204 when nothing did.
@@ -571,7 +583,7 @@ export const HOOK_EXCHANGES: HookExchange[] = [
  * The fields the answer does not turn on: a caller's own account of itself, whether it may be written to, and
  * how long it will wait. A stand-in answers alike whatever they hold; a test of the caller looks at them itself.
  */
-export const HOOK_FREE: readonly string[] = ["session", "description", "harness", "available", "wait"];
+export const HOOK_FREE: readonly string[] = ["session", "description", "harness", "available", "capabilities", "wait"];
 
 /**
  * The exchange recorded for this call in one of these situations: the same route, the same fields, and the
