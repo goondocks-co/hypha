@@ -320,7 +320,7 @@ async function deploy(
     ["deploy", "--config", "wrangler.json", "--keep-vars", "--message", `Hypha hub ${w.release}`],
     { account: r.account },
   );
-  const got = deployed(all(d));
+  const got = deployed(all(d), r.name);
   if (d.code !== 0 || !got.version) {
     w.say(all(d));
     w.say(

@@ -555,7 +555,18 @@ function cloudPicker(picked, changed) {
     if (b) b.click();
   };
   draw();
-  return el("div", "field", find, hits, note, total, rows, el("div", "", expand));
+  const box = el("div", "field", find, hits, note, total, rows, el("div", "", expand));
+  /** At least one is picked. A whole name that was typed and not added is meant too. */
+  box.some = () => {
+    const typed = find.value.trim();
+    if (!picked.length && /^[\w.-]+\/[\w.-]+$/.test(typed)) put(typed);
+    if (!picked.length) {
+      note.textContent = "Pick at least one: without a project it is given no work.";
+      find.focus();
+    }
+    return picked.length > 0;
+  };
+  return box;
 }
 
 function cloudNew() {
@@ -579,6 +590,7 @@ function cloudNew() {
   );
   name.input.oninput = () => (d.name = name.input.value.trim());
   const give = cloudGive(["claude", "github"]);
+  const projects = cloudPicker(d.projects, () => {});
   const machine = cloudCard(
     "The machine",
     ...(account ? [account.box] : [el("p", "", "It goes in the Cloudflare account ", el("b", "", reach[0].name), ", which needs the Workers Paid plan.")]),
@@ -591,7 +603,7 @@ function cloudNew() {
     "box cloudForm",
     machine,
     cloudCard("Its sign-ins", give.box),
-    cloudCard("Its projects", el("p", "hint", "What it can be given work on. You can change this later."), cloudPicker(d.projects, () => {})),
+    cloudCard("Its projects", el("p", "hint", "What it can be given work on. You can change this later."), projects),
     el(
       "div",
       "row",
@@ -602,7 +614,7 @@ function cloudNew() {
           if (!name.say(/^[a-z][a-z0-9-]{0,28}[a-z0-9]$/.test(d.name) ? "" : "2 to 30 lower-case letters, digits and hyphens, starting with a letter."))
             return;
           const given = give.read();
-          if (given) cloudWork("setup", { ...d, ...given });
+          if (given && projects.some()) cloudWork("setup", { ...d, ...given });
         },
         "go",
       ),
