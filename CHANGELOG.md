@@ -7,9 +7,13 @@ release they lead to.
 
 ## Unreleased
 
-- The host's page has a part of its own for a cloud machine: set one up in your own Cloudflare account, see how it is,
-  change it and remove it, without a terminal. `hypha-host cloud` does the same, and now goes on with a set-up that stopped
-  part-way instead of having you start over.
+## v0.28.0 — 2026-12-28
+
+[Full notes](docs/releases/v0.28.0.md)
+
+- **A cloud machine of your own**, turned on when a task of yours waits and none of your computers is on. It runs in your
+  Cloudflare account and turns itself off when its work is done. Set it up from the host's page, under **Cloud machine**, or
+  with `hypha-host cloud install`. It needs Cloudflare's Workers Paid plan.
 
 ## v0.27.0 — 2026-12-28
 

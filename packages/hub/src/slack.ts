@@ -655,7 +655,7 @@ export async function signInEnds(c: Ctx, send: Send, person: string, machine: st
     left > 0
       ? `Claude Code's sign-in on your cloud machine \`${machine}\` ends on ${on}, in ${left} day${left === 1 ? "" : "s"}.`
       : `Claude Code's sign-in on your cloud machine \`${machine}\` has ended, and work there fails until it has a new one.`
-  } To give it one, run \`hypha-host cloud signin claude\` on the computer you set it up from.`;
+  } To give it one, open *Cloud machine* in the settings of the computer you set it up from, or run \`hypha-host cloud signin claude\` there.`;
   await post(c, send, `ends:${machine}:${day}:${left}`, { channel: person, text }, { ends: machine });
 }
 
