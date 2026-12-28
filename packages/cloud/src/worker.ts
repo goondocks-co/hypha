@@ -108,8 +108,8 @@ id hypha >/dev/null 2>&1 || useradd -m -s /bin/bash hypha
 echo "hypha ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/hypha; chmod 440 /etc/sudoers.d/hypha
 npm install -g --silent --no-fund --no-audit @anthropic-ai/claude-code@latest bun@latest
 as() { runuser -u hypha -- env -i HOME=/home/hypha USER=hypha LOGNAME=hypha LANG=C.UTF-8 SHELL=/bin/bash NODE_EXTRA_CA_CERTS="$NODE_EXTRA_CA_CERTS" PATH=/home/hypha/.local/bin:/usr/local/bin:/usr/bin:/bin bash -c "$@"; }
-if [ -x /home/hypha/.local/bin/hypha-host ]; then as 'hypha-host update' || true
-else as 'curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh'; fi
+# The installer and not "hypha-host update": that asks GitHub's API, which counts requests by address, and Cloudflare's are shared.
+as 'curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh' > /dev/null
 as 'hypha-host --version; claude --version'
 : > /run/hypha-failed
 while read -r project; do
@@ -313,13 +313,14 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
   private async prepareEnded(code: number): Promise<void> {
     const failed = (await this.run("cat /run/hypha-failed 2>/dev/null")).out.split("\n").filter(Boolean);
     const log = (await this.run("tail -c 6000 /var/log/hypha-prepare.log")).out;
-    await this.ctx.storage.delete("preparing");
     const before = await this.kept<Prepared>("prepared");
     // One that did not get through is not saved over one that did.
     if (code === 0) await this.save();
     if (code === 0 || before) await this.keep("prepared", { at: Date.now(), code, failed, log } satisfies Prepared);
     else await this.keep("trouble", log);
     if (code === 0) await this.ctx.storage.delete("trouble");
+    // Only now: until it is saved, a call from the hub must not start the host.
+    await this.ctx.storage.delete("preparing");
     // Its quiet time starts now: the preparing alone took longer than that.
     await this.keep("busy", Date.now());
     if (code === 0 || before) await this.host();
