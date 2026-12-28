@@ -296,6 +296,12 @@ const away = (c: Ctx, r: Row): boolean =>
   Number(r.seen_at) < Number(r.woken_at) &&
   c.now() - Number(r.woken_at) >= WAKE_AGAIN_MS;
 
+/** Not running, and started when something arrives for it: its address has not refused, and it came when it was called. */
+export const callable = (a: Agent): boolean => {
+  const s = a.woken?.status ?? 200;
+  return !!a.woken && !a.woken.away && (s < 400 || s === 429 || s >= 500);
+};
+
 export const agents = (c: Ctx): Agent[] => rows(c, "SELECT * FROM agents ORDER BY name").map((r) => listed(c, r));
 
 /** May a caller with this sign-in act as this agent? */
