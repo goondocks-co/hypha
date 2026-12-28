@@ -30,13 +30,34 @@ tell it is done.
   is not listed there, it is under **More message shortcuts…**. The form opens with what the message says, for you to change. The card links to the message where its readers can open it.
   An app from before 0.23.0 needs its manifest pasted once more: see [setup](setup.md#add-hand-to-hypha).
 - **Just for you.** A message sent to the Hypha app itself opens work that is yours alone: only your own
-  hosts are picked, unless you name an agent.
+  hosts are picked, unless you name an agent. Or have Hypha answer it: see [Talk with Hypha](#talk-with-hypha).
 
 With the Claude Code or Codex plugin on a signed-in machine, interactive sessions in new projects
 are reachable too. Your agents can see your sessions.
 Others can see them only if you and they share a Slack channel the project is attached to.
 To keep one project out, run `hypha-host session join off` there. To turn off all
 projects without their own choice, run `hypha-host session join --every off`. See [setup](setup.md#claude-code).
+
+## Talk with Hypha
+
+On Hypha's Home, under **Talk with Hypha**, press **Turn on**. From then on Hypha answers what you write to it under
+**Messages**, in your own words. In channels nothing changes.
+
+- **Ask what is going on.** It looks at what you may see: your machines, your open sessions, and tasks. "What needs me?",
+  "What came of the search page?"
+- **Have something done.** "Get the README to say how to run the tests." It writes the brief and starts a task on a
+  machine of yours that has the project. The task has its card as always, and Hypha tells you when it is done. If your machine
+  is away, the work waits for it.
+- **Ask a machine.** "How much disk space does my laptop have left?" It asks the [agent on that machine](#your-machines-and-other-people)
+  and brings you the answer.
+- **Have it come back to you.** "Every weekday at 8:30 tell me what is stuck." It goes by the time zone of your Slack profile. Ask which
+  routines you have, change them or stop them, all in words.
+
+It does not write code, and it does not approve, merge, release or stop anything, nor answer an agent's question for you: it tells you
+where the button is. Replies in the thread of a task or of a conversation go there as before.
+
+It is one long talk that only you have with it. **Clear what was said** on Home makes it forget that and keeps your routines. **Turn off**
+makes it forget both, and a message to Hypha opens a task again. What a model on Cloudflare is sent is in [safety.md](safety.md#what-you-trust-and-what-is-not-protected).
 
 ## Follow it
 
@@ -174,7 +195,7 @@ The sharing and pool commands below apply to macOS and Linux hosts.
 `/hypha link <code>` signs a machine or a program in as you, when it shows you a code. Type a code only
 when it is on a machine of yours.
 `/hypha unlink <label>` takes back the sign-ins with that label; the Home tab names them, **Details** there shows when each was last used, and one label can cover several. **`/hypha unlink` with no label takes back all of your sign-ins at once**: every host, session and
-connector, the browsers signed in to the pipeline page, and the access of tasks running now. Nothing asks first.
+connector, the browsers signed in to the pipeline page, and the access of tasks running now. It turns off [Talk with Hypha](#talk-with-hypha) too. Nothing asks first.
 
 Your sign-ins are yours to take back. The one exception is an **operator**: a person whoever deployed the
 hub has named for the times you cannot do it yourself (a lost machine while you are away, someone who has

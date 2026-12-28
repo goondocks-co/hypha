@@ -13,6 +13,7 @@ import * as conversations from "./conversations";
 import * as directory from "./directory";
 import * as leads from "./leads";
 import * as messages from "./messages";
+import * as own from "./own";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
 import { seen } from "./retention";
@@ -102,19 +103,19 @@ const press = (label: string, action_id: string, value: string, style?: "primary
   value,
   ...(style && { style }),
 });
-/** Slack itself asks "sure?" before it tells the hub of this press. */
+/** Slack itself asks "sure?" before it tells the hub of such a press. */
+const sure = (title: string, what: string, yes: string, no: string) => {
+  const plain = (text: string) => ({ type: "plain_text", text });
+  return { confirm: { title: plain(title), text: plain(what), confirm: plain(yes), deny: plain(no), style: "danger" } };
+};
 const stopButton = (t: Task) => ({
   ...press("Stop", "stop", t.id, "danger"),
-  confirm: {
-    title: { type: "plain_text", text: `Stop ${t.id}?` },
-    text: {
-      type: "plain_text",
-      text: "Its agent gets a minute to wrap up. Every task opened under it stops too.",
-    },
-    confirm: { type: "plain_text", text: "Stop it" },
-    deny: { type: "plain_text", text: "Leave it running" },
-    style: "danger",
-  },
+  ...sure(
+    `Stop ${t.id}?`,
+    "Its agent gets a minute to wrap up. Every task opened under it stops too.",
+    "Stop it",
+    "Leave it running",
+  ),
 });
 const choose = (about: string, choices: string[]) => ({
   type: "actions",
@@ -312,7 +313,10 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
           t.id,
           e.id,
         );
-      const news = !t.parentId && t.createdBy.startsWith("person:") && (stop ? stop.actor : e.actor) !== t.createdBy;
+      const news =
+        !t.parentId &&
+        (t.createdBy.startsWith("person:") || own.left(c, t.createdBy)) &&
+        (stop ? stop.actor : e.actor) !== t.createdBy;
       // The hub's own reasons may name them already.
       const named =
         e.actor === "hub" &&
@@ -595,6 +599,22 @@ async function post(
   c.sql.exec("UPDATE slack_posts SET ts = ?, channel = ? WHERE id = ?", ts, sentTo, id);
   rememberDM(c, body.channel, sentTo);
   return { ts, channel: sentTo };
+}
+
+/** An answer of Hypha's own agent. Sent once however often it is asked for with this id; throws when it may still go through later. */
+export async function answer(c: Ctx, send: Send, id: string, channel: string, thread: string | null, text: string) {
+  const words = text.slice(0, 11_900);
+  const body = {
+    channel,
+    ...(thread && { thread_ts: thread }),
+    text: escape(words.slice(0, 2900)),
+    blocks: [{ type: "markdown", text: words }],
+    unfurl_links: false,
+  };
+  await post(c, send, `own:${id}`, body, { own: true }).catch((e) => {
+    if (!GONE.test(String(e))) throw e;
+    console.error("own agent", String(e)); // the person or their messages are not there any more
+  });
 }
 
 function rememberDM(c: Ctx, person: string, channel: string): void {
@@ -998,6 +1018,44 @@ export function homeView(
     ...(machines.length > HOME_LIST ? [section(`and ${machines.length - HOME_LIST} more`)] : []),
   );
 
+  if (c.own) {
+    const isOn = own.on(c, person);
+    blocks.push(
+      { type: "divider" },
+      header("Talk with Hypha"),
+      section(
+        isOn
+          ? "*On.* Write to Hypha under *Messages*, in your own words. It tells you what is going on, has work started on your machines, and does things at the times you set."
+          : `*Off.* A message to Hypha opens a task. Turn this on, and it is answered: ask what is going on, have work started, or be told something every morning. A model on Cloudflare (\`${c.own.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said is kept until you clear it.`,
+      ),
+      {
+        type: "actions",
+        elements: isOn
+          ? [
+              {
+                ...press("Clear what was said", "own-clear", "own"),
+                ...sure(
+                  "Clear what was said?",
+                  "Hypha forgets your conversation. Your routines stay, and so do the messages in Slack.",
+                  "Clear it",
+                  "Keep it",
+                ),
+              },
+              {
+                ...press("Turn off", "own-off", "own"),
+                ...sure(
+                  "Turn it off?",
+                  "Hypha forgets your conversation and your routines. Work that is under way goes on.",
+                  "Turn it off",
+                  "Leave it on",
+                ),
+              },
+            ]
+          : [press("Turn on", "own-on", "own", "primary")],
+      },
+    );
+  }
+
   const ended = first(
     c,
     "SELECT at, actor, data FROM events WHERE type = 'signins_ended' AND task_id IS NULL AND json_extract(data, '$.person') = ? AND at > ? ORDER BY id DESC LIMIT 1",
@@ -1085,7 +1143,7 @@ const threadTask = (c: Ctx, channel: string, threadTs: string): Task | undefined
   return waiting ? tasks.get(c, String(waiting.id)) : tasks.current(c, String(th.context_id));
 };
 
-const plainWords = (c: Ctx, s: string) => typed(s, (person) => people.nameOf(c, person));
+export const plainWords = (c: Ctx, s: string) => typed(s, (person) => people.nameOf(c, person));
 const requestText = (c: Ctx, ev: Record<string, any>) =>
   plainWords(c, String(ev.text ?? "").replace(/<@[A-Z0-9]+>/g, "")).trim();
 const destination = (text: string) => text.match(/^([a-z][a-z0-9-]{1,39})\s*([:,])\s+([\s\S]+)$/i);
@@ -1105,6 +1163,7 @@ export function onEvent(
   people.sawPerson(c, ev.user);
   if ((ev.channel_type === "im" || ev.type === "app_home_opened") && typeof ev.channel === "string")
     rememberDM(c, ev.user, ev.channel);
+  if (own.takes(c, ev)) return; // Hypha's own agent has it (hub.ts)
 
   if (ev.type === "app_home_opened") {
     // Opening the tab is what asks for it: from now on this person's Home is kept up to date.
@@ -1237,6 +1296,11 @@ export function onAction(c: Ctx, p: Press): boolean {
     user = p.user?.id;
   if (!user || !a?.value || !a.action_id) return false;
   handoffs.press(c, user, a.action_id, a.value, p.state);
+  if (a.action_id === "own-on" || a.action_id === "own-off") {
+    if (c.own) own.turn(c, user, a.action_id === "own-on" ? "on" : "off");
+    stale(c, user);
+    return false;
+  }
   if (a.action_id === "stop") return stopTask(c, user, tasks.get(c, a.value), `Stopped by <@${user}>.`).ok;
   const chosen = a.action_id.startsWith("choose-");
   if (a.action_id !== "approve" && a.action_id !== "decline" && !chosen) return false;
@@ -1264,6 +1328,12 @@ const OPERATOR_HELP =
   "You are an operator of this Hypha: `/hypha unlink @person` takes back every sign-in of theirs, `/hypha unlink @person <label>` the ones with that label.";
 const help = (user: string, operators: string[]) => (operators.includes(user) ? `${HELP}\n${OPERATOR_HELP}` : HELP);
 
+/** Every sign-in is taken back: the browsers reading the pipeline page too, and Hypha's own agent acts for them no more. */
+function leave(c: Ctx, person: string): void {
+  pipeline.signOutAll(c, person);
+  own.turn(c, person, "off");
+}
+
 /**
  * An operator takes back someone else's sign-ins, all or those with one label: a person who has left, a
  * machine that is lost. It is written down, and the person's Home says who did it. It does not keep anyone out: whoever is still in
@@ -1275,7 +1345,7 @@ function unlinkOther(c: Ctx, by: string, person: string, label: string | undefin
       ? `Only an operator of this Hypha takes back someone else's sign-ins: ${operators.map((o) => `<@${o}>`).join(", ")}. \`/hypha unlink\` with no name takes back your own.`
       : "Nobody can take back someone else's sign-ins here: this Hypha names no operator. Whoever deployed the hub names them in its `OPERATORS` setting.";
   const n = people.revoke(c, person, label);
-  if (!label) pipeline.signOutAll(c, person);
+  if (!label) leave(c, person);
   if (!n) {
     const theirs = people.signIns(c, person).map((s) => `\`${s.label}\``);
     return label && theirs.length
@@ -1376,7 +1446,7 @@ export function onCommand(
       if (other && other !== user) return { text: unlinkOther(c, user, other, label, operators) };
       if (other) rest = label ?? ""; // their own name: as if it were not there
       const n = people.revoke(c, user, rest || undefined);
-      if (!rest) pipeline.signOutAll(c, user); // every sign-in: the browsers reading the pipeline page too
+      if (!rest) leave(c, user);
       return {
         text: n
           ? `Took back ${n} sign-in${n === 1 ? "" : "s"}. ${people.signIns(c, user).length} left.`

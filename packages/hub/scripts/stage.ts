@@ -11,6 +11,7 @@ import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connect, type Hub } from "../../host/src/hub";
+import { model } from "./model-standin";
 import { standin, type Channel, type Person } from "./slack-standin";
 
 export const flags = process.argv.slice(2);
@@ -54,6 +55,17 @@ export const users: Record<string, Person> = {
 export const tmp = mkdtempSync(join(tmpdir(), "hypha-walk-")),
   started: { kill(): void }[] = [];
 export const slack = standin(0, { team: TEAM, token: "xoxb-standin", users, channels: {}, page: 2 });
+/** What Hypha's own agent says and does. With AGENT_MODEL set it is a real model instead, on Cloudflare, as you. */
+const own = model((last, role, talk) => {
+  if (role === "tool")
+    return last.includes('"machines"') ? `Here: ${last.match(/"name":"([a-z-]+)"/)?.[1]}.` : "Asked.";
+  if (last.includes("this arrived for you in Hypha")) return `Done: ${last.match(/hypha\/t-\d+/)?.[0]}.`;
+  const work = last.match(/have (\S+) do: ([\s\S]+)/);
+  if (work) return ["start_work", { project: PROJECT, machine: work[1], brief: work[2] }];
+  if (last.includes("What did I say")) return `${talk.filter((m) => m.role === "user").length - 1} before this.`;
+  return ["see_work", {}];
+});
+const real = process.env.AGENT_MODEL;
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function until<T>(
   what: string,
@@ -279,6 +291,7 @@ started.push(
       "SLACK_BOT_TOKEN:xoxb-standin",
       "--var",
       `SLACK_SIGNING_SECRET:${secret}`,
+      ...(real ? ["--var", `AGENT_MODEL:${real}`] : ["--local", "--var", `AI_API:http://127.0.0.1:${own.port}`]),
       "--env-file",
       "/dev/null", // not this checkout's own .dev.vars
       "--show-interactive-dev-session=false",

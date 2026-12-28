@@ -8,6 +8,7 @@ import { first, migrate, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as forms from "./forms";
 import { peers } from "./peers";
+import * as own from "./own";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
 import * as retention from "./retention";
@@ -53,7 +54,9 @@ export class Hub extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    const agent = own.model(env);
     this.c = {
+      ...(agent && { own: agent }),
       sql: ctx.storage.sql,
       now: () => Date.now(),
       notify: (key) => {
@@ -134,24 +137,60 @@ export class Hub extends DurableObject<Env> {
     if (this.knocking || due === null || due > this.c.now()) return;
     this.knocking = true;
     try {
-      await wake.knock(
-        this.c,
-        async (url, key, body) =>
-          (
-            await fetch(url, {
-              method: "POST",
-              headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-              body: JSON.stringify(body),
-              signal: AbortSignal.timeout(8_000),
-            })
-          ).status,
-      );
+      await wake.knock(this.c, async (url, key, body) => {
+        if (url === wake.OWN) {
+          const { owner } = people.agent(this.c, (body as wake.Call).hypha.agent)!;
+          await this.bot(owner).arrived();
+          return 200;
+        }
+        const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" };
+        const signal = AbortSignal.timeout(8_000);
+        return (await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal })).status;
+      });
     } catch (e) {
       console.error("wake", String(e));
     } finally {
       this.knocking = false;
       await this.schedule();
     }
+  }
+
+  // ---------- Hypha's own agent (bot.ts, own.ts) ----------
+  private bot = (person: string) => this.ctx.exports.Bot.getByName(`${this.ctx.id.name}:${person}`);
+  /** What that agent does here, as an agent of its person's. For as long as they have it on. */
+  async asOwn(person: string, tool: string, args: unknown): Promise<Result<Record<string, unknown>>> {
+    if (!this.setUp || !own.on(this.c, person)) return Hub.SIGNED_OUT;
+    const who = { person, label: "Hypha", taskId: null, agent: null, epoch: null };
+    return this.finish(await api.call(this.c, who, tool, args, undefined, this.read));
+  }
+  /** What its person may see now, as on the page. */
+  async work(person: string) {
+    if (!this.setUp || !own.on(this.c, person)) return null;
+    return own.work(this.c, person, await this.board(person, this.ctx.id.name ?? ""));
+  }
+  /** Its answer to `op`. False when its person has turned it off meanwhile. Throws when Slack may take it later. */
+  async say(person: string, op: string, channel: string, thread: string | null, text: string): Promise<boolean> {
+    if (!this.setUp || !own.on(this.c, person)) return false;
+    await slack.answer(this.c, this.send, `${person}:${op}`, channel, thread, text);
+    return true;
+  }
+  /** What a person wrote to it, or pressed about it. Done again when it fails, and once however often it is done. */
+  private async toOwn(input: SlackInput): Promise<void> {
+    if ("event" in input) {
+      const ev = input.event.event as Record<string, any>;
+      if (!own.takes(this.c, ev)) return;
+      const r = await this.read("users.info", { user: ev.user }).catch(() => null);
+      const user = (r?.user ?? {}) as { tz?: string; real_name?: string; profile?: { display_name?: string } };
+      const name = user.profile?.display_name || user.real_name;
+      if (name) people.sawPerson(this.c, ev.user, name);
+      const words = slack.plainWords(this.c, String(ev.text));
+      await this.bot(ev.user).said(words, String(ev.ts), String(ev.channel), ev.thread_ts ?? null, user.tz || "UTC");
+      return;
+    }
+    const action = input.action.actions?.[0]?.action_id,
+      user = input.action.user?.id;
+    if (user && (action === "own-off" || action === "own-clear") && own.on(this.c, user))
+      await this.bot(user).clear(action === "own-clear");
   }
 
   private showing: Promise<void> | null = null;
@@ -405,11 +444,13 @@ export class Hub extends DurableObject<Env> {
   /** The page for whoever this browser is, or null when it is not signed in. `workspace` is this object's own name. */
   async pipeline(workspace: string, secret: string, search: string): Promise<string | null> {
     const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
-    if (!person) return null;
+    return person && pipeline.render(await this.board(person, workspace), new URLSearchParams(search));
+  }
+  private async board(person: string, workspace: string) {
     // Who is in the channels this work was opened in, as Slack says now. Kept briefly; not learned counts as not in.
     await directory.learnChannels(this.c, this.read, pipeline.channelsInView(this.c), undefined, 20);
     await directory.learn(this.c, this.read);
-    return pipeline.render(pipeline.board(this.c, person, workspace), new URLSearchParams(search));
+    return pipeline.board(this.c, person, workspace);
   }
   /** No route of the Worker calls this: a task is opened by a tool call or from Slack. */
   async createTask(a: tasks.NewTask) {
@@ -550,9 +591,12 @@ export class Hub extends DurableObject<Env> {
     const signal = AbortSignal.timeout(1250);
     await slack.beforeCommand(this.c, (method, params) => this.readSlack(method, params, signal), user, text);
     const operators = people.operators(this.env.OPERATORS, workspace);
+    const had = own.all(this.c);
     const result = this.ctx.storage.transactionSync(() =>
       slack.onCommand(this.c, user, text, channel, operators, delivery),
     );
+    // Taken off the list, or its person's sign-ins were all taken back: it forgets everything.
+    for (const person of had.filter((p) => !own.on(this.c, p))) this.ctx.waitUntil(this.bot(person).clear(false));
     // The command is answered within Slack's three seconds: in words, when the menu has not opened by then.
     if (
       result.menu &&
@@ -617,6 +661,7 @@ export class Hub extends DurableObject<Env> {
         .beforeAction(this.c, (method, params) => this.readSlack(method, params, signal), input.action)
         .catch((e) => console.error("slack read", String(e))); // not learned: counts as no
     }
+    await this.toOwn(input);
     this.ctx.storage.transactionSync(() => {
       if ("event" in input) slack.onEvent(this.c, input.event);
       else slack.onAction(this.c, input.action);

@@ -33,6 +33,7 @@ import {
   said,
   shows,
   slack,
+  stamp,
   task,
   tmp,
   until,
@@ -299,6 +300,66 @@ await check(
     const seen = await b.call<"agents", any>("agents", {});
     expect(!JSON.stringify(seen).includes(`"${alone.name}"`), "somebody else sees work outside a shared project");
     await Promise.all([lead.close(), worker.close(), alone.close()]);
+  },
+);
+
+await check(
+  "Talk with Hypha: turned on, it tells what is there, has work done and brings the result, forgets when told, and is off again",
+  async () => {
+    const dm = `D${A.slice(1)}`;
+    const press = async (action: string) => {
+      await openHome();
+      await click(
+        A,
+        await until(`${action} on Home`, () => buttons(homeOf(A)).find((x) => x.action_id === action)),
+        "view",
+      );
+    };
+    /** Everything Slack was given for this person since, outside the threads of tasks. */
+    const heard = (from: number) =>
+      slack.calls
+        .slice(from)
+        .filter(
+          (x) => x.method === "chat.postMessage" && x.answer.channel === dm && x.params.metadata?.event_payload?.own,
+        )
+        .map((x) => String(x.params.text));
+    const say = async (text: string, want: RegExp) => {
+      const from = slack.calls.length;
+      await event({ type: "message", channel_type: "im", user: A, channel: dm, ts: stamp(), text });
+      return until(`${want} after "${text}"`, () => heard(from).find((x) => want.test(x)), 15_000);
+    };
+    await press("own-on");
+    await until("it to be on", () => buttons(homeOf(A)).some((x) => x.action_id === "own-off"));
+    await say("What is going on?", /^Here: (desk|laptop)/);
+    const from = slack.calls.length;
+    await say("have laptop do: Play greet", /^Asked/);
+    const branch = await until("the result", () => heard(from).find((x) => /^Done: hypha/.test(x)), 60_000);
+    expect(onRemote(branch.slice(6, -1), "hello.txt") === "Hello.", `not on the remote: ${branch}`);
+    const other = await b.call<"agents", any>("agents", {});
+    expect(!JSON.stringify(other).includes(A.toLowerCase()), "somebody else sees it");
+
+    await say("What did I say?", /^[1-9]\d* before/);
+    await press("own-clear");
+    await say("What did I say?", /^0 before/);
+    // Work it had started is still its person's when it is off, and then the hub tells them.
+    await say("have laptop do: Play greet", /^Asked/);
+    const started = slack.calls.length;
+    await press("own-off");
+    await until(
+      "the work to end, with its person named",
+      () =>
+        slack.calls
+          .slice(started)
+          .some((x) => x.method === "chat.postMessage" && String(x.params.text).startsWith(`<@${A}> done`)),
+      60_000,
+    );
+    await until("it to be off", () => buttons(homeOf(A)).some((x) => x.action_id === "own-on"));
+    // As without it: a message to Hypha opens a task.
+    const off = slack.calls.length;
+    await event({ type: "message", channel_type: "im", user: A, channel: dm, ts: stamp(), text: "Play greet" });
+    await until("a task's card", () =>
+      slack.calls.slice(off).find((x) => x.method === "chat.postMessage" && x.answer.channel === dm && x.params.blocks),
+    );
   },
 );
 

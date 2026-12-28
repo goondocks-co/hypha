@@ -22,6 +22,8 @@
     ],
     "code_update_strategy": { "mode": "immediate" },
   },
+  // Cloudflare's models, for Hypha's own agent. Nothing is asked of them until someone turns it on.
+  "ai": { "binding": "AI" },
   // Browser sign-ins (OAuth clients, grants, tokens by hash). No id here: `wrangler deploy` makes the namespace
   // on first deploy and keeps it linked.
   "kv_namespaces": [{ "binding": "OAUTH_KV" }],

@@ -225,7 +225,7 @@ function dropTransient(c: Ctx, now: number, cutoff: number): boolean {
     // Reconciliation needs a marker for as long as Slack can still retry its delivery.
     [
       "slack_posts",
-      `at < ? AND ((id GLOB 'root:*' AND NOT EXISTS
+      `at < ? AND (id GLOB 'own:*' OR (id GLOB 'root:*' AND NOT EXISTS
       (SELECT 1 FROM tasks WHERE context_id = substr(slack_posts.id, 6)) AND NOT EXISTS
       (SELECT 1 FROM slack_outbox WHERE context_id = substr(slack_posts.id, 6)))
       OR (id GLOB 'event:*' AND NOT EXISTS

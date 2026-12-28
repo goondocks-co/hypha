@@ -60,7 +60,7 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.24.1 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.25.0 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -79,7 +79,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.24.1" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.25.0" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -182,7 +182,7 @@ gave the app or its command another name, change that in what you paste first.
 shown later when you set the token.
 
 Optional settings. `hypha-host hub set` shows them; `hypha-host hub set RETAIN_DAYS 30` changes one. The
-Worker itself keeps them, through every later deploy. Changing one of these three deploys the hub again, at
+Worker itself keeps them, through every later deploy. Changing one of these deploys the hub again, at
 this program's release, and the command says so first when that also moves the hub to a newer release:
 
 - `CLOSE_AFTER_HOURS`: how long a task may wait for someone to take it or approve it before the hub
@@ -196,6 +196,10 @@ this program's release, and the command says so first when that also moves the h
   they have the command in them (`hypha-host hub manifest` always prints `/hypha`). Without `hypha-host`, add
   it to the Worker in Cloudflare under Settings → Variables and secrets → Add variable, with Secret off. Give the
   second app another name in Slack too, so that people can tell them apart.
+- `AGENT_MODEL`: the model behind [Talk with Hypha](using.md#talk-with-hypha), which each person turns on for themselves.
+  DeepSeek V4.1 Flash unless set: any text model on [Workers AI](https://developers.cloudflare.com/workers-ai/models/) that can call
+  tools, by its full name (`@cf/…`), or `off` so that nobody can turn it on. It is billed to the hub's Cloudflare
+  account. In a trial, twenty requests cost about half a cent.
 
 **Operators.** Each person takes back their own sign-ins. For the times they cannot (they have left, or the
 machine is lost and they are away), name one or two people who can do it for them:
@@ -783,7 +787,7 @@ A card appears and its thread fills in as your host takes the task: what it is d
 has for you (answer in the thread; buttons appear when it asks for approval), and the result with the
 branch the work is on, or a note that nothing was committed. `/hypha cancel T-n` stops it.
 
-A message sent to the app itself works the same way, without a channel: that work is yours alone, and Hypha
+A message sent to the app itself works the same way, without a channel, unless you turned on [Talk with Hypha](using.md#talk-with-hypha): that work is yours alone, and Hypha
 picks only among your own hosts.
 
 `/hypha pipeline` gives the address of Board for open work, Finished for the last seven days, and Hosts.

@@ -307,6 +307,8 @@ export interface Ctx {
   now: () => number;
   /** Told when something changed that a waiting call may be waiting for: `agent:<name>` or `task:<id>`. */
   notify?: (key: string) => void;
+  /** The model of Hypha's own agent (own.ts), where this hub can run one. */
+  own?: string;
 }
 
 export const rows = (c: Ctx, q: string, ...args: SqlStorageValue[]): Row[] => c.sql.exec(q, ...args).toArray() as Row[];
