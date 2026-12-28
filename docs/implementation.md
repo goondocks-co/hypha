@@ -767,7 +767,7 @@ The host uses Seatbelt (`sandbox-exec`) on macOS and bubblewrap on Linux to enfo
 temp folder of its own, a folder of its own for what package managers download, its harness's own folders on the owner's sign-in or a home of its own on a lent key,
 folders the owner adds (on Linux, socket folders too), and
 reaches the network only through its own proxy and the local sockets the owner names. Everything it starts
-inherits the same limits and cannot shed them. [safety.md](safety.md) lists them in full.
+inherits the same limits and cannot shed them.
 
 On macOS the sandbox allows reading everywhere but under `/Users`, `/Volumes`, the shared temp folders, the
 per-user temp and cache folders and Homebrew's data, where it allows back only what was given. It also stops the
