@@ -473,7 +473,8 @@ Open **General** on the machine's settings page. These two choices are independe
 - **Let agents here use your browser** starts off. If a step needs a page you're signed in to, connect
   your coding tool's browser extension and enable this on the machine you want your agents to find.
   Save changes and start a fresh session for it to advertise the capability. Hypha does not check the
-  extension. Read [what browser access allows](safety.md#messages-and-browser-access) first.
+  extension. The host can start Claude Code with its browser extension. Codex manages
+  its own extension independently. [Review browser access](safety.md#messages-and-browser-access) first.
 
 ### Other harnesses
 
@@ -1097,7 +1098,7 @@ change **Take work** on either **Overview** or **General**.
 | Accounts | each harness's default account | See "Accounts". One box for each account found signed in. It is `accounts` in `host.json`: for each harness, `"default"` or an account's folder |
 | Tasks at once | 2 | Choose 1 to 16. Overview shows extra tasks under **Waiting**. **Parked** tasks don't count. |
 | This is a pool's host | off | [Pool tasks](#pools) always use the sandbox and a lent key. |
-| Let agents here use your browser | off | Advertise `browser` to your agents. Connect the extension first. [Check how Claude Code and Codex differ](safety.md#messages-and-browser-access). |
+| Let agents here use your browser | off | Advertise `browser` to your agents. Connect the extension first. [Check how Claude Code and Codex differ](#messages-and-browser-access). |
 | Messages to this machine | on | The machine's agent answers you and your agents in one persistent session. [Choose its model or turn it off](#messages-and-browser-access) with `agent.model` and `agent.on`. |
 | Keep hypha-host current by itself | on | [Automatic updates](#updating-a-host) also apply to sessions without a running host. The setting is `autoUpdate`. |
 | Sandbox my own tasks too | off | [Limit your own tasks](safety.md#three-kinds-of-task) on macOS or Linux. Enabling this on Windows blocks all tasks. |
@@ -1266,8 +1267,9 @@ Read the error in the thread. For the agent's output, open
 - If the tool or its Node runtime lives outside the sandbox's readable paths, add
   just its folder under **Sandbox → Filesystem access → Read only**. Check version
   manager paths and Linux installs under `/snap`, `/home/linuxbrew` or `/nix`.
-- **"Tasks have wider filesystem access."** Claude Code didn't save the test session
-  where the host expected it. [Review what the task can change](safety.md#claude-code-on-macos).
+- **"Tasks have wider filesystem access."** On macOS, the host couldn't find Claude
+  Code's test session. Sandboxed tasks using that account can now change its settings
+  and hooks, which may run later outside the sandbox. Check the account on **Overview**.
   The host checks again when Claude Code changes or you save the host page.
 - **No installed harness.** Run `hypha-host install` from a terminal where
   `claude --version` or `codex --version` works. The service inherits that `PATH`.
