@@ -43,7 +43,7 @@ interface Link {
 }
 interface Prepared {
   at: number;
-  /** 0 when all went well; `failed` names the projects whose own setup did not. */
+  /** 0 when all went well; `failed` names the projects that could not be fetched. */
   code: number;
   failed: string[];
   log: string;
@@ -96,16 +96,17 @@ export class SignIn extends WorkerEntrypoint<Env, { id: string }> {
 
 /**
  * What makes a bare machine this person's, and brings it up to date later: the same script for both, so it does only
- * what is not done yet. Run as root; a project's own setup runs as the machine's user, who may use sudo, as on a
- * build machine.
+ * what is not done yet. Run as root. It brings what most projects need; the rest an agent installs when it finds it
+ * missing, as it would on its person's own computer, and it stays: the machine is saved when its work is over.
  */
 const PREPARE = String.raw`set -eo pipefail
 export DEBIAN_FRONTEND=noninteractive
 echo "== the machine"
-command -v gh sudo bwrap unzip xz pgrep >/dev/null || { apt-get update -qq; apt-get install -y -qq git curl ca-certificates unzip xz-utils bubblewrap procps sudo gh >/dev/null; }
+tools="git curl ca-certificates unzip xz-utils bubblewrap procps sudo gh jq ripgrep build-essential python3-venv chromium"
+dpkg -s $tools >/dev/null 2>&1 || { apt-get update -qq; apt-get install -y -qq $tools >/dev/null; }
 id hypha >/dev/null 2>&1 || useradd -m -s /bin/bash hypha
 echo "hypha ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/hypha; chmod 440 /etc/sudoers.d/hypha
-npm install -g --silent --no-fund --no-audit @anthropic-ai/claude-code@latest
+npm install -g --silent --no-fund --no-audit @anthropic-ai/claude-code@latest bun@latest
 as() { runuser -u hypha -- env -i HOME=/home/hypha USER=hypha LOGNAME=hypha LANG=C.UTF-8 SHELL=/bin/bash NODE_EXTRA_CA_CERTS="$NODE_EXTRA_CA_CERTS" PATH=/home/hypha/.local/bin:/usr/local/bin:/usr/bin:/bin bash -c "$@"; }
 if [ -x /home/hypha/.local/bin/hypha-host ]; then as 'hypha-host update' || true
 else as 'curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh'; fi
@@ -114,12 +115,22 @@ as 'hypha-host --version; claude --version'
 while read -r project; do
   [ -n "$project" ] || continue
   echo "== $project"
-  as 'set -e; d=~/Repos/$0; [ -d "$d/.git" ] || git clone -q "https://github.com/$0" "$d"; cd "$d"; git pull -q --ff-only
-    [ -f .hypha/setup.sh ] || exit 0
-    now=$(sha256sum < .hypha/setup.sh); done=~/.local/state/hypha-setup/$0; [ "$(cat "$done" 2>/dev/null)" = "$now" ] && exit 0
-    bash .hypha/setup.sh; mkdir -p "$(dirname "$done")"; echo "$now" > "$done"' "$project" < /dev/null || echo "$project" >> /run/hypha-failed
+  as 'set -e; d=~/Repos/$0; [ -d "$d/.git" ] || git clone -q "https://github.com/$0" "$d"; cd "$d"; git pull -q --ff-only' "$project" < /dev/null || echo "$project" >> /run/hypha-failed
 done < /run/hypha-projects
 echo "== ready"`;
+
+/** What an agent there is told of the machine it is on, in the words Claude Code reads from its user's own notes. */
+const ABOUT = `# This machine
+
+A Linux machine in the cloud that is yours to set up. Finish work here from end to end, its checks included.
+
+- Install what a project needs and this machine lacks: \`sudo apt-get install\` works, and so do the project's own
+  tools. It stays for the next task. Keep to the versions the project names.
+- A task works in a fresh copy of its project: install the project's packages there first.
+- \`chromium\` is here for pages. There is no screen: run it with \`--headless=new --no-sandbox\`, and look at the
+  pictures it takes.
+- What needs macOS or Windows cannot be done here. Say so instead of leaving it out silently.
+`;
 
 export class Machine extends DurableObject<Env> {
   private starting?: Promise<void> | undefined;
@@ -190,7 +201,7 @@ cp ${CA} /usr/local/share/ca-certificates/hypha-machine.crt && update-ca-certifi
     await this.stopHost();
     await this.keep("preparing", Date.now());
     const projects = (await this.kept<string[]>("projects")) ?? [];
-    await this.run(`${this.files(await this.hubToken())}
+    await this.run(`${this.files(await this.hubToken(), projects)}
 ${this.write("/run/hypha-projects", projects.join("\n") + "\n")}
 ${this.write("/run/hypha-prepare.sh", PREPARE)}
 rm -f /run/hypha-prepared
@@ -199,7 +210,7 @@ rm -f /run/hypha-prepared
   }
 
   /** What the machine's user finds in their home, written at every start. Nothing in it is a real sign-in. */
-  private files(token: string | undefined): string {
+  private files(token: string | undefined, projects: string[]): string {
     const { HUB, NAME } = this.env;
     const claude = this.env.ANTHROPIC_API_KEY
       ? { ANTHROPIC_API_KEY: CLAUDE.key }
@@ -212,6 +223,7 @@ rm -f /run/hypha-prepared
 	email = ${NAME}@users.noreply.github.com
 `,
       ".config/gh/hosts.yml": `github.com:\n    oauth_token: ${GITHUB}\n    git_protocol: https\n`,
+      ".claude/CLAUDE.md": ABOUT,
       // The host starts a task with a clean environment, so what Claude Code needs is in its own settings.
       ".claude/settings.json": JSON.stringify({ env: { ...claude, NODE_EXTRA_CA_CERTS: CA } }),
       ...(token && {
@@ -222,7 +234,8 @@ rm -f /run/hypha-prepared
           hub: HUB,
           name: NAME,
           available: true,
-          folders: [`${HOME}/Repos`],
+          // Projects are kept by owner, and the host looks one folder down.
+          folders: [...new Set(projects.map((name) => `${HOME}/Repos/${name.split("/")[0]}`))],
           agent: { on: false, model: "" },
           autoUpdate: false,
         }),
@@ -241,7 +254,9 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
     if ((await this.run("pgrep -x hypha-host")).code === 0) return;
     // Nothing runs on a machine that has just started, but one started from what was saved gives its programs the
     // same numbers each time. The number the last host left would be runuser's here, taken for a host by its words.
-    await this.run(`${this.files(token)}\nrm -f ${HOME}/.local/state/hypha/host.pid`);
+    await this.run(
+      `${this.files(token, (await this.kept<string[]>("projects")) ?? [])}\nrm -f ${HOME}/.local/state/hypha/host.pid`,
+    );
     // By runuser and not the option `user`, which leaves root's capabilities: the sandbox does not start with them.
     await this.box.exec(
       ["/usr/sbin/runuser", "-u", "hypha", "--", "sh", "-c", "exec hypha-host run >> /tmp/hypha-host.log 2>&1"],

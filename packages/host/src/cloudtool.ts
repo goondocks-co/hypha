@@ -104,7 +104,7 @@ const USAGE = `hypha-host cloud <what>
                  set up a machine in your Cloudflare account that Hypha turns on when none of yours is
   status         whether it is on, its projects and its sign-ins
   projects [add|remove <owner/name>…]
-                 the projects it has; each one's .hypha/setup.sh says what else the project needs there
+                 the projects it has; what else they need, its agents install there, and it stays
   prepare        bring its programs and projects up to date now; it does so by itself once a day it is used
   signin [claude|github]
                  give it another sign-in
@@ -333,7 +333,7 @@ export async function cloud(rest: string[], w: World): Promise<number> {
       return 1;
     }
     for (const project of (s.prepared?.failed ?? []) as string[])
-      w.say(`The setup of ${project} did not go through. Its part of the log: hypha-host cloud log`);
+      w.say(`${project} could not be fetched. Can its GitHub sign-in read it? hypha-host cloud signin github`);
     if (s.prepared && !s.prepared.failed?.length) w.say("It is prepared.");
     return s.prepared?.failed?.length ? 1 : 0;
   }
