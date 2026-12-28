@@ -104,6 +104,13 @@ export async function learn(c: Ctx, read: Read, workspace: string, channel: stri
   await learnMembers(c, read, channel);
   await learnPerson(c, read, workspace, person);
 }
+/** Slack says this person is an admin or an owner of the workspace. Asked each time: it opens the hub's own page. */
+export async function isAdmin(read: Read, workspace: string, person: string): Promise<boolean> {
+  const r = await read("users.info", { user: person }).catch(() => ({ ok: false }) as Record<string, any>);
+  const u = r.ok ? (r.user as Record<string, any> | undefined) : undefined;
+  return !!u && !u.deleted && u.team_id === workspace && (u.is_admin === true || u.is_owner === true);
+}
+
 /** What kind of person this is, and what they are called. */
 export async function learnPerson(c: Ctx, read: Read, workspace: string, person: string): Promise<void> {
   const u = first(c, "SELECT read_at FROM slack_users WHERE person = ?", person);

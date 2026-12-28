@@ -11,6 +11,7 @@ export default defineConfig({
           SLACK_SIGNING_SECRET: "made-up-signing-secret",
           SLACK_CLIENT_ID: "made-up-client-id",
           SLACK_CLIENT_SECRET: "made-up-client-secret",
+          OPERATORS: "TPIPE.UPIPE",
         },
       },
     }),

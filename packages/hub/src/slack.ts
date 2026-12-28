@@ -100,6 +100,18 @@ const runs = (a: people.Agent): string => {
 
 const preview = (c: Ctx, t: Task, length: number) => escape(handoffs.about(c, t).slice(0, length));
 
+/** Something said on Home, with a page in the browser beside it. */
+const page = (text: string, label: string, url: string) => ({
+  type: "section",
+  text: { type: "mrkdwn", text },
+  accessory: { type: "button", text: { type: "plain_text", text: label }, action_id: "open", url },
+});
+/** A host's settings are on its own page, which only that computer can open: Home leads there, and can't show them itself. */
+const SETTINGS = page(
+  "*Settings.* Each machine keeps its own: projects, harnesses, secrets, updates, and setting up a cloud machine. This opens the settings of the computer you are on.",
+  "Open settings",
+  "http://127.0.0.1:7878",
+);
 const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
   type: "button",
   text: { type: "plain_text", text: label },
@@ -870,7 +882,27 @@ const partOf = (names: Set<string>) => (a: people.Agent) => {
   return a.kind === "lead" && !!host && names.has(host);
 };
 
+/** Where Slack reaches this hub, which is where a browser does: kept so that Home can lead to the hub's own page. */
+export function reachedAt(c: Ctx, address: string): void {
+  if (first(c, "SELECT v FROM meta WHERE k='address'")?.v !== address)
+    c.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES('address',?)", address);
+}
 const HOME_LIST = 15;
+const ROUTINES_PER_PAGE = 3;
+
+function repeats(r: own.Routine) {
+  if (r.minutes) return r.minutes === 1 ? "Every minute" : `Every ${r.minutes} minutes`;
+  const days = own.weekdays.filter((_, i) => r.days?.includes(i));
+  const on =
+    !days.length || days.length === 7
+      ? "Every day"
+      : days.join() === "Mon,Tue,Wed,Thu,Fri"
+        ? "Weekdays"
+        : days.join() === "Sun,Sat"
+          ? "Weekends"
+          : days.join(", ");
+  return `${on} at ${r.at?.replace(/^0(?=\d:)/, "")}`;
+}
 const listed = (lines: string[], none: string) =>
   lines.length
     ? `${lines.slice(0, HOME_LIST).join("\n")}${lines.length > HOME_LIST ? `\nand ${lines.length - HOME_LIST} more` : ""}`
@@ -920,35 +952,7 @@ export function homeView(
     .sort((a, b) => asking(c, a.id).id - asking(c, b.id).id);
   const blocks: Record<string, any>[] = [begin(), header("Waiting on you")];
   if (!waiting.length) blocks.push(section("_Nothing is waiting on you._"));
-  for (const t of waiting.slice(0, HOME_LIST)) {
-    if (t.checkpoint)
-      blocks.push(...richText([`${t.id} · ${STATE_WORDS[t.state]}`, (t.question ?? "").slice(0, 1500)]));
-    else
-      blocks.push(
-        section(`*${t.id}* · ${STATE_WORDS[t.state]}\n>${(t.question ?? "").slice(0, 1500).replace(/\n/g, "\n>")}`),
-      );
-    const { id, choices } = asking(c, t.id),
-      about = `${t.id} ${id}`;
-    blocks.push(
-      t.state === "auth-required"
-        ? {
-            type: "actions",
-            elements: [press("Approve", "approve", about, "primary"), press("Decline", "decline", about, "danger")],
-          }
-        : {
-            type: "actions",
-            elements: [
-              ...choose(about, choices).elements,
-              press(choices.length ? "Answer in words" : "Answer", "answer", about),
-            ],
-          },
-    );
-    blocks.push({
-      type: "context",
-      elements: [{ type: "mrkdwn", text: [opens(t), where(t)].filter(Boolean).join(" · ") }],
-    });
-  }
-  if (waiting.length > HOME_LIST) blocks.push(section(`and ${waiting.length - HOME_LIST} more`));
+  let afterWaiting = blocks.length;
 
   const work = open.filter(
     (t) =>
@@ -978,9 +982,10 @@ export function homeView(
     if (release && older(newest, release)) newest = release;
   }
   if (newest !== RELEASE) {
+    afterWaiting++;
     blocks.unshift(
       section(
-        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${newest}\`. Check the hub’s /updates page. For a manual update, run \`hypha-host update\`, then \`hypha-host hub update\`.`,
+        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${newest}\`. Its setup page says why. For a manual update, run \`hypha-host update\`, then \`hypha-host hub update\`.`,
       ),
     );
   }
@@ -1033,6 +1038,7 @@ export function homeView(
       ? []
       : [section("_None yet. A machine appears here once `hypha-host` runs on it with one of your sign-ins._")]),
     ...(machines.length > HOME_LIST ? [section(`and ${machines.length - HOME_LIST} more`)] : []),
+    ...(machines.length ? [SETTINGS] : []),
   );
 
   if (c.own) {
@@ -1043,7 +1049,7 @@ export function homeView(
       section(
         isOn
           ? "*On.* Write to Hypha under *Messages*, in your own words. It tells you what is going on, has work started on your machines, and does things at the times you set."
-          : `*Off.* A message to Hypha opens a task. Turn this on, and it is answered: ask what is going on, have work started, or be told something every morning. A model on Cloudflare (\`${c.own.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said is kept until you clear it.`,
+          : `*Off.* Talk with Hypha needs Cloudflare’s Workers Paid plan. A message to Hypha opens a task. Turn this on, and it is answered: ask what is going on, have work started, or be told something every morning. A model on Cloudflare (\`${c.own.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said is kept until you clear it.`,
       ),
       {
         type: "actions",
@@ -1071,6 +1077,46 @@ export function homeView(
           : [press("Turn on", "own-on", "own", "primary")],
       },
     );
+    if (isOn) {
+      const list = own.routines(c, person);
+      const page = Number(first(c, "SELECT routine_page FROM slack_home WHERE person = ?", person)?.routine_page ?? 0);
+      const start = Math.min(page, Math.max(0, Math.ceil(list.length / ROUTINES_PER_PAGE) - 1)) * ROUTINES_PER_PAGE;
+      const end = Math.min(start + ROUTINES_PER_PAGE, list.length);
+      blocks.push(
+        section(
+          !list.length
+            ? "A routine tells Hypha what to do and when, like checking your tasks every morning."
+            : list.length > ROUTINES_PER_PAGE
+              ? `*Your routines* · ${start + 1}–${end} of ${list.length}`
+              : "*Your routines*",
+        ),
+      );
+      for (const r of list.slice(start, end)) {
+        const words = r.what.replace(/\s+/g, " ").trim();
+        const preview = words.length > 140 ? words.slice(0, 139).replace(/[\uD800-\uDBFF]$/, "") + "…" : words;
+        const status = r.paused ? "Paused" : r.due ? `Next ${when(r.due)}` : "Finding the next time";
+        blocks.push(section(`${escape(preview)}\n${repeats(r)} · ${status}`), {
+          type: "actions",
+          elements: [
+            press("Change", "routine-edit", r.id),
+            r.paused ? press("Resume", "routine-resume", r.id) : press("Pause", "routine-pause", r.id),
+            ...(!r.paused ? [press("Run now", "routine-run", r.id)] : []),
+            {
+              ...press("Remove", "routine-remove", r.id),
+              ...sure("Remove this routine?", cut(escape(preview), 300), "Remove", "Keep it"),
+            },
+          ],
+        });
+      }
+      blocks.push({
+        type: "actions",
+        elements: [
+          press("Add routine", "routine-add", "new"),
+          ...(start ? [press("Previous routines", "routine-back", String(start / ROUTINES_PER_PAGE - 1))] : []),
+          ...(end < list.length ? [press("Next routines", "routine-next", String(end / ROUTINES_PER_PAGE))] : []),
+        ],
+      });
+    }
   }
 
   const ended = first(
@@ -1100,10 +1146,58 @@ export function homeView(
         }
       : section("_None. Start a sign-in on a machine, then approve its code with `/hypha link <code>`._"),
   );
+  const address = first(c, "SELECT v FROM meta WHERE k='address'")?.v;
+  if (address && (!operators.length || operators.includes(person)))
+    blocks.push(
+      { type: "divider" },
+      header("This hub"),
+      page(
+        `It runs Hypha \`${RELEASE}\`. Its page shows its updates, its settings and the Slack app's manifest, to those who run it.`,
+        "Open hub setup",
+        `${address}/setup`,
+      ),
+    );
   blocks.push({
     type: "context",
     elements: [{ type: "mrkdwn", text: `As of ${when(c.now())}. Opening this tab again brings it up to date.` }],
   });
+  const questions: Record<string, unknown>[] = [];
+  let shown = 0;
+  for (const t of waiting.slice(0, HOME_LIST)) {
+    const question: Record<string, unknown>[] = [];
+    if (t.checkpoint)
+      question.push(...richText([`${t.id} · ${STATE_WORDS[t.state]}`, (t.question ?? "").slice(0, 1500)]));
+    else
+      question.push(
+        section(`*${t.id}* · ${STATE_WORDS[t.state]}\n>${(t.question ?? "").slice(0, 1500).replace(/\n/g, "\n>")}`),
+      );
+    const { id, choices } = asking(c, t.id),
+      about = `${t.id} ${id}`;
+    question.push(
+      t.state === "auth-required"
+        ? {
+            type: "actions",
+            elements: [press("Approve", "approve", about, "primary"), press("Decline", "decline", about, "danger")],
+          }
+        : {
+            type: "actions",
+            elements: [
+              ...choose(about, choices).elements,
+              press(choices.length ? "Answer in words" : "Answer", "answer", about),
+            ],
+          },
+    );
+    question.push({
+      type: "context",
+      elements: [{ type: "mrkdwn", text: [opens(t), where(t)].filter(Boolean).join(" · ") }],
+    });
+    // Leave room for the number left out. Keep a question, its buttons and its context together.
+    if (blocks.length + questions.length + question.length + Number(shown + 1 < waiting.length) > 100) break;
+    questions.push(...question);
+    shown++;
+  }
+  if (shown < waiting.length) questions.push(section(`and ${waiting.length - shown} more`));
+  blocks.splice(afterWaiting, 0, ...questions);
   return { type: "home", blocks };
 }
 
@@ -1313,6 +1407,12 @@ export function onAction(c: Ctx, p: Press): boolean {
     user = p.user?.id;
   if (!user || !a?.value || !a.action_id) return false;
   handoffs.press(c, user, a.action_id, a.value, p.state);
+  if ((a.action_id === "routine-back" || a.action_id === "routine-next") && own.on(c, user)) {
+    if (/^\d{1,8}$/.test(a.value))
+      c.sql.exec("UPDATE slack_home SET routine_page = ? WHERE person = ?", Number(a.value), user);
+    stale(c, user);
+    return false;
+  }
   if (a.action_id === "own-on" || a.action_id === "own-off") {
     if (c.own) own.turn(c, user, a.action_id === "own-on" ? "on" : "off");
     stale(c, user);

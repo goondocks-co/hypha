@@ -6,14 +6,25 @@
 // What is asked of it is kept before a model is called, and so is where the answer goes. An object that stops in the
 // middle is started again by its alarm, goes on, and delivers.
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
-import { createRegistry, Harness, type ToolRegistration } from "@earendil-works/pi-durable";
-import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
+import { createRegistry, Harness, ROOT_CONVERSATION_ID, type ToolRegistration } from "@earendil-works/pi-durable";
+import { arr, int, nullable, obj, opt, str } from "@earendil-works/pi-schema";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import { createAI } from "agents/models/pi-ai";
 import { Scheduler } from "agents/schedules";
 import { DurableObject } from "cloudflare:workers";
-import { model, nameFor } from "./own";
+import {
+  model,
+  nameFor,
+  problem,
+  routine,
+  routineId,
+  weekdays,
+  type RoutineChange,
+  type RoutineInput,
+  type Entry,
+  type Routine,
+} from "./own";
 
 /** What it answers when there is nothing to tell its person. */
 const NOTHING = "NOTHING";
@@ -46,13 +57,16 @@ What you remember: this is one talk that goes on for weeks, and you remember all
 
 How you write: Markdown, plain words, short, the answer first. No tables and no headings. Link to a task's thread only with a link a tool gave you. A task you just started shows its card by itself, so only say that it is started.`;
 
-interface Routine {
-  what: string;
-  /** A time of day in its person's zone, on `days` (0 is Sunday) or every day; or every so many `minutes`. */
-  at?: string;
-  days?: number[];
-  minutes?: number;
+function unfinished(reason?: string, detail?: unknown) {
+  if (
+    /\b(?:plans?|billing|credits?|(?:paid|free) (?:tier|accounts?|subscription)|daily (?:free )?(?:allocation|allowance|limit|quota)|neurons?)\b/i.test(
+      `${reason} ${JSON.stringify(detail)}`,
+    )
+  )
+    return "Hypha’s own agent needs Cloudflare’s Workers Paid plan (from $5 a month). Whoever set up this hub can turn it on in Cloudflare. Your tasks and machines keep working without it.";
+  return `I could not finish this (${reason ?? "the model said nothing"}). Your tasks and machines are not affected. Ask me again.`;
 }
+
 /** The next time a routine comes round. It goes by its person's clock: when the clocks change, the hour stays. */
 export function next(r: Routine, zone: string, now: number): number {
   if (r.minutes) return now + r.minutes * 60_000;
@@ -63,9 +77,10 @@ export function next(r: Routine, zone: string, now: number): number {
     hour: "2-digit",
     minute: "2-digit",
   });
-  for (let t = Math.floor(now / 60_000 + 1) * 60_000; t < now + 9 * 86_400_000; t += 60_000) {
+  // A weekly time can fall in the hour skipped when clocks go forward.
+  for (let t = Math.floor(now / 60_000 + 1) * 60_000; t < now + 15 * 86_400_000; t += 60_000) {
     const p = Object.fromEntries(clock.formatToParts(t).map((x) => [x.type, x.value]));
-    const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday!);
+    const day = weekdays.indexOf(p.weekday!);
     if (`${p.hour}:${p.minute}` === r.at && (!r.days?.length || r.days.includes(day))) return t;
   }
   throw new Error("That time never comes.");
@@ -92,8 +107,11 @@ export class Bot extends DurableObject<Env> {
     contextWindow: REMEMBERS + 2 * ANSWER_TOKENS,
     maxTokens: ANSWER_TOKENS,
   };
+  private failureDetail?: (op: string) => Promise<unknown>;
   private harness = new PiHarness({
     harness: ({ storage, context, onWake }) => {
+      // wait() reports only "model_error". The explanation belongs to this submission, even after a restart.
+      this.failureDetail = async (op) => (await storage.submissionByRequest(ROOT_CONVERSATION_ID, op, context))?.detail;
       const registry = createRegistry(),
         models = createModels();
       registry.install({
@@ -131,7 +149,12 @@ export class Bot extends DurableObject<Env> {
     this.sql.exec(TABLES);
     // What it still owes from before it stopped, and routines that have no next time yet.
     for (const r of this.sql.exec("SELECT op FROM owed").toArray()) ctx.waitUntil(this.deliver(String(r.op)));
-    if (this.sql.exec("SELECT 1 FROM routines WHERE due IS NULL").toArray().length) ctx.waitUntil(this.arm());
+    if (
+      this.sql
+        .exec("SELECT 1 FROM routines WHERE due IS NULL AND NOT coalesce(json_extract(routine, '$.paused'), 0)")
+        .toArray().length
+    )
+      ctx.waitUntil(this.arm());
   }
 
   private get who() {
@@ -149,12 +172,15 @@ export class Bot extends DurableObject<Env> {
   /** Its person wrote to it. Once this returns, the words are kept and will be answered. */
   async said(words: string, ts: string, channel: string, thread: string | null, zone: string): Promise<void> {
     await this.lifecycle.start();
-    if (zone !== (await this.zone())) {
+    await this.setZone(zone);
+    await this.take(`said:${ts}`, words, channel, thread);
+  }
+  private async setZone(zone?: string) {
+    if (zone && zone !== (await this.zone())) {
       await this.ctx.storage.put("zone", zone);
       this.sql.exec("UPDATE routines SET due = NULL WHERE json_extract(routine, '$.at') IS NOT NULL");
       await this.arm();
     }
-    await this.take(`said:${ts}`, words, channel, thread);
   }
   /** Something arrived for it in the hub: an answer, a result. */
   async arrived(): Promise<void> {
@@ -190,27 +216,46 @@ export class Bot extends DurableObject<Env> {
   private async due({ id, due }: { id: string; due: number }): Promise<void> {
     const row = this.sql.exec("SELECT routine FROM routines WHERE id = ? AND due = ?", id, due).toArray()[0];
     if (!row) return; // taken away since, or its time was changed
-    const { what } = JSON.parse(String(row.routine)) as Routine;
-    await this.take(
-      `routine:${id}:${due}`,
-      `(Your routine ${id}, set by your person, is due. Do this now: ${what})\nWhat you answer is sent to them. Answer only ${NOTHING} if the routine says to be silent now.`,
-    );
-    this.sql.exec("UPDATE routines SET due = NULL WHERE id = ?", id);
+    await this.run(id, String(row.routine), `routine:${id}:${due}`, due);
+    this.sql.exec("UPDATE routines SET due = NULL WHERE id = ? AND due = ? AND routine = ?", id, due, row.routine!);
     await this.arm();
   }
-  /** Give each routine without one its next time. */
+  private async run(id: string, saved: string, op: string, due?: number) {
+    const { what, paused } = JSON.parse(saved) as Routine;
+    if (paused) return;
+    await this.take(
+      op,
+      `(Your routine ${id}, set by your person, is due. Do this now: ${what})\nWhat you answer is sent to them. Answer only ${NOTHING} if the routine says to be silent now.`,
+      this.who.person,
+      null,
+      () => {
+        const row = this.sql.exec("SELECT routine, due FROM routines WHERE id = ?", id).toArray()[0];
+        return row?.routine === saved && (due === undefined || row.due === due);
+      },
+    );
+  }
+  /** Give each active routine without a time its next one. A change during set wins. */
   private async arm(): Promise<void> {
     await this.lifecycle.start();
     const zone = await this.zone();
     for (const r of this.sql.exec("SELECT id, routine FROM routines WHERE due IS NULL").toArray()) {
+      const routine = JSON.parse(String(r.routine)) as Routine;
+      if (routine.paused) continue;
       const id = String(r.id),
-        due = next(JSON.parse(String(r.routine)), zone, Date.now());
+        due = next(routine, zone, Date.now());
       await this.scheduler.set(new Date(due), "routine", { id, due });
-      this.sql.exec("UPDATE routines SET due = ? WHERE id = ?", due, id);
+      this.sql.exec("UPDATE routines SET due = ? WHERE id = ? AND routine = ? AND due IS NULL", due, id, r.routine!);
     }
+    this.ctx.waitUntil(this.publishRoutines());
   }
 
-  private async take(op: string, words: string, channel = this.who.person, thread: string | null = null) {
+  private async take(
+    op: string,
+    words: string,
+    channel = this.who.person,
+    thread: string | null = null,
+    current?: () => boolean,
+  ) {
     const zone = await this.zone();
     // What was said stays with the model it was said to, until it is told of another.
     const used = await this.ctx.storage.get<string>("model");
@@ -219,6 +264,11 @@ export class Bot extends DurableObject<Env> {
     this.sql.exec("INSERT OR IGNORE INTO owed (op, channel, thread) VALUES (?, ?, ?)", op, channel, thread);
     // Should this object stop before the answer is out, its alarm brings it back to deliver.
     await this.scheduler.set(new Date(Date.now() + ANSWER_MS + RETRY_MS), "deliver", { op });
+    // A press or a tool may have changed it while the session was starting.
+    if (current && !current()) {
+      this.sql.exec("DELETE FROM owed WHERE op = ?", op);
+      return;
+    }
     const now = new Date().toLocaleString("en-US", { timeZone: zone, dateStyle: "full", timeStyle: "short" });
     await this.harness.submit(`[${now}, ${zone}]\n${words}`, { operationId: op });
     this.ctx.waitUntil(this.deliver(op));
@@ -235,7 +285,7 @@ export class Bot extends DurableObject<Env> {
       const r = await this.harness.wait(op).finally(() => clearTimeout(late));
       const said =
         (r.status === "done" && r.text?.trim()) ||
-        `I could not finish this (${r.reason ?? "the model said nothing"}). Your tasks and machines are not affected. Ask me again.`;
+        unfinished(r.reason, r.reason === "model_error" ? await this.failureDetail?.(op) : undefined);
       const { hub, person } = this.who;
       if (said !== NOTHING && !(await hub.say(person, op, String(row.channel), row.thread as string | null, said)))
         return await this.clear(false);
@@ -275,6 +325,7 @@ export class Bot extends DurableObject<Env> {
           return { output: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v) }] };
         },
       }) as ToolRegistration<any>;
+    const schedule = { at: opt(nullable(str())), days: opt(nullable(arr(int()))), minutes: opt(nullable(int())) };
     return [
       tool(
         "see_work",
@@ -314,35 +365,86 @@ export class Bot extends DurableObject<Env> {
       tool(
         "add_routine",
         "Have yourself woken with these words: either at a time of day (at, as 08:30 on your person's clock, with days 0 to 6 from Sunday; no days means every day) or every so many minutes.",
-        obj({ what: str(), at: opt(str()), days: opt(arr(int())), minutes: opt(int()) }),
-        async (r: Routine) => {
-          if (!r.at === !(r.minutes && r.minutes > 0)) return "Give either at or minutes.";
-          if (r.at && !/^([01]\d|2[0-3]):[0-5]\d$/.test(r.at)) return "Give at as HH:MM, 24 hours.";
-          if (r.days?.some((d) => d < 0 || d > 6)) return "Give days as 0 to 6, from Sunday.";
-          const id = `R-${crypto.randomUUID().slice(0, 4)}`;
-          this.sql.exec("INSERT INTO routines (id, routine) VALUES (?, ?)", id, JSON.stringify(r));
-          await this.arm();
-          return (await this.routines()).find((x) => x.id === id);
-        },
+        obj({ what: str(), ...schedule }),
+        (r: RoutineInput) => this.changeRoutine({ action: "add", id: routineId(), routine: r }),
+      ),
+      tool(
+        "change_routine",
+        "Change a routine by id. Give only what changes. Use at (HH:MM) or minutes to switch schedules, and days [] for every day. A paused routine stays paused.",
+        obj({ id: str(), what: opt(nullable(str())), ...schedule }),
+        ({ id, ...fields }) => this.changeRoutine({ action: "change", id, routine: fields }),
       ),
       tool("routines", "Your person's routines, and when each is next.", obj({}), () => this.routines(), true),
-      tool("remove_routine", "Take a routine away.", obj({ id: str() }), async ({ id }) =>
-        this.sql.exec("DELETE FROM routines WHERE id = ? RETURNING id", id).toArray().length
-          ? "Removed."
-          : "There is no such routine.",
+      ...(["pause", "resume", "remove"] as const).map((action) =>
+        tool(`${action}_routine`, `To ${action} a routine, give its id.`, obj({ id: str() }), ({ id }) =>
+          this.changeRoutine({ action, id }),
+        ),
       ),
     ];
   }
-  private async routines() {
-    const timeZone = await this.zone();
+  private entries(): Entry[] {
     return this.sql
-      .exec("SELECT * FROM routines")
+      .exec("SELECT * FROM routines ORDER BY rowid")
       .toArray()
       .map((r) => ({
-        id: String(r.id),
         ...(JSON.parse(String(r.routine)) as Routine),
-        next: new Date(Number(r.due)).toLocaleString("en-US", { timeZone }),
+        id: String(r.id),
+        due: r.due == null ? null : Number(r.due),
       }));
+  }
+  private async routines() {
+    const timeZone = await this.zone();
+    return this.entries().map(({ due, ...r }) => ({
+      ...r,
+      next: due ? new Date(due).toLocaleString("en-US", { timeZone }) : null,
+    }));
+  }
+  async publishRoutines(zone?: string): Promise<void> {
+    await this.setZone(zone);
+    const { hub, person } = this.who;
+    await hub.showRoutines(person, this.entries());
+  }
+  async changeRoutine(change: RoutineChange, zone?: string): Promise<unknown> {
+    const { id, action } = change;
+    await this.lifecycle.start();
+    await this.setZone(zone);
+    const row = this.sql.exec("SELECT routine FROM routines WHERE id = ?", id).toArray()[0];
+    if (!row && action !== "add") return "There is no such routine.";
+    const old: Routine | undefined = row && JSON.parse(String(row.routine));
+    if (action === "run") {
+      if (row) await this.run(id, String(row.routine), change.operation);
+      return;
+    }
+    if (action === "remove") this.sql.exec("DELETE FROM routines WHERE id = ?", id);
+    else if (action === "pause" || action === "resume") {
+      if (!old || !!old.paused === (action === "pause")) return "Already set.";
+      this.sql.exec(
+        "UPDATE routines SET routine = ?, due = NULL WHERE id = ?",
+        JSON.stringify({ ...old, paused: action === "pause" }),
+        id,
+      );
+    } else if ("routine" in change) {
+      const input = routine(change.routine, action === "change" ? old : undefined);
+      const error = problem(input);
+      if (error) return error[1];
+      const saved = JSON.stringify({ ...input, paused: old?.paused ?? false });
+      if (action === "add") this.sql.exec("INSERT OR IGNORE INTO routines (id, routine) VALUES (?, ?)", id, saved);
+      else {
+        const sameTime =
+          old?.at === input.at &&
+          old?.minutes === input.minutes &&
+          JSON.stringify(old?.days) === JSON.stringify(input.days);
+        this.sql.exec(
+          "UPDATE routines SET routine = ?, due = CASE WHEN ? AND due > ? THEN due END WHERE id = ?",
+          saved,
+          Number(sameTime),
+          Date.now(),
+          id,
+        );
+      }
+    }
+    await this.arm();
+    return action === "remove" ? "Removed." : (await this.routines()).find((x) => x.id === id);
   }
 }
 
