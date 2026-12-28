@@ -2,7 +2,7 @@
 // What the other page test holds about the script it holds by reading its text; this one presses the keys.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { Window, type HTMLInputElement as Field } from "happy-dom";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ticked } from "../src/accounts";
@@ -11,6 +11,8 @@ import { driverFor } from "../src/drivers";
 import { defaults } from "../src/config";
 import { models } from "../src/models";
 import { serve } from "../src/page";
+import { desk } from "../src/cloudpage";
+import { CLAUDE, GITHUB, standin } from "./cloud-standin";
 
 const cfg = { ...defaults(), name: "mac", hub: "https://hub.example.test" };
 const savedFile = join(mkdtempSync(join(tmpdir(), "host-settings-")), "host.json");
@@ -50,10 +52,17 @@ const facts = {
   parked: [],
   tasks: [],
 };
+const cloud = standin();
 const server = serve(
   {
     cfg,
     models: models({}),
+    cloud: desk({
+      world: (tell, signal) => ({ ...cloud.world, tell, ...(signal && { signal }), close: () => {} }),
+      missing: async () => null,
+      install: async () => {},
+      recordFile: cloud.world.recordFile,
+    }),
     save: write,
     secretsDir: join(mkdtempSync(join(tmpdir(), "hypha-page-script-")), "secrets"),
     changed: () => {},
@@ -87,6 +96,7 @@ const reach = (to: unknown, o?: RequestInit) =>
 afterAll(async () => {
   await window.happyDOM.close();
   server.stop(true);
+  cloud.gone();
 });
 
 const $ = (id: string) => window.document.getElementById(id) as unknown as Field;
@@ -166,5 +176,64 @@ describe("the host's own page, as a browser runs it", () => {
     first("#secrets button").click();
     first("#secrets button").click();
     await until(() => $("secrets").textContent === "None yet.", "secret removed");
+  });
+
+  it("sets a cloud machine up from its form, goes on after a failure and a closed page, and takes it away", async () => {
+    const view = () => $("cloud").textContent!;
+    const press = async (label: string) => {
+      const button = () =>
+        [...window.document.querySelectorAll("#cloudView button")].find(
+          (b) => b.textContent === label && !(b as unknown as Field).disabled,
+        ) as unknown as Field | undefined;
+      await until(() => !!button(), `a button "${label}" in: ${view()}`);
+      button()!.click();
+    };
+    // The page's own next look, asked for here at once.
+    const shows = async (text: string) => {
+      for (let i = 0; i < 100 && !view().includes(text); i++) {
+        window.dispatchEvent(new window.Event("focus"));
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(view()).toContain(text);
+    };
+    cloud.is.signedIn = cloud.is.typed = false;
+    cloud.is.refuses = "not now";
+
+    // Being on the page asks nothing of Cloudflare: that begins with the person.
+    window.location.hash = "#cloud";
+    await shows("$5 a month");
+    expect(cloud.is.commands).toEqual([]);
+    await press("Set up a cloud machine");
+    await press("Sign in to Cloudflare");
+    await until(() => !!$("cloudClaude"), "the form");
+    type("cloudFind", "acme/shop");
+    await press("Add by name");
+    type("cloudClaude", CLAUDE);
+    await press("Set it up");
+
+    // Cloudflare did not take the sign-ins, and said them back. They are asked for again, and nothing else is.
+    await shows("Cloudflare did not take the sign-ins");
+    await until(() => !!$("cloudClaude"), "the sign-ins asked for again");
+    expect($("cloudClaude").value).toBe("");
+    const told = await (await fetch(at + "/api/cloud")).text();
+    for (const text of [told, window.document.documentElement.outerHTML, readFileSync(cloud.world.recordFile, "utf8")])
+      for (const secret of [CLAUDE, GITHUB]) expect(text).not.toContain(secret);
+    cloud.is.refuses = "";
+    type("cloudClaude", CLAUDE);
+    await press("Go on");
+    await shows("/hypha link ABCD-EFGH");
+
+    // Typed in Slack: the rest goes by itself.
+    cloud.is.typed = true;
+    await shows("Up to date as of");
+    expect(cloud.is.secrets).toEqual({ KEY: expect.any(String), CLAUDE_TOKEN: CLAUDE, GITHUB_TOKEN: GITHUB });
+    expect([cloud.is.projects, cloud.is.called]).toEqual([["acme/shop"], true]);
+
+    await press("Remove…");
+    await until(() => !!$("cloudTyped"), "its name asked for");
+    type("cloudTyped", "cloud");
+    await press("Remove cloud");
+    await shows("Set up a cloud machine");
+    expect(cloud.is.there).toBe(false);
   });
 });
