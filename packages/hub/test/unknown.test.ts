@@ -166,9 +166,10 @@ describe("a workspace that is in use", () => {
     const now = await columns();
     expect(now).toMatchObject({ checkpoint: 1, agreements: 1, session: 1, work: 1 });
 
-    // As a release before the last ten changes to the tables left it: without that change, and with no alarm.
+    // As a release before the last eleven changes to the tables left it: without that change, and with no alarm.
     await runInDurableObject(env.HUB.getByName(team), async (_obj, state) => {
       state.storage.sql.exec(`
+        DROP TABLE permissions;
         ALTER TABLE slack_home DROP COLUMN routines;
         ALTER TABLE slack_home DROP COLUMN routine_page;
         DROP INDEX tasks_following;
@@ -194,10 +195,10 @@ describe("a workspace that is in use", () => {
         ALTER TABLE agents DROP COLUMN said_at;
         ALTER TABLE tasks DROP COLUMN session;
       `);
-      state.storage.sql.exec("DELETE FROM _migrations WHERE version >= ?", now.done - 9);
+      state.storage.sql.exec("DELETE FROM _migrations WHERE version >= ?", now.done - 10);
       await state.storage.deleteAlarm();
     });
-    expect(await columns()).toEqual({ checkpoint: 0, agreements: 0, session: 0, work: 0, done: now.done - 10 });
+    expect(await columns()).toEqual({ checkpoint: 0, agreements: 0, session: 0, work: 0, done: now.done - 11 });
     await expect(
       runInDurableObject(env.HUB.getByName(team), (_obj, state) => state.abort("a new release")),
     ).rejects.toThrow();
@@ -230,6 +231,7 @@ describe("words kept from before they were kept as typed", () => {
         const body = JSON.stringify({ ask: encoded, resume: false });
         s.exec("INSERT INTO inbox (agent, kind, task_id, body, at) VALUES ('x', 'offer', ?, ?, 1)", id, body);
       }
+      s.exec("DROP TABLE permissions");
       s.exec("ALTER TABLE slack_home DROP COLUMN routines");
       s.exec("ALTER TABLE slack_home DROP COLUMN routine_page");
       s.exec("DROP INDEX tasks_following");
@@ -237,7 +239,7 @@ describe("words kept from before they were kept as typed", () => {
       s.exec("ALTER TABLE tasks DROP COLUMN claimed_by");
       s.exec("ALTER TABLE slack_threads DROP COLUMN source");
       s.exec("ALTER TABLE handoffs DROP COLUMN host");
-      s.exec("DELETE FROM _migrations WHERE version >= (SELECT MAX(version) - 2 FROM _migrations)");
+      s.exec("DELETE FROM _migrations WHERE version >= (SELECT MAX(version) - 3 FROM _migrations)");
     });
     await expect(
       runInDurableObject(env.HUB.getByName(team), (_obj, state) => state.abort("a new release")),

@@ -100,7 +100,7 @@ const runs = (a: people.Agent): string => {
 
 const preview = (c: Ctx, t: Task, length: number) => escape(handoffs.about(c, t).slice(0, length));
 
-const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
+export const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
   type: "button",
   text: { type: "plain_text", text: label },
   action_id,
@@ -572,7 +572,7 @@ async function findPost(
   }
 }
 
-async function post(
+export async function post(
   c: Ctx,
   send: Send,
   id: string,
@@ -1352,7 +1352,7 @@ type Press = {
   user?: { id?: string };
   actions?: { action_id?: string; value?: string }[];
   /** Where the button stands: a `message`, or a `view`, which is a person's Home. */
-  container?: { type?: string };
+  container?: { type?: string; channel_id?: string; message_ts?: string };
 };
 /** Whether someone may stop a task can depend on who is in its channel. */
 export async function beforeAction(c: Ctx, read: channels.Read, p: Press): Promise<void> {

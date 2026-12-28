@@ -1,0 +1,237 @@
+// A permission belongs to one hook, never a task, an inbox or the directory. Only its receipt and
+// state survive a restart. The hook renews the wait with its random id, without sending the words again.
+import { z } from "zod";
+import { MAX_WAIT_MS } from "@hypha/protocol";
+import { first, rows, type Ctx } from "./db";
+import * as people from "./people";
+import { post, press, type Send } from "./slack";
+import { richText } from "./slack-text";
+
+const question = z.object({
+  tool: z.string().min(1),
+  input: z.custom<Record<string, unknown>>((v) => !!v && typeof v === "object" && !Array.isArray(v)),
+  reason: z.string().optional(),
+  worker: z.string().optional(),
+  lead: z.string().optional(),
+  machine: z.string().min(1),
+  project: z.string().min(1),
+});
+
+// Keep the original command literal, including spaces and shell punctuation. Make invisible
+// characters visible, distinguishing a literal escape from one we supplied.
+function visible(s: string) {
+  return s.replace(/\\(?=u\{)|[\p{C}\p{Default_Ignorable_Code_Point}\p{Z}\u2800]/gu, (ch) =>
+    ch === " " ? ch : "\\u{" + ch.codePointAt(0)!.toString(16).toUpperCase() + "}",
+  );
+}
+
+function message(agent: string, id: string, q: z.infer<typeof question>) {
+  const owner = q.lead === undefined ? agent : q.lead ? `${agent} (worker of ${q.lead})` : `${agent} (worker)`;
+  const who = q.worker ? `${q.worker} (worker of ${owner})` : owner;
+  const where = visible(`${who} · ${q.project} · ${q.machine}`);
+  const notice =
+    q.tool === "AskUserQuestion" ? "A question for you." : q.tool === "ExitPlanMode" ? "A plan is ready." : "";
+  const { command, description, ...rest } = q.input;
+  const bash = q.tool === "Bash" && typeof command === "string";
+  const lines = [bash ? command : JSON.stringify(q.input)];
+  if (bash && Object.keys(rest).length) lines.push(JSON.stringify(rest));
+  if (bash && description !== undefined)
+    lines.push("Description: " + (typeof description === "string" ? description : JSON.stringify(description)));
+  if (q.reason) lines.push("Reason: " + q.reason);
+  const words = lines.map(visible).join("\n");
+  const title = visible(notice || `Permission for ${q.tool}`);
+  const full = where.length <= 500 && title.length <= 500 && where.length + title.length + words.length <= 2800;
+  const buttons = !notice && full && (!bash || command.trim().length > 0);
+  const blocks = richText([where.slice(0, 500), title.slice(0, 500)]);
+  blocks.push({
+    type: "rich_text",
+    elements: [
+      { type: "rich_text_preformatted", elements: [{ type: "text", text: full ? words : words.slice(0, 2000) + "…" }] },
+    ],
+  });
+  if (buttons)
+    blocks.push({
+      type: "actions",
+      elements: [press("Allow", "permission-allow", id, "primary"), press("Deny", "permission-deny", id, "danger")],
+    });
+  else
+    blocks.push(...richText([full ? "Answer at the computer." : "Too long to show in full. Answer at the computer."]));
+  return { buttons, blocks };
+}
+
+// Retain the original blocks only in memory so the edit can leave them in the DM. If the object
+// restarted, the receipt still lets us replace the buttons with the outcome alone.
+export type Messages = Map<string, Record<string, unknown>[]>;
+const receipt = (id: string) => "private:" + id;
+export const waitKey = (id: string) => "permission:" + id;
+const lease = MAX_WAIT_MS + 35_000;
+
+export function nextDue(c: Ctx) {
+  return first(c, "SELECT MIN(due) AS at FROM permissions")?.at as number | null;
+}
+
+// Only the first press on the actual DM counts. The hook, not the press, confirms the outcome.
+export function choose(c: Ctx, person: string, channel: string, ts: string, id: string, choice: string) {
+  if (!ts || (choice !== "allow" && choice !== "deny")) return false;
+  const taken = first(
+    c,
+    `UPDATE permissions SET choice=? WHERE id=? AND person=? AND buttons=1
+    AND choice IS NULL AND outcome IS NULL AND due>? AND EXISTS (
+      SELECT 1 FROM slack_posts WHERE id=? AND channel=? AND ts=?) RETURNING id`,
+    choice,
+    id,
+    person,
+    c.now(),
+    receipt(id),
+    channel,
+    ts,
+  );
+  if (taken) c.notify?.(waitKey(id));
+  return !!taken;
+}
+
+export function close(c: Ctx, person: string, session: string, end: string, id?: string) {
+  const closed = rows(
+    c,
+    `UPDATE permissions SET outcome=CASE WHEN choice=? THEN choice WHEN ?='computer' THEN 'computer' ELSE 'gone' END, due=?
+    WHERE person=? AND session=? AND (? IS NULL OR id=?) AND outcome IS NULL RETURNING id`,
+    end,
+    end,
+    c.now(),
+    person,
+    session,
+    id ?? null,
+    id ?? null,
+  );
+  for (const r of closed) c.notify?.(waitKey(String(r.id)));
+}
+
+const outcomes: Record<string, string> = {
+  allow: "Allowed.",
+  deny: "Denied.",
+  computer: "Answered at the computer.",
+  gone: "No longer waiting.",
+};
+
+// A dead hook leaves its message to the alarm. Retry only edits, never a new copy of a question.
+export async function settle(c: Ctx, send: Send, messages: Messages) {
+  const now = c.now();
+  const due = rows(
+    c,
+    `UPDATE permissions SET outcome=COALESCE(outcome,'gone'), due=? WHERE due<=?
+    RETURNING id,agent,outcome`,
+    now + 30_000,
+    now,
+  );
+  for (const row of due) {
+    const id = String(row.id);
+    c.notify?.(waitKey(id));
+    const sent = first(c, "SELECT * FROM slack_posts WHERE id=?", receipt(id));
+    if (sent && !sent.ts && now - Number(sent.at) < 30_000) continue;
+    const original = messages.get(id);
+    messages.delete(id);
+    if (sent?.ts) {
+      const text = `${row.agent} · ${outcomes[String(row.outcome)]}`;
+      const blocks = [...(original ?? []), ...richText([text])];
+      const r = await send("chat.update", { channel: sent.channel, ts: sent.ts, text, blocks }).catch(() => null);
+      if ((!r || (!r.ok && r.error !== "message_not_found")) && now - Number(sent.at) < 3_600_000) continue;
+    }
+    c.sql.exec("DELETE FROM permissions WHERE id=?", id);
+  }
+}
+
+export function listed(c: Ctx, person: string, agent: string, session?: string) {
+  return first(
+    c,
+    `SELECT session FROM agents WHERE owner=? AND name=? AND kind IN ('session','worker')
+    AND session IS NOT NULL AND (? IS NULL OR session=?) AND json_extract(card,'$.ended') IS NOT 1`,
+    person,
+    agent,
+    session ?? null,
+    session ?? null,
+  );
+}
+
+export async function open(
+  c: Ctx,
+  send: Send,
+  person: string,
+  agent: string,
+  session: string,
+  id: string,
+  raw: string,
+  messages: Messages,
+) {
+  const q = question.parse(JSON.parse(raw));
+  const { buttons, blocks } = message(agent, id, q);
+  // Reserve before the first await. Even after the question ends its receipt prevents a replay.
+  if (
+    first(c, "SELECT 1 FROM slack_posts WHERE id=?", receipt(id)) ||
+    !first(
+      c,
+      "INSERT OR IGNORE INTO permissions(id,person,agent,session,buttons,due) VALUES(?,?,?,?,?,?) RETURNING id",
+      id,
+      person,
+      agent,
+      session,
+      Number(buttons),
+      c.now() + lease,
+    )
+  )
+    return false;
+  messages.set(
+    id,
+    blocks.filter((b) => b.type !== "actions"),
+  );
+  const body = {
+    channel: person,
+    text: agent + " needs you at the computer.",
+    blocks,
+    unfurl_links: false,
+    unfurl_media: false,
+  };
+  await post(c, send, receipt(id), body, {});
+  return true;
+}
+
+export function waiting(c: Ctx, person: string, session: string, id: string) {
+  return first(
+    c,
+    `UPDATE permissions SET due=? WHERE id=? AND person=? AND session=? AND outcome IS NULL AND due>?
+    RETURNING choice`,
+    c.now() + lease,
+    id,
+    person,
+    session,
+    c.now(),
+  );
+}
+
+export function answer(c: Ctx, person: string, session: string, id: string) {
+  return first(
+    c,
+    `SELECT choice FROM permissions WHERE id=? AND person=? AND session=? AND outcome IS NULL AND due>?`,
+    id,
+    person,
+    session,
+    c.now(),
+  );
+}
+
+export async function callPerson(c: Ctx, send: Send, person: string, agent: string, text: string) {
+  const session = listed(c, person, agent)?.session;
+  if (!session) return false;
+  const id = receipt(await people.sha256(JSON.stringify([person, session, text])));
+  const body = {
+    channel: person,
+    text: agent + " needs you at the computer.",
+    blocks: richText([agent, visible(text)]),
+    unfurl_links: false,
+    unfurl_media: false,
+  };
+  const earlier = first(c, "SELECT ts FROM slack_posts WHERE id=?", id);
+  if (earlier?.ts) return true;
+  if (earlier) throw new Error("Delivery unconfirmed");
+  await post(c, send, id, body, {});
+  return true;
+}

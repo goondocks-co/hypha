@@ -61,6 +61,7 @@ export interface Config {
   channel: "stable" | "beta";
   /** Move to a newer release by itself, looking at most once a day (auto.ts). */
   autoUpdate: boolean;
+  askInSlack: boolean;
 }
 
 /** Where the host keeps its settings and sign-in, and where it keeps what it makes. Both can be moved, to run a second host on one machine. */
@@ -121,6 +122,7 @@ export const defaults = (): Config => ({
   port: 7878,
   channel: "stable",
   autoUpdate: true,
+  askInSlack: true,
 });
 
 const file = () => join(home(), "host.json");

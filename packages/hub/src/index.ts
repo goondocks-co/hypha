@@ -46,6 +46,13 @@ export default {
         if (e.type === "event_callback" && e.team_id) {
           const { event_id, event, api_app_id, team_id } = e;
           if (typeof event_id !== "string" || !event_id) return new Response("", { status: 400 });
+          // Bot DMs can contain private tool input, including in an edit's previous_message.
+          // No bot message or edit starts work. Keep them out of the durable Slack inbox.
+          if (
+            event?.type === "message" &&
+            (event.bot_id || event.subtype === "message_changed" || event.subtype === "message_deleted")
+          )
+            return new Response("");
           await env.HUB.getByName(team_id).slackEvent({ event_id, event, api_app_id, team_id }, false);
         }
         return new Response("");
@@ -74,7 +81,18 @@ export default {
             values = { ...p.view?.state?.values, ...state?.values },
             view = p.view?.type === "modal" ? { ...p.view, state: { values } } : undefined;
           await env.HUB.getByName(p.team.id).slackAction(
-            { user, actions, state, trigger_id, container: { type: container?.type }, ...(view && { view }) },
+            {
+              user,
+              actions,
+              state,
+              trigger_id,
+              container: {
+                type: container?.type,
+                channel_id: container?.channel_id,
+                message_ts: container?.message_ts,
+              },
+              ...(view && { view }),
+            },
             p.trigger_id || (await sha256(body)),
             p.team.id,
           );

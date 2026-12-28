@@ -134,6 +134,9 @@ ask whether to take it.
 
 ## When a person must decide
 
+Use `call_person` when you or a worker you started need something only your person at the computer can
+answer, such as whether to trust a folder. Name the machine and the question, and keep progress out of it.
+
 While holding a task, a decision that belongs to a person (a change of direction, a choice between outcomes,
 something outside the ask) goes to them with `ask_human`: one clear question. When the answer
 is one of a few, give them as `choices`: the person can press one. The answer arrives as above.

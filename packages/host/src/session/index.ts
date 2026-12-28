@@ -7,6 +7,7 @@
 //   wake      in the background while the session works or waits: show what arrives
 //   rearm     when showing the words ended the waiter, start another at the next tool call
 //   news      on a tool result, show work that changed during this turn
+//   permission    while Claude Code waits for a person at the terminal
 //   keep      after the claim tool, in the background: keep the task while the session lives
 //   end       the session ends: say so
 //   skill     after the harness loaded a skill: when it is Hypha's, give the session what to do in Hypha
@@ -21,10 +22,13 @@
 // Nothing here may stop or fail a session: a hook that cannot do its work says so in one line or says
 // nothing, and ends with 0. (The one other code is the waiter's, when it has woken an idle session: see WOKE.)
 // And it does nothing at all inside a task a host is running: there the host speaks for the session.
+import { watch as watchFiles } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { resolve } from "node:path";
 import { hostname } from "node:os";
 import {
   CORE_AGENT,
+  MAX_WAIT_MS,
   GIVEN_NAME,
   PROTOCOL_VERSION,
   REFUSED,
@@ -43,7 +47,7 @@ import { clearOld } from "../update";
 import { BUILT, VERSION } from "../version";
 import { exists, program, sessionProcess, session as alive } from "./alive";
 import * as place from "./place";
-import { load } from "../config";
+import { home, load } from "../config";
 
 /** What the command is run with. A test gives its own. */
 export interface Io {
@@ -1085,6 +1089,83 @@ async function whose(d: SessionDriver, io: Io, session = "", what?: Event): Prom
   return { ...io, ...place.trusted(io.env, shared), ...(task && shared === true && { aside: task }) };
 }
 
+/** A permission hook stays beside the terminal question. Only the original sign-in, session and
+ * switch can receive the answer. A press is not reported as delivered until stdout accepted it. */
+async function permission(d: SessionDriver, input: Input, io: Io) {
+  const q = input.permission;
+  if (!q || load().askInSlack !== true) return;
+  const { k, entry, at, holds } = listed(d, input, io);
+  if (!holds || !entry || entry.off || !at) return;
+  const start = performance.now(),
+    limit = q.automatic ? 115_000 : 590_000;
+  const parent = process.ppid;
+  const current = () => {
+    const now = listed(d, input, io);
+    return (
+      now.holds &&
+      now.entry &&
+      !now.entry.off &&
+      now.entry.agent === entry.agent &&
+      now.entry.as === entry.as &&
+      load().askInSlack === true &&
+      performance.now() - start < limit
+    );
+  };
+  const stop = new AbortController();
+  // Saving the switch replaces host.json. Watch its folder, even if it was still using defaults.
+  const changes = watchFiles(home(), (_event, file) => {
+    if (file && file !== "host.json") return;
+    try {
+      if (load().askInSlack === true) return;
+    } catch {
+      /* an unreadable setting cannot permit a decision */
+    }
+    stop.abort();
+  });
+  changes.on("error", () => stop.abort());
+  const cancel = () => stop.abort("computer");
+  const signals = ["SIGTERM", "SIGINT", "SIGHUP", "SIGPIPE"] as const;
+  for (const sig of signals) process.on(sig, cancel);
+  const id = crypto.randomUUID(),
+    fields = { agent: entry.agent, session: k, id };
+  let sent = false,
+    end = "gone";
+  try {
+    await delay(20_000, undefined, { signal: stop.signal });
+    if (!current() || !exists(parent)) return;
+    const question = JSON.stringify({ ...q, project: entry.project, machine: load().name, lead: entry.lead });
+    let first = true;
+    while (!stop.signal.aborted && current()) {
+      sent = true;
+      const r = await ask(
+        at,
+        d.name,
+        "permission",
+        { ...fields, ...(first && { question }) },
+        Math.min(MAX_WAIT_MS + 20_000, Math.floor(limit - (performance.now() - start))),
+        stop.signal,
+      );
+      first = false;
+      if (!r || r.status !== 200 || stop.signal.aborted || !current() || !exists(parent)) return;
+      if (r.text === id + " wait") continue;
+      if (q.tool === "AskUserQuestion" || q.tool === "ExitPlanMode") return;
+      const behavior = r.text === id + " allow" ? "allow" : r.text === id + " deny" ? "deny" : null;
+      if (!behavior) return;
+      const decision = behavior === "allow" ? { behavior } : { behavior, message: "Denied in Slack." };
+      io.out(JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }) + "\n");
+      end = behavior;
+      return;
+    }
+  } finally {
+    changes.close();
+    if (sent) {
+      if (stop.signal.reason === "computer" && end === "gone" && current()) end = "computer";
+      await ask(at, d.name, "permission", { ...fields, end }, 1500);
+    }
+    for (const sig of signals) process.off(sig, cancel);
+  }
+}
+
 /** Run it. Returns the code to end with. */
 export async function session(argv: string[], io: Io): Promise<number> {
   const at = argv.indexOf("--harness"),
@@ -1130,6 +1211,7 @@ export async function session(argv: string[], io: Io): Promise<number> {
     io = await whose(d, io, input.session, what as Event);
     if (io.env.HYPHA_TASK_ID) return 0;
     if (what === "skill") return (skill(d, input, io), 0);
+    if (what === "permission" && input.session) return (await permission(d, input, io), 0);
     if (!input.session || input.helper) return 0;
     if (what === "declare") await declare(d, input, io);
     else if (what === "context") await context(d, input, io);

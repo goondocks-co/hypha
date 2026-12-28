@@ -7,6 +7,8 @@ release they lead to.
 
 ## Unreleased
 
+- Answer Claude Code permission questions in a private Slack message when you're away from your computer.
+
 ## v0.25.2 — 2026-12-28
 
 [Full notes](docs/releases/v0.25.2.md)

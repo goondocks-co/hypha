@@ -698,11 +698,9 @@ A branch another machine moved on, or one of the same name from somewhere else, 
 
 ### People in the loop
 
-A person is brought in for decisions, not for tool calls. The harness's own permission prompts are off, and
+For tasks run by a host, the harness's own permission prompts are off, and
 the sandbox bounds what a lead can reach: its network, the secrets it was lent, its files. That is where
-control belongs; a lead outside the sandbox has none but its own judgement. The lead answers for the outcome. The
-design once carried a harness's own permission prompt to Slack as an approval; version 1 leaves that out,
-because the sandbox does that job.
+control belongs; a lead outside the sandbox has none but its own judgement. The lead answers for the outcome.
 
 What reaches a person is a decision: a choice that belongs to them, a change of scope, something that cannot
 be undone. The lead ends its turn with `VERDICT: blocked` and one `QUESTION:` line; the host asks it in the
@@ -1158,6 +1156,22 @@ A hook's line has to find the program without being told where it is, in whichev
 whatever happened, says once when the program is missing or too old, and only the waiter's own "woke the
 session" is turned into the code that wakes Claude Code. A background hook ends with its session by watching
 the first process above it that is not a shell, since the shell that ran its line may stay between the two.
+
+### Claude Code permission questions
+
+For a listed or reachable session, `PermissionRequest` waits 20 seconds before
+posting to `/hook/permission`. The machine setting `askInSlack` defaults to true.
+Each invocation has a fresh random id. Subsequent waits carry only that id and
+the session identity. A wait lasts up to 50 seconds. Without renewal the
+workspace alarm closes the question after 85 seconds.
+
+The hub sends the signed-in person a DM outside the task and conversation
+streams. It matches the first press against the person, DM channel, message
+timestamp and question id. The hook checks participation and the switch again
+before writing a decision, then reports the outcome. A signal can end the
+wait without a decision. An older hub or host leaves the terminal in charge.
+Sessions can also use `call_person` with `agent` and a short `text` for
+questions only someone at the computer can answer. That DM has no buttons.
 
 ## Standards
 
