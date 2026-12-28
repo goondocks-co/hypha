@@ -106,13 +106,13 @@ it("announces without hosts and never applies a changed class, unreviewed schema
   expect(installation(env).automatic).toBe(false);
   expect(installation({ ...env, DEPLOY_HOOK: "set", AUTO_UPDATE: "off" }).automatic).toBe(false);
 });
-it("a persistent installation record serves only public status to other builds", async () => {
+it("a persistent installation record tells others nothing but its release", async () => {
   const stub = env.LINKS.getByName("updates");
   await runInDurableObject(stub, (_obj, state) => {
     state.storage.kv.put("updates", { message: "waiting", attempt: { build, from: RELEASE, started: Date.now() } });
   });
   const r = await SELF.fetch("https://hub.test/updates");
-  expect(await r.json()).toEqual({ release: RELEASE, message: "waiting" });
+  expect(await r.json()).toEqual({ release: RELEASE });
   expect((await SELF.fetch("https://hub.test/updates", { headers: { "Hypha-Build": "another" } })).status).toBe(409);
   expect(await env.HUB.getByName("update-check").checkRelease()).toBe(RELEASE);
 });

@@ -17,12 +17,23 @@ const question = z.object({
   project: z.string().min(1),
 });
 
-// Keep the original command literal, including spaces and shell punctuation. Make invisible
-// characters visible, distinguishing a literal escape from one we supplied.
-function visible(s: string) {
+// Shown as it is, apart from what would not be seen: that is written out as `\u{…}`, and so is a backslash that would
+// read as such a mark. Line breaks and tabs stay what they are within a value, which stands in a box of its own.
+function visible(s: string, breaks = false) {
   return s.replace(/\\(?=u\{)|[\p{C}\p{Default_Ignorable_Code_Point}\p{Z}\u2800]/gu, (ch) =>
-    ch === " " ? ch : "\\u{" + ch.codePointAt(0)!.toString(16).toUpperCase() + "}",
+    ch === " " || (breaks && (ch === "\n" || ch === "\t"))
+      ? ch
+      : "\\u{" + ch.codePointAt(0)!.toString(16).toUpperCase() + "}",
   );
+}
+/** What the harness itself asks its person, as they would read it there. */
+function asked(questions: unknown) {
+  if (!Array.isArray(questions)) return;
+  return questions
+    .map((q) =>
+      [q?.question, ...(Array.isArray(q?.options) ? q.options : []).map((o: any) => `- ${o?.label}`)].join("\n"),
+    )
+    .join("\n\n");
 }
 
 function message(agent: string, id: string, q: z.infer<typeof question>) {
@@ -31,24 +42,34 @@ function message(agent: string, id: string, q: z.infer<typeof question>) {
   const where = visible(`${who} · ${q.project} · ${q.machine}`);
   const notice =
     q.tool === "AskUserQuestion" ? "A question for you." : q.tool === "ExitPlanMode" ? "A plan is ready." : "";
-  const { command, description, ...rest } = q.input;
-  const bash = q.tool === "Bash" && typeof command === "string";
-  const lines = [bash ? command : JSON.stringify(q.input)];
-  if (bash && Object.keys(rest).length) lines.push(JSON.stringify(rest));
-  if (bash && description !== undefined)
-    lines.push("Description: " + (typeof description === "string" ? description : JSON.stringify(description)));
-  if (q.reason) lines.push("Reason: " + q.reason);
-  const words = lines.map(visible).join("\n");
   const title = visible(notice || `Permission for ${q.tool}`);
-  const full = where.length <= 500 && title.length <= 500 && where.length + title.length + words.length <= 2800;
-  const buttons = !notice && full && (!bash || command.trim().length > 0);
+  // Each value under its own name, and the name outside the box: nothing in a value can pass for another one.
+  const { command, description, ...rest } = q.input;
+  const parts = Object.entries({ command, ...rest, description, reason: q.reason })
+    .filter(([, v]) => v !== undefined)
+    .map(([name, v]): [string, string] => [
+      visible(name),
+      visible(
+        typeof v === "string" ? v : (notice && name === "questions" && asked(v)) || JSON.stringify(v, null, 1),
+        true,
+      ),
+    ]);
+  const length = parts.reduce((n, [name, v]) => n + name.length + v.length, where.length + title.length);
+  const full = length <= 2800 && parts.length <= 12;
+  const buttons = !notice && full && (q.tool !== "Bash" || (typeof command === "string" && !!command.trim()));
   const blocks = richText([where.slice(0, 500), title.slice(0, 500)]);
-  blocks.push({
+  const box = (text: string) => ({
     type: "rich_text",
-    elements: [
-      { type: "rich_text_preformatted", elements: [{ type: "text", text: full ? words : words.slice(0, 2000) + "…" }] },
-    ],
+    elements: [{ type: "rich_text_preformatted", elements: [{ type: "text", text }] }],
   });
+  let left = 2000;
+  for (const [name, v] of parts.slice(0, 12)) {
+    if (left <= 0) break;
+    if (!notice || name !== (q.tool === "ExitPlanMode" ? "plan" : "questions"))
+      blocks.push(...richText([name.slice(0, 100)]));
+    blocks.push(box((full ? v : v.length > left ? v.slice(0, left) + "…" : v) || " "));
+    if (!full) left -= v.length;
+  }
   if (buttons)
     blocks.push({
       type: "actions",
@@ -221,7 +242,8 @@ export function answer(c: Ctx, person: string, session: string, id: string) {
 export async function callPerson(c: Ctx, send: Send, person: string, agent: string, text: string) {
   const session = listed(c, person, agent)?.session;
   if (!session) return false;
-  const id = receipt(await people.sha256(JSON.stringify([person, session, text])));
+  // The same words within ten minutes are the same call, sent again because its answer was lost.
+  const id = receipt(await people.sha256(JSON.stringify([person, session, text, Math.floor(c.now() / 600_000)])));
   const body = {
     channel: person,
     text: agent + " needs you at the computer.",

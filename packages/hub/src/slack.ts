@@ -100,6 +100,18 @@ const runs = (a: people.Agent): string => {
 
 const preview = (c: Ctx, t: Task, length: number) => escape(handoffs.about(c, t).slice(0, length));
 
+/** Something said on Home, with a page in the browser beside it. */
+const page = (text: string, label: string, url: string) => ({
+  type: "section",
+  text: { type: "mrkdwn", text },
+  accessory: { type: "button", text: { type: "plain_text", text: label }, action_id: "open", url },
+});
+/** A host's settings are on its own page, which only that computer can open: Home leads there, and can't show them itself. */
+const SETTINGS = page(
+  "*Settings.* Each machine keeps its own: projects, harnesses, secrets and updates. This opens the settings of the computer you are on.",
+  "Open settings",
+  "http://127.0.0.1:7878",
+);
 export const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
   type: "button",
   text: { type: "plain_text", text: label },
@@ -859,6 +871,11 @@ const partOf = (names: Set<string>) => (a: people.Agent) => {
   return a.kind === "lead" && !!host && names.has(host);
 };
 
+/** Where Slack reaches this hub, which is where a browser does: kept so that Home can lead to the hub's own page. */
+export function reachedAt(c: Ctx, address: string): void {
+  if (first(c, "SELECT v FROM meta WHERE k='address'")?.v !== address)
+    c.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES('address',?)", address);
+}
 const HOME_LIST = 15;
 const ROUTINES_PER_PAGE = 3;
 
@@ -957,7 +974,7 @@ export function homeView(
     afterWaiting++;
     blocks.unshift(
       section(
-        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${newest}\`. Check the hub’s /updates page. For a manual update, run \`hypha-host update\`, then \`hypha-host hub update\`.`,
+        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${newest}\`. Its setup page says why. For a manual update, run \`hypha-host update\`, then \`hypha-host hub update\`.`,
       ),
     );
   }
@@ -1010,6 +1027,7 @@ export function homeView(
       ? []
       : [section("_None yet. A machine appears here once `hypha-host` runs on it with one of your sign-ins._")]),
     ...(machines.length > HOME_LIST ? [section(`and ${machines.length - HOME_LIST} more`)] : []),
+    ...(machines.length ? [SETTINGS] : []),
   );
 
   if (c.own) {
@@ -1117,6 +1135,17 @@ export function homeView(
         }
       : section("_None. Start a sign-in on a machine, then approve its code with `/hypha link <code>`._"),
   );
+  const address = first(c, "SELECT v FROM meta WHERE k='address'")?.v;
+  if (address && (!operators.length || operators.includes(person)))
+    blocks.push(
+      { type: "divider" },
+      header("This hub"),
+      page(
+        `It runs Hypha \`${RELEASE}\`. Its page shows its updates, its settings and the Slack app's manifest, to those who run it.`,
+        "Open hub setup",
+        `${address}/setup`,
+      ),
+    );
   blocks.push({
     type: "context",
     elements: [{ type: "mrkdwn", text: `As of ${when(c.now())}. Opening this tab again brings it up to date.` }],

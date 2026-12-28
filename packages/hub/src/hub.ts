@@ -2,7 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { IDLE_CLOSE_MS, MAX_WAIT_MS, type Result } from "@hypha/protocol";
 import * as api from "./api";
-import type { Read } from "./channels";
+import { isAdmin, type Read } from "./channels";
 import { RELEASE } from "./release";
 import { first, migrate, type Ctx } from "./db";
 import * as directory from "./directory";
@@ -176,9 +176,11 @@ export class Hub extends DurableObject<Env> {
       await this.finish(undefined);
     }
   }
+  /** A person's time zone in Slack. Throws when Slack does not say: a time saved without it would be another time. */
   private async zone(person: string) {
-    const info = await this.read("users.info", { user: person }).catch(() => null);
-    return (info?.user as { tz?: string } | undefined)?.tz;
+    const info = await this.read("users.info", { user: person });
+    if (!info.ok) throw new Error(`users.info: ${String(info.error)}`);
+    return (info.user as { tz?: string } | undefined)?.tz;
   }
   /** What that agent does here, as an agent of its person's. For as long as they have it on. */
   async asOwn(person: string, tool: string, args: unknown): Promise<Result<Record<string, unknown>>> {
@@ -528,6 +530,18 @@ export class Hub extends DurableObject<Env> {
     const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
     return person && pipeline.render(await this.board(person, workspace), new URLSearchParams(search));
   }
+  /** Whoever this browser is, and whether they run this hub: an operator it names, or an admin of the Slack workspace. */
+  async runs(workspace: string, secret: string) {
+    const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
+    if (!person) return null;
+    const operators = people.operators(this.env.OPERATORS, workspace);
+    return {
+      viewer: people.nameOf(this.c, person),
+      runs: operators.includes(person) || (await isAdmin(this.read, workspace, person)),
+      operators: operators.map((o) => people.nameOf(this.c, o)),
+      model: this.c.own,
+    };
+  }
   private async board(person: string, workspace: string) {
     // Who is in the channels this work was opened in, as Slack says now. Kept briefly; not learned counts as not in.
     await directory.learnChannels(this.c, this.read, pipeline.channelsInView(this.c), undefined, 20);
@@ -541,9 +555,10 @@ export class Hub extends DurableObject<Env> {
   }
 
   // From Slack, after the Worker has checked the signature.
-  async slackEvent(envelope: SlackEvent, wait = true) {
+  async slackEvent(envelope: SlackEvent, wait = true, address?: string) {
     if (!envelope.event_id) return;
     await this.begin();
+    if (address) slack.reachedAt(this.c, address);
     await this.acceptSlack(`event:${envelope.event_id}`, { event: envelope });
     const work = this.drainSlack();
     if (wait) await work;

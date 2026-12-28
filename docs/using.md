@@ -215,6 +215,12 @@ with [a key you lend](setup.md#other-people).
 - `/hypha offer studio guests outside` includes guests and people outside the workspace.
 - For shared machines with a membership list and budget, [set up a pool](setup.md#pools).
 
+## Change a machine's settings
+
+Projects, harnesses, secrets and updates are set on the machine itself. On Home, under
+**Your machines**, **Open settings** opens the settings of the computer you are on. For another
+machine, open `http://127.0.0.1:7878` in a browser there.
+
 ## Sign-ins
 
 Only enter `/hypha link <code>` for a code you see on your own machine. On Home,

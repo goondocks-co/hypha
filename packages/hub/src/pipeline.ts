@@ -21,6 +21,7 @@ import * as people from "./people";
 import * as pools from "./pools";
 import { RELEASE, older, said } from "./release";
 import * as routing from "./routing";
+import { hubPage } from "./setup";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
 
@@ -761,13 +762,32 @@ export type Identify = (
 /** `/pipeline` and what signs a browser in to it. Null when the address is not one of these. */
 export async function web(req: Request, env: Env, url: URL, identify: Identify): Promise<Response | null> {
   const p = url.pathname;
-  if (p !== "/pipeline" && !p.startsWith("/pipeline/")) return null;
+  if (p !== "/pipeline" && !p.startsWith("/pipeline/") && p !== "/setup") return null;
+  // The sign-in is one, whichever page it was asked for on. It comes back to that page.
+  const [state, nonce, to] = p === CALLBACK ? (cookie(req, STARTED) ?? "").split(".") : [];
+  const setup = p === "/setup" || to === "setup" || url.searchParams.get("to") === "setup";
   const signInPage = (status: number, note = "") =>
     html(
-      "Hypha pipeline",
-      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>What Hypha is doing, for the work you may see.</p><p class="actions"><a class="button go" href="/pipeline/in">Sign in with Slack</a></p>`,
+      setup ? "This hub’s setup" : "Hypha pipeline",
+      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>${setup ? "For those who run this hub." : "What Hypha is doing, for the work you may see."}</p><p class="actions"><a class="button go" href="/pipeline/in${setup ? "?to=setup" : ""}">Sign in with Slack</a></p>`,
       status,
     );
+
+  if (p === "/setup" && req.method === "GET") {
+    const m = cookie(req, SESSION)?.match(OWN),
+      of = m ? await env.HUB.getByName(m[1]!).runs(m[1]!, m[2]!) : null;
+    if (!of) return signInPage(401);
+    if (!of.runs)
+      return html(
+        "This is for those who run the hub",
+        `<p>You are signed in as <strong>${esc(of.viewer)}</strong>. It opens for the operators of this Hypha and for admins of the Slack workspace.</p><p class="actions"><a class="button" href="/pipeline">Open the pipeline</a></p>`,
+        403,
+      );
+    const { message } = (await env.LINKS.getByName("updates").updateStatus("")) as { message: string };
+    return new Response(doc("This hub · Hypha", await hubPage(env, url, { ...of, update: message })), {
+      headers: HEADERS,
+    });
+  }
 
   if (p === "/pipeline" && req.method === "GET") {
     const m = cookie(req, SESSION)?.match(OWN);
@@ -786,14 +806,13 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
       headers: new Headers([
         ["location", slackAuthorize(env.SLACK_CLIENT_ID, state, nonce, `${url.origin}${CALLBACK}`)],
         ["cache-control", "no-store"],
-        set(STARTED, `${state}.${nonce}`, 600),
+        set(STARTED, `${state}.${nonce}${setup ? ".setup" : ""}`, 600),
       ]),
     });
   }
 
   if (p === CALLBACK && req.method === "GET") {
-    const [state, nonce] = (cookie(req, STARTED) ?? "").split("."),
-      code = url.searchParams.get("code"),
+    const code = url.searchParams.get("code"),
       done = set(STARTED, "", 0);
     if (!state || !nonce || url.searchParams.get("state") !== state || url.searchParams.get("error") || !code)
       return signInPage(400, "That sign-in did not finish. Start again.");
@@ -814,7 +833,7 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     return new Response(null, {
       status: 302,
       headers: new Headers([
-        ["location", "/pipeline"],
+        ["location", setup ? "/setup" : "/pipeline"],
         ["cache-control", "no-store"],
         done,
         set(SESSION, `${who.workspace}.${secret}`, SESSION_MS / 1000),

@@ -87,6 +87,7 @@ const usage = `hypha-host <command>
 
   link [hub address] [--replace]   sign this machine in as you; the address may be left out once it is signed in
   install                          keep the host running, now and whenever you sign in to this machine
+  settings                         open this machine's settings in the browser
   uninstall                        stop it and remove its start-up file; settings and the sign-in stay
   run                              run the host here, in the foreground (what install starts)
   update [--check] [--channel stable|beta] [--force]
@@ -284,6 +285,21 @@ if (cmd === "install" || cmd === "uninstall") {
   console.log(
     `The host is running, and starts whenever you sign in to this machine.\nIts lines go to ${join(state(), "host.log")}. Its settings: http://127.0.0.1:${load().port}${u.note ? `\n${u.note}` : ""}`,
   );
+  process.exit(0);
+}
+
+if (cmd === "settings") {
+  const url = `http://127.0.0.1:${load().port}`;
+  if (!(await fetch(url).catch(() => null))) {
+    console.error(`The host is not running, and it is what shows its settings. Start it: hypha-host install`);
+    process.exit(1);
+  }
+  console.log(`This machine's settings: ${url}`);
+  // Where there is no browser to open, over SSH say, the address is what helps.
+  const opener = { darwin: ["open"], win32: ["rundll32", "url.dll,FileProtocolHandler"] }[process.platform as string];
+  try {
+    Bun.spawn([...(opener ?? ["xdg-open"]), url], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  } catch {}
   process.exit(0);
 }
 

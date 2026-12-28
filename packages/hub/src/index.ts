@@ -4,7 +4,7 @@ import { identity, route } from "./oauth";
 import { sha256 } from "./people";
 import { web } from "./pipeline";
 import { RELEASE } from "./release";
-import { hasSlack, recordSlackVerification, setup } from "./setup";
+import { connected, hasSlack, recordInUse, recordSlackVerification, setup } from "./setup";
 import { fromSlack, renamed } from "./slack";
 
 export { Bot } from "./bot";
@@ -17,13 +17,15 @@ export default {
   },
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
+    // For the build this hub asked for. What became of an update is said to those who run the hub, on /setup.
+    const build = req.headers.get("Hypha-Build");
     if (req.method === "GET" && url.pathname === "/updates") {
-      const status = await env.LINKS.getByName("updates").updateStatus(req.headers.get("Hypha-Build") ?? "");
+      const status = build ? await env.LINKS.getByName("updates").updateStatus(build) : { release: RELEASE };
       return Response.json(status, { status: status ? 200 : 409, headers: { "cache-control": "no-store" } });
     }
     // Its release too: what `hypha-host hub status` and `hub update` read to know what is deployed.
     if (url.pathname === "/health") return Response.json({ ok: true, release: RELEASE });
-    if (req.method === "GET" && url.pathname === "/setup") return setup(env, url);
+    if (req.method === "GET" && url.pathname === "/setup" && !(await connected(env))) return setup(env, url);
     if (req.method === "GET" && url.pathname === "/") {
       if (!hasSlack(env)) return setup(env, url);
       return new Response(null, { status: 302, headers: { location: "/pipeline", "cache-control": "no-store" } });
@@ -53,7 +55,8 @@ export default {
             (event.bot_id || event.subtype === "message_changed" || event.subtype === "message_deleted")
           )
             return new Response("");
-          await env.HUB.getByName(team_id).slackEvent({ event_id, event, api_app_id, team_id }, false);
+          await env.HUB.getByName(team_id).slackEvent({ event_id, event, api_app_id, team_id }, false, url.origin);
+          if (event?.type === "app_home_opened") ctx.waitUntil(recordInUse(env));
         }
         return new Response("");
       }
