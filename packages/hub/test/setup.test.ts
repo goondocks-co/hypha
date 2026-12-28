@@ -63,7 +63,6 @@ it("records only an accepted signed Events challenge, for the address Slack chec
   expect((await post(challenge, "wrong-secret")).status).toBe(401);
   expect((await post(challenge, signing, "1")).status).toBe(401);
   expect((await post('{"type":"url_verification"}', signing)).status).toBe(400);
-  expect((await post('{"type":"event_callback"}', signing)).status).toBe(200);
   expect(await (await get("/setup", bindings)).text()).toContain(pending);
 
   const accepted = await post(challenge, signing);
@@ -71,6 +70,8 @@ it("records only an accepted signed Events challenge, for the address Slack chec
   expect(await accepted.text()).toBe("synthetic-challenge");
   const kept = await env.OAUTH_KV.list({ prefix: "setup:" });
   expect(kept.keys.map((k) => k.name)).toEqual([`setup:slack-events:${new URL(hub).host}`]);
-  // From then on it is for those who run the hub, who sign in with Slack.
+  // The steps stay until someone uses the hub in Slack. Then it is for those who run it, who sign in there.
+  expect((await get("/setup", bindings)).status).toBe(200);
+  expect((await post('{"type":"event_callback"}', signing)).status).toBe(200);
   expect((await get("/setup", bindings)).status).toBe(401);
 });

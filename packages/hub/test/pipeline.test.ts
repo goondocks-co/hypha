@@ -201,13 +201,13 @@ describe("a browser", () => {
       return [r.status, (await r.text()).includes("request_url")];
     };
     expect(await setup()).toEqual([200, true]); // nobody could sign in yet
-    await env.OAUTH_KV.put("setup:slack-events:hub.test", "now");
+    await env.OAUTH_KV.put("setup:in-use", "yes");
     expect(await setup()).toEqual([401, false]);
     const member = await signIn({ workspace: "TPIPE", person: "UOTHER" }, {}, "/pipeline/in?to=setup");
     expect(member.back.headers.get("location")).toBe("/setup");
     expect(await setup(member.cookie)).toEqual([403, false]);
     expect(await setup(s.cookie)).toEqual([200, true]);
-    await env.OAUTH_KV.delete("setup:slack-events:hub.test");
+    await env.OAUTH_KV.delete("setup:in-use");
 
     // Only the page's own form signs out.
     const out = (origin: string) =>

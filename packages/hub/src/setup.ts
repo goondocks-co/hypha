@@ -25,16 +25,18 @@ export async function recordSlackVerification(env: Env, url: URL): Promise<void>
   });
 }
 
-/** Slack is connected: from then on `/setup` says how this hub is set up, and only to those who run it (pipeline.ts). */
-export const connected = async (env: Env): Promise<boolean> =>
+const IN_USE = "setup:in-use";
+/** Someone uses this hub from Slack. From then on `/setup` says how it is set up only to those who run it (pipeline.ts):
+ * before that nobody could sign in, and who sets it up still needs the steps. When KV cannot say, it is in use. */
+export const inUse = async (env: Env): Promise<boolean> =>
   complete(env) &&
-  (await env.OAUTH_KV.list({ prefix: "setup:", limit: 1 }).then(
-    (r) => r.keys.length > 0,
+  (await env.OAUTH_KV.get(IN_USE).then(
+    (at) => at !== null,
     () => true,
   ));
-/** Slack told the hub something, so it is in use, also where the address was checked before a receipt of that was kept. */
+/** Slack brought something a person did, or said who signs in. Its check of the address (recordSlackVerification) is not that. */
 export async function recordInUse(env: Env): Promise<void> {
-  if (!(await connected(env))) await env.OAUTH_KV.put("setup:in-use", "yes").catch(() => {});
+  if (complete(env) && !(await inUse(env))) await env.OAUTH_KV.put(IN_USE, "yes").catch(() => {});
 }
 const complete = (env: Env) => secrets.every(([name]) => Boolean(env[name]));
 
