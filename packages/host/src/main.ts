@@ -14,6 +14,7 @@ import { connect, hubSaid, releaseOf } from "./hub";
 import { ghSignedIn, remotes } from "./remotes";
 import { run } from "./runner";
 import { serve as servePage } from "./page";
+import { desk, tools } from "./cloudpage";
 import { pick } from "./sandbox";
 import { shown as keptSecrets } from "./secrets";
 import { relay } from "./sandbox/relay";
@@ -609,12 +610,14 @@ if (cmd === "run") {
     log("stopping");
     stop.abort();
   };
+  // What its person has done to their cloud machine from the page runs here, and is let come to its end.
+  const cloudDesk = desk(tools());
   // A new program put in place changes nothing for this process: it moves to it by stopping when nothing
   // is in hand here, for what keeps it running to start it again (auto.ts). From a checkout there is no
   // file of its own to watch.
   const move = mover({
     same: BUILT ? program(process.execPath) : () => true,
-    idle: () => h.quiet(),
+    idle: () => h.quiet() && !cloudDesk.busy(),
     updating: () => updating(files().lock) !== null,
     kept: !!process.env.HYPHA_SERVICE,
     ...(windows && { when: startsSoon }),
@@ -637,6 +640,7 @@ if (cmd === "run") {
         save,
         secretsDir: at.secretsDir,
         models: models(leadEnv),
+        cloud: cloudDesk,
         changed: () => {
           h.changed();
           // A save is also how the owner says "look again".

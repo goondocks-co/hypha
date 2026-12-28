@@ -6,15 +6,24 @@ import { defaults } from "../src/config";
 import { models } from "../src/models";
 import { serve } from "../src/page";
 import { read } from "../src/secrets";
+import { desk } from "../src/cloudpage";
+import { standin } from "./cloud-standin";
 
 const secretsDir = join(mkdtempSync(join(tmpdir(), "hypha-page-")), "secrets"),
   cfg = { ...defaults(), name: "mac", hub: "https://hub.example.test" };
+const cloud = standin();
 let saved = 0,
   told = 0;
 const server = serve(
   {
     cfg,
     models: models({}),
+    cloud: desk({
+      world: (tell) => ({ ...cloud.world, tell, close: () => {} }),
+      missing: async () => null,
+      install: async () => {},
+      recordFile: cloud.world.recordFile,
+    }),
     save: () => {
       saved++;
     },
@@ -81,7 +90,7 @@ const facts = {
     },
   ],
 };
-afterAll(() => server.stop(true));
+afterAll(() => (cloud.gone(), server.stop(true)));
 const at = `http://127.0.0.1:${server.port}`;
 const post = (path: string, body: unknown, headers: Record<string, string> = {}, method = "POST") =>
   fetch(at + path, {
@@ -131,7 +140,8 @@ describe("the host's own page", () => {
       (await fetch(at + "/api/config", { method: "POST", body: "{}", headers: { "content-type": "application/json" } }))
         .status,
     ).toBe(403); // no origin
-    expect(cfg.available).toBe(false);
+    expect((await post("/api/cloud", { do: "login" }, { origin: "https://evil.example.test" })).status).toBe(403);
+    expect([cfg.available, cloud.is.commands]).toEqual([false, []]);
   });
 
   it("changes the running host's settings, keeps them, and tells the hub", async () => {

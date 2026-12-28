@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+- The host's page has a part of its own for a cloud machine: set one up in your own Cloudflare account, see how it is,
+  change it and remove it, without a terminal. `hypha-host cloud` does the same, and now goes on with a set-up that stopped
+  part-way instead of having you start over.
+
 ## v0.25.2 — 2026-12-28
 
 [Full notes](docs/releases/v0.25.2.md)
