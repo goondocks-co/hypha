@@ -23,6 +23,8 @@ export function newer(candidate, installed) {
  *   compatibility_flags: string[];
  *   rollbackFrom: string[];
  *   bindings: Record<string, string>;
+ *   objects?: string[];
+ *   ai?: boolean;
  * }} Release
  */
 
@@ -95,17 +97,44 @@ async function signedManifest(pin, tag, get) {
   return m;
 }
 
-// New binding shapes and class migrations require a new installer. They must still be announced.
+// What a hub is made of: `objects` names every class of objects it has, and `ai` says that it calls Cloudflare's models.
+// Hubs before 0.24.1 do not read these two. They install such a release without its new parts, and get them with the next.
+// Any other new shape requires a new installer. It must still be announced.
 /** @param {Release} m */
 export function compatible(m) {
-  const b = m.bindings;
+  const b = m.bindings,
+    { objects = ["Hub", "Links"], ai = false } = m;
   return (
+    Array.isArray(objects) &&
+    objects.every((x) => typeof x === "string" && /^[A-Z]\w{0,63}$/.test(x)) &&
+    new Set(objects).size === objects.length &&
+    objects.includes("Hub") &&
+    objects.includes("Links") &&
+    typeof ai === "boolean" &&
     m.migration === "v1" &&
     b?.HUB === "Hub" &&
     b.LINKS === "Links" &&
     b.OAUTH_KV === "kv_namespace" &&
     Object.keys(b).length === 3
   );
+}
+/**
+ * The parts of a release as Cloudflare takes them, in an upload and in Wrangler's configuration alike.
+ * @param {Release} m
+ */
+export const declared = (m) =>
+  m.objects && Object.fromEntries(m.objects.map((name) => [name, { type: "durable-object", storage: "sqlite" }]));
+/**
+ * Does an uploaded version have the parts of its release, and no others? Asked before it takes traffic.
+ * @param {Release} m
+ * @param {{ exports?: Record<string, { type?: string; storage?: string }> } | undefined} runtime
+ * @param {boolean} ai
+ */
+export function complete(m, runtime, ai) {
+  const has = Object.entries(runtime?.exports ?? {})
+    .filter(([, x]) => x.type === "durable-object" && x.storage === "sqlite")
+    .map(([name]) => name);
+  return ai === !!m.ai && (!m.objects || [...has].sort().join() === [...m.objects].sort().join());
 }
 /** @param {Release} m */
 export async function download(m, get = fetch) {

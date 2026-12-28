@@ -2,8 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { serving, view, wrangler } from "./deploy.mjs";
-import { discover, download, releaseByTag, isStable, newer } from "./release.js";
+import { serving, shaped, view, wrangler } from "./deploy.mjs";
+import { complete, discover, download, releaseByTag, isStable, newer } from "./release.js";
 import base from "./wrangler.json" with { type: "json" };
 import publicKey from "./public-key.json" with { type: "json" };
 
@@ -45,13 +45,18 @@ function inspect(name, version, vars, run) {
     bindings.delete(key);
   }
   bindings.delete("HYPHA_RELEASE");
+  const ai = bindings.get("AI")?.type === "ai" && bindings.delete("AI");
+  // The parts a release brings are compared with that release. Everything else has to stay as it is.
+  const { exports, migration_tag: _, ...runtime } = data.resources.script_runtime ?? {};
   return {
     release: stamp.text,
     namespace: kv.namespace_id,
     token: !!token,
     changes,
     bindings,
-    runtime: data.resources.script_runtime,
+    runtime,
+    parts: { exports },
+    ai,
   };
 }
 
@@ -99,7 +104,7 @@ export async function reconcile(mode, input, account, { run = wrangler, get = fe
   if (mode === "plan") return `Plan: ${action}. ${status}.`;
 
   const config = {
-    ...base,
+    ...shaped(base, m),
     name,
     main: "index.js",
     compatibility_date: m.compatibility_date,
@@ -132,6 +137,7 @@ export async function reconcile(mode, input, account, { run = wrangler, get = fe
       if (
         staged.release !== m.release ||
         staged.changes.length ||
+        !complete(m, staged.parts, staged.ai) ||
         !isDeepStrictEqual(live.bindings, staged.bindings) ||
         !isDeepStrictEqual(live.runtime, staged.runtime)
       )

@@ -29,12 +29,20 @@
       "binding": "OAUTH_KV"
     }
   ],
-  "migrations": [
-    {
-      "tag": "v1",
-      "new_sqlite_classes": ["Hub", "Links"]
+  "exports": {
+    "Hub": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "Links": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "Bot": {
+      "type": "durable-object",
+      "storage": "sqlite"
     }
-  ],
+  },
   "no_bundle": true,
   "find_additional_modules": false
 }

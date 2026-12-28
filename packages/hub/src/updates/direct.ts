@@ -1,4 +1,4 @@
-import { compatible, download, newer, type Release } from "../../../../deploy/hub/release";
+import { compatible, complete, declared, download, newer, type Release } from "../../../../deploy/hub/release";
 
 type Destination = { account: string; name: string; token: string };
 type Binding = {
@@ -10,7 +10,13 @@ type Binding = {
   json?: unknown;
 };
 type Deployment = { id: string; versions: { version_id: string; percentage: number }[] };
-type Version = { id: string; resources: { bindings: Binding[] } };
+type Version = {
+  id: string;
+  resources: {
+    bindings: Binding[];
+    script_runtime?: { exports?: Record<string, { type?: string; storage?: string }> };
+  };
+};
 
 export function destination(env: Env): Destination | null {
   const { HYPHA_ACCOUNT_ID: account, HYPHA_WORKER_NAME: name, UPDATE_TOKEN: token } = env;
@@ -67,11 +73,13 @@ function canonical(_key: string, value: unknown) {
   return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
-// Compare binding identities, never secret contents. Only the two deployment stamps may change.
+const models = (b: Binding) => b.name === "AI" && b.type === "ai";
+// Compare binding identities, never secret contents. Only the two deployment stamps may change, and the release says
+// whether it calls Cloudflare's models.
 function unchanged(rows: Binding[]) {
   return JSON.stringify(
     rows
-      .filter((b) => b.name !== "HYPHA_RELEASE" && b.name !== "HYPHA_BUILD")
+      .filter((b) => b.name !== "HYPHA_RELEASE" && b.name !== "HYPHA_BUILD" && !models(b))
       .map((b) => [b.name, b.type, b.text, b.json, b.namespace_id, b.class_name])
       .map((row) => JSON.stringify(row, canonical))
       .sort(),
@@ -132,11 +140,11 @@ export async function deployDirect(
     requireState(d?.id && d.versions.length === 1 && v?.percentage === 100 && v.version_id);
     return { id: d.id, version: v.version_id };
   }
-  async function bindings(id: string, retries = 0) {
+  async function read(id: string, retries = 0) {
     requireState(versionId(id));
     const version = await api<Version>("/versions/" + id, undefined, retries);
     requireState(version.id === id);
-    return version.resources.bindings;
+    return version.resources;
   }
   async function newest() {
     const { items } = await api<{ items: { id: string }[] }>("/versions");
@@ -164,7 +172,7 @@ export async function deployDirect(
     requireState(now.id === before.id && now.version === before.version);
   }
   begin("read bindings");
-  const rows = await bindings(before.version);
+  const { bindings: rows } = await read(before.version);
   const kv = rows.find((b) => b.name === "OAUTH_KV" && b.type === "kv_namespace")?.namespace_id;
   requireState(
     kv &&
@@ -193,10 +201,13 @@ export async function deployDirect(
       main_module: "index.js",
       compatibility_date: release.compatibility_date,
       compatibility_flags: release.compatibility_flags,
+      // A class that is new here gets its storage when the version takes traffic, not at the upload.
+      exports: declared(release),
       keep_bindings: ["plain_text", "json", "secret_text", "secret_key"],
       bindings: [
         ...objects,
         { type: "kv_namespace", name: "OAUTH_KV", namespace_id: kv },
+        ...(release.ai ? [{ type: "ai", name: "AI" }] : []),
         { type: "plain_text", name: "HYPHA_RELEASE", text: release.release },
         { type: "plain_text", name: "HYPHA_BUILD", text: attempt },
       ],
@@ -212,7 +223,7 @@ export async function deployDirect(
   await latest(source, leftover && before.version);
   if (leftover) {
     // A later upload can inherit both stamps and change a secret. Only the upload response proves identity.
-    const kept = await bindings(source);
+    const { bindings: kept } = await read(source);
     requireState(
       variable(kept, "HYPHA_BUILD") === leftover.build &&
         variable(kept, "HYPHA_RELEASE") === leftover.release &&
@@ -226,10 +237,11 @@ export async function deployDirect(
   const uploaded = await api<{ id: string }>("/versions?bindings_inherit=strict", form);
   requireState(versionId(uploaded.id) && uploaded.id !== before.version && uploaded.id !== source);
   begin("read upload", { serving: before.version, build: attempt, release: release.release, id: uploaded.id });
-  const staged = await bindings(uploaded.id, 2);
+  const { bindings: staged, script_runtime: runtime } = await read(uploaded.id, 2);
   begin("check bindings");
   requireState(
     unchanged(rows) === unchanged(staged) &&
+      complete(release, runtime, staged.some(models)) &&
       variable(staged, "HYPHA_RELEASE") === release.release &&
       variable(staged, "HYPHA_BUILD") === attempt,
   );

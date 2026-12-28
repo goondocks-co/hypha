@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+## v0.24.1 — 2026-12-28
+
+[Full notes](docs/releases/v0.24.1.md)
+
+- A hub can get new parts when it updates itself, so a release that brings some needs nothing done by hand. Nothing else
+  changes.
+
 ## v0.24.0 — 2026-12-27
 
 [Full notes](docs/releases/v0.24.0.md)

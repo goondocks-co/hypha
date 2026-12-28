@@ -14,6 +14,9 @@ const release: Release = {
   compatibility_flags: ["nodejs_compat"],
   migration: "v1",
   bindings: { HUB: "Hub", LINKS: "Links", OAUTH_KV: "kv_namespace" },
+  // Both are new to the hub that runs.
+  objects: ["Hub", "Links", "Bot"],
+  ai: true,
 };
 
 async function fixture(fault = "") {
@@ -21,6 +24,7 @@ async function fixture(fault = "") {
     uploaded = crypto.randomUUID();
   let storedBuild = "",
     storedRelease = "",
+    parts: { exports?: object; bindings: { type: string }[] } = { bindings: [] },
     next = release.release;
   let j: Journal = {};
   const notices: string[] = [];
@@ -71,6 +75,7 @@ async function fixture(fault = "") {
         latest = uploaded;
         storedBuild = attempt;
         storedRelease = next;
+        parts = metadata;
         return result({ id: uploaded });
       }
       expect(path).toBe("/deployments");
@@ -100,7 +105,9 @@ async function fixture(fault = "") {
     return result({
       id: version,
       resources: {
+        script_runtime: { exports: inactive && fault !== "lost-part" ? parts.exports : undefined },
         bindings: [
+          ...(inactive ? parts.bindings.filter((b) => b.type === "ai") : []),
           { name: "OPTIONS", type: "json", json: { a: 1, b: 2 } },
           ...Object.entries(vars).map(([name, text]) => ({ name, type: "plain_text", text })),
           { name: "HUB", type: "durable_object_namespace", class_name: "Hub", namespace_id: "hub" },
@@ -115,6 +122,7 @@ async function fixture(fault = "") {
   return {
     changes,
     notices,
+    parts: () => parts,
     async update(state = fault, version = next) {
       next = version;
       fault = state;
@@ -163,16 +171,19 @@ async function fixture(fault = "") {
 }
 
 const upload = "/versions?bindings_inherit=strict";
-it("uploads the new version beside the one that runs, and switches to it once it was checked", async () => {
+it("uploads the new version with its new parts beside the one that runs, and switches to it once it was checked", async () => {
   const f = await fixture();
   await f.run();
   expect(f.changes).toEqual([upload, "/deployments"]);
+  const object = { type: "durable-object", storage: "sqlite" };
+  expect(f.parts().exports).toEqual({ Hub: object, Links: object, Bot: object });
 });
 it.each([
   ["updates are turned off", "off", []],
   ["the bundle is not the one that was released", "digest", []],
   ["another deployment came between", "race", [upload]],
   ["a secret did not come along", "lost-secret", [upload]],
+  ["a part of the release is missing", "lost-part", [upload]],
 ])("does not switch when %s", async (_why, fault, changes) => {
   const f = await fixture(fault);
   await expect(f.run()).rejects.toThrow();

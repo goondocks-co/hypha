@@ -7,6 +7,7 @@ import { RELEASE } from "./release";
 import { hasSlack, recordSlackVerification, setup } from "./setup";
 import { fromSlack, renamed } from "./slack";
 
+export { Bot } from "./bot";
 export { Hub } from "./hub";
 export { Links } from "./links";
 

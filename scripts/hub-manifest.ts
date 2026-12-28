@@ -1,7 +1,7 @@
 // The next release, and the releases a hub can go to it from by itself. List one only after reviewing whether its Worker
 // can still use the data that this one stores.
 const reviewed = {
-  release: "0.24.0",
+  release: "0.24.1",
   from: [
     "0.16.0",
     "0.17.0",
@@ -19,6 +19,7 @@ const reviewed = {
     "0.23.0",
     "0.23.1",
     "0.23.2",
+    "0.24.0",
   ],
 };
 
@@ -66,14 +67,15 @@ export function manifest(config: unknown, release: string, bundle: Buffer) {
     "vars",
     "durable_objects",
     "kv_namespaces",
-    "migrations",
+    "exports",
+    ...(Object.hasOwn(config as object, "ai") ? ["ai"] : []),
     ...(scheduled ? ["triggers"] : []),
   ]);
   if (scheduled) {
     const { crons } = fields(hub.triggers, ["crons"]);
     requireShape(Array.isArray(crons) && crons.length === 1 && crons[0] === "17 4 * * *");
   }
-  const { compatibility_date, compatibility_flags, kv_namespaces, migrations } = hub;
+  const { compatibility_date, compatibility_flags, kv_namespaces } = hub;
   requireShape(typeof compatibility_date === "string" && /^\d{4}-\d\d-\d\d$/.test(compatibility_date));
   requireShape(new Date(compatibility_date).toISOString().startsWith(compatibility_date));
   names(compatibility_flags);
@@ -88,26 +90,25 @@ export function manifest(config: unknown, release: string, bundle: Buffer) {
   requireShape(Array.isArray(kv_namespaces) && kv_namespaces.length === 1);
   requireShape(fields(kv_namespaces[0], ["binding"]).binding === "OAUTH_KV");
 
-  requireShape(Array.isArray(migrations) && migrations.length > 0);
-  const classes: string[] = [];
-  const tags = migrations.map((item) => {
-    const entry = fields(item, Object.hasOwn(item, "new_sqlite_classes") ? ["tag", "new_sqlite_classes"] : ["tag"]);
-    if ("new_sqlite_classes" in entry) {
-      names(entry.new_sqlite_classes);
-      classes.push(...entry.new_sqlite_classes);
-    }
-    return entry.tag;
+  const parts = Object.entries(hub.exports as object).map(([name, entry]) => {
+    const { type, storage } = fields(entry, ["type", "storage"]);
+    requireShape(type === "durable-object" && storage === "sqlite");
+    return name;
   });
-  names(tags);
-  requireShape(classes.length === 2 && classes.includes(bindings.HUB) && classes.includes(bindings.LINKS));
+  names(parts);
+  requireShape(parts.includes(bindings.HUB) && parts.includes(bindings.LINKS));
+  if ("ai" in hub) requireShape(fields(hub.ai, ["binding"]).binding === "AI");
   return {
     format: 1,
     release,
     sha256: new Bun.CryptoHasher("sha256").update(bundle).digest("hex"),
     compatibility_date,
     compatibility_flags,
-    migration: tags.at(-1)!,
+    // What hubs before 0.24.1 ask for. They leave `objects` and `ai` unread.
+    migration: "v1",
     bindings,
+    objects: parts,
+    ...("ai" in hub && { ai: true }),
     rollbackFrom: release === reviewed.release ? reviewed.from : [],
   };
 }

@@ -556,7 +556,19 @@ export async function hub(rest: string[], w: World): Promise<number> {
       ["rollback", had.previous, "--name", had.name, "--yes", "--message", "hypha-host hub rollback"],
       { account: had.account },
     );
-    if (r.code !== 0) return (w.say(all(r)), w.say("The hub was not moved back."), 1);
+    if (r.code !== 0) {
+      // Cloudflare's own words for it name classes and settings files, and suggest deleting what the hub has stored.
+      const parts = /provisioned_class_missing_from_config/.test(all(r));
+      w.say(
+        parts
+          ? "That version is from before the hub had all its parts, and Cloudflare does not go back past that."
+          : all(r),
+      );
+      w.say(
+        "The hub was not moved back." + (parts ? " It runs as before. A newer release is the way on from here." : ""),
+      );
+      return 1;
+    }
     // Its release is the one it was stamped with at its deploy. The hub's own answer may for a moment still be
     // the other version's, so it is not what is written down.
     const { release: _, previous: __, ...kept } = had;

@@ -2,7 +2,7 @@
 // requested by this installation may replace it. A build has no use for the runtime's secret Deploy Hook.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { discover, download, newer } from "./release.js";
+import { declared, discover, download, newer } from "./release.js";
 
 export function wrangler(args) {
   const env = {};
@@ -34,6 +34,15 @@ export function serving(name, run = wrangler, allowEmpty = false) {
 
 export function view(name, version, run = wrangler) {
   return JSON.parse(run(["versions", "view", version, "--name", name, "--json"]));
+}
+
+/** The configuration for one release: this folder can be newer than the release it deploys, or older. */
+export function shaped({ exports: _, migrations: __, ai: ___, ...config }, m) {
+  return {
+    ...config,
+    ...(m.objects ? { exports: declared(m) } : { migrations: [{ tag: "v1", new_sqlite_classes: ["Hub", "Links"] }] }),
+    ...(m.ai && { ai: { binding: "AI" } }),
+  };
 }
 
 function inspect(name) {
@@ -77,7 +86,7 @@ export async function install({ config, build, pin, current, deploy, get = fetch
   if (current()?.id !== before?.id) throw new Error("Deployment changed while preparing the release.");
   deploy(
     {
-      ...config,
+      ...shaped(config, m),
       compatibility_date: m.compatibility_date,
       compatibility_flags: m.compatibility_flags,
       vars: { HYPHA_RELEASE: m.release, HYPHA_BUILD: build },
