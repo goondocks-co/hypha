@@ -33,9 +33,17 @@ That depends on where you send the message.
 
 ### Hypha's own agent
 
-Let's say you want to know what's waiting on you before you get into work each morning.
-[Turn on Talk with Hypha](using.md#talk-with-hypha) and ask it to check every weekday at 8:30.
-It uses the time zone in your Slack profile.
+Once you [turn on Talk with Hypha](using.md#talk-with-hypha), your bot stays available
+in Slack even when your laptop goes to sleep.
+It runs on the hub and wakes up for a message, a reply from a machine, a task result or
+a scheduled [routine](using.md#what-deserves-an-interruption).
+
+Say you've asked it to check for stalled work every 30 minutes. At each check, Hypha
+looks at the tasks you can see. If a machine has stopped reporting, it can send you
+the task number. If you asked it to stay quiet otherwise, a normal run needs no message.
+
+The hub can tell you your laptop is offline. It can't run the checkout tests there
+until the machine wakes up.
 
 Each person gets a separate conversation and routines. A model on Workers AI sees what you
 write and the information Hypha looks up for you. The hub owner chooses the model and pays for
@@ -71,6 +79,16 @@ machine has to approve your request.
 
 Your own tasks run with your access to files, accounts, and the network by default.
 [Check the sandbox settings](safety.md#three-kinds-of-task) before turning on **Take work**.
+
+### What if the machine is missing a tool?
+
+The checkout tests can run on Linux. Checking a receipt in your signed-in browser might
+need your Mac. Hosts, sessions and other connected agents can declare capabilities on
+their cards. Your lead can look up `browser` and ask a machine you own to do that step.
+
+The card tells the lead where to ask. You still choose [which machines can use your
+browser](safety.md#messages-and-browser-access). If no machine can do the check, the
+lead can report exactly what it couldn't verify.
 
 ## When two agents need each other
 

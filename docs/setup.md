@@ -223,8 +223,10 @@ workspaces, qualify each ID as `<workspace-id>.<member-id>`.
 1. In Slack, open **Hypha → Home**. Under **Talk with Hypha**, press **Turn on**. Each person chooses
    for themselves. The model shown there runs on Workers AI at the hub owner's expense.
 2. Under **Messages**, ask "Which machines of mine are here?" You can ask this before linking one.
-3. Try "Every weekday at 8:30, tell me what needs an answer." Ask "What routines do I have?" to check
-   the schedule. [Using Hypha in Slack](using.md#talk-with-hypha) explains how to change it or clear the conversation.
+3. Try "Every weekday at 8:30, check for tasks waiting on me. Only message me if I need
+   to answer or approve something."
+4. Ask "What routines do I have?" Check the next run against your Slack time zone.
+   [More routine examples](using.md#what-deserves-an-interruption) cover stalled work and quiet checks.
 
 **No switch on Home?** Ask whoever runs the hub to check `AGENT_MODEL`. Setting it to `off` disables
 Talk with Hypha for the workspace. If the model is enabled, check how the hub was deployed.

@@ -356,6 +356,11 @@ Turn on **Talk with Hypha** and a model on Workers AI receives your messages, pr
 sessions, machines, and replies from those machines. The hub asks Cloudflare to disable request
 logging. Your coding tool's model provider also sees the work it handles.
 
+**A quiet routine still calls the model.** Asking Hypha to stay quiet controls what
+it sends you in Slack. The model still receives the routine and any work it looks up.
+[Check the schedule](using.md#what-deserves-an-interruption) and remove routines you
+no longer use.
+
 The hub stores your bot's conversation separately from other people's. You can clear it on Home.
 Turning the bot off or revoking all sign-ins also clears it. Slack retains its own messages.
 

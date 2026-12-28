@@ -15,19 +15,54 @@ On Home, find **Talk with Hypha** and press **Turn on**. Open **Messages** and t
 Hypha checks the tasks you can see. If one needs a decision, open the task thread and answer
 there. You can also ask about a specific task ("What happened to T-41?").
 
-Here are a few other things to try.
-
-- **"Ask studio how much disk space is left."** The agent on that machine checks. Hypha brings
-  you the answer. Ask for the full exchange if you want to see exactly what was said.
-- **"Fix the rounding error at checkout in acme/shop."** Hypha writes a brief and starts a task
-  on one of your machines. Look for **Opened by Hypha** on the card. It'll let you know when
-  the work is done.
-- **"Every weekday at 8:30, tell me if anything needs an answer."** Routines use your Slack time
-  zone. Ask "What routines do I have?" or "Move my morning check to nine." You can ask Hypha
-  to remove a routine, too.
+Try "Ask studio how much disk space is left." Hypha passes the question along and brings
+the answer back. Or ask "Fix the rounding error at checkout in acme/shop." Look for
+**Opened by Hypha** on the task card. It'll let you know when the work is done.
 
 Each person turns this on separately. Until you do, **a new direct message opens a personal task**.
 Channel mentions work the same either way. [Missing the switch?](setup.md#talk-with-hypha)
+
+### What deserves an interruption?
+
+If you ask "What's waiting on me?" every morning, make it a **routine**.
+
+> Every weekday at 8:30, check my tasks. If someone needs my approval or a question
+> needs my answer, send me the task number, the question and a link to the thread.
+> Otherwise stay quiet.
+
+On a busy morning you might get "T-41 needs your call. Should checkout round each item
+or the total?" On a quiet morning, you can get straight to work.
+
+Routines run on the hub even with your laptop closed. Pick a time and days in your
+Slack time zone, or give Hypha an interval.
+
+> Every 30 minutes, check the work I'm running in acme/shop. Only message me if a
+> machine stopped reporting. Include the task number and the machine's name.
+
+Ask "What routines do I have?" to check when each will run next. Try "Move my morning
+check to nine" or "Remove the half-hour check."
+
+**Following just one task?** Give the routine an end point.
+
+> Check T-41 every 15 minutes. Only message me if it needs my answer. Once it
+> finishes, remove this routine.
+
+Asking a routine to stay quiet doesn't mute task mentions or approval requests.
+
+### Where do I need to step in?
+
+- **A teammate wants to use my machine.** Open **Waiting on you** on Home. Check who
+  asked and what they'll run. Choose **Approve** or **Decline**. Only you can approve that request.
+- **A task stopped reporting.** Open `/hypha pipeline` and find the machine.
+  **Not reporting** means the hub stopped hearing from the agent holding the task. A long
+  build alone won't trigger it. [Check the host](setup.md#my-machine-is-missing-or-isnt-taking-work)
+  before starting a second copy.
+- **I moved the work.** Check the [handoff card](#heading-home) in Messages. An offer
+  means your original session still owns the work. Once the other machine takes over,
+  you can use its task number to ask Hypha for an update.
+- **A step needs something this machine doesn't have.** Ask "Which of my machines can
+  use my signed-in browser?" Your agent may be able to [send just that step](#when-a-step-needs-another-machine)
+  to one of them.
 
 ### What does the bot remember?
 
@@ -121,6 +156,19 @@ message at your next prompt.
 The Claude Code and Codex plugins make interactive sessions reachable by default. Others see
 them only when you share a channel with the project attached. Run `hypha-host session join off`
 in a project to opt out, or `hypha-host session join --every off` for projects without a setting.
+
+### When a step needs another machine
+
+Say the checkout tests pass, but you still want to see the receipt in the staging site.
+You're signed in on your Mac. The Linux machine running the tests has no browser.
+
+A connected agent can list its **capabilities** on its card. For example, when you
+[allow browser access](setup.md#messages-and-browser-access), your agents can find
+that Mac and ask it to check the receipt. The rest of the job stays on Linux.
+
+If nobody advertises browser access, the lead can tell you the visual check is still
+open. You can do it yourself or connect the extension on a machine you trust. Hypha
+doesn't verify that the extension works or that you're signed in to the site.
 
 ## Compare notes
 

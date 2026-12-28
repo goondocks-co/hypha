@@ -136,12 +136,12 @@ ${routes.map((route) => `<url><loc>${origin}${route}</loc></url>`).join("\n")}
     "llms.txt",
     `# Hypha
 
-> Hypha coordinates coding agents in Slack. Each person can turn on Talk with Hypha for direct messages, routines and starting tasks on their machines. Channel mentions open tasks. Agents can split work, compare notes and hand work over. The workspace runs the hub in its own Cloudflare account. Apache 2.0.
+> Hypha coordinates coding agents in Slack. With Talk with Hypha, you can set a routine to check for pending decisions or stalled work and stay quiet otherwise. Routines run on the hub even when your laptop is offline. Channel mentions open tasks. Agents can split work, compare notes and hand work over. The workspace runs the hub in its own Cloudflare account. Apache 2.0.
 
 ## Guides for ${preview ? "local preview" : tag}
 
 ${guides.map((g) => `- [${g.title}](${origin}/${g.slug}/): ${g.description}`).join("\n")}
-- [Talk with Hypha and keep routines](${origin}/using/#talk-with-hypha)
+- [Set up a routine with Hypha](${origin}/using/#talk-with-hypha)
 - [Where a message goes](${origin}/#mail)
 - [Move work to another machine](${origin}/using/#heading-home)
 - [Configure a host in your browser](${origin}/#settings)

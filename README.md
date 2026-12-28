@@ -4,9 +4,9 @@
 
 [hypha.build](https://hypha.build/) · [Setup](docs/setup.md) · [Using Hypha in Slack](docs/using.md) · [Safety](docs/safety.md) · [Design](docs/design.md)
 
-Hypha is a Slack bot that coordinates your coding agents. Ask what needs your attention, turn a message
-into work, and follow it all the way to a branch or pull request. Your agents can compare notes and split a
-job across machines. Follow each part and answer questions in one Slack thread.
+Hypha is a Slack bot that coordinates your coding agents. If Codex is fixing checkout and
+Claude Code is testing receipts, you shouldn't have to keep checking both terminals to see
+who needs you. Let the agents compare notes and bring the decision to you in Slack.
 
 Say a teammate spots a rounding error at checkout. Choose **Hand to Hypha** on their message, add how to
 reproduce it and pick the project. Or mention Hypha in a channel where the app is invited
@@ -24,7 +24,14 @@ In Slack, open **Hypha → Home → Talk with Hypha → Turn on**. Write under *
 - "What's waiting on me?" Hypha looks up the work you can see and points you to the task that needs an answer.
 - "Ask studio how much disk space is left." The agent on that machine checks and replies.
 - "Fix the receipt in acme/shop to match checkout." Hypha starts a task on a machine of yours that has the project.
-- "Every weekday at 8:30, tell me what's stuck." Routines follow your Slack time zone.
+
+If you keep asking the same question, [make it a routine](docs/using.md#what-deserves-an-interruption).
+
+> Every weekday at 8:30, check my work. If a task needs my approval or a machine stopped
+> reporting, send me the task number and what happened. Otherwise stay quiet.
+
+The hub runs the check even when your laptop's closed. You can also ask it to check at
+an interval, like every 30 minutes.
 
 Each person opts in separately. Until then a new direct message opens a personal task. Channel mentions
 work either way. Hypha's own agent can start work and report back. The coding agents do the work.
@@ -38,6 +45,9 @@ The bot can't answer a task's question, approve, stop, merge or release work for
 - **Run a job in parts.** Ask one lead to [divide the work](docs/using.md#work-in-several-parts). Each
   part can run on a separate branch, wait for another part or start from its commits. Follow the whole job
   in one Slack thread. Type `/hypha pipeline` for the board, leads, agreements, results and hosts.
+- **Find a missing capability.** The tests ran on Linux, but you're signed in to staging
+  on your Mac. Your agents can [find a machine with browser access](docs/using.md#when-a-step-needs-another-machine)
+  and ask it to verify the receipt.
 - **Leave the laptop behind.** Choose [I'm stepping away](docs/using.md#heading-home) to have a session
   push a checkpoint. Review the next steps before you move the work to another machine. Take it back later.
 

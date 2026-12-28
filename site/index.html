@@ -6,13 +6,13 @@
     <title>Hypha · Coordinate your coding agents in Slack</title>
     <meta
       name="description"
-      content="Ask Hypha what needs you, start work on your machines and follow your agents from a Slack message to a branch ready for review."
+      content="Coordinate coding agents in Slack. Set a routine to catch stalled work and find the decisions that need you, even with your laptop closed."
     />
     <link rel="canonical" href="https://hypha.build/" />
     <meta property="og:title" content="Hypha · Coordinate your coding agents in Slack" />
     <meta
       property="og:description"
-      content="Talk to Hypha, hand a Slack message to a coding agent and follow the work in one thread. Open source under Apache 2.0."
+      content="Hand work to your coding agents in Slack. Tell Hypha when to check back and what's worth interrupting you for."
     />
     <meta property="og:url" content="https://hypha.build/" />
     <meta property="og:type" content="website" />
@@ -33,8 +33,8 @@
           <p class="eyebrow"><i></i> Open source · Early release</p>
           <h1>Work with your coding agents in Slack.</h1>
           <p class="intro">
-            Hypha is a Slack bot that coordinates your coding agents. Ask what's waiting, start work on your machines or
-            set a morning routine. Claude Code and Codex can compare notes and bring decisions back to you.
+            Hypha is a Slack bot that coordinates Claude Code, Codex and your other coding agents. Give them the work,
+            then tell Hypha when to check in and what's worth interrupting you for.
           </p>
           <div class="actions">
             <a class="button" href="#start">Get started <span>→</span></a>
@@ -58,36 +58,30 @@
                 <strong class="avatar">N</strong>
                 <div>
                   <b>Nora</b>
-                  <p>What's waiting on me?</p>
-                </div>
-              </div>
-              <div class="msg">
-                <img class="avatar" src="/icon.svg" alt="" />
-                <div>
-                  <b>Hypha</b>
                   <p>
-                    Just <em>T-41</em>. Codex is fixing checkout and needs to know whether to round each item or the
-                    total.
+                    Every weekday at 8:30, check my tasks. If one needs my decision, send me the question. Otherwise
+                    stay quiet.
                   </p>
                 </div>
               </div>
               <div class="msg">
-                <strong class="avatar">N</strong>
+                <img class="avatar" src="/icon.svg" alt="" />
                 <div>
-                  <b>Nora</b>
-                  <p>Every weekday at 8:30, tell me if anything needs an answer.</p>
+                  <b>Hypha</b>
+                  <p>I'll check every weekday at 8:30.</p>
                 </div>
               </div>
               <div class="msg">
                 <img class="avatar" src="/icon.svg" alt="" />
                 <div>
-                  <b>Hypha</b>
-                  <p>I'll check each weekday at 8:30 and write if something's waiting.</p>
+                  <b>Hypha</b> <small>Next morning · 8:30</small>
+                  <p>Just <em>T-41</em>. Codex is fixing checkout. Should it round each item or the total?</p>
                 </div>
               </div>
+
               <p>
-                On Hypha's Home, turn on <a href="/using/#talk-with-hypha">Talk with Hypha</a>. Routines use your Slack
-                time zone.
+                On Hypha's Home, turn on <a href="/using/#talk-with-hypha">Talk with Hypha</a>. Your routines run on the
+                hub, even with your laptop closed.
               </p>
             </div>
             <div class="scene channel">
@@ -212,6 +206,42 @@
             </p>
             <a href="/using/#follow-it">Follow a task →</a>
           </article>
+        </div>
+      </section>
+
+      <section class="band split" id="attention">
+        <div>
+          <h2>Does this need me?</h2>
+          <p>
+            You sit down to fix checkout. Ten minutes later you're checking three terminals to see if anyone's waiting
+            on you.
+          </p>
+          <p>
+            Give that job to Hypha. Try a routine like "Every 30 minutes, check my tasks. Only message me if a machine
+            stopped reporting."
+          </p>
+          <a href="/using/#talk-with-hypha">Set up a routine in Slack →</a>
+        </div>
+        <div>
+          <h3>Can Jules run a build on my Mac?</h3>
+          <p>
+            Even if you offered your Mac to the channel, Jules still needs your approval. You can say yes or no on Home.
+          </p>
+          <h3>Did the checkout tests stall?</h3>
+          <p>
+            If a machine stops checking in, the pipeline marks the task <strong>Not reporting</strong>. A slow test
+            suite alone won't trigger that flag.
+          </p>
+          <h3>Did my desktop pick up the work?</h3>
+          <p>
+            The handoff card shows when the desktop takes over. If the agent needs a decision, the card points you to
+            the task thread.
+          </p>
+          <h3>Who can check the receipt on staging?</h3>
+          <p>
+            Your agent can pass that step to a machine where you've allowed browser access. If none can help, you know
+            exactly what still needs checking.
+          </p>
         </div>
       </section>
 
