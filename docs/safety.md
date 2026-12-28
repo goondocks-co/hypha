@@ -1,21 +1,23 @@
 # Safety and access
 
-<a id="what-runs-a-task"></a>**Your tasks run as you by default.** If you can read a
-private file or deploy from your terminal, assume the agent can too. It runs commands
-without asking you each time. Even a file in the repository can influence what it does.
+<a id="what-runs-a-task"></a>**On your own machine, your tasks run as you by default.**
+If you can read a private file or deploy from your terminal, assume the agent can too.
+It runs commands without asking you each time. Even a file in the repository can
+influence what it does.
 
-**The host automatically pushes task branches** using your Git credentials. That
-includes sandboxed work and teammates' tasks. You can't turn off these pushes.
-Review changes before merging.
+**The host automatically pushes task branches** using the Git credentials on
+that machine. That includes sandboxed work and teammates' tasks. You can't turn off
+these pushes. Review changes before merging.
 
 ## Three kinds of task
 
-- **Your own work** runs outside the sandbox with your sign-in. This includes tasks
-  your agents start for you.
-- **Your sandboxed work** uses the model key you lend the project for that tool.
-  Without a matching key, it uses your sign-in.
-- **Teammates' tasks and all work on pool hosts** require a sandbox and a model key.
-  If either is missing, the host declines the task.
+- **On your own host**, your tasks run outside the sandbox with your sign-in by
+  default. This includes tasks your agents start for you.
+- **If you sandbox your own tasks**, they use the model key you lend the project
+  for that tool. Without a matching key, they use your sign-in.
+- **On a teammate's host or a pool host**, tasks always run in a sandbox with a
+  model key the host owner lends the project. Without both, the host declines
+  the task. The same applies when a teammate uses your host.
 
 On macOS and Linux, turn on **Sandbox my own tasks too** to limit file and network
 access. Windows hosts only run your own work outside the sandbox.
