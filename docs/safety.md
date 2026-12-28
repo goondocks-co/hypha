@@ -228,13 +228,14 @@ allowed destinations.
 
 ### What gets pushed?
 
-By default the host pushes commits about every 20 seconds using your Git credentials.
-That includes work other people run on your machine. Look for `hypha/t-n` and helper
-branches named `hypha/t-n.<name>`.
+**You can't turn off automatic pushes.** While a task runs, the host checks for new
+commits about every 20 seconds and pushes them to the project's remote using your Git
+credentials. That includes work other people run on your machine. Look for branches
+named `hypha/t-n` and `hypha/t-n.<name>` for helpers.
 
-The host pushes even when the sandbox blocks direct access to the remote. You can change
-this with **Put each task's branch on the project's remote as it grows**. A task can also
-reach the remote itself if you allow its domain or lend a secret for it.
+The host pushes even when the sandbox blocks the task's own access to the remote.
+If you allow the remote's domain or lend a secret for it, the task can also reach
+the remote directly.
 
 The host removes a branch it pushed once it's merged. For unfinished tasks it removes
 the branch after seven days by default (`limits.keepDays`).

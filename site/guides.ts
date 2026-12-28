@@ -75,9 +75,17 @@ function build(tag: string | undefined) {
   const published = pages(preview);
   for (const { slug, title, description } of published) {
     const path = `docs/${slug}.md`;
-    const source = preview
+    let source = preview
       ? readFileSync(`../${path}`, "utf8")
       : execFileSync("git", ["show", `${tag}:${path}`], { encoding: "utf8" });
+    // The published 0.25.2 safety guide still describes a switch removed in 0.8.0.
+    // Retire this correction once the next stable tag carries the updated guide.
+    if (tag === "v0.25.2" && slug === "safety") {
+      source = source.replace(
+        `, if "Put each task's branch on the project's remote as it grows" is\nticked (it is by default).`,
+        ". You can't turn off these automatic pushes.",
+      );
+    }
     const version = preview
       ? '<strong class="version">Local preview</strong>'
       : `<a class="version" href="${repo}/blob/${tag}/${path}">${tag} · Source ↗</a>`;
