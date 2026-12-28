@@ -217,13 +217,15 @@ function create(c: Ctx, project: string) {
   return id;
 }
 
+/** Hypha's own agent tells its person itself what it asked and what it heard: that exchange has no thread in Slack. */
+const quiet = (c: Ctx, ...all: people.Agent[]) => all.some((a) => own.is(c, a.name));
+
 function open(c: Ctx, from: people.Agent, to: people.Agent, project: string) {
   const id = create(c, project);
   join(c, id, from);
 
   // What a machine's own agent says can be of any project there: it is for its person alone.
-  // Hypha's own agent tells its person itself what it asked and heard. The page has the exchange.
-  if (own.is(c, from.name) || own.is(c, to.name)) return id;
+  if (quiet(c, from, to)) return id;
   const channel =
     (from.kind === "standing" || to.kind === "standing"
       ? null
@@ -337,6 +339,7 @@ export async function send(
       ).find((r) => {
         // The two may have moved to other work since. What they say of it is not for the people of the old thread.
         const channel = audience(c, String(r.conversation));
+        if (quiet(c, from!, a)) return !channel;
         return (
           !channels.isChannel(channel) ||
           (channels.project(c, channel, about) && [from!, a].every((x) => channels.inChannel(c, channel, x.owner)))

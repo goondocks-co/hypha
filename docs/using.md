@@ -49,7 +49,7 @@ On Hypha's Home, under **Talk with Hypha**, press **Turn on**. From then on Hyph
   machine of yours that has the project. The task has its card as always, and Hypha tells you when it is done. If your machine
   is away, the work waits for it.
 - **Ask a machine.** "How much disk space does my laptop have left?" It asks the [agent on that machine](#your-machines-and-other-people)
-  and brings you the answer.
+  and brings you the answer. Ask it if you want to know exactly what was said.
 - **Have it come back to you.** "Every weekday at 8:30 tell me what is stuck." It goes by the time zone of your Slack profile. Ask which
   routines you have, change them or stop them, all in words.
 
