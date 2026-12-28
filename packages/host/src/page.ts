@@ -1196,12 +1196,12 @@ $("overviewWork").oninput = () => {
   $("available").checked = $("overviewWork").checked;
   edited();
 };
-for (const id of ["tasks", "days", "pool", "browser", "agent", "agentModel", "channel", "available", "auto", "confine"])
-  $(id).oninput = () => {
-    $("overviewWork").checked = $("available").checked;
-    pool();
-    edited();
-  };
+// Whatever stands under General is a setting, also one that is added later.
+$("general").oninput = $("confine").oninput = () => {
+  $("overviewWork").checked = $("available").checked;
+  pool();
+  edited();
+};
 function fill() {
   const c = state.config;
   $("overviewWork").checked = $("available").checked = c.available;

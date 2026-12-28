@@ -4,8 +4,8 @@ import { z } from "zod";
 import { MAX_WAIT_MS } from "@hypha/protocol";
 import { first, rows, type Ctx } from "./db";
 import * as people from "./people";
-import { post, press, type Send } from "./slack";
-import { richText } from "./slack-text";
+import { post, press, whereSent, type Send } from "./slack";
+import { escape, richText } from "./slack-text";
 
 const question = z.object({
   tool: z.string().min(1),
@@ -45,7 +45,14 @@ function message(agent: string, id: string, q: z.infer<typeof question>) {
   const title = visible(notice || `Permission for ${q.tool}`);
   // Each value under its own name, and the name outside the box: nothing in a value can pass for another one.
   const { command, description, ...rest } = q.input;
-  const parts = Object.entries({ command, ...rest, description, reason: q.reason })
+  // The input's own names stay the input's: what the harness says of it stands apart, last.
+  const said: [string, unknown][] = [
+    ["command", command],
+    ...Object.entries(rest),
+    ["description", description],
+    ["Why it is asked", notice ? undefined : q.reason],
+  ];
+  const parts = said
     .filter(([, v]) => v !== undefined)
     .map(([name, v]): [string, string] => [
       visible(name),
@@ -75,14 +82,17 @@ function message(agent: string, id: string, q: z.infer<typeof question>) {
       type: "actions",
       elements: [press("Allow", "permission-allow", id, "primary"), press("Deny", "permission-deny", id, "danger")],
     });
-  else
-    blocks.push(...richText([full ? "Answer at the computer." : "Too long to show in full. Answer at the computer."]));
-  return { buttons, blocks };
+  const how = buttons ? "" : full ? "Answer at the computer." : "Too long to show in full. Answer at the computer.";
+  if (how) blocks.push(...richText([how]));
+  // What a screen reader and a notification say: the same words, not only that there are some.
+  const words = [where, title, ...parts.map(([name, v]) => `${name}: ${v}`)].join("\n");
+  const text = (full ? words : words.slice(0, 2000) + "…") + (how && "\n" + how);
+  return { buttons, blocks, text: escape(text) };
 }
 
-// Retain the original blocks only in memory so the edit can leave them in the DM. If the object
+// Retain the original words only in memory so the edit can leave them in the DM. If the object
 // restarted, the receipt still lets us replace the buttons with the outcome alone.
-export type Messages = Map<string, Record<string, unknown>[]>;
+export type Messages = Map<string, { text: string; blocks: Record<string, unknown>[] }>;
 const receipt = (id: string) => "private:" + id;
 export const waitKey = (id: string) => "permission:" + id;
 const lease = MAX_WAIT_MS + 35_000;
@@ -140,23 +150,29 @@ export async function settle(c: Ctx, send: Send, messages: Messages) {
   const due = rows(
     c,
     `UPDATE permissions SET outcome=COALESCE(outcome,'gone'), due=? WHERE due<=?
-    RETURNING id,agent,outcome`,
+    RETURNING id,person,agent,outcome`,
     now + 30_000,
     now,
   );
   for (const row of due) {
     const id = String(row.id);
     c.notify?.(waitKey(id));
-    const sent = first(c, "SELECT * FROM slack_posts WHERE id=?", receipt(id));
-    if (sent && !sent.ts && now - Number(sent.at) < 30_000) continue;
-    const original = messages.get(id);
+    const kept = first(c, "SELECT ts, at FROM slack_posts WHERE id=?", receipt(id)),
+      age = now - Number(kept?.at ?? 0);
+    if (kept && !kept.ts && age < 30_000) continue; // it may still be on its way
+    const done = await whereSent(c, send, receipt(id), String(row.person))
+      .then(async (sent) => {
+        if (!sent) return true;
+        const original = messages.get(id),
+          ending = `${row.agent} · ${outcomes[String(row.outcome)]}`;
+        const text = original ? `${original.text}\n${escape(ending)}` : escape(ending);
+        const blocks = [...(original?.blocks ?? []), ...richText([ending])];
+        const r = await send("chat.update", { ...sent, text, blocks });
+        return r.ok || r.error === "message_not_found";
+      })
+      .catch(() => false);
+    if (!done && age < 3_600_000) continue;
     messages.delete(id);
-    if (sent?.ts) {
-      const text = `${row.agent} · ${outcomes[String(row.outcome)]}`;
-      const blocks = [...(original ?? []), ...richText([text])];
-      const r = await send("chat.update", { channel: sent.channel, ts: sent.ts, text, blocks }).catch(() => null);
-      if ((!r || (!r.ok && r.error !== "message_not_found")) && now - Number(sent.at) < 3_600_000) continue;
-    }
     c.sql.exec("DELETE FROM permissions WHERE id=?", id);
   }
 }
@@ -184,7 +200,7 @@ export async function open(
   messages: Messages,
 ) {
   const q = question.parse(JSON.parse(raw));
-  const { buttons, blocks } = message(agent, id, q);
+  const { buttons, blocks, text } = message(agent, id, q);
   // Reserve before the first await. Even after the question ends its receipt prevents a replay.
   if (
     first(c, "SELECT 1 FROM slack_posts WHERE id=?", receipt(id)) ||
@@ -200,13 +216,10 @@ export async function open(
     )
   )
     return false;
-  messages.set(
-    id,
-    blocks.filter((b) => b.type !== "actions"),
-  );
+  messages.set(id, { text, blocks: blocks.filter((b) => b.type !== "actions") });
   const body = {
     channel: person,
-    text: agent + " needs you at the computer.",
+    text,
     blocks,
     unfurl_links: false,
     unfurl_media: false,
@@ -246,14 +259,13 @@ export async function callPerson(c: Ctx, send: Send, person: string, agent: stri
   const id = receipt(await people.sha256(JSON.stringify([person, session, text, Math.floor(c.now() / 600_000)])));
   const body = {
     channel: person,
-    text: agent + " needs you at the computer.",
+    text: escape(`${agent} needs you at the computer.\n${visible(text)}`),
     blocks: richText([agent, visible(text)]),
     unfurl_links: false,
     unfurl_media: false,
   };
-  const earlier = first(c, "SELECT ts FROM slack_posts WHERE id=?", id);
-  if (earlier?.ts) return true;
-  if (earlier) throw new Error("Delivery unconfirmed");
+  if (await whereSent(c, send, id, person)) return true;
+  if (first(c, "SELECT 1 FROM slack_posts WHERE id=?", id)) throw new Error("Delivery unconfirmed");
   await post(c, send, id, body, {});
   return true;
 }

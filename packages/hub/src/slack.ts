@@ -584,6 +584,19 @@ async function findPost(
   }
 }
 
+/** Where a direct message that was sent stands, also when Slack's answer to it was lost. Null: it is not there, or Hypha
+ * cannot look. Throws when Slack does not answer now. */
+export async function whereSent(c: Ctx, send: Send, id: string, person: string) {
+  const row = first(c, "SELECT * FROM slack_posts WHERE id = ?", id);
+  if (!row) return null;
+  if (row.ts) return { ts: row.ts as string, channel: row.channel as string };
+  const channel = first(c, "SELECT channel FROM slack_dms WHERE person = ?", person)?.channel as string | undefined;
+  const ts = channel && (await findPost(send, channel, undefined, row.delivery as string, row.at as number));
+  if (!channel || !ts) return null;
+  c.sql.exec("UPDATE slack_posts SET ts = ?, channel = ? WHERE id = ?", ts, channel, id);
+  return { ts, channel };
+}
+
 export async function post(
   c: Ctx,
   send: Send,

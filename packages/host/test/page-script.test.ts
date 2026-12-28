@@ -141,7 +141,8 @@ describe("the host's own page, as a browser runs it", () => {
 
     // Changed and saved: the host has it, the page says so, and the form follows the host again.
     expect($("askInSlack").checked).toBe(true);
-    $("askInSlack").checked = false;
+    $("askInSlack").click();
+    expect($("discard").hidden).toBe(false);
     type("tasks", "4");
     $("save").click();
     await until(() => $("said").textContent === "Saved.", "the save answered");
