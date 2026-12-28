@@ -2,7 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { IDLE_CLOSE_MS, MAX_WAIT_MS, type Result } from "@hypha/protocol";
 import * as api from "./api";
-import type { Read } from "./channels";
+import { isAdmin, type Read } from "./channels";
 import { RELEASE } from "./release";
 import { first, migrate, type Ctx } from "./db";
 import * as directory from "./directory";
@@ -19,7 +19,7 @@ import * as wake from "./wake";
 
 type SlackEvent = Parameters<typeof slack.onEvent>[1] & { team_id?: string };
 type SlackAction = Parameters<typeof slack.onAction>[1] & { trigger_id?: string; view?: forms.Shown };
-type SlackInput = { event: SlackEvent } | { action: SlackAction };
+type SlackInput = { event: SlackEvent } | { action: SlackAction } | { person: string; save: own.SaveRoutine };
 const INGRESS_RETRY_MS = 30_000;
 const HOUR_MS = 3_600_000;
 
@@ -157,6 +157,29 @@ export class Hub extends DurableObject<Env> {
 
   // ---------- Hypha's own agent (bot.ts, own.ts) ----------
   private bot = (person: string) => this.ctx.exports.Bot.getByName(`${this.ctx.id.name}:${person}`);
+  async showRoutines(person: string, list: own.Entry[]): Promise<void> {
+    if (!this.setUp || !own.on(this.c, person)) return;
+    const saved = JSON.stringify(list);
+    if (
+      this.c.sql
+        .exec(
+          "UPDATE slack_home SET routines = ? WHERE person = ? AND routines IS NOT ? RETURNING person",
+          saved,
+          person,
+          saved,
+        )
+        .toArray().length
+    ) {
+      slack.stale(this.c, person);
+      await this.finish(undefined);
+    }
+  }
+  /** A person's time zone in Slack. Throws when Slack does not say: a time saved without it would be another time. */
+  private async zone(person: string) {
+    const info = await this.read("users.info", { user: person });
+    if (!info.ok) throw new Error(`users.info: ${String(info.error)}`);
+    return (info.user as { tz?: string } | undefined)?.tz;
+  }
   /** What that agent does here, as an agent of its person's. For as long as they have it on. */
   async asOwn(person: string, tool: string, args: unknown): Promise<Result<Record<string, unknown>>> {
     if (!this.setUp || !own.on(this.c, person)) return Hub.SIGNED_OUT;
@@ -175,7 +198,13 @@ export class Hub extends DurableObject<Env> {
     return true;
   }
   /** What a person wrote to it, or pressed about it. Done again when it fails, and once however often it is done. */
-  private async toOwn(input: SlackInput): Promise<void> {
+  private async toOwn(input: SlackInput, delivery: string): Promise<void> {
+    if ("save" in input) {
+      const { person, save } = input;
+      const zone = save.routine.at ? await this.zone(person) : undefined;
+      if (this.c.own && own.on(this.c, person)) await this.bot(person).changeRoutine(save, zone);
+      return;
+    }
     if ("event" in input) {
       const ev = input.event.event as Record<string, any>;
       if (!own.takes(this.c, ev)) return;
@@ -189,6 +218,14 @@ export class Hub extends DurableObject<Env> {
     }
     const action = input.action.actions?.[0]?.action_id,
       user = input.action.user?.id;
+    if (user && action?.startsWith("routine-") && this.c.own && own.on(this.c, user)) {
+      const id = input.action.actions?.[0]?.value;
+      const verb = action.slice("routine-".length);
+      if (!id || !own.routines(this.c, user).some((r) => r.id === id)) return;
+      if (verb === "run") await this.bot(user).changeRoutine({ action: verb, id, operation: delivery });
+      if (verb === "pause" || verb === "resume" || verb === "remove")
+        await this.bot(user).changeRoutine({ action: verb, id });
+    }
     if (user && (action === "own-off" || action === "own-clear") && own.on(this.c, user))
       await this.bot(user).clear(action === "own-clear");
   }
@@ -446,6 +483,18 @@ export class Hub extends DurableObject<Env> {
     const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
     return person && pipeline.render(await this.board(person, workspace), new URLSearchParams(search));
   }
+  /** Whoever this browser is, and whether they run this hub: an operator it names, or an admin of the Slack workspace. */
+  async runs(workspace: string, secret: string) {
+    const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
+    if (!person) return null;
+    const operators = people.operators(this.env.OPERATORS, workspace);
+    return {
+      viewer: people.nameOf(this.c, person),
+      runs: operators.includes(person) || (await isAdmin(this.read, workspace, person)),
+      operators: operators.map((o) => people.nameOf(this.c, o)),
+      model: this.c.own,
+    };
+  }
   private async board(person: string, workspace: string) {
     // Who is in the channels this work was opened in, as Slack says now. Kept briefly; not learned counts as not in.
     await directory.learnChannels(this.c, this.read, pipeline.channelsInView(this.c), undefined, 20);
@@ -459,9 +508,10 @@ export class Hub extends DurableObject<Env> {
   }
 
   // From Slack, after the Worker has checked the signature.
-  async slackEvent(envelope: SlackEvent, wait = true) {
+  async slackEvent(envelope: SlackEvent, wait = true, address?: string) {
     if (!envelope.event_id) return;
     await this.begin();
+    if (address) slack.reachedAt(this.c, address);
     await this.acceptSlack(`event:${envelope.event_id}`, { event: envelope });
     const work = this.drainSlack();
     if (wait) await work;
@@ -571,10 +621,17 @@ export class Hub extends DurableObject<Env> {
     this.ctx.waitUntil(open());
   }
 
-  /** A form that was sent. Slack shows the person what this answers, so it is done here and not queued. */
+  /** Answer Slack here. Only the work of saving a valid routine waits its turn in the inbox. */
   async slackForm(user: string, view: forms.Shown, workspace = "") {
     await this.begin();
     if (view.id) this.ctx.waitUntil(this.inTurn(view.id));
+    if (view.callback_id === "routine") {
+      const save = forms.submittedRoutine(this.c, user, view);
+      if ("response_action" in save) return save;
+      await this.acceptSlack(`routine:${view.id ?? crypto.randomUUID()}`, { person: user, save });
+      this.ctx.waitUntil(this.drainSlack());
+      return null;
+    }
     await this.learnForm(workspace, user, view.callback_id ?? "", view.private_metadata, view);
     const reply = this.ctx.storage.transactionSync(() => {
       people.sawPerson(this.c, user);
@@ -661,12 +718,27 @@ export class Hub extends DurableObject<Env> {
         .beforeAction(this.c, (method, params) => this.readSlack(method, params, signal), input.action)
         .catch((e) => console.error("slack read", String(e))); // not learned: counts as no
     }
-    await this.toOwn(input);
+    await this.toOwn(input, id);
     this.ctx.storage.transactionSync(() => {
       if ("event" in input) slack.onEvent(this.c, input.event);
-      else slack.onAction(this.c, input.action);
+      else if ("action" in input) slack.onAction(this.c, input.action);
       this.c.sql.exec("UPDATE slack_inbox SET input = NULL, at = ? WHERE id = ?", this.c.now(), id);
     });
+    // Pick up routines from before the upgrade, or a missed update, without holding up Home.
+    if (
+      "event" in input &&
+      input.event.event?.type === "app_home_opened" &&
+      input.event.event.tab !== "messages" &&
+      this.c.own
+    ) {
+      const person = String(input.event.event.user);
+      if (own.on(this.c, person))
+        this.ctx.waitUntil(
+          this.zone(person)
+            .then((zone) => this.bot(person).publishRoutines(zone))
+            .catch((e) => console.error("routines", String(e))),
+        );
+    }
     return this.finish(undefined);
   }
 }

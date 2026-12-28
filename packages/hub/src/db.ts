@@ -285,6 +285,8 @@ const MIGRATIONS: string[] = [
   CREATE INDEX tasks_following ON tasks (context_id) WHERE follows IS NOT NULL;
   ALTER TABLE slack_threads ADD COLUMN source TEXT;
   `,
+  `ALTER TABLE slack_home ADD COLUMN routines TEXT;
+   ALTER TABLE slack_home ADD COLUMN routine_page INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

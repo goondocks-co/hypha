@@ -1,6 +1,7 @@
 // The pipeline page: who sees what, what a card says, and how a browser gets in.
-import { env, SELF } from "cloudflare:test";
+import { createExecutionContext, env, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import worker from "../src/index";
 import * as pipeline from "../src/pipeline";
 import * as tasks from "../src/tasks";
 import { version as RELEASE } from "../../../package.json";
@@ -149,8 +150,9 @@ describe("a browser", () => {
   async function signIn(
     who: { workspace: string; person: string; name?: string } | null,
     tamper: { state?: string; nonce?: string } = {},
+    page = "/pipeline/in",
   ) {
-    const started = await get("/pipeline/in"),
+    const started = await get(page),
       cookie = jar(started),
       toSlack = new URL(started.headers.get("location")!);
     slackSays(
@@ -190,6 +192,22 @@ describe("a browser", () => {
     const headers = { authorization: `Bearer ${s.cookie.match(/__Host-hy_s=([^;]+)/)![1]!}` };
     expect((await SELF.fetch(`${HUB}/mcp`, { method: "POST", headers, body: "{}" })).status).toBe(401);
     expect((await SELF.fetch(`${HUB}/hook/inbox?agent=x`, { headers })).status).toBe(401);
+
+    // How the hub is set up is shown to nobody else once Slack is connected: not to a stranger, not to a member.
+    const bindings = { ...env, SLACK_BOT_TOKEN: "made-up-bot-token" };
+    const setup = async (cookie = "") => {
+      const at = new Request(`${HUB}/setup`, { headers: { cookie } });
+      const r = await worker.fetch(at, bindings, createExecutionContext());
+      return [r.status, (await r.text()).includes("request_url")];
+    };
+    expect(await setup()).toEqual([200, true]); // nobody could sign in yet
+    await env.OAUTH_KV.put("setup:in-use", "yes");
+    expect(await setup()).toEqual([401, false]);
+    const member = await signIn({ workspace: "TPIPE", person: "UOTHER" }, {}, "/pipeline/in?to=setup");
+    expect(member.back.headers.get("location")).toBe("/setup");
+    expect(await setup(member.cookie)).toEqual([403, false]);
+    expect(await setup(s.cookie)).toEqual([200, true]);
+    await env.OAUTH_KV.delete("setup:in-use");
 
     // Only the page's own form signs out.
     const out = (origin: string) =>

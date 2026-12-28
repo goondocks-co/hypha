@@ -7,6 +7,18 @@ release they lead to.
 
 ## Unreleased
 
+## v0.26.0 — 2026-12-28
+
+[Full notes](docs/releases/v0.26.0.md)
+
+- **The hub's `/setup` page is no longer open to everybody.** Once the hub is used from Slack it asks for a Slack sign-in, and opens for
+  the hub's operators and the workspace's admins. It showed no secrets and no work, but how the hub is set up. `/updates` now
+  tells others the hub's release and nothing more.
+- Routines on Hypha's Home, under Talk with Hypha: add one with a form, change, pause, resume and remove it, or run it now. When
+  Cloudflare's plan is why Hypha cannot answer, it says so.
+- Home leads to the settings: **Open settings**, under Your machines, opens those of the computer you are on. Operators find
+  **Open hub setup** there too. `hypha-host settings` opens a machine's settings from a terminal.
+
 ## v0.25.2 — 2026-12-28
 
 [Full notes](docs/releases/v0.25.2.md)

@@ -8,6 +8,9 @@ Open **Hypha → Home** to see what's waiting on you. Only you see this page.
 
 ## Talk with Hypha
 
+Hypha's own agent needs Cloudflare's Workers Paid plan (from $5 a month), which whoever set up
+the hub turns on in Cloudflare. Tasks and machines work without it.
+
 On Home, find **Talk with Hypha** and press **Turn on**. Each person chooses for
 themselves. [Missing the switch?](setup.md#talk-with-hypha)
 
@@ -37,6 +40,11 @@ for a daily check or pick an interval.
 
 > Every 30 minutes, check my tasks in acme/shop. Only message me if one is waiting
 > for a machine that's offline. Include the task number and the machine's name.
+
+On **Home**, under **Talk with Hypha**, press **Add routine** to fill one in: what to do, and
+**At a time of day** or **Every so often**. Each routine there has **Change**, **Pause**,
+**Run now** and **Remove**. A run you start does not move the next one, and a routine you
+resume does not catch up on what it missed.
 
 Following just one task? Tell Hypha when to stop checking.
 
@@ -192,6 +200,12 @@ with [a key you lend](setup.md#other-people).
 - `/hypha withdraw studio` stops new requests. Approved work and its subtasks can continue.
 - `/hypha offer studio guests outside` includes guests and people outside the workspace.
 - For shared machines with a membership list and budget, [set up a pool](setup.md#pools).
+
+## Change a machine's settings
+
+Projects, harnesses, secrets and updates are set on the machine itself. On Home, under
+**Your machines**, **Open settings** opens the settings of the computer you are on. For another
+machine, open `http://127.0.0.1:7878` in a browser there.
 
 ## Sign-ins
 

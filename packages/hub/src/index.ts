@@ -4,7 +4,7 @@ import { identity, route } from "./oauth";
 import { sha256 } from "./people";
 import { web } from "./pipeline";
 import { RELEASE } from "./release";
-import { hasSlack, recordSlackVerification, setup } from "./setup";
+import { hasSlack, inUse, recordInUse, recordSlackVerification, setup } from "./setup";
 import { fromSlack, renamed } from "./slack";
 
 export { Bot } from "./bot";
@@ -17,13 +17,15 @@ export default {
   },
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
+    // For the build this hub asked for. What became of an update is said to those who run the hub, on /setup.
+    const build = req.headers.get("Hypha-Build");
     if (req.method === "GET" && url.pathname === "/updates") {
-      const status = await env.LINKS.getByName("updates").updateStatus(req.headers.get("Hypha-Build") ?? "");
+      const status = build ? await env.LINKS.getByName("updates").updateStatus(build) : { release: RELEASE };
       return Response.json(status, { status: status ? 200 : 409, headers: { "cache-control": "no-store" } });
     }
     // Its release too: what `hypha-host hub status` and `hub update` read to know what is deployed.
     if (url.pathname === "/health") return Response.json({ ok: true, release: RELEASE });
-    if (req.method === "GET" && url.pathname === "/setup") return setup(env, url);
+    if (req.method === "GET" && url.pathname === "/setup" && !(await inUse(env))) return setup(env, url);
     if (req.method === "GET" && url.pathname === "/") {
       if (!hasSlack(env)) return setup(env, url);
       return new Response(null, { status: 302, headers: { location: "/pipeline", "cache-control": "no-store" } });
@@ -43,13 +45,15 @@ export default {
           ctx.waitUntil(recordSlackVerification(env, url));
           return new Response(e.challenge);
         }
+        ctx.waitUntil(recordInUse(env));
         if (e.type === "event_callback" && e.team_id) {
           const { event_id, event, api_app_id, team_id } = e;
           if (typeof event_id !== "string" || !event_id) return new Response("", { status: 400 });
-          await env.HUB.getByName(team_id).slackEvent({ event_id, event, api_app_id, team_id }, false);
+          await env.HUB.getByName(team_id).slackEvent({ event_id, event, api_app_id, team_id }, false, url.origin);
         }
         return new Response("");
       }
+      ctx.waitUntil(recordInUse(env));
       const form = new URLSearchParams(body);
       if (url.pathname === "/slack/interactive") {
         const p = JSON.parse(form.get("payload") ?? "{}");

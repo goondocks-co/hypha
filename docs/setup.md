@@ -59,7 +59,7 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.25.2 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.26.0 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -78,7 +78,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.25.2" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.26.0" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -201,6 +201,14 @@ For a different model, use the full name (`@cf/...`) of a [Workers AI](https://d
 text model that supports tool calls. Cloudflare bills the hub owner. Each person decides
 whether to turn it on.
 
+### The hub's own page
+
+Until someone uses the hub from Slack, `<hub>/setup` walks whoever opens it through connecting Slack. From then on it
+shows the hub's updates, settings and Slack app manifest, and asks you to sign in with Slack.
+It opens for the hub's operators and for admins and owners of the Slack workspace. Operators
+also find it on Hypha's Home, under **This hub**. It changes nothing and shows no secret. Can't sign in there?
+`hypha-host hub status` and `hypha-host hub set` work from the deployment machine.
+
 ### Who can revoke a sign-in?
 
 People can revoke their own sign-ins. If someone leaves your workspace or loses a machine,
@@ -244,7 +252,7 @@ Talk with Hypha on can resume their conversation with their routines intact.
 ### Keeping the hub current
 
 A stable hub with the scheduler checks for a signed release every day at 04:17 UTC, even with all hosts
-offline. Open `<hub>/updates` for its public status. Members listed in `OPERATORS` also get Slack notices.
+offline. Open `<hub>/setup` for its status. Members listed in `OPERATORS` also get Slack notices.
 Only name people you trust to revoke other members' sign-ins. You can leave the list empty.
 
 **Enable updates for one Worker.** Apply the [configuration file](#install-from-a-configuration-file)
@@ -274,7 +282,7 @@ a Durable Object after the switch. Check **Deployments** if the hub cannot confi
 30 minutes.
 
 If the hub stops before requesting the switch, it tries again at the next daily check, up to three
-attempts per release. See `/updates` for the last completed step and where the attempt stopped.
+attempts per release. See `/setup` for the last completed step and where the attempt stopped.
 After a later attempt succeeds, the page keeps the time and details of the last stop until another
 stop replaces it. Slack reports the outcome without repeating that history. A refused or unconfirmed
 switch, a failed health check or a rollback pauses that release without another deployment attempt.
@@ -387,7 +395,8 @@ with a working `systemctl --user status` on Linux. The service starts each time 
 On Linux, `loginctl enable-linger` keeps it running after you sign out. Without a service manager,
 run `hypha-host run` in the foreground.
 
-**Choose your projects.** Open the address the installer prints (usually `http://127.0.0.1:7878`).
+**Choose your projects.** Run `hypha-host settings` to open the machine's settings page in your browser.
+It is at `http://127.0.0.1:7878` unless you changed the port. Hypha's Home in Slack links to it too.
 
 1. In **Projects**, add a checkout or its parent folder and click **Save changes**. Hypha looks
    one level down. For `~/code/acme/shop`, add `~/code/acme` or the checkout itself.

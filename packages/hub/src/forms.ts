@@ -7,6 +7,7 @@ import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as handoffs from "./handoffs";
 import * as leads from "./leads";
+import * as own from "./own";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
 import { seen } from "./retention";
@@ -80,7 +81,12 @@ const writing = (label: string, text = "", hint = "") =>
 
 const FIELD = "text";
 type View = Record<string, unknown>;
-type Chosen = { value?: string | null; selected_option?: { value?: string } | null };
+type Chosen = {
+  selected_time?: string | null;
+  selected_options?: { value: string }[];
+  value?: string | null;
+  selected_option?: { value?: string } | null;
+};
 /** A form as Slack sends it back, when it is sent and when something in it is pressed. */
 export type Shown = {
   hash?: string;
@@ -520,8 +526,8 @@ function signIns(c: Ctx, person: string): View {
 
 // ---------- opening, changing and taking a form ----------
 
-const OPENS = new Set(["write", "answer", "change", "start", "away", "team", "signins"]);
-const CHANGES = new Set(["project", "place", "team-project"]);
+const OPENS = new Set(["routine-add", "routine-edit", "write", "answer", "change", "start", "away", "team", "signins"]);
+const CHANGES = new Set(["project", "place", "team-project", "routine-when"]);
 const CHANGE = "Ask for changes";
 /** Whether a press is one that a form answers. */
 export const isForm = (action: string) => OPENS.has(action) || CHANGES.has(action);
@@ -576,8 +582,107 @@ export async function learn(
   );
 }
 
+// Slack keeps fields that stay in the view. Carry the other schedule through a switch as well.
+type Schedule = { id?: string; at?: string; days?: number[]; minutes?: string };
+function draft(view: Shown, switching = false): Schedule {
+  const metadata = view.private_metadata ?? "";
+  const prior: Schedule = metadata.startsWith("{") ? JSON.parse(metadata) : { id: metadata };
+  // Hidden values are only for switching back. Submit just the fields on screen.
+  const saved: Schedule = switching ? prior : { id: prior.id ?? "" };
+  const values = view.state?.values;
+  if (values?.at) {
+    saved.at = values.at.at?.selected_time ?? "";
+    saved.days = values.days?.days?.selected_options?.map((o) => Number(o.value)) ?? [];
+  }
+  if (values?.minutes) saved.minutes = values.minutes.minutes?.value ?? "";
+  return saved;
+}
+function routineForm(schedule: Schedule, words: string, interval: boolean): View {
+  const options = own.weekdays.map((d, i) => option(d, String(i)));
+  const choices = [option("At a time of day", "time"), option("Every so often", "interval")];
+  const { id, at = "09:00", days = [], minutes } = schedule;
+  const fields = interval
+    ? [
+        input("minutes", "Interval in minutes", {
+          type: "number_input",
+          action_id: "minutes",
+          is_decimal_allowed: false,
+          min_value: "1",
+          ...(minutes && { initial_value: minutes }),
+        }),
+      ]
+    : [
+        input(
+          "at",
+          "Time of day",
+          { type: "timepicker", action_id: "at", ...(at && { initial_time: at }) },
+          "In your Slack time zone.",
+        ),
+        {
+          ...input("days", "Days", {
+            type: "multi_static_select",
+            action_id: "days",
+            options,
+            placeholder: plain("Every day"),
+            ...(days.length && { initial_options: options.filter((_, i) => days.includes(i)) }),
+          }),
+          optional: true,
+        },
+      ];
+  return modal(
+    id ? "Change routine" : "Add routine",
+    [
+      writing(
+        "What should Hypha do?",
+        words.length <= LONGEST ? words : "",
+        words.length > LONGEST
+          ? "The old instructions are too long for this form. Write shorter ones to replace them."
+          : "",
+      ),
+      input("when", "When", select("routine-when", choices, choices[interval ? 1 : 0]), "", true),
+      ...fields,
+    ],
+    { callback_id: "routine", private_metadata: JSON.stringify(schedule), submit: plain(id ? "Save" : "Add") },
+  );
+}
+
+export function submittedRoutine(c: Ctx, person: string, view: Shown): own.SaveRoutine | Exclude<Reply, null> {
+  const { id, at, days, minutes } = draft(view);
+  if (!c.own || !own.on(c, person) || (id && !own.routines(c, person).some((r) => r.id === id)))
+    return { response_action: "update", view: note("Routines", "Open Home again to see your routines.") };
+  const fields = filled(view);
+  const interval = fields["routine-when"] === "interval";
+  const routine = own.routine({
+    what: fields.text ?? "",
+    ...(interval ? { minutes: Number(minutes ?? "") } : { at: at ?? "", days: days ?? [] }),
+  });
+  const error = own.problem(routine);
+  if (error)
+    return { response_action: "errors", errors: { [interval && error[0] === "at" ? "minutes" : error[0]]: error[1] } };
+  return { action: id ? "edit" : "add", id: id || own.routineId(), routine };
+}
+
 /** The form a press asks for, or the open form as it is after a choice in it. Nothing when the press is not about a form. */
 export function opens(c: Ctx, person: string, action: string, value: string, view?: Shown): View | undefined {
+  if (action === "routine-add" || action === "routine-edit" || action === "routine-when") {
+    if (!c.own || !own.on(c, person)) return;
+    if (action === "routine-add") return routineForm({}, "", false);
+    if (action === "routine-when") {
+      if (view?.callback_id !== "routine") return;
+      return routineForm(
+        draft(view, true),
+        view.state?.values?.text?.text?.value ?? "",
+        filled(view)["routine-when"] === "interval",
+      );
+    }
+    const r = own.routines(c, person).find((r) => r.id === value);
+    if (!r) return note("Routines", "Open Home again to see your routines.");
+    return routineForm(
+      { id: r.id, at: r.at ?? "09:00", days: r.days ?? [], minutes: r.minutes?.toString() ?? "" },
+      r.what,
+      !!r.minutes,
+    );
+  }
   if (action === "start") return startForm(c, person, channels.isChannel(value) ? value : "");
   if ((action === "project" || action === "place") && view)
     return startForm(c, person, view.private_metadata ?? "", filled(view));
