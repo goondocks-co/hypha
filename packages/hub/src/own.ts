@@ -139,6 +139,34 @@ export function machineFor(
   };
 }
 
+/**
+ * What the hub knows now of the projects these words name: who would do work on them. It goes to the agent beside the
+ * words, because a model believes its own earlier talk ("no machine has it") before it looks again.
+ */
+export function where(c: Ctx, person: string, words: string): string {
+  const mine = people.agents(c).filter((h) => h.kind === "host" && h.owner === person);
+  const projects = [
+    ...new Set(mine.flatMap((h) => (Array.isArray(h.card.projects) ? h.card.projects.map(String) : []))),
+  ];
+  const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+  const named = (name: string, flags = "") =>
+    new RegExp(`(?<![\\w/.-])${name.replace(/[^\w/-]/g, "\\$&")}(?![\\w/-])`, flags).test(words);
+  return projects
+    .filter((p) => named(p, "i") || (named(short(p)) && projects.filter((x) => short(x) === short(p)).length === 1))
+    .slice(0, 3)
+    .flatMap((p) => {
+      const to = machineFor(c, person, p);
+      if ("no" in to) return [];
+      const is = to.away
+        ? "is away, so the work is held until it is back"
+        : mine.find((h) => h.name === to.machine)?.here
+          ? "is on"
+          : "is asleep and is started for it";
+      return `start_work can have work done on ${p}: \`${to.machine}\` has it and ${is}.`;
+    })
+    .join("\n");
+}
+
 export interface Routine {
   what: string;
   at?: string;
