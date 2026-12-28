@@ -3,6 +3,8 @@
 import { STYLE, header, menu, frame } from "@hypha/ui";
 import { ICON } from "@hypha/protocol";
 import { DEFAULT } from "./accounts";
+import { CLOUD, CLOUD_SCRIPT, CLOUD_STYLE } from "./cloudview";
+import type { Desk } from "./cloudpage";
 import { underHome, type Config } from "./config";
 import { driverFor, type harnessFacts } from "./drivers";
 import type { Folder } from "./git";
@@ -20,6 +22,8 @@ export interface PageDeps {
   save(c: Config): void;
   secretsDir: string;
   models: ReturnType<typeof models>;
+  /** The person's machine in their own Cloudflare account, and setting one up. */
+  cloud: Desk;
   /** What only the running host knows. */
   facts(): Promise<{
     displayName: string | null;
@@ -198,6 +202,7 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
             ),
             secrets: shown(d.secretsDir),
             presets: Object.keys(PRESETS),
+            cloud: d.cloud.now(),
           });
         } catch (e) {
           return json({ ok: false, message: String((e as Error)?.message ?? e).slice(0, 300) }, 500);
@@ -206,6 +211,8 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
 
       if (u.pathname === "/api/models" && req.method === "GET")
         return json(await d.models.forHarness(u.searchParams.get("harness") ?? ""));
+
+      if (u.pathname === "/api/cloud" && req.method === "GET") return json(d.cloud.now());
 
       const body = req.method === "GET" ? {} : ((await req.json().catch(() => null)) as Record<string, any> | null);
       if (!body) return json({ ok: false, message: "That was not readable." }, 400);
@@ -270,6 +277,11 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
         d.changed();
         return json({ ok: true });
       }
+      if (u.pathname === "/api/cloud" && req.method === "POST") {
+        // Cloudflare and the machine there may take longer to answer than a connection may otherwise be quiet.
+        server.timeout(req, 130);
+        return json(await d.cloud.act(body));
+      }
       if (u.pathname === "/api/secrets" && req.method === "POST") {
         const only = typeof body.only === "string" && PRESETS[body.only] ? PRESETS[body.only]! : list(body.only);
         const projects = list(body.projects);
@@ -304,6 +316,7 @@ const nav = menu(
     { label: "Harnesses", href: "#harnesses", path: "M3 4h18v16H3zM6 8l4 4-4 4M12 16h6", count: 0 },
     { label: "Projects", href: "#projects", path: "M2 5h8l2 3h10v12H2z", count: 0 },
     { label: "Sandbox", href: "#sandbox", path: "M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 5-6" },
+    { label: "Cloud machine", href: "#cloud", path: "M6 18h11a4 4 0 0 0 1-7.9 6 6 0 0 0-11.6-1.6A4.8 4.8 0 0 0 6 18z" },
     { label: "General", href: "#general", path: "M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z" },
   ],
   "Settings",
@@ -372,6 +385,7 @@ ${listField("reach", "Add an allowed domain", "registry.npmjs.org or *.example.c
 <div><button class="go" id="add">Add secret</button></div></div></details>
 <span role="status" id="ssaid"></span></div>
 </section>
+${CLOUD}
 <section id="general" hidden>
 <div><h1>General</h1><p class="dim">Whether this machine takes work, how much, and how it keeps itself current.</p></div>
 <div class="card box"><h2>Work</h2>
@@ -428,6 +442,7 @@ input[type=number]{max-width:7rem}
 .row code,.row .grow{flex:1 1 10rem}
 #savebar{position:fixed;z-index:1;bottom:1rem;left:50%;transform:translateX(-50%);padding:.8rem 1rem;width:max-content;max-width:95vw;box-shadow:0 8px 24px #140e1944;border-color:var(--amber);justify-content:center}
 @media(max-width:800px){.box,summary{padding:1rem}button{min-height:2.6rem}}
+${CLOUD_STYLE}
 </style>
 ${frame(top, nav, content)}
 <script>
@@ -445,6 +460,21 @@ function button(label, action, name = label) {
   b.setAttribute("aria-label", name);
   b.onclick = action;
   return b;
+}
+function copier(text, name) {
+  return button(
+    "Copy",
+    async (e) => {
+      const b = e.currentTarget;
+      try {
+        await navigator.clipboard.writeText(text);
+        b.textContent = "Copied";
+      } catch {
+        b.textContent = "Copy manually";
+      }
+    },
+    name,
+  );
 }
 function option(label, value) {
   const o = el("option", "", label);
@@ -551,7 +581,8 @@ const typing = () =>
 async function load(all = false) {
   // A later request wins even if this answer gets here first.
   const at = rev,
-    mine = ++asked;
+    mine = ++asked,
+    turn = ++cloudAsked;
   try {
     const r = await fetch("/api/state"),
       got = await r.json().catch(() => null);
@@ -561,6 +592,7 @@ async function load(all = false) {
     $("warn").textContent = "";
     overview();
     secrets();
+    cloudNow(got.cloud, turn);
     if (!loaded || (all && at === rev) || (!dirty && !typing() && !saving)) fill();
     loaded = true;
     $("settings").hidden = false;
@@ -635,19 +667,7 @@ function overview() {
           hand.append(
             el("code", "", t.byHand),
             " ",
-            button(
-              "Copy",
-              async (e) => {
-                const b = e.currentTarget;
-                try {
-                  await navigator.clipboard.writeText(t.byHand);
-                  b.textContent = "Copied";
-                } catch {
-                  b.textContent = "Copy manually";
-                }
-              },
-              "Copy command for " + id,
-            ),
+            copier(t.byHand, "Copy command for " + id),
           );
         info.append(hand);
       }
@@ -739,6 +759,20 @@ function overview() {
     "",
     "Harnesses",
   );
+  const cloud = state.cloud.machine;
+  issue(
+    "The cloud machine is not set up to the end",
+    cloud?.pending && !state.cloud.job && !state.cloud.elsewhere ? "It stopped part-way. Go on with it or take it away." : null,
+    "",
+    "Cloud",
+  );
+  issue("The cloud machine could not be updated", cloud?.behind ? cloud.behind + " It goes on as it was." : null, "", "Cloud");
+  issue(
+    "The cloud machine's sign-in is ending",
+    cloud?.claudeEnds && cloudDays(cloud.claudeEnds) <= 30 ? "Its Claude Code token is good until " + cloud.claudeEnds + "." : null,
+    "",
+    "Cloud",
+  );
   $("attention").hidden = !issues.length;
   refresh("issues", issues);
   badge("overview", issues.length || null);
@@ -793,6 +827,23 @@ function list(id, items, note = () => "") {
   };
   draw();
 }
+// The first few projects of this machine that a few letters find, one named exactly so first of all.
+function matching(text) {
+  const q = text.trim().toLowerCase();
+  const hits = q ? state.projects.filter((p) => p.toLowerCase().includes(q)) : [];
+  const exact = hits.findIndex((p) => p.toLowerCase() === q);
+  if (exact >= 8) hits.unshift(...hits.splice(exact, 1));
+  const more = hits.length - 8;
+  return {
+    hits: hits.slice(0, 8),
+    note:
+      more > 0
+        ? more.toLocaleString("en-US") + " more match. Keep typing to narrow it."
+        : q && !hits.length
+          ? "No project found."
+          : "",
+  };
+}
 function projects() {
   const names = new Set(picked.map((p) => p.toLowerCase()));
   const flags = new Map([
@@ -814,12 +865,9 @@ function projects() {
     : every
       ? "Includes new checkouts as they appear."
       : "Only projects you add below are taken.";
-  const q = $("find").value.trim().toLowerCase();
-  const hits = q ? state.projects.filter((p) => p.toLowerCase().includes(q)) : [];
-  const exact = hits.findIndex((p) => p.toLowerCase() === q);
-  if (exact >= 8) hits.unshift(...hits.splice(exact, 1));
+  const { hits, note } = matching($("find").value);
   $("matches").replaceChildren(
-    ...hits.slice(0, 8).map((p) =>
+    ...hits.map((p) =>
       row(
         p,
         every
@@ -839,12 +887,7 @@ function projects() {
       ),
     ),
   );
-  $("more").textContent =
-    hits.length > 8
-      ? (hits.length - 8).toLocaleString("en-US") + " more match. Keep typing to narrow it."
-      : q && !hits.length
-        ? "No project found."
-        : "";
+  $("more").textContent = note;
   $("total").textContent = picked.length + " picked";
   $("picked").replaceChildren(
     ...(every ? [] : expanded ? picked : picked.slice(0, 10)).map((p) =>
@@ -1268,6 +1311,7 @@ $("discard").onclick = () => {
   fill();
   edited();
 };
+${CLOUD_SCRIPT}
 load();
 setInterval(() => load(), 15000);
 addEventListener("focus", () => load());

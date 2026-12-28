@@ -10,6 +10,13 @@
         "typescript": "^7.0.2",
       },
     },
+    "packages/cloud": {
+      "name": "@hypha/cloud",
+      "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261207.1",
+        "typescript": "^7.0.2",
+      },
+    },
     "packages/codex": {
       "name": "@hypha/codex",
       "devDependencies": {
@@ -21,6 +28,7 @@
       "name": "@hypha/host",
       "dependencies": {
         "@agentclientprotocol/sdk": "2.15.0",
+        "@hypha/cloud": "workspace:*",
         "@hypha/hub": "workspace:*",
         "@hypha/protocol": "workspace:*",
         "@hypha/ui": "workspace:*",
@@ -268,6 +276,8 @@
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.28.2", "", { "os": "win32", "cpu": "x64" }, "sha512-5ebpxr3nWMzrL/rnUI755Jkuee0bHL/Gq0WTF9lvcpv73wAp5eu8MfBUgWK9bhWvZjj7yX8etf/8tI8Ney695g=="],
 
     "@google/genai": ["@google/genai@3.6.1", "", { "dependencies": { "google-auth-library": "^10.3.0", "p-retry": "^4.6.2", "protobufjs": "^7.6.5", "ws": "^8.21.0" }, "peerDependencies": { "@modelcontextprotocol/sdk": "^1.25.2" }, "optionalPeers": ["@modelcontextprotocol/sdk"] }, "sha512-DQIkZkl+VoZc+RUSaJ41vRuywjQDpP0t/oUf5/ddQhNW6JsPjVULW2EgHmuJ1mrr6ACtrmUdPlqtNXF1yfKySg=="],
+
+    "@hypha/cloud": ["@hypha/cloud@workspace:packages/cloud"],
 
     "@hypha/codex": ["@hypha/codex@workspace:packages/codex"],
 

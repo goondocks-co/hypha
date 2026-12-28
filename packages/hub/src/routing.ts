@@ -131,11 +131,12 @@ const carries = (h: people.Agent, project: string | null) =>
   !project ||
   (Array.isArray(h.card.projects) && h.card.projects.some((p) => String(p).toLowerCase() === project.toLowerCase()));
 const eligible = (h: people.Agent, project: string | null) =>
-  h.kind === "host" && h.available && h.here && carries(h, project);
+  h.kind === "host" && h.available && (h.here || people.callable(h)) && carries(h, project);
 
 /**
- * The hosts that may take this work and are here, best first: the opener's own, then a pool, then another
- * person's offered host; within each, one with room before one that would queue it, then the shorter queue.
+ * The hosts that may take this work and are here, or are started by a call, best first: the opener's own, then a
+ * pool, then another person's offered host; within each, a machine that is on before one that is started for the
+ * work, then one with room before one that would queue it, then the shorter queue.
  */
 export function candidates(
   c: Ctx,
@@ -156,6 +157,7 @@ export function candidates(
     .sort(
       (a, b) =>
         a.rank - b.rank ||
+        Number(!!a.host.woken) - Number(!!b.host.woken) ||
         Number(load(b.host).free) - Number(load(a.host).free) ||
         load(a.host).waiting - load(b.host).waiting ||
         b.host.seenAt - a.host.seenAt ||
@@ -348,9 +350,9 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
  * that long at most), and every RENEW_EVERY_MS while it holds work. So one not heard from for a minute has
  * gone. `here` cannot say this when a lease runs out: it allows as long as a lease lasts, and a host says
  * other things after its last renewal, so at that moment a host that stopped is still "here" by a few
- * seconds, every time.
+ * seconds, every time. One that is started by a call answers whenever it is called.
  */
-const answering = (c: Ctx, h: people.Agent) => c.now() - h.seenAt < 2 * RENEW_EVERY_MS;
+const answering = (c: Ctx, h: people.Agent) => people.callable(h) || c.now() - h.seenAt < 2 * RENEW_EVERY_MS;
 
 /**
  * The next host for work the hub placed: never one that has said no to it, and no new owner to ask once one

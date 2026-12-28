@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+## v0.28.0 — 2026-12-28
+
+[Full notes](docs/releases/v0.28.0.md)
+
+- **A cloud machine of your own**, turned on when a task of yours waits and none of your computers is on. It runs in your
+  Cloudflare account and turns itself off when its work is done. Set it up from the host's page, under **Cloud machine**, or
+  with `hypha-host cloud install`. It needs Cloudflare's Workers Paid plan.
+
 ## v0.27.0 — 2026-12-28
 
 [Full notes](docs/releases/v0.27.0.md)

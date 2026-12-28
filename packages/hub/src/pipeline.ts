@@ -293,7 +293,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
         name: h.name,
         whose: pools.of(c, h.name) ? `pool ${pools.of(c, h.name)}` : people.nameOf(c, h.owner),
         release: said(h.card),
-        state: !h.here ? "away" : h.available ? "taking" : "paused",
+        state: !h.here ? (h.available && people.callable(h) ? "asleep" : "away") : h.available ? "taking" : "paused",
         projects: strings(h.card.projects),
         harnesses: strings(h.card.harnesses),
         browser: directory.browser(h),
@@ -369,7 +369,7 @@ const MARK: Record<TerminalState, string> = {
   rejected: "Not taken",
 };
 const STAGES = { needs: "Needs a person", queued: "Queued", working: "Working", finished: "Finished" };
-const STATES = { taking: "Taking work", away: "Away", paused: "Not taking work" };
+const STATES = { taking: "Taking work", asleep: "Starts when needed", away: "Away", paused: "Not taking work" };
 const VIEWS = { board: "Board", leads: "Leads", agreements: "Agreements", finished: "Finished", hosts: "Hosts" };
 type View = keyof typeof VIEWS;
 

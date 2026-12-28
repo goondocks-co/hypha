@@ -5,6 +5,7 @@ import { BUDGET_WINDOW_MS } from "@hypha/protocol";
 import * as people from "../src/people";
 import * as routing from "../src/routing";
 import * as tasks from "../src/tasks";
+import * as wake from "../src/wake";
 import { PROJECT, usedText, world, type World } from "./sharing";
 
 const offers = (w: World, host: string) =>
@@ -39,6 +40,27 @@ describe("a personal host", () => {
       expect(tasks.get(c, id)).toMatchObject({ state: "submitted", assignee: "bench-b", lease: null });
       expect(offers({ c } as World, "bench-b")).toEqual([id]);
       expect(tasks.events(c, id).at(-1)).toMatchObject({ type: "passed", data: { from: "bench-a", to: "bench-b" } });
+    }));
+
+  it("that is started by a call takes work only when none of its owner's others is on, and none once it stops coming", () =>
+    world(async ({ c, clock, host }) => {
+      const goes = () => {
+        const r = routing.open(c, { ask: "A job", createdBy: "person:U1", project: PROJECT });
+        return r.ok ? r.task.assignee : r.error;
+      };
+      host("U1", "cloud-a");
+      wake.set(c, "U1", "cloud-a", "https://machine.example.test/wake", "made-up-key");
+      clock.at += 60_000;
+      host("U1", "bench-a");
+      expect(goes()).toBe("bench-a"); // both are on: the person's own goes first
+      clock.at += 60 * 60_000; // an hour on, nobody is
+      expect(goes()).toBe("cloud-a");
+      const post: wake.Post = async () => 200;
+      for (let i = 0; i < wake.WAKE_TRIES; i++) {
+        await wake.knock(c, post);
+        clock.at += wake.WAKE_AGAIN_MS;
+      }
+      expect(goes()).toBe("no_host");
     }));
 
   it("takes its owner's work at once, and anyone else's only where it is offered and once its owner says yes", () =>

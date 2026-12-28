@@ -468,6 +468,23 @@ export class Hub extends DurableObject<Env> {
     if (!directory.visible(this.c, who.person, undefined, name).length) return wake.missing(name);
     return this.finish(wake.set(this.c, who.person, name, url, key));
   }
+  /** A cloud machine says when Claude Code's sign-in there ends. Its person is told here, once for each `left`. */
+  async signInEnds(token: string, agent: string, day: string, left: number) {
+    const who = this.setUp ? await people.whoIs(this.c, token) : null;
+    if (!who) return Hub.SIGNED_OUT;
+    const name = agent.toLowerCase(),
+      at = Date.parse(day);
+    if (who.taskId || people.agent(this.c, name)?.owner !== who.person)
+      return { ok: false as const, error: "not_yours" as const, message: `\`${name}\` is not a machine of yours.` };
+    if (!/^\d{4}-\d\d-\d\d$/.test(day) || !Number.isFinite(at) || !Number.isInteger(left))
+      return {
+        ok: false as const,
+        error: "invalid" as const,
+        message: "Give the day, as 2027-01-27, and the days left.",
+      };
+    await slack.signInEnds(this.c, this.send, who.person, name, day, left);
+    return this.finish({ ok: true as const });
+  }
 
   // What the Worker's own routes and the Slack side use. None of these is reachable with a token alone.
   /** For a code a person approved in Slack (index.ts): the command that approved it came to this object first. */

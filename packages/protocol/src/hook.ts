@@ -50,6 +50,8 @@ export const HOOK = {
   permission: { method: "POST", path: "/hook/permission", fields: ["agent", "session", "id", "question", "end"] },
   /** Where to call an agent that runs only when called. No address takes the calling away. */
   wake: { method: "POST", path: "/hook/wake", fields: ["agent", "url", "key"] },
+  /** The day (2027-01-27) a sign-in on this machine ends. The hub tells its person, once for each `left`: the days until then. */
+  ends: { method: "POST", path: "/hook/ends", fields: ["agent", "day", "left"] },
 } as const satisfies Record<string, { method: "GET" | "POST"; path: string; fields: readonly string[] }>;
 
 export type HookRoute = keyof typeof HOOK;

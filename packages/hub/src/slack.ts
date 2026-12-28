@@ -108,7 +108,7 @@ const page = (text: string, label: string, url: string) => ({
 });
 /** A host's settings are on its own page, which only that computer can open: Home leads there, and can't show them itself. */
 const SETTINGS = page(
-  "*Settings.* Each machine keeps its own: projects, harnesses, secrets and updates. This opens the settings of the computer you are on.",
+  "*Settings.* Each machine keeps its own: projects, harnesses, secrets, updates, and setting up a cloud machine. This opens the settings of the computer you are on.",
   "Open settings",
   "http://127.0.0.1:7878",
 );
@@ -646,6 +646,17 @@ export async function answer(c: Ctx, send: Send, id: string, channel: string, th
     if (!GONE.test(String(e))) throw e;
     console.error("own agent", String(e)); // the person or their messages are not there any more
   });
+}
+
+/** Tell a person that Claude Code's sign-in on their cloud machine ends, or has. */
+export async function signInEnds(c: Ctx, send: Send, person: string, machine: string, day: string, left: number) {
+  const on = new Date(day).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "long" });
+  const text = `${
+    left > 0
+      ? `Claude Code's sign-in on your cloud machine \`${machine}\` ends on ${on}, in ${left} day${left === 1 ? "" : "s"}.`
+      : `Claude Code's sign-in on your cloud machine \`${machine}\` has ended, and work there fails until it has a new one.`
+  } To give it one, open *Cloud machine* in the settings of the computer you set it up from, or run \`hypha-host cloud signin claude\` there.`;
+  await post(c, send, `ends:${machine}:${day}:${left}`, { channel: person, text }, { ends: machine });
 }
 
 function rememberDM(c: Ctx, person: string, channel: string): void {
