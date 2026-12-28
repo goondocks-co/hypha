@@ -70,8 +70,10 @@ flowchart LR
 ## Start
 
 **New workspace?** You need a Cloudflare account and permission to install a Slack app. [Set up the hub
-and Slack app](docs/setup.md#1-the-hub-once-per-slack-workspace) once. If Hypha is already installed,
-type `/hypha` in Slack and ask whoever runs the hub for its URL.
+and Slack app](docs/setup.md#1-the-hub-once-per-slack-workspace) once. For a command-line install,
+use `hypha-host` 0.25.2 or newer. [Missing Talk with Hypha?](docs/setup.md#talk-with-hypha)
+
+If Hypha is already installed, type `/hypha` in Slack and ask whoever runs the hub for its URL.
 
 Choose what to connect. You can use any combination.
 

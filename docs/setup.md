@@ -132,8 +132,8 @@ file above. Check the permissions Cloudflare requests before connecting a build 
 
 ### Install from the command line
 
-`hypha-host` carries the built hub of its own release. You need [Node.js](https://nodejs.org) with npm,
-22.19 or newer, for Wrangler, Cloudflare's deployment tool.
+Use **`hypha-host` 0.25.2 or newer** for Talk with Hypha. The program carries the hub it deploys.
+You also need [Node.js](https://nodejs.org) 22.19 or newer with npm for Wrangler, Cloudflare's deployment tool.
 
 Install the program on the machine you will deploy from, with the install line of part 2
 ([macOS and Linux](#on-macos-and-linux), [Windows](#on-windows)). That line only puts the program on the
@@ -245,10 +245,18 @@ serves more than one workspace writes `T….U…`, the workspace's ID before the
 3. Try “Every weekday at 8:30, tell me what needs an answer.” Ask “What routines do I have?” to check
    the schedule. [Using Hypha in Slack](using.md#talk-with-hypha) explains how to change it or clear the conversation.
 
-**No switch on Home?** Ask the person running the hub to check its version and `AGENT_MODEL`.
-The hub needs Workers AI and the agent, and `AGENT_MODEL` must not be `off`. A hub that updated
-itself straight from 0.24.0 or earlier to 0.25.0 gets those parts on its next update.
-The rest of the Slack app works without them.
+**No switch on Home?** Ask whoever runs the hub to check `AGENT_MODEL`. Setting it to `off` disables
+Talk with Hypha for the workspace. If the model is enabled, check how the hub was deployed.
+
+- **Command-line install or update with 0.25.0 or 0.25.1.** Both commands left out the connection to
+  Workers AI. On the deployment machine, run `hypha-host update`, check that `hypha-host --version`
+  shows 0.25.2 or newer, then run `hypha-host hub update`. A hub with automatic updates also repairs
+  the connection on its next update to 0.25.2 or newer.
+- **Automatic update straight from 0.24.0 or earlier to 0.25.0.** The hub gets the agent and its
+  model connection on the following update.
+
+Until the connection returns, a new direct message opens a task. Once it returns, anyone who had
+Talk with Hypha on can resume their conversation with their routines intact.
 
 ### Keeping the hub current
 
