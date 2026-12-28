@@ -6,14 +6,25 @@
 // What is asked of it is kept before a model is called, and so is where the answer goes. An object that stops in the
 // middle is started again by its alarm, goes on, and delivers.
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
-import { createRegistry, Harness, type ToolRegistration } from "@earendil-works/pi-durable";
-import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
+import { createRegistry, Harness, ROOT_CONVERSATION_ID, type ToolRegistration } from "@earendil-works/pi-durable";
+import { arr, int, nullable, obj, opt, str } from "@earendil-works/pi-schema";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import { createAI } from "agents/models/pi-ai";
 import { Scheduler } from "agents/schedules";
 import { DurableObject } from "cloudflare:workers";
-import { model, nameFor, problem, routineId, weekdays, type RoutineChange, type Entry, type Routine } from "./own";
+import {
+  model,
+  nameFor,
+  problem,
+  routine,
+  routineId,
+  weekdays,
+  type RoutineChange,
+  type RoutineInput,
+  type Entry,
+  type Routine,
+} from "./own";
 
 /** What it answers when there is nothing to tell its person. */
 const NOTHING = "NOTHING";
@@ -45,6 +56,16 @@ How you work:
 What you remember: this is one talk that goes on for weeks, and you remember all of it, the older part as a summary, until your person clears it on Hypha's Home.
 
 How you write: Markdown, plain words, short, the answer first. No tables and no headings. Link to a task's thread only with a link a tool gave you. A task you just started shows its card by itself, so only say that it is started.`;
+
+function unfinished(reason?: string, detail?: unknown) {
+  if (
+    /\b(?:plans?|billing|credits?|(?:paid|free) (?:tier|accounts?|subscription)|daily (?:free )?(?:allocation|allowance|limit|quota)|neurons?)\b/i.test(
+      `${reason} ${JSON.stringify(detail)}`,
+    )
+  )
+    return "Hypha’s own agent needs Cloudflare’s Workers Paid plan (from $5 a month). Whoever set up this hub can turn it on in Cloudflare. Your tasks and machines keep working without it.";
+  return `I could not finish this (${reason ?? "the model said nothing"}). Your tasks and machines are not affected. Ask me again.`;
+}
 
 /** The next time a routine comes round. It goes by its person's clock: when the clocks change, the hour stays. */
 export function next(r: Routine, zone: string, now: number): number {
@@ -86,8 +107,11 @@ export class Bot extends DurableObject<Env> {
     contextWindow: REMEMBERS + 2 * ANSWER_TOKENS,
     maxTokens: ANSWER_TOKENS,
   };
+  private failureDetail?: (op: string) => Promise<unknown>;
   private harness = new PiHarness({
     harness: ({ storage, context, onWake }) => {
+      // wait() reports only "model_error". The explanation belongs to this submission, even after a restart.
+      this.failureDetail = async (op) => (await storage.submissionByRequest(ROOT_CONVERSATION_ID, op, context))?.detail;
       const registry = createRegistry(),
         models = createModels();
       registry.install({
@@ -261,7 +285,7 @@ export class Bot extends DurableObject<Env> {
       const r = await this.harness.wait(op).finally(() => clearTimeout(late));
       const said =
         (r.status === "done" && r.text?.trim()) ||
-        `I could not finish this (${r.reason ?? "the model said nothing"}). Your tasks and machines are not affected. Ask me again.`;
+        unfinished(r.reason, r.reason === "model_error" ? await this.failureDetail?.(op) : undefined);
       const { hub, person } = this.who;
       if (said !== NOTHING && !(await hub.say(person, op, String(row.channel), row.thread as string | null, said)))
         return await this.clear(false);
@@ -301,6 +325,7 @@ export class Bot extends DurableObject<Env> {
           return { output: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v) }] };
         },
       }) as ToolRegistration<any>;
+    const schedule = { at: opt(nullable(str())), days: opt(nullable(arr(int()))), minutes: opt(nullable(int())) };
     return [
       tool(
         "see_work",
@@ -340,8 +365,14 @@ export class Bot extends DurableObject<Env> {
       tool(
         "add_routine",
         "Have yourself woken with these words: either at a time of day (at, as 08:30 on your person's clock, with days 0 to 6 from Sunday; no days means every day) or every so many minutes.",
-        obj({ what: str(), at: opt(str()), days: opt(arr(int())), minutes: opt(int()) }),
-        (r: Routine) => this.changeRoutine({ action: "add", id: routineId(), routine: r }),
+        obj({ what: str(), ...schedule }),
+        (r: RoutineInput) => this.changeRoutine({ action: "add", id: routineId(), routine: r }),
+      ),
+      tool(
+        "change_routine",
+        "Change a routine by id. Give only what changes. Use at (HH:MM) or minutes to switch schedules, and days [] for every day. A paused routine stays paused.",
+        obj({ id: str(), what: opt(nullable(str())), ...schedule }),
+        ({ id, ...fields }) => this.changeRoutine({ action: "change", id, routine: fields }),
       ),
       tool("routines", "Your person's routines, and when each is next.", obj({}), () => this.routines(), true),
       ...(["pause", "resume", "remove"] as const).map((action) =>
@@ -393,12 +424,24 @@ export class Bot extends DurableObject<Env> {
         id,
       );
     } else if ("routine" in change) {
-      const input = change.routine;
+      const input = routine(change.routine, action === "change" ? old : undefined);
       const error = problem(input);
       if (error) return error[1];
       const saved = JSON.stringify({ ...input, paused: old?.paused ?? false });
       if (action === "add") this.sql.exec("INSERT OR IGNORE INTO routines (id, routine) VALUES (?, ?)", id, saved);
-      else this.sql.exec("UPDATE routines SET routine = ?, due = NULL WHERE id = ?", saved, id);
+      else {
+        const sameTime =
+          old?.at === input.at &&
+          old?.minutes === input.minutes &&
+          JSON.stringify(old?.days) === JSON.stringify(input.days);
+        this.sql.exec(
+          "UPDATE routines SET routine = ?, due = CASE WHEN ? AND due > ? THEN due END WHERE id = ?",
+          saved,
+          Number(sameTime),
+          Date.now(),
+          id,
+        );
+      }
     }
     await this.arm();
     return action === "remove" ? "Removed." : (await this.routines()).find((x) => x.id === id);

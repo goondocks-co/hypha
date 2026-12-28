@@ -924,34 +924,6 @@ export function homeView(
     .sort((a, b) => asking(c, a.id).id - asking(c, b.id).id);
   const blocks: Record<string, any>[] = [begin(), header("Waiting on you")];
   if (!waiting.length) blocks.push(section("_Nothing is waiting on you._"));
-  for (const t of waiting.slice(0, HOME_LIST)) {
-    if (t.checkpoint)
-      blocks.push(...richText([`${t.id} · ${STATE_WORDS[t.state]}`, (t.question ?? "").slice(0, 1500)]));
-    else
-      blocks.push(
-        section(`*${t.id}* · ${STATE_WORDS[t.state]}\n>${(t.question ?? "").slice(0, 1500).replace(/\n/g, "\n>")}`),
-      );
-    const { id, choices } = asking(c, t.id),
-      about = `${t.id} ${id}`;
-    blocks.push(
-      t.state === "auth-required"
-        ? {
-            type: "actions",
-            elements: [press("Approve", "approve", about, "primary"), press("Decline", "decline", about, "danger")],
-          }
-        : {
-            type: "actions",
-            elements: [
-              ...choose(about, choices).elements,
-              press(choices.length ? "Answer in words" : "Answer", "answer", about),
-            ],
-          },
-    );
-    blocks.push({
-      type: "context",
-      elements: [{ type: "mrkdwn", text: [opens(t), where(t)].filter(Boolean).join(" · ") }],
-    });
-  }
   let afterWaiting = blocks.length;
 
   const work = open.filter(
@@ -1048,7 +1020,7 @@ export function homeView(
       section(
         isOn
           ? "*On.* Write to Hypha under *Messages*, in your own words. It tells you what is going on, has work started on your machines, and does things at the times you set."
-          : `*Off.* A message to Hypha opens a task. Turn this on, and it is answered: ask what is going on, have work started, or be told something every morning. A model on Cloudflare (\`${c.own.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said is kept until you clear it.`,
+          : `*Off.* Talk with Hypha needs Cloudflare’s Workers Paid plan. A message to Hypha opens a task. Turn this on, and it is answered: ask what is going on, have work started, or be told something every morning. A model on Cloudflare (\`${c.own.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said is kept until you clear it.`,
       ),
       {
         type: "actions",
@@ -1149,12 +1121,43 @@ export function homeView(
     type: "context",
     elements: [{ type: "mrkdwn", text: `As of ${when(c.now())}. Opening this tab again brings it up to date.` }],
   });
-  // Each waiting question takes three blocks. Leave room for the rest of Home and the count left out.
-  const shown = Math.min(waiting.length, HOME_LIST);
-  if (blocks.length > 100 || waiting.length > shown) {
-    const remove = Math.ceil(Math.max(0, blocks.length + 1 - 100) / 3);
-    blocks.splice(afterWaiting - remove * 3, remove * 3, section(`and ${waiting.length - shown + remove} more`));
+  const questions: Record<string, unknown>[] = [];
+  let shown = 0;
+  for (const t of waiting.slice(0, HOME_LIST)) {
+    const question: Record<string, unknown>[] = [];
+    if (t.checkpoint)
+      question.push(...richText([`${t.id} · ${STATE_WORDS[t.state]}`, (t.question ?? "").slice(0, 1500)]));
+    else
+      question.push(
+        section(`*${t.id}* · ${STATE_WORDS[t.state]}\n>${(t.question ?? "").slice(0, 1500).replace(/\n/g, "\n>")}`),
+      );
+    const { id, choices } = asking(c, t.id),
+      about = `${t.id} ${id}`;
+    question.push(
+      t.state === "auth-required"
+        ? {
+            type: "actions",
+            elements: [press("Approve", "approve", about, "primary"), press("Decline", "decline", about, "danger")],
+          }
+        : {
+            type: "actions",
+            elements: [
+              ...choose(about, choices).elements,
+              press(choices.length ? "Answer in words" : "Answer", "answer", about),
+            ],
+          },
+    );
+    question.push({
+      type: "context",
+      elements: [{ type: "mrkdwn", text: [opens(t), where(t)].filter(Boolean).join(" · ") }],
+    });
+    // Leave room for the number left out. Keep a question, its buttons and its context together.
+    if (blocks.length + questions.length + question.length + Number(shown + 1 < waiting.length) > 100) break;
+    questions.push(...question);
+    shown++;
   }
+  if (shown < waiting.length) questions.push(section(`and ${waiting.length - shown} more`));
+  blocks.splice(afterWaiting, 0, ...questions);
   return { type: "home", blocks };
 }
 

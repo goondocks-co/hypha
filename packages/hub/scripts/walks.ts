@@ -346,7 +346,25 @@ await check(
 
     const button = (action: string) => until(action, () => buttons(homeOf(A)).find((b) => b.action_id === action));
     const add = await opens("add routine", () => press("routine-add"));
-    const save = (view: any, text: string, minutes: string, at = "") =>
+    const field = (view: any, id: string) => view.blocks.find((b: any) => b.block_id === id)?.element;
+    const switchTo = async (view: any, choice: string, fields: object) => {
+      const from = slack.calls.length;
+      const when = { "routine-when": { selected_option: { value: choice } } };
+      await interact(A, {
+        type: "block_actions",
+        actions: [{ action_id: "routine-when", ...when["routine-when"] }],
+        view: {
+          ...view,
+          id: "V-add",
+          state: { values: { when, text: { text: { value: "Check my machines." } }, ...fields } },
+        },
+      });
+      const updated = await until("the schedule to change", () =>
+        slack.calls.slice(from).find((x) => x.method === "views.update" && x.answer.ok),
+      );
+      return JSON.parse(updated.params.view);
+    };
+    const save = (view: any, text: string, minutes: string) =>
       interact(A, {
         type: "view_submission",
         view: {
@@ -354,30 +372,64 @@ await check(
           state: {
             values: {
               text: { text: { value: text } },
+              when: { "routine-when": { selected_option: { value: "interval" } } },
               minutes: { minutes: { value: minutes } },
-              at: { at: { value: at } },
             },
           },
         },
       });
+    expect(field(add, "at")?.initial_time === "09:00" && !field(add, "minutes"), "wrong starting schedule");
+    const time = { at: { at: { selected_time: "08:30" } }, days: { days: { selected_options: [{ value: "2" }] } } };
+    const interval = await switchTo(add, "interval", time);
     expect(
-      (await save(add, "Check my machines.", "30", "08:30"))?.response_action === "errors",
-      "accepted two schedules",
+      field(interval, "text")?.initial_value === "Check my machines." && !field(interval, "at"),
+      "lost words or kept time",
     );
-    await save(add, "Check my machines.", "30");
+    const back = await switchTo(interval, "time", { minutes: { minutes: { value: "30" } } });
+    expect(
+      field(back, "at")?.initial_time === "08:30" && field(back, "days")?.initial_options[0].value === "2",
+      "lost time or days",
+    );
+    const again = await switchTo(back, "interval", time);
+    expect(field(again, "minutes")?.initial_value === "30", "lost minutes");
+    expect((await save(again, "Check my machines.", "0"))?.response_action === "errors", "accepted zero minutes");
+    await save(again, "Check my machines.", "30");
     const edit = await button("routine-edit");
     const change = await opens("change routine", () => click(A, edit, "view"));
-    expect(
-      change.blocks.some((b: any) => b.element?.initial_value === "30"),
-      "lost the interval",
-    );
-    await save(change, "Check for offline machines.", "30");
+    expect(field(change, "minutes")?.initial_value === "30" && !field(change, "at"), "lost the interval");
+    const daily = await switchTo(change, "time", { minutes: { minutes: { value: "30" } } });
+    await interact(A, {
+      type: "view_submission",
+      view: {
+        ...daily,
+        state: {
+          values: {
+            text: { text: { value: "Check for offline machines." } },
+            when: { "routine-when": { selected_option: { value: "time" } } },
+            ...time,
+          },
+        },
+      },
+    });
     await until("the changed routine", () => JSON.stringify(homeOf(A)).includes("Check for offline machines."));
+    const changed = await opens("the new schedule", () => click(A, edit, "view"));
+    expect(
+      field(changed, "at")?.initial_time === "08:30" && field(changed, "days")?.initial_options[0].value === "2",
+      "lost the selected day",
+    );
     const now = slack.calls.length;
     await press("routine-run");
     await until("the immediate answer", () => heard(now).includes("Ran the check."), 15_000);
     await say(`Pause ${edit.value}`, /^Asked/);
     await button("routine-resume");
+    await say(`Move ${edit.value}`, /^Asked/);
+    const moved = await opens("the paused routine", () => click(A, edit, "view"));
+    expect(field(moved, "minutes")?.initial_value === "45", "the agent did not change the interval");
+    expect(
+      (await button("routine-resume")).value === edit.value &&
+        JSON.stringify(homeOf(A)).includes("Check for offline machines."),
+      "lost the paused routine",
+    );
     await say("Check each weekday", /^Asked/);
     await until("both routines", () => buttons(homeOf(A)).filter((b) => b.action_id === "routine-edit").length === 2);
     await press("routine-resume");

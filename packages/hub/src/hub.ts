@@ -609,6 +609,7 @@ export class Hub extends DurableObject<Env> {
   /** Answer Slack here. Only the work of saving a valid routine waits its turn in the inbox. */
   async slackForm(user: string, view: forms.Shown, workspace = "") {
     await this.begin();
+    if (view.id) this.ctx.waitUntil(this.inTurn(view.id));
     if (view.callback_id === "routine") {
       const save = forms.submittedRoutine(this.c, user, view);
       if ("response_action" in save) return save;
@@ -616,7 +617,6 @@ export class Hub extends DurableObject<Env> {
       this.ctx.waitUntil(this.drainSlack());
       return null;
     }
-    if (view.id) this.ctx.waitUntil(this.inTurn(view.id));
     await this.learnForm(workspace, user, view.callback_id ?? "", view.private_metadata, view);
     const reply = this.ctx.storage.transactionSync(() => {
       people.sawPerson(this.c, user);

@@ -8,6 +8,9 @@ Already in a channel? Type `/hypha` to start work, find out who's working on wha
 
 ## Talk with Hypha
 
+Hypha’s own agent needs Cloudflare’s Workers Paid plan (from $5 a month). Whoever set up
+the hub can turn it on in Cloudflare. Tasks and machines still work without it.
+
 On Home, find **Talk with Hypha** and press **Turn on**. Open **Messages** and try this.
 
 > What's waiting on me?
@@ -39,9 +42,9 @@ Slack time zone, or give Hypha an interval.
 > Every 30 minutes, check my tasks in acme/shop. Only message me if one is waiting
 > for a machine that's offline. Include the task number and the machine's name.
 
-On **Home**, under **Talk with Hypha**, press **Add routine**. Write what to do, then
-give a time like **08:30** and choose days (leave them blank for every day), or enter
-just the number of minutes between runs. Use **Next routines** to see more.
+On **Home**, under **Talk with Hypha**, press **Add routine**. Write what to do.
+Under **When**, choose **At a time of day** and pick a time and days (leave the days
+blank for every day), or **Every so often** and enter the minutes between runs. Use **Next routines** to see more.
 
 Press **Change** to edit a routine or **Run now** to try it without moving its next run.
 **Pause** stops it until you press **Resume**. It skips missed runs. **Remove** asks

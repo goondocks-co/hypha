@@ -126,11 +126,32 @@ export interface Routine {
 export const routineId = () => `R-${crypto.randomUUID().slice(0, 8)}`;
 export type Entry = Routine & { id: string; due: number | null };
 export type SaveRoutine = { action: "add" | "edit"; id: string; routine: Routine };
+export type RoutineInput = {
+  what?: string | null;
+  at?: string | null;
+  days?: number[] | null;
+  minutes?: number | null;
+};
 export type RoutineChange =
-  | SaveRoutine
+  | { action: "change" | "add" | "edit"; id: string; routine: RoutineInput }
   | { action: "pause" | "resume" | "remove"; id: string }
   | { action: "run"; id: string; operation: string };
 export const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** Empty optional arguments from a model mean omitted. A new kind of schedule replaces the old one. */
+export function routine(input: RoutineInput, old?: Routine): Routine {
+  const at = input.at?.trim() || undefined;
+  const minutes = input.minutes == null || input.minutes === 0 ? undefined : input.minutes;
+  const time = at ?? (minutes === undefined ? old?.at || undefined : undefined);
+  const interval = minutes ?? (!at ? old?.minutes || undefined : undefined);
+  const days = input.days ?? (minutes === undefined ? old?.days : undefined);
+  return {
+    what: input.what ?? old?.what ?? "",
+    ...(time && { at: time }),
+    ...(interval !== undefined && { minutes: interval }),
+    ...(days?.length && { days }),
+  };
+}
 
 /** A form and the model get the same answer, beside the field that needs changing. */
 export function problem(r: Routine): [string, string] | undefined {
