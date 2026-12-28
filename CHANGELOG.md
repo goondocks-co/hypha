@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+## v0.25.2 — 2026-12-28
+
+[Full notes](docs/releases/v0.25.2.md)
+
+- `hypha-host hub install` and `hub update` give the hub its connection to Cloudflare's models. They left it out, which took
+  Talk with Hypha away until the hub updated itself.
+
 ## v0.25.1 — 2026-12-28
 
 [Full notes](docs/releases/v0.25.1.md)

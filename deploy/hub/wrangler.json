@@ -29,6 +29,9 @@
       "binding": "OAUTH_KV"
     }
   ],
+  "ai": {
+    "binding": "AI"
+  },
   "exports": {
     "Hub": {
       "type": "durable-object",

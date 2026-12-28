@@ -11,6 +11,7 @@ import { manifest, releasePattern, requireSingleModule } from "./hub-manifest";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 const hub = join(import.meta.dir, "..", "packages", "hub");
 const wrangler = dirname(Bun.resolveSync("wrangler/package.json", hub));
@@ -47,6 +48,16 @@ try {
   );
   const config = Bun.JSONC.parse(readFileSync(join(hub, "wrangler.jsonc"), "utf8"));
   const metadata = manifest(config, release, bundle);
+  // The commands and the installer deploy from a configuration of their own. What the hub is made of must be the same in
+  // both: a part left out there is taken away from every hub they touch.
+  const { $schema: _, main: __, vars: ___, ...parts } = config as Record<string, unknown>;
+  const { main, no_bundle, find_additional_modules, ...carried } = JSON.parse(
+    readFileSync(join(hub, "..", "..", "deploy", "hub", "wrangler.json"), "utf8"),
+  ) as Record<string, unknown>;
+  if (!isDeepStrictEqual(carried, parts)) {
+    console.error("deploy/hub/wrangler.json does not have the parts of packages/hub/wrangler.jsonc.");
+    process.exit(1);
+  }
   writeFileSync(join(hub, "dist", "hub.bundle"), bundle);
   writeFileSync(join(hub, "dist", "hub.json"), JSON.stringify(metadata) + "\n");
 } finally {
