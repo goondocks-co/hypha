@@ -42,12 +42,12 @@ export function empty(stage: string): void {
 
 /**
  * What a deploy of this Worker said: the version now serving, and its own address when it printed one. It prints the
- * Worker's settings too, and an address among those is not the Worker's.
+ * Worker's settings too, and an address among those is not the Worker's, which has a line to itself.
  */
 export function deployed(out: string, name: string): { version: string | null; url: string | null } {
   return {
     version: /Current Version ID:\s*([0-9a-f-]{36})/.exec(out)?.[1] ?? null,
-    url: new RegExp(`https://${name}\\.[a-z0-9-]+\\.workers\\.dev`).exec(out)?.[0] ?? null,
+    url: new RegExp(`^\\s*(https://${name}\\.[a-z0-9-]+\\.workers\\.dev)\\s*$`, "m").exec(out)?.[1] ?? null,
   };
 }
 

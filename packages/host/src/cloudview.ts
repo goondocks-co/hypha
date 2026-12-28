@@ -613,8 +613,9 @@ function cloudNew() {
           if (account && !account.say(d.account ? "" : "Choose the account it is for.")) return;
           if (!name.say(/^[a-z][a-z0-9-]{0,28}[a-z0-9]$/.test(d.name) ? "" : "2 to 30 lower-case letters, digits and hyphens, starting with a letter."))
             return;
-          const given = give.read();
-          if (given && projects.some()) cloudWork("setup", { ...d, ...given });
+          // Reading the sign-ins empties their fields: only once nothing else is missing.
+          const given = projects.some() && give.read();
+          if (given) cloudWork("setup", { ...d, ...given });
         },
         "go",
       ),
