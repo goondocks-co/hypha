@@ -174,9 +174,11 @@ export class Hub extends DurableObject<Env> {
       await this.finish(undefined);
     }
   }
+  /** A person's time zone in Slack. Throws when Slack does not say: a time saved without it would be another time. */
   private async zone(person: string) {
-    const info = await this.read("users.info", { user: person }).catch(() => null);
-    return (info?.user as { tz?: string } | undefined)?.tz;
+    const info = await this.read("users.info", { user: person });
+    if (!info.ok) throw new Error(`users.info: ${String(info.error)}`);
+    return (info.user as { tz?: string } | undefined)?.tz;
   }
   /** What that agent does here, as an agent of its person's. For as long as they have it on. */
   async asOwn(person: string, tool: string, args: unknown): Promise<Result<Record<string, unknown>>> {
