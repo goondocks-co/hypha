@@ -51,9 +51,8 @@ const SETUP_STYLE = `
 .setup ul{padding-left:1.25rem}
 .setup li+li{margin-top:.35rem}
 .setup .button{display:inline-block}
-.setup .table{overflow-x:auto}
 .setup table{width:100%;border-collapse:collapse;text-align:left}
-.setup th,.setup td{padding:.5rem .75rem .5rem 0;border-bottom:1px solid var(--line);vertical-align:top}
+.setup td{padding:.5rem .75rem .5rem 0;border-bottom:1px solid var(--line);vertical-align:top}
 .setup summary{cursor:pointer}
 .setup textarea{display:block;width:100%;padding:.75rem;border:1px solid var(--edge);border-radius:6px;background:var(--well);color:inherit;resize:vertical;font:13px/1.55 ui-monospace,monospace}
 `;
@@ -81,8 +80,8 @@ export async function hubPage(
   url: URL,
   of: { viewer: string; operators: string[]; update: string; model?: string | undefined },
 ): Promise<string> {
-  const setting = (name: string, value: string, what: string) =>
-    `<tr><td><code>${name}</code></td><td>${esc(value)}</td><td class="dim">${what}</td></tr>`;
+  const setting = (what: string, name: string, value: string) =>
+    `<tr><td>${what}<br><small><code>${name}</code></small></td><td>${esc(value)}</td></tr>`;
   const content = `<div class="setup">
 <h1>This hub</h1>
 <p class="dim"><strong>${esc(url.host)}</strong> runs Hypha ${esc(RELEASE)}.</p>
@@ -95,19 +94,19 @@ export async function hubPage(
 <section class="card">
   <h2>Settings</h2>
   <p>To change one, run <code>hypha-host hub set</code> with its name and value on a computer that is signed in to this hub’s Cloudflare account.</p>
-  <div class="table"><table><thead><tr><th>Setting</th><th>Now</th><th>What it is</th></tr></thead><tbody>
+  <table><tbody>
   ${[
     setting(
+      "Operators, who can take back anyone’s sign-ins and hear of updates",
       "OPERATORS",
-      of.operators.join(", ") || "nobody",
-      "Who may take back other people’s sign-ins, and is told of updates",
+      of.operators.join(", ") || "Nobody",
     ),
-    setting("AGENT_MODEL", of.model ?? "off", "The model of Talk with Hypha"),
-    setting("RETAIN_DAYS", env.RETAIN_DAYS || "90", "Days a finished task is kept"),
-    setting("CLOSE_AFTER_HOURS", env.CLOSE_AFTER_HOURS || "24", "Hours an unclaimed task waits"),
-    setting("SLASH_COMMAND", env.SLASH_COMMAND || "/hypha", "The command in Slack"),
+    setting("Model of Talk with Hypha", "AGENT_MODEL", of.model ?? "Off"),
+    setting("A finished task is kept for", "RETAIN_DAYS", `${env.RETAIN_DAYS || 90} days`),
+    setting("A task that nobody takes is closed after", "CLOSE_AFTER_HOURS", `${env.CLOSE_AFTER_HOURS || 24} hours`),
+    setting("Command in Slack", "SLASH_COMMAND", env.SLASH_COMMAND || "/hypha"),
   ].join("")}
-  </tbody></table></div>
+  </tbody></table>
 </section>
 <section class="card">
   <h2>Slack app</h2>
