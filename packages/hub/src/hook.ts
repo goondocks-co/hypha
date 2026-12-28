@@ -180,6 +180,10 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
     const r = await hub.setWake(m[2]!, agent, f("url") ?? null, f("key") ?? null);
     return r.ok ? text(r.woken ? "on" : "off") : refused(r);
   }
+  if (route === "ends") {
+    const r = await hub.signInEnds(m[2]!, agent, f("day") ?? "", Number(f("left")));
+    return r.ok ? text("told") : refused(r);
+  }
   if (route === "renew") {
     // Keeps a task a session holds while the session works: its hook calls this, as a host's own loop calls renew.
     const r = await call("renew", { agent, task_id: f("task") ?? "", epoch: Number(f("epoch")) }, f("session"));

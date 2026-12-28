@@ -67,10 +67,19 @@ describe("what hooks call", () => {
   });
 
   it("is for the signed-in owner of the name only", async () => {
-    const { ann, bob } = await world();
+    const { ann, bob, ws } = await world();
     await ann.post("/hook/declare", { agent: "lead-app", kind: "session" });
     expect((await bob.get("/hook/inbox?agent=lead-app")).status).toBe(403);
     expect((await bob.post("/hook/declare", { agent: "lead-app" })).status).toBe(403);
+    // Nor can another person have its owner told that a sign-in ends. Told again, it is still one message.
+    const ends = { agent: "lead-app", day: "2027-01-27", left: "30" };
+    expect((await bob.post("/hook/ends", ends)).status).toBe(403);
+    for (let i = 0; i < 2; i++) expect(await (await ann.post("/hook/ends", ends)).text()).toBe("told");
+    expect(
+      await runInDurableObject(env.HUB.getByName(ws), (_, state) =>
+        state.storage.sql.exec("SELECT id FROM slack_posts").toArray(),
+      ),
+    ).toEqual([{ id: "ends:lead-app:2027-01-27:30" }]);
     expect((await SELF.fetch("https://hub.example.test/hook/inbox?agent=lead-app")).status).toBe(401);
     expect(
       (

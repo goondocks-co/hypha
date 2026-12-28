@@ -623,6 +623,17 @@ export async function answer(c: Ctx, send: Send, id: string, channel: string, th
   });
 }
 
+/** Tell a person that Claude Code's sign-in on their cloud machine ends, or has. */
+export async function signInEnds(c: Ctx, send: Send, person: string, machine: string, day: string, left: number) {
+  const on = new Date(day).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "long" });
+  const text = `${
+    left > 0
+      ? `Claude Code's sign-in on your cloud machine \`${machine}\` ends on ${on}, in ${left} day${left === 1 ? "" : "s"}.`
+      : `Claude Code's sign-in on your cloud machine \`${machine}\` has ended, and work there fails until it has a new one.`
+  } To give it one, run \`hypha-host cloud signin claude\` on the computer you set it up from.`;
+  await post(c, send, `ends:${machine}:${day}:${left}`, { channel: person, text }, { ends: machine });
+}
+
 function rememberDM(c: Ctx, person: string, channel: string): void {
   if (/^[UW][A-Z0-9]+$/.test(person) && DM.test(channel)) {
     c.sql.exec(

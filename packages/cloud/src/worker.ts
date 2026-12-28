@@ -20,6 +20,8 @@ interface Env {
   CLAUDE_TOKEN?: string;
   ANTHROPIC_API_KEY?: string;
   GITHUB_TOKEN?: string;
+  /** The day the long-lived token ends, as 2027-01-27. */
+  CLAUDE_ENDS?: string;
 }
 
 /** What Cloudflare's container of a Durable Object can do that its published types do not all have yet. */
@@ -60,8 +62,13 @@ const LIVES = 15 * MINUTE;
 /** With nothing at work for this long, the machine is saved and stopped. */
 const IDLE = 3 * MINUTE;
 const PREPARING = 45 * MINUTE;
+const DAY = 24 * 60 * MINUTE;
+/** Cloudflare throws a saved machine away 30 days after it was last started. */
+const KEEPS = 25 * DAY;
+/** How many days before a sign-in ends its person is told, and once more when it has. */
+const WARN = [30, 7, 0];
 /** How old the programs and projects on it may get before they are brought up to date, which is done when its work is over. */
-const FRESH = 24 * 60 * MINUTE;
+const FRESH = DAY;
 
 /** Puts the real sign-ins on what the machine sends, each for its own place only. */
 export class SignIn extends WorkerEntrypoint<Env, { id: string }> {
@@ -284,7 +291,7 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
 
   /** Looks at the machine while it is on. */
   override async alarm(): Promise<void> {
-    if (!this.box.running) return;
+    if (!this.box.running) return this.asleep();
     const now = Date.now(),
       since = await this.kept<number>("preparing");
     if (since) {
@@ -309,6 +316,37 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
     await this.box.destroy();
     // Called while it was being saved: whatever it was called for still waits.
     if (((await this.kept<number>("wanted")) ?? 0) > now) await this.start();
+    else await this.rest();
+  }
+  /** The warning that is due that a sign-in ends, else the next to come. */
+  private async warning(now: number): Promise<{ left: number; at: number } | undefined> {
+    const day = this.env.ANTHROPIC_API_KEY ? undefined : this.env.CLAUDE_ENDS,
+      told = await this.kept<{ day: string; left: number }>("told");
+    if (!day) return;
+    const open = WARN.filter((left) => told?.day !== day || left < told.left).map((left) => ({
+      left,
+      at: Date.parse(day) - left * DAY,
+    }));
+    return open.findLast((w) => w.at <= now) ?? open[0];
+  }
+  /** Off, with nothing to do before the next warning, or before what was saved would be thrown away. */
+  private async rest(soonest = 0): Promise<void> {
+    if (this.box.running) return;
+    const kept = await this.kept<number>("savedAt"),
+      next = Math.min((await this.warning(Date.now()))?.at ?? Infinity, (kept ?? Infinity) + KEEPS);
+    if (Number.isFinite(next)) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + soonest));
+  }
+  private async asleep(): Promise<void> {
+    const now = Date.now(),
+      due = await this.warning(now),
+      day = this.env.CLAUDE_ENDS!;
+    // Started for this alone, it brings itself up to date, is saved again and goes off.
+    if (now >= ((await this.kept<number>("savedAt")) ?? Infinity) + KEEPS) return this.start();
+    if (!due || due.at > now) return this.rest();
+    const left = Math.max(0, Math.ceil((Date.parse(day) - now) / DAY));
+    const r = await this.hook("ends", { day, left: String(left) }).catch(() => null);
+    if (r?.ok) await this.keep("told", { day, left: due.left });
+    await this.rest(r?.ok ? 0 : DAY);
   }
   private async prepareEnded(code: number): Promise<void> {
     const failed = (await this.run("cat /run/hypha-failed 2>/dev/null")).out.split("\n").filter(Boolean);
@@ -327,12 +365,15 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
   }
   private async save(): Promise<void> {
     await this.keep("saved", await this.box.snapshotContainer({}));
+    await this.keep("savedAt", Date.now());
   }
   async stop(): Promise<void> {
+    if (this.box.running) {
+      await this.stopHost();
+      await this.box.destroy();
+    }
     await this.ctx.storage.deleteAlarm();
-    if (!this.box.running) return;
-    await this.stopHost();
-    await this.box.destroy();
+    await this.rest();
   }
 
   async hubToken(): Promise<string | undefined> {
@@ -373,21 +414,25 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
       body: JSON.stringify(body),
     });
   }
+  private async hook(what: string, fields: Record<string, string>): Promise<Response> {
+    return fetch(`${this.env.HUB}/hook/${what}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${await this.hubToken()}` },
+      body: new URLSearchParams({ agent: this.env.NAME, ...fields }),
+    });
+  }
   /** Tell the hub where to call. It must have heard from this machine's host first. */
   async called(url: string): Promise<{ ok: boolean; says: string }> {
     const link = await this.kept<Link>("link");
     if (!link) return { ok: false, says: "not signed in to the hub" };
-    const r = await fetch(`${this.env.HUB}/hook/wake`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${link.token}` },
-      body: new URLSearchParams({ agent: this.env.NAME, url, key: link.key }),
-    });
+    const r = await this.hook("wake", { url, key: link.key });
     return { ok: r.ok, says: (await r.text()).slice(0, 300) };
   }
   async projects(list: string[]): Promise<void> {
     await this.keep("projects", list);
   }
   async state() {
+    await this.rest(); // a sign-in may have been changed since
     const all = Object.fromEntries(await this.ctx.storage.list());
     return {
       on: this.box.running,
