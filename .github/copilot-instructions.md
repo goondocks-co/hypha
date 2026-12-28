@@ -19,3 +19,7 @@ Don't ask for more tests, don't report missing coverage, and leave out cases tha
 The suite is kept small on purpose. Do say so when a change adds tests of wording, of internals or of a single finding.
 
 What a change must hold to is in [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+Compare changes to Slack actions, commands, defaults, and access rules against the corresponding
+guide in `docs/`. Check any documentation rationale in the PR description. Report the specific
+outdated instruction and what a reader would experience, even if the PR edits another guide.

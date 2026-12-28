@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-const origin = "https://hypha.build";
+export const origin = "https://hypha.build";
 const repo = "https://github.com/goondocks-co/hypha";
 export const guides = [
   {
@@ -38,17 +38,20 @@ export const headingId = (label: string) =>
     .replace(/[^a-z0-9 -]/g, "")
     .replaceAll(" ", "-");
 
-/** The h2 and h3 ids a guide's page carries, from the same markdown the page is built from. */
-export function headingsIn(source: string): string[] {
-  const ids: string[] = [];
-  Bun.markdown.html(source, { tables: true }).replace(/<h([23])>(.*?)<\/h\1>/g, (_, _level, label) => {
-    ids.push(headingId(label));
-    return "";
-  });
-  return ids;
+// The implementation reference lives on GitHub. Render it locally so an unpublished change can be reviewed.
+export function pages(preview: boolean) {
+  return preview
+    ? [
+        ...guides,
+        {
+          slug: "implementation",
+          title: "Implementation reference",
+          description: "Hypha protocol and storage details.",
+        },
+      ]
+    : guides;
 }
 
-// The site build runs this file. A test imports the guide list and the heading ids, and must not build.
 if (import.meta.main) build(process.argv[2]);
 
 function build(tag: string | undefined) {
@@ -69,7 +72,8 @@ function build(tag: string | undefined) {
     write(file, readFileSync(file, "utf8").replace("<!-- header -->", header()).replace("<!-- footer -->", footer));
   }
 
-  for (const { slug, title, description } of guides) {
+  const published = pages(preview);
+  for (const { slug, title, description } of published) {
     const path = `docs/${slug}.md`;
     const source = preview
       ? readFileSync(`../${path}`, "utf8")
@@ -81,8 +85,9 @@ function build(tag: string | undefined) {
     const body = Bun.markdown
       .html(source, { tables: true })
       .replace(/href="([a-z]+)\.md(#[^"]*)?"/g, (link, name, hash = "") =>
-        guides.some((g) => g.slug === name) ? `href="/${name}/${hash}"` : link,
+        published.some((g) => g.slug === name) ? `href="/${name}/${hash}"` : link,
       )
+      .replaceAll('href="implementation.md"', `href="${repo}/blob/${ref}/docs/implementation.md"`)
       .replaceAll('href="../CONTRIBUTING.md"', `href="${repo}/blob/${ref}/CONTRIBUTING.md"`)
       .replace(/<h([23])>(.*?)<\/h\1>/g, (_, level, label) => {
         const id = headingId(label);

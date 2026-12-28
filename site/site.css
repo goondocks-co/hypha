@@ -472,22 +472,8 @@ nav [aria-current],
 .docs p {
   color: var(--ink);
 }
-
-.install .button {
-  display: inline-block;
-}
-.install ol {
-  max-width: 72ch;
-  padding-left: 1.4rem;
-}
-.install li {
-  margin: 0.75rem 0;
-}
-.install summary {
-  cursor: pointer;
-  color: var(--mint);
-}
-.install .prompt {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.docs blockquote {
+  border-left: 3px solid var(--mint);
+  margin: 1.5rem 0;
+  padding-left: 1.25rem;
 }

@@ -1,0 +1,40 @@
+name: Documentation
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version-file: package.json }
+      - name: Build and check the proposed guides
+        run: sh site/build.sh --preview
+      - name: Check documentation impact
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # Checkout gives us the proposed merge. Its first parent is the base branch.
+          git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          if ! grep -Eq '^(packages/[^/]+/src/|packages/(codex|plugin)/(commands|skills|hooks)/|packages/hub/wrangler\.jsonc$|deploy/hub/(deploy\.mjs|release\.js|installer\.mjs|wrangler\.json)$|install(\.sh|\.ps1)?$)' "$RUNNER_TEMP/changed"; then
+            exit 0
+          fi
+          if grep -Eq '^docs/(setup|using|design|safety|implementation)\.md$' "$RUNNER_TEMP/changed"; then
+            exit 0
+          fi
+          if ! grep -Eiq '^Docs:[[:blank:]]+[^[:space:]]' <<< "$PR_BODY"; then
+            echo "::error::Update the affected guide or add a 'Docs: <reason>' line to the PR description explaining why the guides still apply."
+            exit 1
+          fi
