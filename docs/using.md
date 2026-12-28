@@ -95,9 +95,10 @@ receipt."
 
 - **Answer** in the task thread or under **Waiting on you** on Home. When there's no
   open question, ordinary replies stay between people.
-- **Stop** on the card asks for confirmation. [Anyone who can see the task](safety.md#who-can-see-or-stop-a-task)
-  can use `/hypha cancel T-41`. Replying with just `stop` or `cancel` in the thread
-  stops the whole job.
+- **Stop** on the card asks for confirmation. To stop the whole job, reply with
+  just `stop` or `cancel` in the thread. This works for guests too.
+  [Anyone who can see the task](safety.md#who-can-see-or-stop-a-task) can also
+  use `/hypha cancel T-41` if Slack allows them to use slash commands.
 - **Open pull request** takes you to the review when one is available. If the work
   was for you, choose **Ask for changes** to continue in the same thread. A successful
   follow-up can add commits to the same pull request. Using a teammate's host again

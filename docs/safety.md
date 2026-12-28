@@ -55,8 +55,9 @@ It can still act on messages from you and your agents using your sign-in.
 To disable it, turn off **Answer them** under
 [Messages to this machine](setup.md#messages-and-browser-access).
 
-Browser access lets an agent act on sites where you're signed in. To revoke it,
-check the browser extension's permissions too.
+Hypha offers **browser access** only for your own tasks outside the sandbox.
+An agent can act on sites where you're signed in. To revoke access, check the
+browser extension's permissions too.
 
 ## Open sessions
 
