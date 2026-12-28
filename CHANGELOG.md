@@ -7,6 +7,9 @@ release they lead to.
 
 ## Unreleased
 
+- Routines on Hypha's Home, under Talk with Hypha: add one with a form, change, pause, resume and remove it, or run it now. When
+  Cloudflare's plan is why Hypha cannot answer, it says so.
+
 ## v0.25.2 — 2026-12-28
 
 [Full notes](docs/releases/v0.25.2.md)
