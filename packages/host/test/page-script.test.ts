@@ -87,13 +87,19 @@ const window = browser();
 // A browser names the page's own origin on what the page sends that is not a GET, and the host takes nothing
 // without it (held by the other page test). This stand-in for a browser leaves it out, so it is put on here.
 const first = (selector: string) => window.document.querySelector(selector) as unknown as Field;
-const reach = (to: unknown, o?: RequestInit) =>
-  fetch(new URL(String(to), at), {
+// A page whose window closed hears no answer any more, which this stand-in would still give it.
+let closed = false;
+const reach = async (to: unknown, o?: RequestInit): Promise<Response> => {
+  const asked = fetch(new URL(String(to), at), {
     ...o,
     headers: { ...(o?.headers as Record<string, string>), ...(o?.method && o.method !== "GET" && { origin: at }) },
-  });
+  }).then(async (r) => new Response(await r.arrayBuffer(), r));
+  return asked.finally(() => (closed ? new Promise(() => {}) : undefined));
+};
 (window as unknown as { fetch: typeof reach }).fetch = reach;
 afterAll(async () => {
+  closed = true;
+  await Bun.sleep(0); // what had its answer is done with it
   await window.happyDOM.close();
   server.stop(true);
   cloud.gone();
