@@ -94,6 +94,7 @@ const usage = `hypha-host <command>
   update --auto on|off             whether the program moves to a newer release by itself, once a day (it does unless turned off)
   wake <agent> [--off]             give Hypha the address that starts a cloud agent of yours, or take it away
   hub install|update|status|…      put a hub in your own Cloudflare account and keep it on this release (hypha-host hub --help)
+  cloud install|status|projects|…  a machine in your own Cloudflare account, for when none of yours is on (hypha-host cloud --help)
   session <what> --harness <name>  what a harness's plugin calls for a session of yours: join, status, its hooks
   --version                        which Hypha this is`;
 if (!cmd || cmd === "-h" || cmd === "--help") {
@@ -106,6 +107,8 @@ if (cmd === "--version" || cmd === "-v") {
 }
 // A hub of one's own, in one's own Cloudflare account (hubtool.ts). It needs no settings of this host's.
 if (cmd === "hub") process.exit(await (await import("./hubtool")).main(rest));
+// A machine of one's own there, which Hypha turns on when it is needed (cloudtool.ts).
+if (cmd === "cloud") process.exit(await (await import("./cloudtool")).main(rest));
 // What a command started to keep the program current (auto.ts). Before the settings are loaded: it reads the
 // two it needs by itself, and a settings file this program cannot use must not stop the program being kept
 // current, which may be what mends it. Nobody reads what it says: what it did is written down, and shown by

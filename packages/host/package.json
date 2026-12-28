@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.15.0",
+    "@hypha/cloud": "workspace:*",
     "@hypha/hub": "workspace:*",
     "@hypha/protocol": "workspace:*",
     "@hypha/ui": "workspace:*",

@@ -380,7 +380,10 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
       prepared: (all.prepared as Prepared | undefined) ?? null,
       trouble: (all.trouble as string | undefined) ?? null,
       projects: (all.projects as string[] | undefined) ?? [],
-      signIns: { claude: !!(this.env.CLAUDE_TOKEN || this.env.ANTHROPIC_API_KEY), github: !!this.env.GITHUB_TOKEN },
+      signIns: {
+        claude: this.env.ANTHROPIC_API_KEY ? "key" : this.env.CLAUDE_TOKEN ? "subscription" : null,
+        github: !!this.env.GITHUB_TOKEN,
+      },
     };
   }
   async log(): Promise<string> {

@@ -3,7 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./worker": "./src/worker.ts"
+    "./source": {
+      "types": "./src/source.d.ts",
+      "default": "./src/worker.ts"
+    }
   },
   "scripts": {
     "check": "tsc --noEmit -p ."
