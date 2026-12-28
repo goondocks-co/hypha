@@ -860,6 +860,21 @@ const partOf = (names: Set<string>) => (a: people.Agent) => {
 };
 
 const HOME_LIST = 15;
+const ROUTINES_PER_PAGE = 3;
+
+function repeats(r: own.Routine) {
+  if (r.minutes) return r.minutes === 1 ? "Every minute" : `Every ${r.minutes} minutes`;
+  const days = own.weekdays.filter((_, i) => r.days?.includes(i));
+  const on =
+    !days.length || days.length === 7
+      ? "Every day"
+      : days.join() === "Mon,Tue,Wed,Thu,Fri"
+        ? "Weekdays"
+        : days.join() === "Sun,Sat"
+          ? "Weekends"
+          : days.join(", ");
+  return `${on} at ${r.at?.replace(/^0(?=\d:)/, "")}`;
+}
 const listed = (lines: string[], none: string) =>
   lines.length
     ? `${lines.slice(0, HOME_LIST).join("\n")}${lines.length > HOME_LIST ? `\nand ${lines.length - HOME_LIST} more` : ""}`
@@ -937,7 +952,7 @@ export function homeView(
       elements: [{ type: "mrkdwn", text: [opens(t), where(t)].filter(Boolean).join(" · ") }],
     });
   }
-  if (waiting.length > HOME_LIST) blocks.push(section(`and ${waiting.length - HOME_LIST} more`));
+  let afterWaiting = blocks.length;
 
   const work = open.filter(
     (t) =>
@@ -967,6 +982,7 @@ export function homeView(
     if (release && older(newest, release)) newest = release;
   }
   if (newest !== RELEASE) {
+    afterWaiting++;
     blocks.unshift(
       section(
         `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${newest}\`. Check the hub’s /updates page. For a manual update, run \`hypha-host update\`, then \`hypha-host hub update\`.`,
@@ -1060,6 +1076,46 @@ export function homeView(
           : [press("Turn on", "own-on", "own", "primary")],
       },
     );
+    if (isOn) {
+      const list = own.routines(c, person);
+      const page = Number(first(c, "SELECT routine_page FROM slack_home WHERE person = ?", person)?.routine_page ?? 0);
+      const start = Math.min(page, Math.max(0, Math.ceil(list.length / ROUTINES_PER_PAGE) - 1)) * ROUTINES_PER_PAGE;
+      const end = Math.min(start + ROUTINES_PER_PAGE, list.length);
+      blocks.push(
+        section(
+          !list.length
+            ? "A routine tells Hypha what to do and when, like checking your tasks every morning."
+            : list.length > ROUTINES_PER_PAGE
+              ? `*Your routines* · ${start + 1}–${end} of ${list.length}`
+              : "*Your routines*",
+        ),
+      );
+      for (const r of list.slice(start, end)) {
+        const words = r.what.replace(/\s+/g, " ").trim();
+        const preview = words.length > 140 ? words.slice(0, 139).replace(/[\uD800-\uDBFF]$/, "") + "…" : words;
+        const status = r.paused ? "Paused" : r.due ? `Next ${when(r.due)}` : "Finding the next time";
+        blocks.push(section(`${escape(preview)}\n${repeats(r)} · ${status}`), {
+          type: "actions",
+          elements: [
+            press("Change", "routine-edit", r.id),
+            r.paused ? press("Resume", "routine-resume", r.id) : press("Pause", "routine-pause", r.id),
+            ...(!r.paused ? [press("Run now", "routine-run", r.id)] : []),
+            {
+              ...press("Remove", "routine-remove", r.id),
+              ...sure("Remove this routine?", cut(escape(preview), 300), "Remove", "Keep it"),
+            },
+          ],
+        });
+      }
+      blocks.push({
+        type: "actions",
+        elements: [
+          press("Add routine", "routine-add", "new"),
+          ...(start ? [press("Previous routines", "routine-back", String(start / ROUTINES_PER_PAGE - 1))] : []),
+          ...(end < list.length ? [press("Next routines", "routine-next", String(end / ROUTINES_PER_PAGE))] : []),
+        ],
+      });
+    }
   }
 
   const ended = first(
@@ -1093,6 +1149,12 @@ export function homeView(
     type: "context",
     elements: [{ type: "mrkdwn", text: `As of ${when(c.now())}. Opening this tab again brings it up to date.` }],
   });
+  // Each waiting question takes three blocks. Leave room for the rest of Home and the count left out.
+  const shown = Math.min(waiting.length, HOME_LIST);
+  if (blocks.length > 100 || waiting.length > shown) {
+    const remove = Math.ceil(Math.max(0, blocks.length + 1 - 100) / 3);
+    blocks.splice(afterWaiting - remove * 3, remove * 3, section(`and ${waiting.length - shown + remove} more`));
+  }
   return { type: "home", blocks };
 }
 
@@ -1302,6 +1364,12 @@ export function onAction(c: Ctx, p: Press): boolean {
     user = p.user?.id;
   if (!user || !a?.value || !a.action_id) return false;
   handoffs.press(c, user, a.action_id, a.value, p.state);
+  if ((a.action_id === "routine-back" || a.action_id === "routine-next") && own.on(c, user)) {
+    if (/^\d{1,8}$/.test(a.value))
+      c.sql.exec("UPDATE slack_home SET routine_page = ? WHERE person = ?", Number(a.value), user);
+    stale(c, user);
+    return false;
+  }
   if (a.action_id === "own-on" || a.action_id === "own-off") {
     if (c.own) own.turn(c, user, a.action_id === "own-on" ? "on" : "off");
     stale(c, user);

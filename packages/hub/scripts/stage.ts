@@ -62,6 +62,11 @@ const own = model((last, role, talk) => {
   if (last.includes("this arrived for you in Hypha")) return `Done: ${last.match(/hypha\/t-\d+/)?.[0]}.`;
   const work = last.match(/have (\S+) do: ([\s\S]+)/);
   if (work) return ["start_work", { project: PROJECT, machine: work[1], brief: work[2] }];
+  if (last.includes("Your routine")) return "Ran the check.";
+  const pause = last.match(/Pause (R-\w+)/);
+  if (pause) return ["pause_routine", { id: pause[1] }];
+  if (last.includes("Check each weekday"))
+    return ["add_routine", { what: "Check my tasks.", at: "08:30", days: [1, 2, 3, 4, 5] }];
   if (last.includes("What did I say")) return `${talk.filter((m) => m.role === "user").length - 1} before this.`;
   return ["see_work", {}];
 });

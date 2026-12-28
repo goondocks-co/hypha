@@ -41,6 +41,12 @@ export function turn(c: Ctx, person: string, to: "on" | "off"): void {
   // What came for it before is not news any more, or is not for it.
   c.sql.exec("DELETE FROM inbox WHERE agent = ?", name);
   if (to === "off") {
+    // A form waiting for a retry must not bring back a routine if the person turns it on again.
+    c.sql.exec(
+      "UPDATE slack_inbox SET input = NULL WHERE input IS NOT NULL AND json_extract(input, '$.person') = ? AND json_extract(input, '$.save') IS NOT NULL",
+      person,
+    );
+    c.sql.exec("UPDATE slack_home SET routines = NULL, routine_page = 0 WHERE person = ?", person);
     // Its place in the list stays: the work it had started is still its person's.
     c.sql.exec("UPDATE agents SET wake_url = NULL, available = 0 WHERE name = ? AND owner = ?", name, person);
     return;
@@ -108,4 +114,43 @@ export function work(c: Ctx, person: string, b: Board) {
         parts: t.parts.map((p) => ({ id: p.id, state: p.state, ask: p.ask.slice(0, 100) })),
       })),
   };
+}
+
+export interface Routine {
+  what: string;
+  at?: string;
+  days?: number[];
+  minutes?: number;
+  paused?: boolean;
+}
+export const routineId = () => `R-${crypto.randomUUID().slice(0, 8)}`;
+export type Entry = Routine & { id: string; due: number | null };
+export type SaveRoutine = { action: "add" | "edit"; id: string; routine: Routine };
+export type RoutineChange =
+  | SaveRoutine
+  | { action: "pause" | "resume" | "remove"; id: string }
+  | { action: "run"; id: string; operation: string };
+export const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** A form and the model get the same answer, beside the field that needs changing. */
+export function problem(r: Routine): [string, string] | undefined {
+  if (!r.what?.trim() || r.what.length > 3000) return ["text", "Write what to do in up to 3,000 characters."];
+  if ((r.at === undefined) === (r.minutes === undefined))
+    return ["at", "Give either a time of day or an interval in minutes."];
+  if (r.at !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(r.at)) return ["at", "Use a 24-hour time like 08:30."];
+  if (
+    r.minutes !== undefined &&
+    (!Number.isSafeInteger(r.minutes) ||
+      r.minutes < 1 ||
+      !Number.isFinite(new Date(Date.now() + r.minutes * 60_000).getTime()))
+  )
+    return ["minutes", "Give a whole number of minutes, like 30."];
+  if (r.days?.length && !r.at) return ["days", "Clear the days to use an interval."];
+  if (r.days?.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) return ["days", "Give days as 0 to 6, from Sunday."];
+}
+
+/** The last list sent by this person's agent. Home and its forms never have to call it. */
+export function routines(c: Ctx, person: string): Entry[] {
+  const saved = first(c, "SELECT routines FROM slack_home WHERE person = ?", person);
+  return JSON.parse(String(saved?.routines ?? "[]"));
 }

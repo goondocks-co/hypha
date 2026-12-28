@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Ctx } from "../src/db";
 import * as conversations from "../src/conversations";
 import * as forms from "../src/forms";
+import * as own from "../src/own";
 import * as people from "../src/people";
 import * as slack from "../src/slack";
 import * as tasks from "../src/tasks";
@@ -311,6 +312,32 @@ describe("controls", () => {
       expect(await conversations.send(c, "U2", "theirs", { agent: "theirs", to: "mac", text: "Hi" })).toMatchObject({
         ok: false,
       });
+
+      // Even with the same feature on, somebody else's Home and edit form cannot show these words.
+      c.own = "model";
+      for (const person of ["U1", "U2"]) {
+        slack.onEvent(c, opened(person, person));
+        own.turn(c, person, "on");
+      }
+      const routines = Array.from({ length: 30 }, (_, i) => ({
+        id: `R-${i}`,
+        what: `Private check ${i}.`,
+        minutes: 30,
+        due: c.now() + 1800000,
+      }));
+      c.sql.exec("UPDATE slack_home SET routines = ? WHERE person = 'U1'", JSON.stringify(routines));
+      const seen = new Set<string>();
+      for (let page = 0; page < routines.length; page++) {
+        const { blocks } = slack.homeView(c, "U1");
+        expect(blocks.length).toBeLessThanOrEqual(100);
+        for (const b of buttons(blocks)) if (b.action_id === "routine-edit") seen.add(b.value);
+        const next = buttons(blocks).find((b) => b.action_id === "routine-next");
+        if (!next) break;
+        slack.onAction(c, { user: { id: "U1" }, actions: [next] });
+      }
+      expect([...seen]).toEqual(routines.map((r) => r.id));
+      expect(JSON.stringify(slack.homeView(c, "U2"))).not.toContain("Private check");
+      expect(forms.opens(c, "U2", "routine-edit", "R-0")).not.toHaveProperty("callback_id");
     }));
 
   it("offers a question's choices as buttons in the thread and on Home, and takes them away once it is answered", () =>

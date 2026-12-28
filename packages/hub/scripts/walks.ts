@@ -26,6 +26,7 @@ import {
   lines,
   machine,
   mention,
+  opens,
   posts,
   PROJECT,
   remote,
@@ -343,9 +344,52 @@ await check(
     const other = await b.call<"agents", any>("agents", {});
     expect(!JSON.stringify(other).includes(A.toLowerCase()), "somebody else sees it");
 
+    const button = (action: string) => until(action, () => buttons(homeOf(A)).find((b) => b.action_id === action));
+    const add = await opens("add routine", () => press("routine-add"));
+    const save = (view: any, text: string, minutes: string, at = "") =>
+      interact(A, {
+        type: "view_submission",
+        view: {
+          ...view,
+          state: {
+            values: {
+              text: { text: { value: text } },
+              minutes: { minutes: { value: minutes } },
+              at: { at: { value: at } },
+            },
+          },
+        },
+      });
+    expect(
+      (await save(add, "Check my machines.", "30", "08:30"))?.response_action === "errors",
+      "accepted two schedules",
+    );
+    await save(add, "Check my machines.", "30");
+    const edit = await button("routine-edit");
+    const change = await opens("change routine", () => click(A, edit, "view"));
+    expect(
+      change.blocks.some((b: any) => b.element?.initial_value === "30"),
+      "lost the interval",
+    );
+    await save(change, "Check for offline machines.", "30");
+    await until("the changed routine", () => JSON.stringify(homeOf(A)).includes("Check for offline machines."));
+    const now = slack.calls.length;
+    await press("routine-run");
+    await until("the immediate answer", () => heard(now).includes("Ran the check."), 15_000);
+    await say(`Pause ${edit.value}`, /^Asked/);
+    await button("routine-resume");
+    await say("Check each weekday", /^Asked/);
+    await until("both routines", () => buttons(homeOf(A)).filter((b) => b.action_id === "routine-edit").length === 2);
+    await press("routine-resume");
+    await until("both active", () => buttons(homeOf(A)).filter((b) => b.action_id === "routine-pause").length === 2);
     await say("What did I say?", /^[1-9]\d* before/);
     await press("own-clear");
     await say("What did I say?", /^0 before/);
+    await press("routine-remove");
+    await until(
+      "one routine left",
+      () => buttons(homeOf(A)).filter((b) => b.action_id === "routine-edit").length === 1,
+    );
     // Work it had started is still its person's when it is off, and then the hub tells them.
     await say("have laptop do: Play greet", /^Asked/);
     const started = slack.calls.length;

@@ -39,6 +39,15 @@ Slack time zone, or give Hypha an interval.
 > Every 30 minutes, check my tasks in acme/shop. Only message me if one is waiting
 > for a machine that's offline. Include the task number and the machine's name.
 
+On **Home**, under **Talk with Hypha**, press **Add routine**. Write what to do, then
+give a time like **08:30** and choose days (leave them blank for every day), or enter
+just the number of minutes between runs. Use **Next routines** to see more.
+
+Press **Change** to edit a routine or **Run now** to try it without moving its next run.
+**Pause** stops it until you press **Resume**. It skips missed runs. **Remove** asks
+you to confirm first.
+
+You can also ask "Pause my morning check" or "Resume my morning check."
 Ask "What routines do I have?" to check when each will run next. Try "Move my morning
 check to nine" or "Remove the half-hour check."
 
