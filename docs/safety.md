@@ -336,6 +336,12 @@ By running a host you trust:
   **Hand to Hypha** sends the hub the one message you chose, wherever you can read it. The hub keeps what you send in
   the form, and where that message is;
 - the model providers, whose services see the work;
+- Cloudflare's models, if you turn on **Talk with Hypha**. A model on Workers AI, in the account the hub runs in, is
+  sent what you write to Hypha, what was said before, and what Hypha looks up for it: tasks, sessions and machines
+  that you may see, and answers from your machines. The hub asks Cloudflare not to log these requests. What was said is stored beside the hub, apart from everyone else's, until you
+  clear it or turn it off, or an operator takes back all your sign-ins. That agent acts as an agent of yours, and only with what a tool of Hypha's gives it: it can start work on your own
+  machines and write to them and to your sessions. What it reads can steer it, so a task's result could make it start work you did not ask for.
+  You would see that task's card;
 - the sandbox: macOS Seatbelt or Linux bubblewrap and the kernel under it. A flaw in either is a way out;
 - yourself, when you lend a key, and for your own tasks, which run with your reach unless you tick "Sandbox
   my own tasks too" (on Windows no task can run in the sandbox).

@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+## v0.25.0 — 2026-12-28
+
+[Full notes](docs/releases/v0.25.0.md)
+
+- Talk with Hypha. Turn it on on Hypha's Home, and Hypha answers what you write to it: what is going on, what needs you, what a
+  machine of yours says. It has work started, and does things at the times you set. Off until you turn it on.
+
 ## v0.24.1 — 2026-12-28
 
 [Full notes](docs/releases/v0.24.1.md)

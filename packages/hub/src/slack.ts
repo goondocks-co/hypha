@@ -13,6 +13,7 @@ import * as conversations from "./conversations";
 import * as directory from "./directory";
 import * as leads from "./leads";
 import * as messages from "./messages";
+import * as own from "./own";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
 import { seen } from "./retention";
@@ -102,19 +103,19 @@ const press = (label: string, action_id: string, value: string, style?: "primary
   value,
   ...(style && { style }),
 });
-/** Slack itself asks "sure?" before it tells the hub of this press. */
+/** Slack itself asks "sure?" before it tells the hub of such a press. */
+const sure = (title: string, what: string, yes: string, no: string) => {
+  const plain = (text: string) => ({ type: "plain_text", text });
+  return { confirm: { title: plain(title), text: plain(what), confirm: plain(yes), deny: plain(no), style: "danger" } };
+};
 const stopButton = (t: Task) => ({
   ...press("Stop", "stop", t.id, "danger"),
-  confirm: {
-    title: { type: "plain_text", text: `Stop ${t.id}?` },
-    text: {
-      type: "plain_text",
-      text: "Its agent gets a minute to wrap up. Every task opened under it stops too.",
-    },
-    confirm: { type: "plain_text", text: "Stop it" },
-    deny: { type: "plain_text", text: "Leave it running" },
-    style: "danger",
-  },
+  ...sure(
+    `Stop ${t.id}?`,
+    "Its agent gets a minute to wrap up. Every task opened under it stops too.",
+    "Stop it",
+    "Leave it running",
+  ),
 });
 const choose = (about: string, choices: string[]) => ({
   type: "actions",
@@ -998,6 +999,44 @@ export function homeView(
     ...(machines.length > HOME_LIST ? [section(`and ${machines.length - HOME_LIST} more`)] : []),
   );
 
+  if (c.own) {
+    const isOn = own.on(c, person);
+    blocks.push(
+      { type: "divider" },
+      header("Talk with Hypha"),
+      section(
+        isOn
+          ? "*On.* Write to Hypha under *Messages*, in your own words. It tells you what is going on, has work started on your machines, and does things at the times you set."
+          : `*Off.* A message to Hypha opens a task. Turn this on, and it is answered: ask what is going on, have work started, or be told something every morning. A model on Cloudflare (\`${c.own.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said is kept until you clear it.`,
+      ),
+      {
+        type: "actions",
+        elements: isOn
+          ? [
+              {
+                ...press("Clear what was said", "own-clear", "own"),
+                ...sure(
+                  "Clear what was said?",
+                  "Hypha forgets your conversation. Your routines stay, and so do the messages in Slack.",
+                  "Clear it",
+                  "Keep it",
+                ),
+              },
+              {
+                ...press("Turn off", "own-off", "own"),
+                ...sure(
+                  "Turn it off?",
+                  "Hypha forgets your conversation and your routines. Work that is under way goes on.",
+                  "Turn it off",
+                  "Leave it on",
+                ),
+              },
+            ]
+          : [press("Turn on", "own-on", "own", "primary")],
+      },
+    );
+  }
+
   const ended = first(
     c,
     "SELECT at, actor, data FROM events WHERE type = 'signins_ended' AND task_id IS NULL AND json_extract(data, '$.person') = ? AND at > ? ORDER BY id DESC LIMIT 1",
@@ -1085,7 +1124,7 @@ const threadTask = (c: Ctx, channel: string, threadTs: string): Task | undefined
   return waiting ? tasks.get(c, String(waiting.id)) : tasks.current(c, String(th.context_id));
 };
 
-const plainWords = (c: Ctx, s: string) => typed(s, (person) => people.nameOf(c, person));
+export const plainWords = (c: Ctx, s: string) => typed(s, (person) => people.nameOf(c, person));
 const requestText = (c: Ctx, ev: Record<string, any>) =>
   plainWords(c, String(ev.text ?? "").replace(/<@[A-Z0-9]+>/g, "")).trim();
 const destination = (text: string) => text.match(/^([a-z][a-z0-9-]{1,39})\s*([:,])\s+([\s\S]+)$/i);
@@ -1105,6 +1144,7 @@ export function onEvent(
   people.sawPerson(c, ev.user);
   if ((ev.channel_type === "im" || ev.type === "app_home_opened") && typeof ev.channel === "string")
     rememberDM(c, ev.user, ev.channel);
+  if (own.takes(c, ev)) return; // Hypha's own agent has it (hub.ts)
 
   if (ev.type === "app_home_opened") {
     // Opening the tab is what asks for it: from now on this person's Home is kept up to date.
@@ -1237,6 +1277,11 @@ export function onAction(c: Ctx, p: Press): boolean {
     user = p.user?.id;
   if (!user || !a?.value || !a.action_id) return false;
   handoffs.press(c, user, a.action_id, a.value, p.state);
+  if (a.action_id === "own-on" || a.action_id === "own-off") {
+    if (c.own) own.turn(c, user, a.action_id === "own-on" ? "on" : "off");
+    stale(c, user);
+    return false;
+  }
   if (a.action_id === "stop") return stopTask(c, user, tasks.get(c, a.value), `Stopped by <@${user}>.`).ok;
   const chosen = a.action_id.startsWith("choose-");
   if (a.action_id !== "approve" && a.action_id !== "decline" && !chosen) return false;
@@ -1275,7 +1320,10 @@ function unlinkOther(c: Ctx, by: string, person: string, label: string | undefin
       ? `Only an operator of this Hypha takes back someone else's sign-ins: ${operators.map((o) => `<@${o}>`).join(", ")}. \`/hypha unlink\` with no name takes back your own.`
       : "Nobody can take back someone else's sign-ins here: this Hypha names no operator. Whoever deployed the hub names them in its `OPERATORS` setting.";
   const n = people.revoke(c, person, label);
-  if (!label) pipeline.signOutAll(c, person);
+  if (!label) {
+    pipeline.signOutAll(c, person);
+    own.turn(c, person, "off");
+  }
   if (!n) {
     const theirs = people.signIns(c, person).map((s) => `\`${s.label}\``);
     return label && theirs.length

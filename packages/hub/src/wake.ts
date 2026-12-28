@@ -5,6 +5,9 @@
 import { first, rows, type Ctx } from "./db";
 import type { Result } from "@hypha/protocol";
 
+/** The address of Hypha's own agent (own.ts), which is in this Worker and not on the network. */
+export const OWN = "hypha:own";
+
 /** An agent is called at most this often, whatever arrives. Vendors count runs. */
 export const WAKE_GAP_MS = 60_000;
 
@@ -17,6 +20,10 @@ export const WAKE_AGAIN_MS = 5 * 60_000;
 /** A call the address takes and the agent does not come for is made this many times in all. Vendors count runs. */
 export const WAKE_TRIES = 3;
 
+/** What a call says. */
+export interface Call {
+  hypha: { agent: string; kind: unknown; task_id: unknown; do: string };
+}
 /** POST to an address with a key. Resolves to the HTTP status; throws when the address cannot be reached. */
 export type Post = (url: string, key: string, body: unknown) => Promise<number>;
 
@@ -79,7 +86,8 @@ function owed(c: Ctx) {
     since,
   );
   return [
-    ...fresh.map((r) => ({ r, due: Number(r.woken_at) + WAKE_GAP_MS })),
+    // The hub's own agent is called at once each time: no vendor counts its runs.
+    ...fresh.map((r) => ({ r, due: r.wake_url === OWN ? 0 : Number(r.woken_at) + WAKE_GAP_MS })),
     ...again
       .filter((r) => !fresh.some((f) => f.name === r.name))
       .map((r) => ({ r, due: Number(r.wake_due ?? Number(r.woken_at) + WAKE_AGAIN_MS) })),

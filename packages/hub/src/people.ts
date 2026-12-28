@@ -362,7 +362,7 @@ export function remember(c: Ctx, name: string, nextSession?: string) {
   );
 }
 
-function drop(c: Ctx, name: string): void {
+export function drop(c: Ctx, name: string): void {
   remember(c, name);
   c.sql.exec("DELETE FROM agents WHERE name = ?", name);
   c.sql.exec("DELETE FROM inbox WHERE agent = ?", name);

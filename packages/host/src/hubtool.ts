@@ -68,6 +68,11 @@ export const SETTINGS: Record<string, { takes: RegExp; says: string; unset: stri
   CLOSE_AFTER_HOURS: { takes: /^([1-9]\d?|[1-6]\d\d|7[01]\d|720)$/, says: "a number of hours, 1 to 720", unset: "24" },
   RETAIN_DAYS: { takes: /^([1-9]\d?|[1-6]\d\d|7[01]\d|720)$/, says: "a number of days, 1 to 720", unset: "90" },
   SLASH_COMMAND: { takes: /^\/[a-z0-9_-]{1,32}$/, says: "a command's name, such as /hypha2", unset: "/hypha" },
+  AGENT_MODEL: {
+    takes: /^(off|@cf\/[\w.-]+\/[\w.-]+)$/,
+    says: "the name of a model on Workers AI, such as @cf/openai/gpt-oss-120b, or off",
+    unset: "DeepSeek V4.1 Flash",
+  },
   AUTO_UPDATE: { takes: /^(on|off)$/, says: "on or off", unset: "on when configured" },
   OPERATORS: {
     takes: /^((T[A-Z0-9]+\.)?[UW][A-Z0-9]+)([\s,]+((T[A-Z0-9]+\.)?[UW][A-Z0-9]+))*$/,

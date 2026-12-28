@@ -4,6 +4,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [
     cloudflareTest({
+      remoteBindings: false, // no test asks a real model
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
         bindings: {

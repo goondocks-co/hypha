@@ -46,6 +46,7 @@ hooks also use a few plain HTTP routes of the hub's.
 The hub is hosted on Cloudflare and nowhere else: there is no self-hosted build, and no seams for another
 platform yet. Its own secrets (the Slack app's) are Cloudflare secrets. One Durable Object with SQLite
 storage per Slack workspace holds everything of that workspace's, and is the single writer for all of it.
+One object per person who turned it on holds Hypha's own agent and what was said to it ("Hypha's own agent").
 One more object holds machines waiting to be signed in by a code that nobody has approved yet, since a machine
 asks for a code before anyone knows which workspace it belongs to. What signing in through a browser keeps
 (OAuth clients, grants, hashed tokens) is in a KV store. A deployment holds one Slack app's bot token, so in
@@ -405,7 +406,7 @@ its answer is the reply the person sees.
 ### What a person says
 
 - **A mention** outside a thread opens a task. So does a new message sent to the app itself, and
-  that work is personal. `@Hypha studio: run the slow tests` names who it is for.
+  that work is personal. When the person has turned on Hypha's own agent, that agent gets the message instead. `@Hypha studio: run the slow tests` names who it is for.
 - **A reply** in a task's thread answers the question it is waiting on, if there is one; the one word `stop`
   or `cancel` stops the task, waiting or not. With no question waiting, anything else is people talking to each
   other, which no agent sees.
@@ -1033,6 +1034,25 @@ through, or is turned away for now, is made again each minute until two hours af
 routine takes without the agent turning up within five minutes is made again, three times in all, and then the
 Home tab says it was called and did not come. So the agent needs no second routine on a schedule: the hub is its
 own fallback.
+
+## Hypha's own agent
+
+The ledger plans nothing. A person who wants to talk about their work, and not only see it, turns on an agent of Hypha's own.
+It is an always-on agent that lives beside the ledger: one object per person, with a small model of Cloudflare's, its
+conversation and its routines.
+
+- **It is a client of the hub.** The hub lists it as an agent of its person's (kind `standing`, seen by nobody else) and it calls the same
+  tools as any other, so the hub's rules decide what it may see and do. The hub goes on without it.
+- **It does no work itself.** It starts tasks on the person's machines, writes to machines and sessions, and reads the
+  board. It has no tool to approve, answer, stop or merge.
+- **It runs only when called**: by its person's message, by a routine's time, or by the hub when something arrives, the way a
+  cloud agent is woken.
+- **Nothing asked is lost.** A message is stored before a model is called, and so is where the answer goes. When the
+  object stops in the middle, its alarm starts it again and it goes on. An answer that takes over 90 seconds is given up, and it says so.
+- **What was said** goes to the model again with each request, so the older part is kept as a summary.
+
+It uses Cloudflare's Agents SDK and the Pi harness inside it, whose interface is still marked experimental. Both are
+used in `bot.ts` only.
 
 ## Sessions and the plugins
 

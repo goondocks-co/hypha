@@ -10,6 +10,10 @@ declare namespace Cloudflare {
     SLACK_API?: string;
     /** The slash command's name in this deployment, when it is not `/hypha`. */
     SLASH_COMMAND?: string;
+    /** The model Hypha's own agent answers with, when it is not the one in own.ts; `off` when nobody here may have it. */
+    AGENT_MODEL?: string;
+    /** A stand-in for those models, for trying things out (scripts/stage.ts). */
+    AI_API?: string;
     /** The operators: Slack member IDs, separated by commas or spaces. They may take back anyone's sign-ins. */
     OPERATORS?: string;
     HYPHA_ACCOUNT_ID?: string;

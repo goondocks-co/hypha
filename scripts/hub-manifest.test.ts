@@ -31,6 +31,7 @@ test("the dry-run bundle, header and signed metadata agree", () => {
     migration: "v1",
     bindings: { HUB: "Hub", LINKS: "Links", OAUTH_KV: "kv_namespace" },
     objects: Object.keys(config.exports),
+    ai: true,
     rollbackFrom: expect.any(Array),
   });
 });
