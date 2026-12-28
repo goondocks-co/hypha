@@ -104,11 +104,15 @@ export async function learn(c: Ctx, read: Read, workspace: string, channel: stri
   await learnMembers(c, read, channel);
   await learnPerson(c, read, workspace, person);
 }
+/** In an organisation of several workspaces a person's home may be another one: they are of this one when Slack lists it. */
+const ofWorkspace = (user: Record<string, any>, workspace: string): boolean =>
+  user.team_id === workspace ||
+  (Array.isArray(user.enterprise_user?.teams) && user.enterprise_user.teams.includes(workspace));
 /** Slack says this person is an admin or an owner of the workspace. Asked each time: it opens the hub's own page. */
 export async function isAdmin(read: Read, workspace: string, person: string): Promise<boolean> {
   const r = await read("users.info", { user: person }).catch(() => ({ ok: false }) as Record<string, any>);
   const u = r.ok ? (r.user as Record<string, any> | undefined) : undefined;
-  return !!u && !u.deleted && u.team_id === workspace && (u.is_admin === true || u.is_owner === true);
+  return !!u && !u.deleted && ofWorkspace(u, workspace) && (u.is_admin === true || u.is_owner === true);
 }
 
 /** What kind of person this is, and what they are called. */
@@ -119,10 +123,8 @@ export async function learnPerson(c: Ctx, read: Read, workspace: string, person:
     const user = r.ok ? (r.user as Record<string, any> | undefined) : undefined;
     if (user) {
       // Anything that is not plainly a person of this workspace is outside it: someone from another organisation in
-      // a shared channel, a removed account, a bot. In an organisation of several workspaces a person's home may be
-      // another one; they are of this workspace when Slack lists it among theirs.
-      const theirs = [user.team_id, ...(Array.isArray(user.enterprise_user?.teams) ? user.enterprise_user.teams : [])];
-      const outside = !!user.deleted || !!user.is_bot || !!user.is_stranger || !theirs.includes(workspace);
+      // a shared channel, a removed account, a bot.
+      const outside = !!user.deleted || !!user.is_bot || !!user.is_stranger || !ofWorkspace(user, workspace);
       const kind: Kind = outside ? "outside" : user.is_restricted || user.is_ultra_restricted ? "guest" : "member";
       c.sql.exec(
         "INSERT INTO slack_users (person, kind, read_at) VALUES (?, ?, ?) ON CONFLICT (person) DO UPDATE SET kind = excluded.kind, read_at = excluded.read_at",

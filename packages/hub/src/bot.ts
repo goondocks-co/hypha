@@ -88,6 +88,7 @@ export function next(r: Routine, zone: string, now: number): number {
 
 const TABLES = `
   CREATE TABLE IF NOT EXISTS owed (op TEXT PRIMARY KEY, channel TEXT NOT NULL, thread TEXT, tries INTEGER NOT NULL DEFAULT 0);
+  -- due: when it runs next. NULL until that is worked out, and 0 while it is paused, which is no time to any release.
   CREATE TABLE IF NOT EXISTS routines (id TEXT PRIMARY KEY, routine TEXT NOT NULL, due INTEGER);
 `;
 
@@ -149,12 +150,7 @@ export class Bot extends DurableObject<Env> {
     this.sql.exec(TABLES);
     // What it still owes from before it stopped, and routines that have no next time yet.
     for (const r of this.sql.exec("SELECT op FROM owed").toArray()) ctx.waitUntil(this.deliver(String(r.op)));
-    if (
-      this.sql
-        .exec("SELECT 1 FROM routines WHERE due IS NULL AND NOT coalesce(json_extract(routine, '$.paused'), 0)")
-        .toArray().length
-    )
-      ctx.waitUntil(this.arm());
+    if (this.sql.exec("SELECT 1 FROM routines WHERE due IS NULL").toArray().length) ctx.waitUntil(this.arm());
   }
 
   private get who() {
@@ -178,7 +174,7 @@ export class Bot extends DurableObject<Env> {
   private async setZone(zone?: string) {
     if (zone && zone !== (await this.zone())) {
       await this.ctx.storage.put("zone", zone);
-      this.sql.exec("UPDATE routines SET due = NULL WHERE json_extract(routine, '$.at') IS NOT NULL");
+      this.sql.exec("UPDATE routines SET due = NULL WHERE json_extract(routine, '$.at') IS NOT NULL AND due IS NOT 0");
       await this.arm();
     }
   }
@@ -240,7 +236,6 @@ export class Bot extends DurableObject<Env> {
     const zone = await this.zone();
     for (const r of this.sql.exec("SELECT id, routine FROM routines WHERE due IS NULL").toArray()) {
       const routine = JSON.parse(String(r.routine)) as Routine;
-      if (routine.paused) continue;
       const id = String(r.id),
         due = next(routine, zone, Date.now());
       await this.scheduler.set(new Date(due), "routine", { id, due });
@@ -419,8 +414,9 @@ export class Bot extends DurableObject<Env> {
     else if (action === "pause" || action === "resume") {
       if (!old || !!old.paused === (action === "pause")) return "Already set.";
       this.sql.exec(
-        "UPDATE routines SET routine = ?, due = NULL WHERE id = ?",
+        "UPDATE routines SET routine = ?, due = ? WHERE id = ?",
         JSON.stringify({ ...old, paused: action === "pause" }),
+        action === "pause" ? 0 : null,
         id,
       );
     } else if ("routine" in change) {
@@ -435,7 +431,7 @@ export class Bot extends DurableObject<Env> {
           old?.minutes === input.minutes &&
           JSON.stringify(old?.days) === JSON.stringify(input.days);
         this.sql.exec(
-          "UPDATE routines SET routine = ?, due = CASE WHEN ? AND due > ? THEN due END WHERE id = ?",
+          "UPDATE routines SET routine = ?, due = CASE WHEN due = 0 OR (? AND due > ?) THEN due END WHERE id = ?",
           saved,
           Number(sameTime),
           Date.now(),

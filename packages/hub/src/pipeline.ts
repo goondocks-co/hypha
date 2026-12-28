@@ -21,7 +21,7 @@ import * as people from "./people";
 import * as pools from "./pools";
 import { RELEASE, older, said } from "./release";
 import * as routing from "./routing";
-import { hubPage } from "./setup";
+import { hubPage, recordInUse } from "./setup";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
 
@@ -830,6 +830,7 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
         403,
         [done],
       );
+    await recordInUse(env);
     return new Response(null, {
       status: 302,
       headers: new Headers([

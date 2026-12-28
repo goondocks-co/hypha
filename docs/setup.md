@@ -203,7 +203,7 @@ whether to turn it on.
 
 ### The hub's own page
 
-Until Slack is connected, `<hub>/setup` walks whoever opens it through connecting Slack. From then on it
+Until someone uses the hub from Slack, `<hub>/setup` walks whoever opens it through connecting Slack. From then on it
 shows the hub's updates, settings and Slack app manifest, and asks you to sign in with Slack.
 It opens for the hub's operators and for admins and owners of the Slack workspace. Operators
 also find it on Hypha's Home, under **This hub**. It changes nothing and shows no secret. Can't sign in there?

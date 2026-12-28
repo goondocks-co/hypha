@@ -4,7 +4,7 @@ import { identity, route } from "./oauth";
 import { sha256 } from "./people";
 import { web } from "./pipeline";
 import { RELEASE } from "./release";
-import { connected, hasSlack, recordInUse, recordSlackVerification, setup } from "./setup";
+import { hasSlack, inUse, recordInUse, recordSlackVerification, setup } from "./setup";
 import { fromSlack, renamed } from "./slack";
 
 export { Bot } from "./bot";
@@ -25,7 +25,7 @@ export default {
     }
     // Its release too: what `hypha-host hub status` and `hub update` read to know what is deployed.
     if (url.pathname === "/health") return Response.json({ ok: true, release: RELEASE });
-    if (req.method === "GET" && url.pathname === "/setup" && !(await connected(env))) return setup(env, url);
+    if (req.method === "GET" && url.pathname === "/setup" && !(await inUse(env))) return setup(env, url);
     if (req.method === "GET" && url.pathname === "/") {
       if (!hasSlack(env)) return setup(env, url);
       return new Response(null, { status: 302, headers: { location: "/pipeline", "cache-control": "no-store" } });
@@ -45,14 +45,15 @@ export default {
           ctx.waitUntil(recordSlackVerification(env, url));
           return new Response(e.challenge);
         }
+        ctx.waitUntil(recordInUse(env));
         if (e.type === "event_callback" && e.team_id) {
           const { event_id, event, api_app_id, team_id } = e;
           if (typeof event_id !== "string" || !event_id) return new Response("", { status: 400 });
           await env.HUB.getByName(team_id).slackEvent({ event_id, event, api_app_id, team_id }, false, url.origin);
-          if (event?.type === "app_home_opened") ctx.waitUntil(recordInUse(env));
         }
         return new Response("");
       }
+      ctx.waitUntil(recordInUse(env));
       const form = new URLSearchParams(body);
       if (url.pathname === "/slack/interactive") {
         const p = JSON.parse(form.get("payload") ?? "{}");
