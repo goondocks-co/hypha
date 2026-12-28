@@ -52,7 +52,9 @@ export function headingsIn(source: string): string[] {
 if (import.meta.main) build(process.argv[2]);
 
 function build(tag: string | undefined) {
-  if (!tag || !/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error("Expected a stable release tag");
+  const preview = tag === "--preview";
+  if (!tag || (!preview && !/^v\d+\.\d+\.\d+$/.test(tag))) throw new Error("Expected a stable release tag");
+  const ref = preview ? "main" : tag;
   const header = (current = "") => `<header id="top">
     <a class="brand" href="/"><img src="/icon.svg" alt="">Hypha</a>
     <nav aria-label="Main">
@@ -60,7 +62,7 @@ function build(tag: string | undefined) {
       <a href="${repo}">GitHub ↗</a>
     </nav>
   </header>`;
-  const footer = `<footer><a href="#top">Back to top ↑</a><span><a href="${repo}/blob/${tag}/LICENSE">Apache 2.0</a> · <a href="${repo}/issues">Feedback</a></span></footer>`;
+  const footer = `<footer><a href="#top">Back to top ↑</a><span><a href="${repo}/blob/${ref}/LICENSE">Apache 2.0</a> · <a href="${repo}/issues">Feedback</a></span></footer>`;
   const write = (file: string, body: string) => writeFileSync(`_site/${file}`, body.trim() + "\n");
 
   for (const file of ["index.html", "404.html"]) {
@@ -68,14 +70,20 @@ function build(tag: string | undefined) {
   }
 
   for (const { slug, title, description } of guides) {
-    const source = execFileSync("git", ["show", `${tag}:docs/${slug}.md`], { encoding: "utf8" });
+    const path = `docs/${slug}.md`;
+    const source = preview
+      ? readFileSync(`../${path}`, "utf8")
+      : execFileSync("git", ["show", `${tag}:${path}`], { encoding: "utf8" });
+    const version = preview
+      ? '<strong class="version">Local preview</strong>'
+      : `<a class="version" href="${repo}/blob/${tag}/${path}">${tag} · Source ↗</a>`;
     const contents: string[] = [];
     const body = Bun.markdown
       .html(source, { tables: true })
       .replace(/href="([a-z]+)\.md(#[^"]*)?"/g, (link, name, hash = "") =>
         guides.some((g) => g.slug === name) ? `href="/${name}/${hash}"` : link,
       )
-      .replaceAll('href="../CONTRIBUTING.md"', `href="${repo}/blob/${tag}/CONTRIBUTING.md"`)
+      .replaceAll('href="../CONTRIBUTING.md"', `href="${repo}/blob/${ref}/CONTRIBUTING.md"`)
       .replace(/<h([23])>(.*?)<\/h\1>/g, (_, level, label) => {
         const id = headingId(label);
         contents.push(`<a class="h${level}" href="#${id}">${label}</a>`);
@@ -96,7 +104,7 @@ function build(tag: string | undefined) {
 ${header(slug)}
 <main>
   <aside>
-    <a class="version" href="${repo}/blob/${tag}/docs/${slug}.md">${tag} · Source ↗</a>
+    ${version}
     <div class="contents">${contents.join("")}</div>
     <details><summary>On this page</summary>${contents.join("")}</details>
   </aside>
@@ -125,7 +133,7 @@ ${routes.map((route) => `<url><loc>${origin}${route}</loc></url>`).join("\n")}
 
 > Hypha coordinates coding agents in Slack. Each person can turn on Talk with Hypha for direct messages, routines and starting tasks on their machines. Channel mentions open tasks. Agents can split work, compare notes and hand work over. The workspace runs the hub in its own Cloudflare account. Apache 2.0.
 
-## Guides for ${tag}
+## Guides for ${preview ? "local preview" : tag}
 
 ${guides.map((g) => `- [${g.title}](${origin}/${g.slug}/): ${g.description}`).join("\n")}
 - [Talk with Hypha and keep routines](${origin}/using/#talk-with-hypha)

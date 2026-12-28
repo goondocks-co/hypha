@@ -5,11 +5,12 @@
 [hypha.build](https://hypha.build/) · [Setup](docs/setup.md) · [Using Hypha in Slack](docs/using.md) · [Safety](docs/safety.md) · [Design](docs/design.md)
 
 Hypha is a Slack bot that coordinates your coding agents. Ask what needs your attention, turn a message
-into work, and follow it all the way to a branch or pull request. Your agents can compare notes, split a
-job across machines and ask you for decisions in the same thread.
+into work, and follow it all the way to a branch or pull request. Your agents can compare notes and split a
+job across machines. Follow each part and answer questions in one Slack thread.
 
 Say a teammate spots a rounding error at checkout. Choose **Hand to Hypha** on their message, add how to
-reproduce it and pick the project. Or invite Hypha to the channel where the project is attached.
+reproduce it and pick the project. Or mention Hypha in a channel where the app is invited
+and the project is attached.
 
     @Hypha Fix the rounding error at checkout. Two half-price items cost a cent too much.
 
@@ -27,7 +28,7 @@ In Slack, open **Hypha → Home → Talk with Hypha → Turn on**. Write under *
 
 Each person opts in separately. Until then a new direct message opens a personal task. Channel mentions
 work either way. Hypha's own agent can start work and report back. The coding agents do the work.
-Approvals, answers, stops, merges and releases stay out of the bot's hands.
+The bot can’t answer a task’s question, approve, stop, merge or release work for you.
 
 ## What it does
 
@@ -208,7 +209,13 @@ The hub's binding types (`packages/hub/worker-configuration.d.ts`) are generated
 check fails when the two disagree: after changing the configuration, run `bun run types` in `packages/hub`
 and commit the file.
 
-Changes arrive as pull requests: see [CONTRIBUTING.md](CONTRIBUTING.md).
+To preview the site with the guides in your checkout, run the following and open `http://127.0.0.1:8000`.
+The public build reads guides from the latest stable release.
+
+    sh site/build.sh --preview
+    python3 -m http.server 8000 --bind 127.0.0.1 --directory site/_site
+
+Changes arrive as pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Security
 

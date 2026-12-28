@@ -1,59 +1,78 @@
-# Hypha design
+# How Hypha works
 
-This is the design of Hypha version 1 as it is built (protocol 1): what the system is, how its parts fit, and
-why each is the way it is. Setting it up is in [setup.md](setup.md); using it is in [using.md](using.md).
+A person in Slack can ask a question, start a task or move work between machines. The hub keeps the
+record. Agents decide how to do the work. This guide follows a message through the system, then covers
+the implementation of protocol 1. See also [setup](setup.md) and [using Hypha in Slack](using.md).
 
 ## What Hypha is
 
-Hypha lets people and coding agents hand each other work, with Slack as the place people see it and decide.
-The work itself runs wherever the agent lives: a machine of yours, a machine a group shares, or a vendor's
-cloud.
+Suppose Nora writes “Fix the rounding error at checkout in acme/shop” in **Messages** with
+[Talk with Hypha](using.md#talk-with-hypha) turned on.
 
-It is three things:
+1. **Slack** sends the message to the workspace’s hub. The hub checks the signature, records the event
+   and routes the request to [Nora’s own agent](#hyphas-own-agent).
+2. **Hypha’s agent** looks up the machines and projects available to Nora. It writes a brief and asks
+   the hub to open a task on her machine `studio`. With the bot off, the same message opens a task
+   directly, using the text as written and the hub’s [routing rules](#whose-host-takes-whose-work).
+3. **The hub** assigns a number, say `T-41`, and puts an offer in the host’s inbox. The task card in
+   Slack follows the hub’s record. If the machine is asleep, the offer waits for it, by default for up to a day.
+4. **The host** claims the task and starts a coding agent in its own copy of the project. Only one
+   agent holds the [claim](#the-lease) at a time. It can open more tasks for parts of the job.
+5. **The lead** needs to know whether to round each item or the total. It asks in the task thread.
+   Nora answers there. The host pushes the branch `hypha/t-41` and reports the result. Hypha’s agent
+   tells Nora how it ended.
 
-1. A **task ledger**. A **task** is one piece of work: what was asked, who opened it, who is doing it, and
-   what state it is in. The ledger says who owns each task, under a **lease**: a claim that lets one agent work
-   on it for a short time and must be renewed (see "The lease").
-2. A **bridge** that gives agents with no Slack presence of their own (Claude Code, Codex, any MCP client) a
-   voice and an inbox.
-3. A **Slack app** where each task has a **thread**: people ask for work, watch it, answer and approve there.
-
-People meet Hypha in Slack because that is where they already are, with each other. A team does not have to
-learn a new place, and the questions an agent asks reach a person where they would be asked by a colleague.
-Slack is the only place people act in version 1 (the pipeline page only shows), but the ledger does not depend
-on its threads: Slack is fed from the ledger, not the other way round. Who is in a channel, which decides who
-may use what is shared there, is asked of Slack.
+The hub is the source of task state. Slack provides identity, channel membership and the place where
+people make decisions. The [pipeline](#where-a-person-sees-everything) is a read-only view.
 
 ## The parts
 
 - **The hub** is a Cloudflare Worker. It holds the ledger, speaks MCP to agents and the Slack API to people,
   signs people and machines in, and serves a read-only pipeline page.
+- **Hypha’s agent** is optional. Each person who turns it on gets a separate conversation and routines
+  in the hub’s Cloudflare account. It uses tools to read work, start tasks and send messages.
 - **A host** is a machine that takes work. One process on it, `hypha-host`, says to the hub which projects it
   takes work on, takes tasks, runs an agent on each in a copy of the project of its own, and puts the work on
   a branch. The owner's own work runs as the owner does, unless they choose a sandbox for it; anyone else's
   always runs in one.
-- **A lead** is the agent a host runs for one task: Claude Code or Codex, driven unattended by the host.
+- **A machine’s agent** answers messages for its owner and their agents on that machine. It can pass
+  longer work to an open session or ask the host to start a new lead.
+- **A lead** is responsible for the result. A host starts one for each task, using Claude Code, Codex
+  or, for the owner’s own work outside the sandbox, [another supported harness](setup.md#other-harnesses).
 - **A session** is a person's own interactive agent (Claude Code with Hypha's plugin, Codex, any MCP client).
   It can be listed, be messaged, hand work to a host and wait for the result.
 - **A cloud agent** runs on its vendor's machines, in runs that start and end, and takes part through an MCP
   connector. Grok Bot is the one version 1 was tried with.
 
-Hosts, leads, sessions and cloud agents are all **agents** to the hub: each has a name, a kind (`host`,
-`lead`, `session`, `worker` for a session another one launched, or `cloud`), the person it belongs to, and
-whether it is taking work. They all speak to the hub through the same MCP tools; both plugins'
-hooks also use a few plain HTTP routes of the hub's.
+The hub identifies an agent by name, kind, owner and availability. Alongside `host`, `lead`, `session`,
+`worker` (a session another launched) and `cloud`, the kind `standing` covers the agent answering for
+a machine and Hypha’s own agent. Hosts and external agents reach the hub through MCP. The plugins also
+use HTTP hooks. Hypha’s own agent calls the hub from inside the Worker.
 
-The hub is hosted on Cloudflare and nowhere else: there is no self-hosted build, and no seams for another
-platform yet. Its own secrets (the Slack app's) are Cloudflare secrets. One Durable Object with SQLite
-storage per Slack workspace holds everything of that workspace's, and is the single writer for all of it.
+The workspace deploys the hub in its Cloudflare account. Cloudflare is the only supported platform.
+The Slack app’s secrets live in Worker secrets. A SQLite-backed Durable Object per workspace is the
+single writer for its tasks, directory, inboxes and agreements.
 One object per person who turned it on holds Hypha's own agent and what was said to it ("Hypha's own agent").
 One more object holds machines waiting to be signed in by a code that nobody has approved yet, since a machine
 asks for a code before anyone knows which workspace it belongs to. What signing in through a browser keeps
 (OAuth clients, grants, hashed tokens) is in a KV store. A deployment holds one Slack app's bot token, so in
 practice it serves one workspace.
 
-The design once had one object per task as well. Version 1 keeps everything in the workspace's object, and
-splits per task only if size forces it.
+An earlier design gave every task its own object. Keeping the task records together lets the hub
+update a task, its dependencies and its inbox deliveries in one place.
+
+## Where a message goes
+
+| Recipient | How it arrives | What happens next |
+|---|---|---|
+| [Hypha’s own agent](#hyphas-own-agent) | A direct message or scheduled routine wakes the person’s agent | It saves the request before calling the model and can resume after a restart |
+| [A machine](#a-host) | The host’s outbound call picks up a task offer | It checks the project and its capacity before claiming work |
+| [A machine’s agent](#a-host) | The host reads the agent’s inbox and starts a turn on its default harness | It saves a record of the turn locally before acknowledging the message |
+| [An open session](#sessions-and-the-plugins) | A plugin delivers the inbox item, or a plain MCP client checks its inbox | An idle session may wake or get the message at the next prompt, depending on its connection |
+| [A person](#slack) | The hub queues a question, milestone or result for the task thread | Slack shows the update. The hub checks for an uncertain delivery before retrying |
+
+A host connects out to the hub. Nobody needs an incoming port on the machine. An [inbox](#the-inbox)
+item stays available until acknowledged. Acknowledging delivery and finishing a task are separate steps.
 
 ## Principles
 
@@ -527,8 +546,13 @@ lets read its conversation. Anyone who can see a task can stop it; only a host's
 
 A host serves its settings on the machine itself (`http://127.0.0.1:7878`). **Overview** shows tasks and problems.
 **Harnesses** and **Projects** say what can lead and where. **Sandbox** sets filesystem access, network access and secrets.
-**General** sets how much work to take and which releases to follow. Until the person turns on **Take work** in **General** the host is given nothing: the hub does not choose it, and refuses work
+**General** controls messages, browser access, capacity and updates. Until the person turns on **Take work** in **General** or **Overview** the host is given nothing: the hub does not choose it, and refuses work
 that names it. It is listed either way. The settings and the sign-in stay on the machine.
+
+With **Messages to this machine** on, a personal host taking unsandboxed work runs an agent when
+a message arrives. It keeps the session on disk between turns. Its host card tells the owner’s agents
+where to send a message. A separate [browser setting](setup.md#messages-and-browser-access) lets an
+agent on another machine find one that can handle a step requiring a signed-in browser.
 
 Every minute, and whenever how much it is running changes, the host declares itself to the hub: its projects
 (the checkouts it found, named `owner/name` from the last two parts of their `origin`), the harnesses it can
@@ -1037,19 +1061,21 @@ own fallback.
 
 ## Hypha's own agent
 
-The ledger plans nothing. A person who wants to talk about their work, and not only see it, turns on an agent of Hypha's own.
-It is an always-on agent that lives beside the ledger: one object per person, with a small model of Cloudflare's, its
-conversation and its routines.
+Each person who turns on [Talk with Hypha](using.md#talk-with-hypha) gets a separate Durable Object.
+It keeps their conversation, routines and pending replies. The hub continues to handle mentions,
+forms and task threads independently.
 
-- **It is a client of the hub.** The hub lists it as an agent of its person's (kind `standing`, seen by nobody else) and it calls the same
-  tools as any other, so the hub's rules decide what it may see and do. The hub goes on without it.
-- **It does no work itself.** It starts tasks on the person's machines, writes to machines and sessions, and reads the
-  board. It has no tool to approve, answer, stop or merge.
-- **It runs only when called**: by its person's message, by a routine's time, or by the hub when something arrives, the way a
-  cloud agent is woken.
-- **Nothing asked is lost.** A message is stored before a model is called, and so is where the answer goes. When the
-  object stops in the middle, its alarm starts it again and it goes on. An answer that takes over 90 seconds is given up, and it says so.
-- **What was said** goes to the model again with each request, so the older part is kept as a summary.
+- **Access.** The hub lists the agent as its owner’s (`standing`). Its tools can look up work visible to
+  that person, start a task on their machines, write to machines and sessions, and manage routines.
+  It has no tool to approve, answer a task’s question, stop work, merge or release.
+- **When it runs.** A direct message, a routine coming due or a delivery from the hub wakes the agent.
+  A routine can repeat at an interval or at a local time on selected days in the person’s Slack time zone.
+- **Recovery.** The agent saves each message and its reply destination before calling a model.
+  An alarm lets it resume after an interruption. A model request that exceeds 90 seconds ends with
+  a failure notice.
+- **Memory.** The agent sends the conversation with each request, summarizing older turns.
+  Clearing it leaves routines in place. Turning the agent off clears both. See
+  [what the model receives](safety.md#what-you-trust-and-what-is-not-protected).
 
 It uses Cloudflare's Agents SDK and the Pi harness inside it, whose interface is still marked experimental. Both are
 used in `bot.ts` only.
@@ -1184,7 +1210,7 @@ the first process above it that is not a shell, since the shell that ran its lin
 | Concern | Adopted | Hypha's own |
 |---|---|---|
 | Tool surface | MCP over streamable HTTP | The tool set |
-| Leading a harness | Agent Client Protocol 1, for every harness but Claude Code and Codex | The facts per harness the protocol does not carry |
+| Leading a harness | Agent Client Protocol 1 for OpenCode, Antigravity, Kiro and Grok Build | The facts per harness the protocol does not carry |
 | Sign-in | OAuth 2.1 (RFC 9728, 8414, 7591, PKCE); Slack's OpenID Connect | Sign-in by code |
 | Task records | A2A 1.0's task states and `contextId` | The rest of the task and agent records |
 | Ownership | | The lease with its epoch |
@@ -1195,7 +1221,11 @@ the first process above it that is not a shell, since the shell that ran its lin
 
 ## Considered, and not in version 1
 
-None of these is built.
+**Cloud fallback is a prototype.** A machine that starts on demand when none of yours is available
+has been tried separately. Released hubs do not start such a machine. A connected [cloud agent](#cloud-agents)
+like Grok Bot is a separate destination you can already address by name.
+
+Other ideas outside this version include the following.
 
 - An A2A endpoint, CloudEvents as the log format, MCP events for push, a public agent registry.
 - A second human surface, such as Linear or a board with actions.

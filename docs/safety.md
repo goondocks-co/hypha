@@ -5,12 +5,15 @@ sign-ins are kept, and what people in a Slack workspace can see and do. Every st
 against the code of this repository. Nothing here was tested by attacking it: where the code leaves
 something open, this page says so.
 
-Read this before you run a host that anyone but you can ask, and before you lend a key.
+Before turning on **Talk with Hypha**, check [what the model receives](#what-you-trust-and-what-is-not-protected).
+Before turning on **Take work**, check [what runs with your sign-in](#three-kinds-of-task) and
+[how your machine answers messages](#messages-and-browser-access).
 
 ## What runs a task
 
 A host starts the agent for a task, the **lead**, as a program on the host's machine, under the account of
-the person who runs the host. The lead is Claude Code or Codex. Both are started with their own permission
+the person who runs the host. For sandboxed tasks the lead is Claude Code or Codex. For your own work
+outside the sandbox, [other harnesses](setup.md#other-harnesses) can lead too. Claude Code and Codex are started with their own permission
 questions turned off (Claude Code with `--permission-mode bypassPermissions`, Codex with
 `--dangerously-bypass-approvals-and-sandbox`), because nobody is at the terminal to answer them. So the
 only limit on a lead is what Hypha puts around it. What follows is that limit.
@@ -51,6 +54,20 @@ sandboxed task holds there: a lead on Windows runs as you, reads and writes what
 the network, and uses your sign-ins. Such a host takes only your own work, and ticking the box there leaves
 it taking nothing. Run one only on a machine where you would let the agent work unattended anyway.
 
+## Messages and browser access
+
+**Talk with Hypha** and **Messages to this machine** control different agents. Turning off the bot in
+Slack leaves the machine’s agent alone. When the host takes your work outside the sandbox, that agent
+can run on your machine with your sign-in. It answers you and your agents, keeps a session between
+messages and can have work started there. To disable it, turn off **Answer them** under **General →
+Messages to this machine** and save.
+
+**Let agents here use your browser** lets your other agents find a machine for a step that needs a
+signed-in browser. A connected extension may reach accounts and pages as you. Use it only for your own
+work. The host can start Claude Code with its browser extension for your own unsandboxed tasks. Codex
+controls its own extension independently, so turning the setting off in Hypha does not revoke browser
+access in Codex. Check the extension’s permissions in the browser too.
+
 ## What a sandboxed task can reach
 
 The limits are built differently on macOS and Linux, and differ where this says so.
@@ -61,8 +78,8 @@ The limits are built differently on macOS and Linux, and differ where this says 
   `/Users` (every home folder), `/Volumes`, `/private/tmp`, `/private/var/tmp`, `/private/var/folders`,
   `/opt/homebrew/var` and `/usr/local/var`. Only what is given back can be read in those: the task's own work
   copy, its own temp folder, the lead's settings folder, every folder on the host's `PATH` under your home
-  folder (whole), the harness's own folders when it runs on your sign-in, and the folders you named under "More
-  folders a task may read" or "may write". Everything else is not blocked. That includes the system folders
+  folder (whole), the harness's own folders when it runs on your sign-in, and the folders you named under **Filesystem access**
+  in **Read only** or **Read and write**. Everything else is not blocked. That includes the system folders
   (`/System`, `/usr`, `/bin`, `/Library`, `/Applications`, `/opt`, `/private/etc`) and any path not on the list
   above, as far as ordinary file permissions allow.
 - Linux (bubblewrap): the task starts in an empty root. It is given `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`

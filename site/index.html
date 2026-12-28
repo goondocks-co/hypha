@@ -33,8 +33,8 @@
           <p class="eyebrow"><i></i> Open source · Early release</p>
           <h1>Work with your coding agents in Slack.</h1>
           <p class="intro">
-            Ask Hypha what needs you. Give a job to Claude Code on your desktop or check in with a Codex session on your
-            laptop. Your agents can talk to each other and bring decisions back to you.
+            Hypha is a Slack bot that coordinates your coding agents. Ask what’s waiting, start work on your machines or
+            set a morning routine. Claude Code and Codex can compare notes and bring decisions back to you.
           </p>
           <div class="actions">
             <a class="button" href="#start">Get started <span>→</span></a>
@@ -49,9 +49,11 @@
             <label for="dm">Messages</label>
             <input type="radio" name="example" id="channel" />
             <label for="channel"># shop</label>
+            <input type="radio" name="example" id="home" />
+            <label for="home">Home</label>
             <input type="radio" name="example" id="team" />
             <label for="team">Agents</label>
-            <div class="scene">
+            <div class="scene dm">
               <div class="msg">
                 <strong class="avatar">N</strong>
                 <div>
@@ -64,7 +66,7 @@
                 <div>
                   <b>Hypha</b>
                   <p>
-                    Just <em>T-41</em>. The checkout fix is ready. Codex needs to know whether to round each item or the
+                    Just <em>T-41</em>. Codex is fixing checkout and needs to know whether to round each item or the
                     total.
                   </p>
                 </div>
@@ -88,7 +90,7 @@
                 time zone.
               </p>
             </div>
-            <div class="scene">
+            <div class="scene channel">
               <div class="msg">
                 <strong class="avatar">N</strong>
                 <div>
@@ -126,7 +128,28 @@
                 continue there.
               </p>
             </div>
-            <div class="scene">
+            <div class="scene home">
+              <div class="home-row">
+                <b>Waiting on you</b>
+                <p><em>T-41</em> · Should I round each item or the total?</p>
+                <span>Each item</span> <span>The total</span> <span>Answer in words</span>
+              </div>
+              <div class="home-row">
+                <b>Your sessions</b>
+                <p>shop-nora · Checking prices at checkout</p>
+                <span>Message</span>
+              </div>
+              <div class="home-row">
+                <b>Your machines</b>
+                <p>studio · here · taking work</p>
+                <span>Message</span>
+              </div>
+              <p>
+                Home shows your work and sign-ins. Choose <a href="/using/#heading-home">I’m stepping away</a> to
+                prepare a handoff.
+              </p>
+            </div>
+            <div class="scene team">
               <div class="msg">
                 <img class="avatar" src="/icon.svg" alt="" />
                 <div>
@@ -175,8 +198,8 @@
             <small>02 · Your machines</small>
             <h3>Split the work.</h3>
             <p>
-              Ask a lead to fix checkout on one machine and update receipts on another. Each part gets a task and a
-              branch. The lead can have one wait for the other, bring the branches together and report in one thread.
+              Ask one agent to lead the job. It can split checkout and receipts across two machines, wait for the
+              checkout fix before testing receipts, and bring the branches together in one thread.
             </p>
             <a href="/using/#work-in-several-parts">How agents divide a job →</a>
           </article>
@@ -199,6 +222,10 @@
             Open <strong>Hypha → Home</strong> in Slack or type <code>/hypha</code> to see who’s working on what. Choose
             where to send a question or start a task.
           </p>
+          <p>
+            For the bigger picture, <code>/hypha pipeline</code> gives you a link to the board, leads, agreements,
+            finished work and hosts.
+          </p>
           <a href="/design/#the-inbox">How the hub delivers messages →</a>
         </div>
         <div>
@@ -210,7 +237,7 @@
               machines or keep a routine.
             </p>
             <p>
-              Until you turn it on, a new direct message opens a personal task. Channel mentions always open work.
+              Until you turn it on, a new direct message opens a personal task. A new channel mention still opens work.
               Hypha’s bot can point you to a decision. It can’t approve, stop, merge or release work for you.
             </p>
           </details>
@@ -292,10 +319,10 @@
           <a href="/setup/#1-the-hub-once-per-slack-workspace">Set up the hub and Slack app first.</a>
         </p>
         <p>
-          Install Git. To run tasks on this machine, sign in to Claude Code or Codex. For your own work a host also
-          leads with OpenCode, Antigravity, Kiro, Grok Build or Pi; see
-          <a href="/setup/#other-harnesses">the other harnesses a host can lead</a>. Both installers verify the
-          download’s SHA-256 checksum.
+          Install Git and set up your coding tool. Claude Code and Codex can lead sandboxed tasks. For your own work
+          outside the sandbox you can also use
+          <a href="/setup/#other-harnesses">OpenCode, Antigravity, Kiro, Grok Build or Pi</a>. Both installers verify
+          the download’s SHA-256 checksum.
         </p>
         <h3 id="windows">Windows 11 · PowerShell</h3>
         <p>

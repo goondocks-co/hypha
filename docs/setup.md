@@ -1,7 +1,18 @@
 # Setting Hypha up
 
-From nothing to a first finished task. Three parts, in this order: the hub (once per Slack workspace),
-a host (once per machine that takes work), and the sessions and other clients that take part.
+**New workspace?** [Install the hub and Slack app](#1-the-hub-once-per-slack-workspace) once.
+If your workspace already has Hypha, type `/hypha` in Slack. Ask whoever installed it for the hub
+address if you’re connecting a tool or machine.
+
+| What you want to do | Where to start |
+|---|---|
+| Ask what’s waiting or set a routine | [Turn on Talk with Hypha](#talk-with-hypha) in Slack |
+| Run a coding task on a machine you control | [Install a host](#2-a-host-once-per-machine-that-takes-work), then [try a task](#3-a-first-task) |
+| Reach a session you already have open | Connect [Claude Code](#claude-code), [Codex](#codex) or [another MCP client](#other-mcp-clients) |
+| Send tasks to a bot running on its provider’s machines | [Connect Grok Bot](#grok-bot) |
+
+You can talk to Hypha or connect a session without running a host service. To have Hypha’s own agent
+start coding work for you, link a machine and enable the project there.
 
 The steps come from what the people who built Hypha ran on their own macOS, Linux and Windows machines. On 27
 December 2026 one of them also followed the guide from a clean start for the hub, the Slack app, a host, a first
@@ -13,6 +24,10 @@ platform's documentation only.
 
 - **Hub**: the program in Cloudflare that holds the tasks and talks to Slack. Its address is `<hub>`
   (such as `https://hypha-hub.you.workers.dev`) and its domain name, without `https://`, is `<hub-domain>`.
+- **Hypha’s agent** answers your direct messages in Slack when you turn it on. It uses a model in the
+  hub’s Cloudflare account. It can start tasks and ask your machines questions.
+- **A machine’s agent** answers messages addressed to that machine. It runs on the machine using
+  your default coding tool. See [messages and browser access](#messages-and-browser-access).
 - **Host**: a machine that takes work, running the `hypha-host` command. It is called by a name, such as
   `studio`.
 - **Lead**: the agent a host starts for one task: Claude Code or Codex, or for your own work OpenCode,
@@ -28,17 +43,24 @@ platform's documentation only.
 
 ## What you need
 
+**For a new workspace**
+
 - **Cloudflare**: an account. The hub uses SQLite-backed Durable Objects and one KV namespace. Cloudflare
   offers both on its free Workers plan at the time of writing; check its current limits. The hub has not
   been run on a particular plan here.
 - **Slack**: a workspace where you may add an app. Slack's free plan allows 10 apps; the hub has not been
   run on a free workspace here.
+
+**For machines that take work**
+
 - **A machine for each host**: macOS, Linux or Windows, on an Intel or Arm processor. A Windows host does
   not sandbox tasks, so it takes only its owner's own work: see "On Windows" in part 2.
-- **Claude Code or Codex**, installed on each host and signed in for the host's owner's own work.
+- **A coding tool** such as Claude Code or Codex, installed and signed in. For your own tasks outside
+  the sandbox you can also use [five other harnesses](#other-harnesses).
 - **A model API key** from the provider, required for work that is not the owner's own: other people's tasks
-  and pools run on a key the host lends, never on the owner's sign-in. The owner's own sandboxed tasks use a
-  key lent for that harness too. The provider bills the key's owner. The owner can turn on **Sandbox my own tasks too**. A sandboxed
+  and pools run on a key the host lends, never on the owner's sign-in. A sandboxed task of your own uses
+  a lent key if one is available for that harness and project. The provider bills the key's owner.
+  The host owner can turn on **Sandbox my own tasks too**. A sandboxed
   task that uses the owner's sign-in reads all of the
   harness's own folders, and writes all of `~/.codex` with Codex; with Claude Code on macOS only its own
   sessions and the sign-in file in `~/.claude`, and all of `~/.claude` on Linux ([safety.md](safety.md) says
@@ -214,6 +236,19 @@ is removed from the Slack workspace, which is where Hypha learns who anyone is. 
 someone, nobody can take back another person's sign-ins. The hub keeps it the way it keeps the app's
 secrets, so setting it deploys nothing. `hypha-host hub set OPERATORS none` names nobody again. A hub that
 serves more than one workspace writes `T….U…`, the workspace's ID before the member's.
+
+### Talk with Hypha
+
+1. In Slack, open **Hypha → Home**. Under **Talk with Hypha**, press **Turn on**. Each person chooses
+   for themselves. The model shown there runs on Workers AI at the hub owner’s expense.
+2. Under **Messages**, ask “Which machines of mine are here?” You can ask this before linking one.
+3. Try “Every weekday at 8:30, tell me what needs an answer.” Ask “What routines do I have?” to check
+   the schedule. [Using Hypha in Slack](using.md#talk-with-hypha) explains how to change it or clear the conversation.
+
+**No switch on Home?** Ask the person running the hub to check its version and `AGENT_MODEL`.
+The hub needs Workers AI and the agent, and `AGENT_MODEL` must not be `off`. A hub that updated
+itself straight from 0.24.0 or earlier to 0.25.0 gets those parts on its next update.
+The rest of the Slack app works without them.
 
 ### Keeping the hub current
 
@@ -416,7 +451,8 @@ Open the page, `http://127.0.0.1:7878`. There:
   For `~/code/owner/project` name `~/code/owner` (or the checkout itself), not `~/code`;
 - click **Save changes**, then find your project by name. **Every project found** includes future checkouts.
   To limit this host, choose **Only the ones I pick**, find each project, click **Add** and save again;
-- leave the rest until you need it. "Reference" below lists every setting.
+- in **Harnesses**, choose a **Default harness** and save. [Reference](#reference-settings-files-and-variables)
+  lists every setting.
 
 `/hypha` in Slack now lists the machine, and the app's Home tab shows it under "Your machines". Both say
 beside a host which release of `hypha-host` it runs, as in `(host 0.11.1)`, and so does Hosts
@@ -496,12 +532,24 @@ Updating and removing are as below. An update moves the old file aside as `hypha
 that is running. Each is removed once nothing runs from it: by the next update, the next start of the host or
 the next session that starts. If the new file cannot be put in place, the old one is put back.
 
+### Messages and browser access
+
+Open **General** on the machine’s settings page. These two choices are independent.
+
+- **Messages to this machine** is on by default. When the host takes work, look for **Message**
+  beside it on Hypha’s Home and ask what projects it has. The machine’s agent runs on your sign-in
+  when a message arrives. You can choose a separate model under **Its model** or turn off **Answer them**.
+  A pool host or a machine that sandboxes your own tasks has no answering agent.
+- **Let agents here use your browser** starts off. If a step needs a page you’re signed in to, connect
+  your coding tool’s browser extension and enable this on the machine you want your agents to find.
+  Save changes and start a fresh session for it to advertise the capability. Hypha does not check the
+  extension. Read [what browser access allows](safety.md#messages-and-browser-access) first.
+
 ### Other harnesses
 
 A host leads your own work with five more harnesses. Four speak the Agent Client Protocol (ACP) themselves
 and are led over it. Pi does not, and is led on its own commands, as Claude Code and Codex are. There is
-nothing to install beside the harness and nothing to set: one the host finds is listed under **Lead** on its
-page and in its card, and leads when you choose it there. Under **Harnesses**, choose a model and,
+nothing to install beside the harness. Choose one under **Harnesses → Default harness**. Under **Harnesses**, choose a model and,
 where the harness offers it, the effort to use with that model.
 
 | Harness | Found when | Signed in is asked with | Reports | Take a session up yourself | Delete a session |
@@ -787,10 +835,11 @@ A card appears and its thread fills in as your host takes the task: what it is d
 has for you (answer in the thread; buttons appear when it asks for approval), and the result with the
 branch the work is on, or a note that nothing was committed. `/hypha cancel T-n` stops it.
 
-A message sent to the app itself works the same way, without a channel, unless you turned on [Talk with Hypha](using.md#talk-with-hypha): that work is yours alone, and Hypha
-picks only among your own hosts.
+For personal work, choose **Start work** on Home and keep the task to yourself. A new direct message
+also opens a personal task unless you turned on [Talk with Hypha](using.md#talk-with-hypha).
+With it on, try “What happened to my README task?”
 
-`/hypha pipeline` gives the address of Board for open work, Finished for the last seven days, and Hosts.
+`/hypha pipeline` gives you a link to Board, Leads, Agreements, Finished (the last seven days) and Hosts.
 
 ### Pull requests
 

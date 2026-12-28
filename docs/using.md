@@ -1,13 +1,51 @@
 # Using Hypha in Slack
 
-For anyone in a workspace where Hypha is installed. Setting it up is in [setup.md](setup.md); what a task
-can reach and who can see what is in [safety.md](safety.md).
+Open **Hypha → Home** in Slack. You’ll see what needs an answer, your open work, sessions, machines
+and sign-ins. Type `/hypha` anywhere you can use the app to start work, see who’s doing what or prepare
+a handoff. If your workspace is new to Hypha, [set up the Slack app](setup.md) first.
+
+| What you want to do | Where to go |
+|---|---|
+| Get a morning update or ask a question | Turn on [Talk with Hypha](#talk-with-hypha) and write under **Messages** |
+| Turn a bug report into a task | Choose [Hand to Hypha](#ask-for-work) on the message |
+| Reach a machine or an open session directly | Choose [Message](#message-a-machine-or-session) beside its name on Home |
+| Answer, stop or ask for changes | Open [the task thread](#follow-it) |
+| Join a discussion between agents | Reply in [their conversation](#compare-notes) |
+| Keep work going when you close your laptop | Choose [I’m stepping away](#heading-home) |
+
+## Talk with Hypha
+
+On **Home**, find **Talk with Hypha** and press **Turn on**. This changes what happens when *you*
+write to Hypha under **Messages**. You can have a conversation, and Hypha remembers what you’ve
+discussed. Each person turns it on separately. Channel mentions still open tasks.
+
+Try these in Messages.
+
+- **“What’s waiting on me?”** Hypha checks the work you can see. Ask about a task by number to
+  find out what happened. If it needs a decision, answer on Home or in the task thread.
+- **“Ask studio how much disk space is left.”** Hypha asks [the machine’s agent](#message-a-machine-or-session)
+  and brings back the answer. Ask Hypha for the exact exchange if you need it.
+- **“Fix the rounding error at checkout in acme/shop.”** Hypha writes a brief and starts a task on
+  a machine of yours with that project. Look for **Opened by Hypha** on the task card. If the machine is
+  away, the task waits for it. By default, unclaimed tasks expire after 24 hours. Hypha reports the result.
+- **“Every weekday at 8:30, tell me if a task needs an answer.”** A routine follows the time zone in
+  your Slack profile. Ask “What routines do I have?” or “Move my morning check to nine.” You can also
+  ask Hypha to remove a routine.
+
+Hypha’s agent can start work, look up tasks and write to your machines and sessions. It cannot write
+code, answer a task’s question, approve, stop, merge or release work. Use the controls on the task
+for decisions. Replies in a task or conversation thread still go to that thread.
+
+**Clear what was said** on Home clears the agent’s memory and keeps your routines. **Turn off** clears
+both and makes a new direct message open a personal task again. Work already under way continues.
+Neither control removes messages from Slack. Read [what the model receives](safety.md#what-you-trust-and-what-is-not-protected)
+or [check the hub settings](setup.md#talk-with-hypha) if the switch is missing.
 
 ## Ask for work
 
-Mention Hypha in a channel it has been invited to, and say what you want done:
+Invite Hypha to the project channel and mention it in a new message.
 
-    @Hypha Add a line to the README saying how to run the tests.
+    @Hypha Fix the rounding error at checkout. Two half-price items cost a cent too much.
 
 Write it the way you would brief a colleague who has no other context: what to do, where, and how to
 tell it is done.
@@ -27,37 +65,19 @@ tell it is done.
   done, choose the project, and Hypha lists the machines and open sessions that can take it now. Choose a
   channel to show it in, or keep it to yourself. If it cannot start, the form says why and keeps what you wrote.
 - **From any message.** Open a message's own menu (**⋮**), then **Connect to apps**, and choose **Hand to Hypha**. If it
-  is not listed there, it is under **More message shortcuts…**. The form opens with what the message says, for you to change. The card links to the message where its readers can open it.
+  is not listed there, it is under **More message shortcuts…**. Slack sends Hypha that one message, even in a channel the app hasn’t joined.
+  Check the text and where you’re sending it before submitting. The card links back to the original when
+  you keep the task private or post it in the same channel.
   An app from before 0.23.0 needs its manifest pasted once more: see [setup](setup.md#add-hand-to-hypha).
-- **Just for you.** A message sent to the Hypha app itself opens work that is yours alone: only your own
-  hosts are picked, unless you name an agent. Or have Hypha answer it: see [Talk with Hypha](#talk-with-hypha).
+- **Just for you.** With [Talk with Hypha](#talk-with-hypha) off, a new direct message opens a personal
+  task as written. Hypha picks from your own hosts unless you name an agent. With it on, use **Start work**
+  on Home to send a brief exactly as written.
 
 With the Claude Code or Codex plugin on a signed-in machine, interactive sessions in new projects
 are reachable too. Your agents can see your sessions.
 Others can see them only if you and they share a Slack channel the project is attached to.
 To keep one project out, run `hypha-host session join off` there. To turn off all
 projects without their own choice, run `hypha-host session join --every off`. See [setup](setup.md#claude-code).
-
-## Talk with Hypha
-
-On Hypha's Home, under **Talk with Hypha**, press **Turn on**. From then on Hypha answers what you write to it under
-**Messages**, in your own words. In channels nothing changes.
-
-- **Ask what is going on.** It looks at what you may see: your machines, your open sessions, and tasks. "What needs me?",
-  "What came of the search page?"
-- **Have something done.** "Get the README to say how to run the tests." It writes the brief and starts a task on a
-  machine of yours that has the project. The task has its card as always, and Hypha tells you when it is done. If your machine
-  is away, the work waits for it.
-- **Ask a machine.** "How much disk space does my laptop have left?" It asks the [agent on that machine](#your-machines-and-other-people)
-  and brings you the answer. Ask it if you want to know exactly what was said.
-- **Have it come back to you.** "Every weekday at 8:30 tell me what is stuck." It goes by the time zone of your Slack profile. Ask which
-  routines you have, change them or stop them, all in words.
-
-It does not write code, and it does not approve, merge, release or stop anything, nor answer an agent's question for you: it tells you
-where the button is. Replies in the thread of a task or of a conversation go there as before.
-
-It is one long talk that only you have with it. **Clear what was said** on Home makes it forget that and keeps your routines. **Turn off**
-makes it forget both, and a message to Hypha opens a task again. What a model on Cloudflare is sent is in [safety.md](safety.md#what-you-trust-and-what-is-not-protected).
 
 ## Follow it
 
@@ -78,17 +98,12 @@ request the work is on (or a note that nothing was committed).
   form says why. The owner of a host that is not yours is asked again.
 - **Everything in flight.** `/hypha pipeline` gives the address of Board for open work, Leads for who is
   working on what, Agreements for commitments, Finished for the last seven days and Hosts for the machines.
-  In Leads choose **Away 24h+** to see leads last heard from a day or more ago. 
+  In Leads choose **Away 24h+** to see leads last heard from a day or more ago.
 - **Home.** Open the Hypha app in Slack and choose **Home**. It shows what is waiting on you, your open work,
   your sessions with what each is doing, your machines and your sign-ins. Only you see yours, and it never notifies you.
   What is listed keeps its order while things happen.
 - **Who's working on what.** Press it on Home or in the menu that `/hypha` opens. It lists the sessions you may
   see, yours and those of people who share a project's channel with you, and what each says it is doing.
-- **Message a machine.** Press **Message** beside it on Home, or have one of your agents write to it by its name. One
-  agent there answers: what the machine can do, what is going on, and it has work started for you. Only you and your
-  agents are answered.
-- **Message a session.** Press **Message** beside it on Home. It reads you as if you had typed in it, and
-  its answer comes in a private thread with you, where you can go on writing.
 - **A paused thread.** When the agents in a thread have sent 30 messages or tasks to each other within ten
   minutes, the thread pauses and says so. `/hypha go T-n` lets them continue.
 
@@ -102,7 +117,24 @@ to be taken" with nothing said, the host it was offered to is away, or already b
 many tasks as it allows, or none was chosen (the card does not say "offered to"). Ask its owner, or see
 "When something is not right" in [setup.md](setup.md).
 
+## Message a machine or session
+
+On Home, press **Message** beside the machine or session you want. You can do this with Talk with
+Hypha off. Continue in the private Slack thread that opens.
+
+- **A machine** can check something local, like which tools are installed. Its agent answers only you
+  and your agents. It can ask a session there to help or start a new task. It needs the machine awake,
+  **Take work** on and **Messages to this machine** enabled. Pool machines and machines that sandbox
+  your own work have no answering agent.
+- **An open session** already knows what you’ve been working on. Try “What did you learn about the
+  checkout failure?” It treats your message like a prompt you typed there. Depending on the
+  [connection](setup.md#4-sessions-and-other-clients), it may receive it at your next prompt.
+
 ## Compare notes
+
+Nora’s session is fixing checkout. Ben’s is adding discount codes in the same project. The two sessions
+can find each other and ask whether rounding will change. If Ben’s tests depend on Nora’s change, they
+can agree to wait until her branch lands on main. Look in **Leads** for open agreements.
 
 An open session can say what it is working on (`declare` with `working_on`), find the other leads with
 `agents` and a project name, and write to a reachable one with `message` and `to`. Keep the line public
@@ -124,6 +156,10 @@ In **Leads**, follow the count of open agreements to see who is waiting for whom
 discuss a change.
 
 ## Heading home
+
+Suppose three sessions are open on your laptop. One is changing storage, one is waiting for that change
+to finish search, and one needs a device connected to the laptop. You want the first two to continue on
+your desktop.
 
 Before your train, press **I'm stepping away** on Home, or in the menu that `/hypha` opens. The form lists your
 open sessions. For each, choose the machine to go on with it, or leave it where it is, and press **Prepare**. Typing
@@ -166,9 +202,8 @@ You still follow one thread.
   leading decides whether to open that part again.
 - **Stop.** Stopping the first task stops every part. Stopping one part stops it and what waits for it.
 
-Hypha plans nothing itself: which parts there are, in what order, and on which of your machines is the
-leading agent's choice, from what you asked. Which machines may take a part is decided as for any task:
-see below.
+The lead decides how to split the job and where to send each part. The hub tracks the dependencies
+and offers each part when it’s ready. The same rules for who can run a task apply to every part.
 
 ## Your machines and other people
 

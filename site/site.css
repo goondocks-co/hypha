@@ -262,10 +262,28 @@ nav [aria-current],
   padding-top: 10px;
   font-size: 0.95rem;
 }
-#dm:checked ~ .scene:nth-of-type(1),
-#channel:checked ~ .scene:nth-of-type(2),
-#team:checked ~ .scene:nth-of-type(3) {
+#dm:checked ~ .dm,
+#channel:checked ~ .channel,
+#home:checked ~ .home,
+#team:checked ~ .team {
   display: block;
+}
+.home-row {
+  padding: 12px 20px;
+}
+.home-row + .home-row {
+  border-top: 1px solid var(--line);
+}
+.home-row p {
+  margin: 0.25rem 0;
+}
+.home-row span {
+  display: inline-block;
+  margin-top: 0.25rem;
+  padding: 3px 8px;
+  border: 1px solid #88798e;
+  border-radius: 5px;
+  font-size: 0.8rem;
 }
 .scene > p {
   margin: 10px 0 0;
@@ -323,6 +341,13 @@ nav [aria-current],
   }
 }
 @media (max-width: 450px) {
+  .examples label {
+    padding: 7px 5px;
+    font-size: 0.81rem;
+  }
+  .examples label:first-of-type {
+    margin-left: 6px;
+  }
   nav {
     gap: 0.75rem;
     font-size: 0.87rem;
@@ -387,6 +412,7 @@ nav [aria-current],
   font-size: 0.88rem;
 }
 .docs .version {
+  display: block;
   margin-bottom: 0.8rem;
 }
 .docs aside details {
