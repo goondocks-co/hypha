@@ -226,7 +226,7 @@ workspaces, qualify each ID as `<workspace-id>.<member-id>`.
 3. Try "Every weekday at 8:30, check for tasks waiting on me. Only message me if I need
    to answer or approve something."
 4. Ask "What routines do I have?" Check the next run against your Slack time zone.
-   [More routine examples](using.md#what-deserves-an-interruption) cover stalled work and quiet checks.
+   [More routine examples](using.md#what-deserves-an-interruption) cover offline machines and quiet checks.
 
 **No switch on Home?** Ask whoever runs the hub to check `AGENT_MODEL`. Setting it to `off` disables
 Talk with Hypha for the workspace. If the model is enabled, check how the hub was deployed.

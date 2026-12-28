@@ -38,12 +38,9 @@ in Slack even when your laptop goes to sleep.
 It runs on the hub and wakes up for a message, a reply from a machine, a task result or
 a scheduled [routine](using.md#what-deserves-an-interruption).
 
-Say you've asked it to check for stalled work every 30 minutes. At each check, Hypha
-looks at the tasks you can see. If a machine has stopped reporting, it can send you
-the task number. If you asked it to stay quiet otherwise, a normal run needs no message.
-
-The hub can tell you your laptop is offline. It can't run the checkout tests there
-until the machine wakes up.
+Say you've asked it to check every 30 minutes for work waiting on an offline machine.
+If the checkout tests are queued for your sleeping laptop, Hypha can send you the task
+number and machine name. The tests have to wait until the laptop wakes up.
 
 Each person gets a separate conversation and routines. A model on Workers AI sees what you
 write and the information Hypha looks up for you. The hub owner chooses the model and pays for
@@ -108,8 +105,12 @@ The hub holds messages until the recipient acknowledges them. A connected plugin
 idle session in supported setups. With a plain MCP connection, the session needs to check its inbox.
 
 A task has one owner at a time. While a host is working, it renews its claim every 30 seconds.
-If it loses contact for two minutes, the hub can offer the task again. Work you assigned to
-`studio` stays with `studio`. An unclaimed task expires after 24 hours by default.
+If the host loses contact for two minutes during a run, the hub tells you in the thread
+and can offer the task again. Work you assigned to `studio` waits for `studio`. If Hypha
+chose the host, it can try another eligible machine.
+
+The hub can offer interrupted work again up to three times. A fourth interruption fails
+the task. An unclaimed task expires after 24 hours by default.
 
 If you know you're leaving, use [I'm stepping away](using.md#heading-home) before closing the
 lid. Your session can push a checkpoint so another machine can pick up the work. You review the

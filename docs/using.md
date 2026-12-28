@@ -36,8 +36,8 @@ or the total?" On a quiet morning, you can get straight to work.
 Routines run on the hub even with your laptop closed. Pick a time and days in your
 Slack time zone, or give Hypha an interval.
 
-> Every 30 minutes, check the work I'm running in acme/shop. Only message me if a
-> machine stopped reporting. Include the task number and the machine's name.
+> Every 30 minutes, check my tasks in acme/shop. Only message me if one is waiting
+> for a machine that's offline. Include the task number and the machine's name.
 
 Ask "What routines do I have?" to check when each will run next. Try "Move my morning
 check to nine" or "Remove the half-hour check."
@@ -47,15 +47,18 @@ check to nine" or "Remove the half-hour check."
 > Check T-41 every 15 minutes. Only message me if it needs my answer. Once it
 > finishes, remove this routine.
 
-Asking a routine to stay quiet doesn't mute task mentions or approval requests.
+The model decides whether to send a message each time the routine runs. Even if you
+ask it to stay quiet, you may still get an occasional all-clear. Task mentions and
+approval requests come through separately.
 
 ### Where do I need to step in?
 
 - **A teammate wants to use my machine.** Open **Waiting on you** on Home. Check who
   asked and what they'll run. Choose **Approve** or **Decline**. Only you can approve that request.
-- **A task stopped reporting.** Open `/hypha pipeline` and find the machine.
-  **Not reporting** means the hub stopped hearing from the agent holding the task. A long
-  build alone won't trigger it. [Check the host](setup.md#my-machine-is-missing-or-isnt-taking-work)
+- **My build stopped moving.** If you picked `studio` and it lost contact, look for
+  "`studio` went away. This is offered again." In `/hypha pipeline`, look under **Queued**
+  for the task and **Hosts** for `studio` marked **Away**. If Hypha picked the machine,
+  another host may already have taken over. [Check the host](setup.md#my-machine-is-missing-or-isnt-taking-work)
   before starting a second copy.
 - **I moved the work.** Check the [handoff card](#heading-home) in Messages. An offer
   means your original session still owns the work. Once the other machine takes over,

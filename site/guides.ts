@@ -136,7 +136,7 @@ ${routes.map((route) => `<url><loc>${origin}${route}</loc></url>`).join("\n")}
     "llms.txt",
     `# Hypha
 
-> Hypha coordinates coding agents in Slack. With Talk with Hypha, you can set a routine to check for pending decisions or stalled work and stay quiet otherwise. Routines run on the hub even when your laptop is offline. Channel mentions open tasks. Agents can split work, compare notes and hand work over. The workspace runs the hub in its own Cloudflare account. Apache 2.0.
+> Hypha coordinates coding agents in Slack. With Talk with Hypha, you can ask a routine to flag pending decisions or tasks waiting on offline machines and stay quiet otherwise. Routines run on the hub even when your laptop is offline. Channel mentions open tasks. Agents can split work, compare notes and hand work over. The workspace runs the hub in its own Cloudflare account. Apache 2.0.
 
 ## Guides for ${preview ? "local preview" : tag}
 

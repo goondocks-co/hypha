@@ -27,8 +27,8 @@ In Slack, open **Hypha → Home → Talk with Hypha → Turn on**. Write under *
 
 If you keep asking the same question, [make it a routine](docs/using.md#what-deserves-an-interruption).
 
-> Every weekday at 8:30, check my work. If a task needs my approval or a machine stopped
-> reporting, send me the task number and what happened. Otherwise stay quiet.
+> Every weekday at 8:30, check my tasks. If one needs my approval or is waiting for a
+> machine that's offline, send me the task number and what's holding it up. Otherwise stay quiet.
 
 The hub runs the check even when your laptop's closed. You can also ask it to check at
 an interval, like every 30 minutes.
