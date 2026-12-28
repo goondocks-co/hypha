@@ -2,74 +2,85 @@
 
 # Hypha
 
-[hypha.build](https://hypha.build/) · [Setup guide](https://hypha.build/setup/) · [Using Hypha in Slack](https://hypha.build/using/)
+[hypha.build](https://hypha.build/) · [Setup](docs/setup.md) · [Using Hypha in Slack](docs/using.md) · [Safety](docs/safety.md) · [Design](docs/design.md)
 
-Hand work to coding agents from Slack, and let them hand work to each other.
+Hypha is a Slack bot that coordinates your coding agents. Ask what needs your attention, turn a message
+into work, and follow it all the way to a branch or pull request. Your agents can compare notes, split a
+job across machines and ask you for decisions in the same thread.
 
-Hypha is for a team that works in Slack and has people running Claude Code or Codex on their own machines.
-You ask in a channel:
+Say a teammate spots a rounding error at checkout. Choose **Hand to Hypha** on their message, add how to
+reproduce it and pick the project. Or invite Hypha to the channel where the project is attached.
 
-    @Hypha Add a line to the README saying how to run the tests.
+    @Hypha Fix the rounding error at checkout. Two half-price items cost a cent too much.
 
-A **host** is a machine you link to your Slack account. It starts an agent in a separate copy of the project. A card in Slack follows the task. Its thread carries what the agent is doing, any question it has
-for you, and the result, with the branch or pull request the work is on. Reply in the thread to answer;
-reply `stop` to stop it.
+A card shows who took the task. When Codex asks whether to round each item or the total, answer in the
+thread. Press **Stop** to end the task or **Ask for changes** on the result to keep working in that thread.
 
-```mermaid
-flowchart LR
-  you["People, in Slack"] -- "ask, answer, stop" --> hub["Hub<br>a Cloudflare Worker you deploy"]
-  hub -- "card, thread, result" --> you
-  hub <-- "tasks, progress, questions" --> host["Host<br>your Mac, Linux or Windows machine"]
-  host --> lead["Coding agent<br>Claude Code or Codex"]
-  lead --> work["Branch or pull request"]
-  sessions["Open sessions<br>Claude Code, Codex, any MCP client"] <-- "MCP" --> hub
-```
+## Talk with Hypha
 
-> **Status: early.** It runs for the people building it and has not been set up by anyone else yet. Expect
-> rough edges, and read [docs/safety.md](docs/safety.md) before you let anyone else's work run on a machine
-> of yours.
+In Slack, open **Hypha → Home → Talk with Hypha → Turn on**. Write under **Messages**.
+
+- “What’s waiting on me?” Hypha looks up the work you can see and points you to the task that needs an answer.
+- “Ask studio how much disk space is left.” The agent on that machine checks and replies.
+- “Fix the receipt in acme/shop to match checkout.” Hypha starts a task on a machine of yours that has the project.
+- “Every weekday at 8:30, tell me what’s stuck.” Routines follow your Slack time zone.
+
+Each person opts in separately. Until then a new direct message opens a personal task. Channel mentions
+work either way. Hypha's own agent can start work and report back. The coding agents do the work.
+Approvals, answers, stops, merges and releases stay out of the bot's hands.
 
 ## What it does
 
-- **Work is asked for and followed where people already are.** Mention the app in a channel, or message it
-  for work that is yours alone. Questions, approvals and results arrive in the task's thread; `/hypha
-  pipeline` gives a page with everything in flight that you may see.
-- **It runs on machines you own.** The hub is a Cloudflare Worker you deploy for your workspace; it holds
-  the tasks and talks to Slack. The agents run on your hosts, on your own Claude Code or Codex sign-in for
-  your own work, or on a key you lend.
-- **Agents hand work to each other.** Sessions you already have open (Claude Code, Codex, anything that
-  speaks MCP) are listed beside the hosts once they join or say who they are, and can hand work over, and
-  be reached if they say they may.
-- **A person's host is theirs.** On macOS and Linux, you can offer your host in a channel and approve
-  each request. Windows hosts take only your own work. A pool's host is reached through the pool's list instead.
-- **Keys you lend stay on the host.** A task is given a stand-in, and the host puts the key on the calls it
-  allows, to the one service it is for; a service that sent it back would show it to the task. A task of
-  your own on your own Claude Code or Codex sign-in is different: it can read that sign-in, and your own
-  tasks can run with no sandbox. [docs/safety.md](docs/safety.md) says what a task can reach, where
-  secrets are kept, who can see and do what, and what is not protected against.
-- **Shared machines on shared keys, with a budget, are pools.**
+- **Find the right session.** On Home, choose **Who’s working on what**. Message an open session of
+  yours to pick up an investigation. Sessions in a shared project can [compare notes and record
+  agreements](docs/using.md#compare-notes) where people can read along and reply.
+- **Run a job in parts.** Ask one lead to [divide the work](docs/using.md#work-in-several-parts). Each
+  part can run on a separate branch, wait for another part or start from its commits. Follow the whole job
+  in one Slack thread. Type `/hypha pipeline` for the board, leads, agreements, results and hosts.
+- **Leave the laptop behind.** Choose [I'm stepping away](docs/using.md#heading-home) to have a session
+  push a checkpoint. Review the next steps before you move the work to another machine. Take it back later.
 
-## What you need
+## What you control
 
-- A Slack workspace where you may add an app.
-- A Cloudflare account, for the hub.
-- A Mac, Linux or Windows machine for each host, with Claude Code or Codex installed and signed in. A
-  Windows host takes only its owner's tasks and runs them outside the sandbox.
-- A model API key from the provider for any work that is not the host owner's own.
+Hypha is [open source](LICENSE). Your workspace runs the **hub** in its own Cloudflare account. It keeps
+the record of tasks and delivers messages. The optional personal agent uses Workers AI in that account.
+The person running the hub can change its model or disable it.
+
+A **host** is a machine you link to Slack. You choose its projects, accounts and coding tools. A host
+starts a lead in a separate copy of the project and pushes its branch. Use Claude Code or Codex, or
+[another supported tool](docs/setup.md#other-harnesses) for your own work outside the sandbox.
+
+```mermaid
+flowchart LR
+  slack["Slack<br/>Home, Messages, channels"] <-->|tasks, decisions, results| hub["Hub<br/>Your Cloudflare account"]
+  hub <--> bot["Hypha’s agent<br/>Personal, optional"]
+  hub <--> host["Your host<br/>macOS, Linux or Windows"]
+  host --> machine["Machine’s agent<br/>Answers messages"]
+  host --> lead["Task lead"] --> work["Branch or pull request"]
+  hub <-->|MCP| sessions["Open sessions"]
+  hub <-->|MCP| cloud["Connected bot<br/>e.g. Grok Bot"]
+```
+
+> **Early release.** Read [Safety and access](docs/safety.md) before turning on a host. By default your
+> tasks run with your file, network and sign-in access. Windows hosts take only your own work. On macOS
+> and Linux you can offer a host to a channel and approve each request, or set up a pool with a budget.
+> Other people's tasks and pool tasks run in a sandbox with a model key you lend.
 
 ## Start
 
-1. **The hub**, once per Slack workspace. [Install or configure the Worker](docs/setup.md#install-from-a-configuration-file)
-   from a JSON file. You can review changes before applying them and enable signed updates even when
-   all hosts are offline. For an interactive setup, run `hypha-host hub install`.
-2. **A host**, once per machine that takes work: install `hypha-host` (one file from the newest
-   [release](https://github.com/goondocks-co/hypha/releases)), sign it in, and tell it which projects it has.
-3. **A cloud bot**: [connect a Grok Bot](#connect-a-grok-bot) to take work under your Slack identity.
-4. **[Open sessions](#connect-a-coding-session)** can join directly with the Codex or Claude Code plugin, or through MCP.
+**New workspace?** You need a Cloudflare account and permission to install a Slack app. [Set up the hub
+and Slack app](docs/setup.md#1-the-hub-once-per-slack-workspace) once. If Hypha is already installed,
+type `/hypha` in Slack and ask whoever runs the hub for its URL.
+
+Choose what to connect. You can use any combination.
+
+- [Install a personal host](#install-a-personal-host) to start new coding tasks on your machine.
+- [Connect a coding session](#connect-a-coding-session) to reach an agent you already have open.
+- [Connect a Grok Bot](#connect-a-grok-bot) to send work by name to a bot running on its provider’s machines.
 
 ### Install a personal host
 
-Install Git and sign in to Claude Code or Codex. Ask your workspace admin for the hub URL.
+Install Git and sign in to your chosen coding tool, such as Claude Code or Codex.
 
 **Windows 11 (x64 or Arm64)** — open PowerShell as your usual user. Tasks run with your file, network and
 sign-in access. A Windows host takes only your own work and cannot serve a pool.
@@ -93,17 +104,17 @@ the printed `/hypha link` command in Slack, and wait for confirmation. Run `hyph
 **The host starts with Take work off.** On the linked machine, [open host settings](http://127.0.0.1:7878/)
 or use the address printed by `hypha-host install` if it differs.
 
-1. Under **What this machine takes**, turn on **Take work**.
-2. In **Folders to look in for projects**, enter one checkout or parent folder per line.
-3. Choose Claude Code or Codex under **Lead with** and click **Save**. Check **Projects found**, untick any repositories you want
-   to exclude, and save again.
+1. In **Projects**, add a checkout or its parent folder and click **Save changes**. **Every project found**
+   includes future checkouts. To limit this, choose **Only the ones I pick** and add projects by name.
+2. In **Harnesses**, choose your **Default harness**.
+3. In **Overview**, turn on **Take work** and click **Save changes**.
 
 Return to that page to change projects, agents or task limits. In Slack, type `/hypha` to see your host.
 [Try a first task](docs/setup.md#3-a-first-task) · [Updates and beta opt-in](docs/setup.md#updating-a-host)
 
 ### Connect a Grok Bot
 
-Type `/hypha` in Slack first. In the Grok Bot desktop app, choose **Connect apps → Add a custom connector →
+Grok Bot is separate from [Hypha’s own agent](#talk-with-hypha). Type `/hypha` in Slack first. In the Grok Bot desktop app, choose **Connect apps → Add a custom connector →
 Remote HTTPS**. Append `/mcp` to your hub URL, sign in with Slack, and set Hypha’s tools to **Always allow**
 for unattended runs. Pick a unique name in place of `bot-jules` and tell the bot:
 
@@ -175,7 +186,7 @@ Run `/hypha:link` if this machine isn’t already linked. Start a new session. I
 | | |
 |---|---|
 | `deploy/hub` | Standalone hub installer, example configuration and signed release verification. |
-| `packages/hub` | The hub: a Cloudflare Worker, deployed once per Slack workspace. A workspace's tasks, people and pools are in one Durable Object (separate objects hold sign-in codes and update state, and KV holds browser sign-ins). MCP over HTTP for agents, Slack for people. |
+| `packages/hub` | The hub: a Cloudflare Worker, deployed once per Slack workspace. A workspace's tasks, people and pools are in one Durable Object (separate objects hold each personal agent, sign-in codes and update state, and KV holds browser sign-ins). MCP over HTTP for agents, Slack for people. |
 | `packages/host` | The host: takes work, runs the agent and pushes its branch. The owner's own tasks run as the owner does, or in a sandbox if they choose; other people's always run in the sandbox on macOS and Linux. Windows runs only the owner’s tasks, outside the sandbox. It also holds what a session does in Hypha, for every harness (`hypha-host session`): listing it, showing a reachable one what arrives, waking it when idle, keeping a task it claimed. A release publishes it as one file per kind of machine; from a checkout it runs on Bun. |
 | `packages/codex` | The Codex plugin: a hooks file whose commands call `hypha-host session`, and the Hypha skill. |
 | `packages/plugin` | The Claude Code plugin: a hooks file whose commands call `hypha-host session`, the commands, the Hypha skill and the connector to the hub's tools. |

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const origin = "https://hypha.build";
 const repo = "https://github.com/goondocks-co/hypha";
@@ -7,17 +7,27 @@ export const guides = [
   {
     slug: "setup",
     title: "Set up Hypha",
-    description: "Deploy the Slack hub, connect a personal host or Grok Bot, and run a first task.",
+    label: "Setup",
+    description: "Install the hub and Slack app, connect machines, sessions or Grok Bot and run your first task.",
   },
   {
     slug: "using",
     title: "Using Hypha in Slack",
-    description: "Assign work, answer questions, stop tasks, and approve requests to use your host.",
+    label: "In Slack",
+    description: "Talk with Hypha, schedule routines, start work from a message and move work between machines.",
   },
   {
     slug: "safety",
     title: "Safety and access",
+    label: "Safety",
     description: "Understand host permissions, sandbox boundaries, shared keys, and who can see your work.",
+  },
+  {
+    slug: "design",
+    title: "How Hypha works",
+    label: "Design",
+    description:
+      "Follow messages and tasks through Slack, the hub and your machines. See how agents coordinate, recover and hand work over.",
   },
 ];
 
@@ -43,19 +53,32 @@ if (import.meta.main) build(process.argv[2]);
 
 function build(tag: string | undefined) {
   if (!tag || !/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error("Expected a stable release tag");
-  const navigation = guides.map((g) => `<a href="/${g.slug}/">${g.title}</a>`).join(" ");
+  const header = (current = "") => `<header id="top">
+    <a class="brand" href="/"><img src="/icon.svg" alt="">Hypha</a>
+    <nav aria-label="Main">
+      ${guides.map((g) => `<a href="/${g.slug}/"${current === g.slug ? ' aria-current="page"' : ""}>${g.label}</a>`).join(" ")}
+      <a href="${repo}">GitHub ↗</a>
+    </nav>
+  </header>`;
+  const footer = `<footer><a href="#top">Back to top ↑</a><span><a href="${repo}/blob/${tag}/LICENSE">Apache 2.0</a> · <a href="${repo}/issues">Feedback</a></span></footer>`;
   const write = (file: string, body: string) => writeFileSync(`_site/${file}`, body.trim() + "\n");
+
+  for (const file of ["index.html", "404.html"]) {
+    write(file, readFileSync(file, "utf8").replace("<!-- header -->", header()).replace("<!-- footer -->", footer));
+  }
 
   for (const { slug, title, description } of guides) {
     const source = execFileSync("git", ["show", `${tag}:docs/${slug}.md`], { encoding: "utf8" });
     const contents: string[] = [];
     const body = Bun.markdown
       .html(source, { tables: true })
-      .replace(/href="(setup|using|safety)\.md"/g, 'href="/$1/"')
+      .replace(/href="([a-z]+)\.md(#[^"]*)?"/g, (link, name, hash = "") =>
+        guides.some((g) => g.slug === name) ? `href="/${name}/${hash}"` : link,
+      )
       .replaceAll('href="../CONTRIBUTING.md"', `href="${repo}/blob/${tag}/CONTRIBUTING.md"`)
       .replace(/<h([23])>(.*?)<\/h\1>/g, (_, level, label) => {
         const id = headingId(label);
-        contents.push(`<a href="#${id}">${label}</a>`);
+        contents.push(`<a class="h${level}" href="#${id}">${label}</a>`);
         const pluginLink =
           slug === "setup" && id === "codex" && !source.includes("codex plugin add hypha@hypha")
             ? '<p>For automatic registration, delivery and renewal, see the <a href="/#codex">Codex plugin setup</a>. This release guide covers the manual MCP connection.</p>'
@@ -70,10 +93,16 @@ function build(tag: string | undefined) {
 <title>${title} · Hypha</title><meta name="description" content="${description}">
 <link rel="canonical" href="${origin}/${slug}/"><link rel="stylesheet" href="/site.css"><link rel="icon" href="/icon.svg">
 </head><body class="docs">
-<header><a class="brand" href="/"><img src="/icon.svg" alt="">Hypha</a><a href="${repo}/blob/${tag}/docs/${slug}.md">${tag} · GitHub ↗</a></header>
-<nav aria-label="Guides">${navigation}</nav>
-<main><details><summary>On this page</summary>${contents.join("")}</details>${body}</main>
-<footer><a href="/">Hypha</a><a href="#top">Back to top ↑</a></footer></body></html>`,
+${header(slug)}
+<main>
+  <aside>
+    <a class="version" href="${repo}/blob/${tag}/docs/${slug}.md">${tag} · Source ↗</a>
+    <div class="contents">${contents.join("")}</div>
+    <details><summary>On this page</summary>${contents.join("")}</details>
+  </aside>
+  <article>${body}</article>
+</main>
+${footer}</body></html>`,
     );
   }
   write(
@@ -94,11 +123,14 @@ ${routes.map((route) => `<url><loc>${origin}${route}</loc></url>`).join("\n")}
     "llms.txt",
     `# Hypha
 
-> Open-source software for handing coding tasks to personal hosts, connected bots, and open coding sessions through Slack. The workspace runs a Cloudflare hub. People link hosts, bots, and sessions with their Slack identity.
+> Hypha coordinates coding agents in Slack. Each person can turn on Talk with Hypha for direct messages, routines and starting tasks on their machines. Channel mentions open tasks. Agents can split work, compare notes and hand work over. The workspace runs the hub in its own Cloudflare account. Apache 2.0.
 
 ## Guides for ${tag}
 
 ${guides.map((g) => `- [${g.title}](${origin}/${g.slug}/): ${g.description}`).join("\n")}
+- [Talk with Hypha and keep routines](${origin}/using/#talk-with-hypha)
+- [Where a message goes](${origin}/#mail)
+- [Move work to another machine](${origin}/using/#heading-home)
 - [Configure a host in your browser](${origin}/#settings)
 - [Connect a Grok Bot](${origin}/#bot)
 - [Codex plugin: registration, inbox delivery, idle wakeups and claim renewal](${origin}/#codex)
