@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 export const origin = "https://hypha.build";
@@ -52,25 +51,13 @@ export function pages(preview: boolean) {
     : guides;
 }
 
-// Retire these errata once the next stable tag carries the corrected guides.
-function correct0252(slug: string, source: string) {
-  if (slug === "using") return source.replace("on the task's card or on Home", "on the task's card");
-  if (slug !== "safety") return source;
-  return source
-    .replace(
-      `, if "Put each task's branch on the project's remote as it grows" is\nticked (it is by default).`,
-      ". You can't turn off these automatic pushes.",
-    )
-    .replace("its pipeline entry, its place on the Home tab,", "its pipeline entry,")
-    .replace("on its card or their Home", "on its card");
+if (import.meta.main) {
+  const mode = process.argv[2];
+  if (mode !== undefined && mode !== "--preview") throw new Error("Usage: sh site/build.sh [--preview]");
+  build(mode === "--preview");
 }
 
-if (import.meta.main) build(process.argv[2]);
-
-function build(tag: string | undefined) {
-  const preview = tag === "--preview";
-  if (!tag || (!preview && !/^v\d+\.\d+\.\d+$/.test(tag))) throw new Error("Expected a stable release tag");
-  const ref = preview ? "main" : tag;
+function build(preview: boolean) {
   const header = (current = "") => `<header id="top">
     <a class="brand" href="/"><img src="/icon.svg" alt="">Hypha</a>
     <nav aria-label="Main">
@@ -78,7 +65,7 @@ function build(tag: string | undefined) {
       <a href="${repo}">GitHub ↗</a>
     </nav>
   </header>`;
-  const footer = `<footer><a href="#top">Back to top ↑</a><span><a href="${repo}/blob/${ref}/LICENSE">Apache 2.0</a> · <a href="${repo}/issues">Feedback</a></span></footer>`;
+  const footer = `<footer><a href="#top">Back to top ↑</a><span><a href="${repo}/blob/main/LICENSE">Apache 2.0</a> · <a href="${repo}/issues">Feedback</a></span></footer>`;
   const write = (file: string, body: string) => writeFileSync(`_site/${file}`, body.trim() + "\n");
 
   for (const file of ["index.html", "404.html"]) {
@@ -88,29 +75,22 @@ function build(tag: string | undefined) {
   const published = pages(preview);
   for (const { slug, title, description } of published) {
     const path = `docs/${slug}.md`;
-    let source = preview
-      ? readFileSync(`../${path}`, "utf8")
-      : execFileSync("git", ["show", `${tag}:${path}`], { encoding: "utf8" });
-    if (tag === "v0.25.2") source = correct0252(slug, source);
+    const source = readFileSync(`../${path}`, "utf8");
     const version = preview
       ? '<strong class="version">Local preview</strong>'
-      : `<a class="version" href="${repo}/blob/${tag}/${path}">${tag} · Source ↗</a>`;
+      : `<a class="version" href="${repo}/blob/main/${path}">Source on main ↗</a>`;
     const contents: string[] = [];
     const body = Bun.markdown
       .html(source, { tables: true })
       .replace(/href="([a-z]+)\.md(#[^"]*)?"/g, (link, name, hash = "") =>
         published.some((g) => g.slug === name) ? `href="/${name}/${hash}"` : link,
       )
-      .replaceAll('href="implementation.md"', `href="${repo}/blob/${ref}/docs/implementation.md"`)
-      .replaceAll('href="../CONTRIBUTING.md"', `href="${repo}/blob/${ref}/CONTRIBUTING.md"`)
+      .replaceAll('href="implementation.md"', `href="${repo}/blob/main/docs/implementation.md"`)
+      .replaceAll('href="../CONTRIBUTING.md"', `href="${repo}/blob/main/CONTRIBUTING.md"`)
       .replace(/<h([23])>(.*?)<\/h\1>/g, (_, level, label) => {
         const id = headingId(label);
         contents.push(`<a class="h${level}" href="#${id}">${label}</a>`);
-        const pluginLink =
-          slug === "setup" && id === "codex" && !source.includes("codex plugin add hypha@hypha")
-            ? '<p>For automatic registration, delivery and renewal, see the <a href="/#codex">Codex plugin setup</a>. This release guide covers the manual MCP connection.</p>'
-            : "";
-        return `<h${level} id="${id}">${label}</h${level}>${pluginLink}`;
+        return `<h${level} id="${id}">${label}</h${level}>`;
       });
     mkdirSync(`_site/${slug}`, { recursive: true });
     write(
@@ -152,7 +132,7 @@ ${routes.map((route) => `<url><loc>${origin}${route}</loc></url>`).join("\n")}
 
 > Hypha coordinates coding agents in Slack. With Talk with Hypha, you can ask a routine to flag pending decisions or tasks waiting on offline machines and stay quiet otherwise. Routines run on the hub even when your laptop is offline. Channel mentions open tasks. Agents can split work, compare notes and hand work over. The workspace runs the hub in its own Cloudflare account. Apache 2.0.
 
-## Guides for ${preview ? "local preview" : tag}
+## Guides${preview ? " (local preview)" : ""}
 
 ${guides.map((g) => `- [${g.title}](${origin}/${g.slug}/): ${g.description}`).join("\n")}
 - [Set up a routine with Hypha](${origin}/using/#talk-with-hypha)
