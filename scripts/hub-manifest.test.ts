@@ -9,7 +9,7 @@ const hub = join(import.meta.dir, "../packages/hub");
 const config = Bun.JSONC.parse(readFileSync(join(hub, "wrangler.jsonc"), "utf8")) as {
   compatibility_date: string;
   compatibility_flags: string[];
-  migrations: { tag: string }[];
+  exports: Record<string, { type: string; storage: string }>;
   durable_objects: { bindings: unknown[] };
   triggers?: unknown;
 };
@@ -28,17 +28,19 @@ test("the dry-run bundle, header and signed metadata agree", () => {
     sha256: createHash("sha256").update(bytes).digest("hex"),
     compatibility_date: config.compatibility_date,
     compatibility_flags: config.compatibility_flags,
-    migration: config.migrations.at(-1)!.tag,
+    migration: "v1",
     bindings: { HUB: "Hub", LINKS: "Links", OAUTH_KV: "kv_namespace" },
+    objects: Object.keys(config.exports),
     rollbackFrom: expect.any(Array),
   });
 });
 
-test("only the reviewed schedule is supported and the last migration names the schema", () => {
-  const base = { ...config, migrations: [...config.migrations, { tag: "v2" }] };
+test("only the reviewed schedule is supported, and the manifest names every part", () => {
+  const object = { type: "durable-object", storage: "sqlite" };
+  const base = { ...config, exports: { ...config.exports, Next: object }, ai: { binding: "AI" } };
   delete base.triggers;
   const plain = manifest(base, release, bundle);
-  expect(plain.migration).toBe("v2");
+  expect(plain).toMatchObject({ migration: "v1", objects: [...Object.keys(config.exports), "Next"], ai: true });
   expect(plain.rollbackFrom).toEqual([]);
   expect(manifest({ ...base, triggers: { crons: ["17 4 * * *"] } }, release, bundle)).toEqual(plain);
   expect(manifest(base, release, Buffer.concat([bundle, Buffer.from(" ")])).sha256).not.toBe(plain.sha256);
@@ -54,10 +56,9 @@ test("unsupported bindings, schedules and malformed metadata cannot be signed", 
     { triggers: { crons: ["17 4 * * *"], other: true } },
     { compatibility_date: "2026-02-30" },
     { compatibility_flags: [1] },
-    { migrations: [] },
-    { migrations: [{ tag: "" }] },
-    { migrations: [{ tag: "v1", new_sqlite_classes: ["Other"] }] },
-    { migrations: [...config.migrations, ...config.migrations] },
+    { exports: {} },
+    { exports: { ...config.exports, Hub: { type: "durable-object", state: "deleted" } } },
+    { ai: { binding: "OTHER" } },
     { kv_namespaces: [{ binding: "OTHER" }] },
     { r2_buckets: [] },
     {

@@ -25,6 +25,11 @@
   // Browser sign-ins (OAuth clients, grants, tokens by hash). No id here: `wrangler deploy` makes the namespace
   // on first deploy and keeps it linked.
   "kv_namespaces": [{ "binding": "OAUTH_KV" }],
-  // Keep v1 for the deployed namespaces. Switch to exports in a release that adds or renames a class.
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub", "Links"] }],
+  // Every class of objects this hub has or ever had: Cloudflare refuses a version that leaves one out. A new class has no
+  // binding, since a version that is only uploaded cannot have one yet: the code reaches it with `ctx.exports`.
+  "exports": {
+    "Hub": { "type": "durable-object", "storage": "sqlite" },
+    "Links": { "type": "durable-object", "storage": "sqlite" },
+    "Bot": { "type": "durable-object", "storage": "sqlite" },
+  },
 }

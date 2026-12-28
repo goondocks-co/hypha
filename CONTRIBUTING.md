@@ -101,6 +101,12 @@ In `scripts/hub-manifest.ts`, name the new version in `reviewed`, with the list 
 tested for that upgrade. Use versions without the leading v. Include a source only after proving its Worker
 can still read and write data left by the target. An empty list allows fresh installs and manual review only.
 
+A new class of objects goes into `exports` in both `packages/hub/wrangler.jsonc` and `deploy/hub/wrangler.json`. Give it no
+binding and reach it with `ctx.exports`: the hub updates itself by uploading a version first, and one that is only uploaded
+cannot have a binding to a class that is new. Release the class empty before the release that uses it. Cloudflare refuses
+to go back to a version without a class the hub has, so that empty release is the one to go back to. The code has to do
+without the class and without `ai` too: a hub from before 0.24.1 gets them one update later.
+
 Test the standalone installer with `npm ci` and `npm test` in `deploy/hub`. Keep its lockfile and
 Wrangler version together. Exercise create, settings changes and unchanged reruns on a separate Worker.
 Before adding a rollback source, run both bundles against the same persisted storage in upgrade and

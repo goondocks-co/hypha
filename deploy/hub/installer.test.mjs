@@ -35,14 +35,17 @@ function trial(bindings, fault) {
   let id = crypto.randomUUID(),
     active = crypto.randomUUID(),
     staged;
-  let next = crypto.randomUUID();
-  const release = bindings && !["tag", "upgrade", "unreviewed"].includes(fault) ? "0.16.0" : NOW;
+  let next = crypto.randomUUID(),
+    exports;
+  const release = bindings && !["tag", "upgrade", "part", "unreviewed"].includes(fault) ? "0.16.0" : NOW;
   const bytes = Buffer.from("bundle " + release);
   const manifest = JSON.stringify({
     release,
     format: 1,
     migration: "v1",
-    rollbackFrom: fault === "upgrade" ? ["0.16.0"] : [],
+    // The release this checkout makes says what it is made of. The one before it did not.
+    ...(release === NOW && { objects: Object.keys(base.exports) }),
+    rollbackFrom: ["upgrade", "part"].includes(fault) ? ["0.16.0"] : [],
     bindings: { HUB: "Hub", LINKS: "Links", OAUTH_KV: "kv_namespace" },
     compatibility_date: base.compatibility_date,
     compatibility_flags: base.compatibility_flags,
@@ -67,11 +70,18 @@ function trial(bindings, fault) {
     if (command === "versions list")
       return JSON.stringify([{ id: fault === "unpublished" ? next : staged ? next : active }]);
     if (command === "versions view")
-      return JSON.stringify({ id: args[2], resources: { bindings: args[2] === active ? bindings : staged } });
+      return JSON.stringify({
+        id: args[2],
+        resources:
+          args[2] === active
+            ? { bindings }
+            : { bindings: staged, script_runtime: { exports: fault === "part" ? { Hub: exports.Hub } : exports } },
+      });
     const file = args[args.indexOf("--config") + 1];
     const config = JSON.parse(readFileSync(file, "utf8"));
     assert.deepEqual(readFileSync(join(file, "..", config.main)), bytes);
     writes.push(config);
+    exports = config.exports;
     if (args[0] === "deploy") {
       bindings = hub().filter((b) => !["UPDATE_TOKEN", "HYPHA_RELEASE"].includes(b.name));
     } else if (command === "versions upload") {
@@ -123,6 +133,7 @@ test("originless hub keeps signed installed release, storage and operator bindin
   assert.equal(t.writes.length, 2);
   const [config] = t.writes;
   assert.deepEqual(config.vars, owned);
+  assert.ok(config.migrations && !config.exports);
   assert.equal(config.kv_namespaces[0].id, namespace);
   assert.equal(config.observability, undefined);
   assert.equal(config.triggers, undefined);
@@ -200,6 +211,10 @@ test("minimumRelease upgrades only a reviewed source, never downgrades or reappl
   assert.equal(t.writes.length, 0);
   await t.call("apply", settings);
   assert.equal(t.writes[0].vars.HYPHA_RELEASE, NOW);
+  assert.deepEqual(t.writes[0].exports, base.exports);
+  const partial = trial(hub(), "part");
+  await assert.rejects(partial.call("apply", settings), /did not preserve/);
+  assert.equal(partial.writes.length, 1);
   for (const minimumRelease of ["0.16.0", NOW])
     assert.match(await t.call("apply", { ...input, minimumRelease }), new RegExp(`Unchanged at ${NOW}`));
   assert.equal(t.writes.length, 2);

@@ -60,7 +60,7 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.24.0 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.24.1 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -79,7 +79,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.24.0" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.24.1" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -238,8 +238,8 @@ deployment tests the token's permissions. To pause updates, set `automatic` to `
 To remove deployment access, revoke the token in Cloudflare too.
 
 The hub checks the signed manifest, the exact installed version's rollback eligibility and the bundle
-checksum. It uploads an inactive Worker version, checks that storage and bindings match and that
-the serving deployment has stayed the same, then switches traffic. It checks the running code and
+checksum. It uploads an inactive Worker version, checks that it has every part the release names, that
+storage and bindings match and that the serving deployment has stayed the same, then switches traffic. It checks the running code and
 a Durable Object after the switch. Check **Deployments** if the hub cannot confirm an update within
 30 minutes.
 
@@ -262,7 +262,8 @@ If updates pause at **check latest version** because the newest upload differs f
 version, review **Deployments** and redeploy a known good release with the intended settings and
 secrets. This restores a safe starting point for later releases. A rollback in Cloudflare restores
 the old code, settings and secrets together.
-Stored data stays in place. Review storage compatibility first.
+Stored data stays in place. Review storage compatibility first. Cloudflare refuses to go back to a version that
+lacks a part the hub has got since, from 0.24.1 on. The hub then runs as before, and a newer release is the way on.
 
 **Existing Workers Builds installations.** A connected installation repository, a production branch
 Deploy Hook stored as `DEPLOY_HOOK` and the exact HTTPS origin in `HYPHA_ORIGIN` still work together.
@@ -284,7 +285,7 @@ the plugin must be updated with it.
 
 `hypha-host hub rollback` puts back the version that was serving before the last deploy from this machine.
 It moves the hub's code back and not its data, so it is for a deploy that does not start or answer, used
-soon after. A version of a Worker holds its settings and secrets beside its code, so those come back as they
+soon after. It cannot go back past an update that gave the hub a new part (see above). A version of a Worker holds its settings and secrets beside its code, so those come back as they
 were too: an operator named or a Slack secret changed since that version is the older one again, and the
 command says so before it asks. Cloudflare takes no secret for a Worker that has been moved back: deploy again
 (`hypha-host hub update --force`) before `hub secrets` or `hub set OPERATORS`.
