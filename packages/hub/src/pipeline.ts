@@ -16,6 +16,7 @@ import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as handoffs from "./handoffs";
 import * as leads from "./leads";
+import * as own from "./own";
 import * as people from "./people";
 import * as pools from "./pools";
 import { RELEASE, older, said } from "./release";
@@ -180,7 +181,7 @@ const says = (c: Ctx, a: Actor): string =>
   a.startsWith("person:")
     ? people.nameOf(c, a.slice(7))
     : a.startsWith("agent:")
-      ? `${a.slice(6)}${ownerOf(c, a.slice(6)) ? ` (${people.nameOf(c, ownerOf(c, a.slice(6))!)})` : ""}`
+      ? `${own.is(c, a.slice(6)) ? "Hypha" : a.slice(6)}${ownerOf(c, a.slice(6)) ? ` (${people.nameOf(c, ownerOf(c, a.slice(6))!)})` : ""}`
       : "Hypha";
 /** Text as the page shows it: people by name, and none of Slack's marks. */
 const plain = (c: Ctx, s: string) =>

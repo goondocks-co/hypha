@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+## v0.25.1 — 2026-12-28
+
+[Full notes](docs/releases/v0.25.1.md)
+
+- Talk with Hypha, after its first use in a real Slack: a question to one of your machines no longer leaves a card of its own, and
+  work it starts says "Opened by Hypha".
+
 ## v0.25.0 — 2026-12-28
 
 [Full notes](docs/releases/v0.25.0.md)

@@ -335,6 +335,11 @@ await check(
     await say("have laptop do: Play greet", /^Asked/);
     const branch = await until("the result", () => heard(from).find((x) => /^Done: hypha/.test(x)), 60_000);
     expect(onRemote(branch.slice(6, -1), "hello.txt") === "Hello.", `not on the remote: ${branch}`);
+    const cards = JSON.stringify(slack.calls.slice(from).map((x) => x.params.blocks ?? null));
+    expect(
+      cards.includes("Opened by Hypha") && !cards.includes(`hypha-${A.toLowerCase()}`),
+      "its card has an inner name",
+    );
     const other = await b.call<"agents", any>("agents", {});
     expect(!JSON.stringify(other).includes(A.toLowerCase()), "somebody else sees it");
 

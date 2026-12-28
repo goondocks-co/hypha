@@ -66,8 +66,12 @@ async function call(send: Send, method: string, body: Record<string, unknown>): 
   return reply;
 }
 
-const who = (a: Actor) =>
-  a.startsWith("person:") ? `<@${a.slice(7)}>` : a.startsWith("agent:") ? `\`${a.slice(6)}\`` : "Hypha";
+const who = (c: Ctx, a: Actor) =>
+  a.startsWith("person:")
+    ? `<@${a.slice(7)}>`
+    : a.startsWith("agent:") && !own.is(c, a.slice(6))
+      ? `\`${a.slice(6)}\``
+      : "Hypha";
 const STATE_WORDS: Record<Task["state"], string> = {
   submitted: "waiting to be taken",
   working: "being worked on",
@@ -169,7 +173,7 @@ function card(c: Ctx, t: Task, source = ""): Record<string, unknown>[] {
       elements: [
         {
           type: "mrkdwn",
-          text: `Opened by ${who(t.createdBy)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.state === "completed" || t.state === "failed" ? "run by" : t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""}${t.project ? ` · ${t.project}` : ""}${source && ` · from <${source}|a message>`}${changing}`,
+          text: `Opened by ${who(c, t.createdBy)}${t.lease ? ` · held by \`${t.lease.holder}\`` : t.assignee ? ` · ${t.state === "completed" || t.state === "failed" ? "run by" : t.waiting ? "for" : "offered to"} \`${t.assignee}\`` : ""}${t.project ? ` · ${t.project}` : ""}${source && ` · from <${source}|a message>`}${changing}`,
         },
       ],
     },
@@ -221,10 +225,10 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
   switch (e.type) {
     // A first task has its card. One opened under it gets a line, which says what it is held back for, if anything.
     case "created":
-      if (t.follows) return said(`${sub}${who(e.actor)} asks for changes to ${t.follows[0]}:`, t.ask, 2800, true);
+      if (t.follows) return said(`${sub}${who(c, e.actor)} asks for changes to ${t.follows[0]}:`, t.ask, 2800, true);
       return child
         ? said(
-            `${sub}opened by ${who(e.actor)}${t.assignee ? ` for \`${t.assignee}\`` : ""}${Array.isArray(d.waits) && d.waits.length ? `, to be offered once ${tasks.listed(d.waits)} ${are(d.waits)} completed` : ""}:`,
+            `${sub}opened by ${who(c, e.actor)}${t.assignee ? ` for \`${t.assignee}\`` : ""}${Array.isArray(d.waits) && d.waits.length ? `, to be offered once ${tasks.listed(d.waits)} ${are(d.waits)} completed` : ""}:`,
             t.ask,
             2800,
           )
@@ -237,15 +241,15 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
     }
     case "claimed":
       return {
-        text: `${sub}${who(e.actor)} ${d.resume ? "picked this up where it was left" : t.follows ? "picked this up again" : "took this"}.`,
+        text: `${sub}${who(c, e.actor)} ${d.resume ? "picked this up where it was left" : t.follows ? "picked this up again" : "took this"}.`,
       };
     case "post":
-      return d.kind === "usage" ? null : said(`${sub}${who(e.actor)}:`, String(d.text), 2900, !!t.checkpoint);
+      return d.kind === "usage" ? null : said(`${sub}${who(c, e.actor)}:`, String(d.text), 2900, !!t.checkpoint);
     case "message":
-      return said(`${sub}${who(e.actor)} to \`${d.to}\`:`, String(d.text), 2900, !!t.checkpoint);
+      return said(`${sub}${who(c, e.actor)} to \`${d.to}\`:`, String(d.text), 2900, !!t.checkpoint);
     case "asked": {
       const choices: string[] = d.choices ?? [];
-      const lead = `${you}${sub}${who(e.actor)} ${d.approval ? "needs a yes or no" : "asks"}:`,
+      const lead = `${you}${sub}${who(c, e.actor)} ${d.approval ? "needs a yes or no" : "asks"}:`,
         how = d.approval
           ? ""
           : choices.length
@@ -269,8 +273,8 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
       return {
         text:
           Array.isArray(d.waits) && d.waits.length
-            ? `${sub}${who(e.actor)} said yes. It is offered to \`${d.host}\` once ${tasks.listed(d.waits)} ${are(d.waits)} completed.`
-            : `${sub}${who(e.actor)} said yes. Offered to \`${d.host}\`.`,
+            ? `${sub}${who(c, e.actor)} said yes. It is offered to \`${d.host}\` once ${tasks.listed(d.waits)} ${are(d.waits)} completed.`
+            : `${sub}${who(c, e.actor)} said yes. Offered to \`${d.host}\`.`,
       };
     case "gate_not_yours":
       return {
@@ -284,21 +288,23 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
       };
     // An answer typed in the thread is already there to read.
     case "answered":
-      return d.inThread ? null : { text: `${sub}${who(e.actor)} answered: ${escape(String(d.text).slice(0, 2900))}` };
+      return d.inThread
+        ? null
+        : { text: `${sub}${who(c, e.actor)} answered: ${escape(String(d.text).slice(0, 2900))}` };
     case "stop_requested":
       return {
-        text: `${sub}${who(e.actor)} asked for this to stop${e.actor === "hub" && d.why ? `: ${String(d.why).slice(0, 1500)}` : "."} The holder has a minute to report.`,
+        text: `${sub}${who(c, e.actor)} asked for this to stop${e.actor === "hub" && d.why ? `: ${String(d.why).slice(0, 1500)}` : "."} The holder has a minute to report.`,
       };
     case "lease_expired":
       return { text: `${sub}\`${d.holder}\` went away. This is offered again.` };
     case "returned":
-      return { text: `${sub}${who(e.actor)} is back, and goes on with this where it was.` };
+      return { text: `${sub}${who(c, e.actor)} is back, and goes on with this where it was.` };
     case "breaker_tripped":
       return {
         text: `This thread is paused: its agents sent ${d.count} messages in ten minutes. \`/hypha go ${t.id}\` lets them continue.`,
       };
     case "breaker_reset":
-      return { text: `${who(e.actor)} let this thread continue.` };
+      return { text: `${who(c, e.actor)} let this thread continue.` };
     case "completed":
     case "failed":
     case "canceled":
@@ -336,7 +342,7 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
       // The hub's own reasons are short and name people the way Slack does. A result is an agent's, and may be long.
       if (e.actor === "hub") return { text: `${lead}: ${String(d.result ?? "").slice(0, 2900)}` };
       const end = said(
-        `${lead} (${who(e.actor)}):`,
+        `${lead} (${who(c, e.actor)}):`,
         String(d.result ?? ""),
         t.checkpoint ? 12000 : 11_000,
         !!t.checkpoint,
@@ -656,7 +662,7 @@ async function settle(c: Ctx, send: Send, t: Task): Promise<number | undefined> 
     asked,
   );
   const d = JSON.parse(String(e?.data ?? "{}")),
-    by = who((e?.actor ?? "hub") as Actor);
+    by = who(c, (e?.actor ?? "hub") as Actor);
   const how =
     !e || e.type === "claimed"
       ? "This question no longer waits: the work was taken up again without an answer."
@@ -780,7 +786,7 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
     : e.type === "breaker_tripped"
       ? { text: "This conversation is paused. Reply here to let the agents continue." }
       : said(
-          `${alone(c, context, e)}${who(e.actor)}`,
+          `${alone(c, context, e)}${who(c, e.actor)}`,
           String(e.data.text),
           2900,
           e.actor.startsWith("agent:T-") || !!e.data.form,

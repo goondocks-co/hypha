@@ -16,6 +16,10 @@ export const model = (env: Env): string | undefined =>
 
 export const nameFor = (person: string) => `hypha-${person.toLowerCase()}`;
 
+/** Is this the name of someone's? Where people read it, it is called Hypha. */
+export const is = (c: Ctx, name: string): boolean =>
+  !!first(c, "SELECT 1 FROM agents WHERE name = ? AND name = 'hypha-' || lower(owner)", name);
+
 /** Has this person turned it on? */
 export const on = (c: Ctx, person: string): boolean =>
   !!first(c, "SELECT 1 FROM agents WHERE name = ? AND owner = ? AND wake_url = ?", nameFor(person), person, OWN);
@@ -83,7 +87,7 @@ export function work(c: Ctx, person: string, b: Board) {
             note: "Not your person's: only its owner can have work done on it or write to it from here.",
           };
     }),
-    sessions: b.leads,
+    sessions: b.leads.map(({ handoff: _, ...session }) => session),
     tasks: b.cards
       .filter((t) => t.stage !== "finished" || finished++ < FINISHED)
       .map((t) => ({
