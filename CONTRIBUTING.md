@@ -20,9 +20,8 @@ leaves it alone. `scripts/build-host.sh <version> <outfile>` compiles the one fi
 
 ## What a change should hold to
 
-- **The documents say what the code does.** [docs/safety.md](docs/safety.md), [docs/design.md](docs/design.md)
-  and the two guides were checked line by line against the code. A change in behaviour changes the sentence
-  that describes it, in the same pull request.
+- **Keep the guides current.** When behaviour changes, update the [documentation](#documentation)
+  in the same pull request.
 - **Tests are few and fast, and follow what people do.** They cover the flows Hypha stands on: work starts, asks,
   is stopped, survives a restart and ends; no commit is lost; nobody sees or does what is not theirs. A test fails
   only when someone who uses Hypha would notice.
@@ -41,6 +40,23 @@ A bug or an idea starts as an issue, on one of the two forms. A security problem
 
 Dependency updates arrive from Dependabot, grouped: one pull request a week for minor and patch versions,
 one for majors, and one a month for the GitHub Actions the checks use.
+
+## Documentation
+
+Edit the Markdown in `docs/`. The [setup](docs/setup.md), [Slack](docs/using.md),
+[safety](docs/safety.md), and [design](docs/design.md) guides also appear on hypha.build.
+Keep protocol details in the [implementation reference](docs/implementation.md) on GitHub.
+The public site uses the latest stable release's guides. Preview your edits with
+`sh site/build.sh --preview`. Each build checks local links, heading anchors, and assets.
+
+The Documentation workflow checks pull requests and pushes to main. If you change product code,
+update the relevant guide in the same pull request. When the guides already describe the behaviour,
+explain why in the PR description on a line like this one.
+
+    Docs: This fixes a retry so the host follows the recovery steps already in the setup guide.
+
+Reviewers should check the actual flow against the guide. A passing link check can't tell
+whether a button moved or a default changed.
 
 ## Releasing
 
