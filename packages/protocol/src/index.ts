@@ -405,6 +405,12 @@ export const TOOLS = {
       project: z.string().trim().min(1).optional().describe("List only agents of this project."),
     }),
   },
+  call_person: {
+    title: "Call Your Person",
+    description:
+      "Send your own person a direct message when you or a worker you started need them at the computer. Never for progress.",
+    input: z.strictObject({ agent, text: z.string().trim().min(1).max(300) }),
+  },
   inbox: {
     title: "Read and Acknowledge Inbox",
     description:

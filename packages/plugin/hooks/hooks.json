@@ -29,6 +29,17 @@
         ]
       }
     ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${none+\"} <# \"}; PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 || exit 0; exec 3<&0 2>/dev/null; hypha-host session permission --harness claude <&3 & child=$!; trap 'kill -TERM \"$child\"' TERM INT HUP PIPE; wait \"$child\"; exit 0 #>; $env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session permission --harness claude 2>$null }; exit 0",
+            "timeout": 600
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "hooks": [

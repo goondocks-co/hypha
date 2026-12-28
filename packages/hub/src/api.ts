@@ -144,16 +144,18 @@ const old = (version: number) =>
 export async function call(
   c: Ctx,
   who: people.Who,
-  tool: string,
+  name: string,
   raw: unknown,
   version = PROTOCOL_VERSION,
   read?: Read,
   heard = true,
+  callPerson?: (person: string, agent: string, text: string) => Promise<boolean>,
 ): Promise<Result<Record<string, unknown>>> {
   if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
   if (version < PROTOCOL_VERSION) return no("old_protocol", old(version));
-  if (!Object.hasOwn(TOOLS, tool)) return no("not_found", `There is no tool ${tool}.`);
-  const parsed = TOOLS[tool as ToolName].input.safeParse(raw ?? {});
+  if (!Object.hasOwn(TOOLS, name)) return no("not_found", `There is no tool ${name}.`);
+  const tool = name as ToolName;
+  const parsed = TOOLS[tool].input.safeParse(raw ?? {});
   if (!parsed.success)
     return no("invalid", parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "));
   let a = parsed.data;
@@ -170,6 +172,17 @@ export async function call(
     a = { ...a, card, working_on: line.data } as ToolArgs<"declare">;
   }
 
+  if (tool === "call_person") {
+    const { agent, text } = a as ToolArgs<"call_person">;
+    if (!who.taskId && callPerson) {
+      try {
+        if (await callPerson(who.person, agent.toLowerCase(), text)) return { ok: true };
+      } catch {
+        return no("wrong_state", "Could not reach your person in Slack.");
+      }
+    }
+    return no("not_yours", "Use your own open session.");
+  }
   const exchange = tool === "conversation" || tool === "agreement";
   const talking = exchange || (tool === "message" && !("task_id" in a && a.task_id !== undefined));
   if (
@@ -213,7 +226,7 @@ export async function call(
     if (!seen && !usedByRun) return no("not_found", `There is no task ${a.task_id}.`);
   }
 
-  switch (tool as ToolName) {
+  switch (tool) {
     case "whoami":
       return {
         ok: true,

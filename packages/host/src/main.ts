@@ -75,7 +75,7 @@ if (cmd === "tether") {
 // harness in place of the harness itself. Not a command for a person. It ends with the turn.
 if (cmd === "acp-turn") process.exit(await acpTurn(rest));
 // What a harness's hooks call, for a session that takes part (session/index.ts). Before anything else: a
-// session uses none of the host's settings, and must not be held up or failed by them.
+// session must not be held up or failed by the host's settings. Hooks read the settings they need.
 if (cmd === "session")
   process.exit(
     await session(rest, {

@@ -131,6 +131,7 @@ function changes(cfg: Config, b: Record<string, any>): Config {
     if ("on" in b.agent) next.agent.on = b.agent.on === true;
     if (typeof b.agent.model === "string") next.agent.model = b.agent.model.trim().slice(0, 100);
   }
+  if ("askInSlack" in b) next.askInSlack = b.askInSlack === true;
   if ("autoUpdate" in b) next.autoUpdate = b.autoUpdate === true;
   if (isChannel(b.channel)) next.channel = b.channel;
   if (b.limits && Object.hasOwn(b.limits, "tasks")) {
@@ -393,6 +394,8 @@ ${toggle("available", "Take work", "Off, this machine stays listed and is given 
 <small>A task waiting for an answer gives up its place so another can run.</small></div>
 <div class="field"><label for="days">Days a failed task's branch is kept</label><input type="number" id="days" min="0" max="90">
 <small>A failed or stopped task's branch stays on the remote this long.</small></div></div></div>
+<div class="card box"><h2>Claude Code</h2>
+${toggle("askInSlack", "Ask me in Slack when a session needs my permission", "After 20 seconds, send the tool and its input to me in a direct message. Off, the question stays on this computer.")}</div>
 <div class="card box"><h2>Browser</h2>
 ${toggle("browser", "Let agents here use your browser", "For your own work only, through the extension Claude Code or Codex has for Chrome, Brave and Edge, signed in as you are. Your agents on other machines see it and can pass a step here that they cannot do.")}</div>
 <div class="card box"><h2>Messages to this machine</h2>
@@ -528,6 +531,7 @@ function values() {
     pool: $("pool").checked,
     browser: $("browser").checked,
     agent: { on: $("agent").checked, model: $("agentModel").value.trim() },
+    askInSlack: $("askInSlack").checked,
     autoUpdate: $("auto").checked,
     channel: $("channel").value,
     limits: { tasks: $("tasks").value, keepDays: $("days").value },
@@ -1235,15 +1239,16 @@ $("overviewWork").oninput = () => {
   $("available").checked = $("overviewWork").checked;
   edited();
 };
-for (const id of ["tasks", "days", "pool", "browser", "agent", "agentModel", "channel", "available", "auto", "confine"])
-  $(id).oninput = () => {
-    $("overviewWork").checked = $("available").checked;
-    pool();
-    edited();
-  };
+// Whatever stands under General is a setting, also one that is added later.
+$("general").oninput = $("confine").oninput = () => {
+  $("overviewWork").checked = $("available").checked;
+  pool();
+  edited();
+};
 function fill() {
   const c = state.config;
   $("overviewWork").checked = $("available").checked = c.available;
+  $("askInSlack").checked = c.askInSlack;
   $("auto").checked = c.autoUpdate;
   $("pool").checked = c.pool;
   $("browser").checked = c.browser;

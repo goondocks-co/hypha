@@ -9,6 +9,7 @@ import * as directory from "./directory";
 import * as forms from "./forms";
 import { peers } from "./peers";
 import * as own from "./own";
+import * as permissions from "./permissions";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
 import * as retention from "./retention";
@@ -121,6 +122,7 @@ export class Hub extends DurableObject<Env> {
     const show =
       output !== null && (this.showing || projectionFailed) && output <= this.c.now() ? this.c.now() + 30_000 : output;
     const at = Math.min(
+      permissions.nextDue(this.c) ?? Infinity,
       task ?? Infinity,
       call ?? Infinity,
       input ?? Infinity,
@@ -268,7 +270,14 @@ export class Hub extends DurableObject<Env> {
     })());
   }
 
-  private send: slack.Send = async (method, body) => {
+  private send: slack.Send = (method, body) => this.sendSlack(method, body, true);
+  // Never substitute the configured slash command inside words a person is being asked to approve.
+  private direct: slack.Send = (method, body) => this.sendSlack(method, body, false);
+  private sendSlack = async (
+    method: string,
+    body: Record<string, unknown>,
+    rename: boolean,
+  ): ReturnType<slack.Send> => {
     if (!this.env.SLACK_BOT_TOKEN) return { ok: true, ts: `0.${Date.now()}` }; // not connected to Slack: nothing to show
     const url = new URL(`${this.slackApi}/${method}`),
       headers = { authorization: `Bearer ${this.env.SLACK_BOT_TOKEN}` };
@@ -283,7 +292,7 @@ export class Hub extends DurableObject<Env> {
         : {
             method: "POST",
             headers: { ...headers, "content-type": "application/json; charset=utf-8" },
-            body: slack.renamed(JSON.stringify(body), this.env.SLASH_COMMAND),
+            body: rename ? slack.renamed(JSON.stringify(body), this.env.SLASH_COMMAND) : JSON.stringify(body),
             signal,
           },
     );
@@ -321,6 +330,7 @@ export class Hub extends DurableObject<Env> {
     tasks.tick(this.c, routing.reoffer, this.idleMs);
     this.ctx.storage.transactionSync(() => retention.sweep(this.c, this.retainMs, this.projectingThread));
     this.ctx.waitUntil(this.drainSlack());
+    this.ctx.waitUntil(permissions.settle(this.c, this.direct, this.questions));
     await this.finish(undefined);
   }
 
@@ -332,6 +342,7 @@ export class Hub extends DurableObject<Env> {
       const wake = () => {
         clearTimeout(timer);
         set.delete(wake);
+        if (!set.size && this.waiting.get(key) === set) this.waiting.delete(key);
         done();
       };
       const timer = setTimeout(wake, ms);
@@ -368,7 +379,10 @@ export class Hub extends DurableObject<Env> {
     if (gone) return gone;
     // Only the receiving hook knows which of the two concurrent reads made it
     // to the model. Keep the inbox warning until it acknowledges that item.
-    let r = await api.call(this.c, who, tool, args, version, this.read);
+    let r = await api.call(this.c, who, tool, args, version, this.read, true, async (person, agent, text) => {
+      if (!this.env.SLACK_BOT_TOKEN) throw new Error("Slack is not connected");
+      return permissions.callPerson(this.c, this.direct, person, agent, text);
+    });
     // The two tools that wait: for something in an inbox, or for a task to end or need a person.
     const ms = Math.min(MAX_WAIT_MS, Math.max(0, (a.wait_s ?? 0) * 1000));
     if (
@@ -390,6 +404,35 @@ export class Hub extends DurableObject<Env> {
     return this.finish(r);
   }
 
+  private questions: permissions.Messages = new Map();
+
+  async permission(token: string, agent: string, session: string, id: string, question?: string, end?: string) {
+    const who = this.setUp ? await people.whoIs(this.c, token) : null;
+    if (!who || who.taskId || !this.env.SLACK_BOT_TOKEN) return null;
+    const { person } = who;
+    if (end) {
+      permissions.close(this.c, person, session, end, id);
+      this.ctx.waitUntil(permissions.settle(this.c, this.direct, this.questions));
+      await this.schedule();
+      return null;
+    }
+    if (!permissions.listed(this.c, person, agent, session)) return null;
+    if (question) {
+      const posting = permissions
+        .open(this.c, this.direct, person, agent, session, id, question, this.questions)
+        .catch(() => false);
+      this.ctx.waitUntil(posting);
+      await this.schedule();
+      if (!(await posting)) return null;
+    }
+    const row = permissions.waiting(this.c, person, session, id);
+    if (!row) return null;
+    if (!row.choice) await this.wait(permissions.waitKey(id), MAX_WAIT_MS);
+    if (!(await people.whoIs(this.c, token)) || !permissions.listed(this.c, person, agent, session)) return null;
+    const result = permissions.answer(this.c, person, session, id);
+    return result ? String(result.choice ?? "wait") : null;
+  }
+
   async peers(token: string, agent: string, session: string, seen: string | undefined, version: number, turn: boolean) {
     const who = this.setUp ? await people.whoIs(this.c, token) : null;
     if (!who) return Hub.SIGNED_OUT;
@@ -403,6 +446,10 @@ export class Hub extends DurableObject<Env> {
     const r = api.enter(this.c, who, s, version);
     if (!r.ok) return this.finish(r);
     slack.stale(this.c, who.person);
+    if (s.card?.ended === true) {
+      permissions.close(this.c, who.person, s.session, "gone");
+      this.ctx.waitUntil(permissions.settle(this.c, this.direct, this.questions));
+    }
     return this.finish({ ok: true as const, name: r.agent.name });
   }
 
@@ -600,6 +647,28 @@ export class Hub extends DurableObject<Env> {
     const [a] = payload.actions ?? [],
       user = payload.user?.id,
       action = a?.action_id ?? "";
+    if (action.startsWith("permission-")) {
+      const at = payload.container;
+      const channel = at?.channel_id;
+      if (!user || at?.type !== "message" || !channel || !/^D[A-Z0-9]+$/.test(channel)) return;
+      if (
+        !permissions.choose(
+          this.c,
+          user,
+          channel,
+          at.message_ts ?? "",
+          a?.value ?? "",
+          action.slice("permission-".length),
+        )
+      ) {
+        this.ctx.waitUntil(
+          this.direct("chat.postEphemeral", { channel, user, text: "That button is no longer active." }).catch(
+            () => null,
+          ),
+        );
+      }
+      return;
+    }
     if (user && forms.isForm(action)) {
       const at = payload.view;
       const form = async () => {

@@ -65,15 +65,17 @@ type Hook = keyof typeof hooks.hooks;
 /** A session that A opens in a checkout: each hook of the plugin is run by its own line, as Claude Code does. */
 async function session(m: typeof desk, env: Record<string, string> = {}, cwd = m.app) {
   const id = crypto.randomUUID();
-  const hook = async (on: Hook, nth = 0) => {
-    const p = Bun.spawn(["sh", "-c", hooks.hooks[on][0]!.hooks[nth]!.command], {
+  const start = (on: Hook, nth = 0, input: object = {}) =>
+    Bun.spawn(["sh", "-c", hooks.hooks[on][0]!.hooks[nth]!.command], {
       cwd,
       // A session waits for hours to be woken. Here that would hide which walk it was that nothing came of.
       env: { ...m.env, CLAUDE_CODE_SESSION_ID: id, HYPHA_WAKE_MIN: "0.7", ...env },
-      stdin: new Blob([JSON.stringify({ session_id: id, cwd, hook_event_name: on })]),
+      stdin: new Blob([JSON.stringify({ session_id: id, cwd, hook_event_name: on, ...input })]),
       stdout: "pipe",
       stderr: "pipe",
     });
+  const hook = async (on: Hook, nth = 0) => {
+    const p = start(on, nth);
     const [out, err, code] = await Promise.all([
       new Response(p.stdout).text(),
       new Response(p.stderr).text(),
@@ -91,6 +93,8 @@ async function session(m: typeof desk, env: Record<string, string> = {}, cwd = m
   return {
     name,
     told,
+    permission: (tool_name: string, tool_input: object, extra: object = {}) =>
+      start("PermissionRequest", 0, { tool_name, tool_input, ...extra }),
     call,
     /** What it is shown as its person sends a prompt. */
     prompt: async () => (await hook("UserPromptSubmit")).out,
@@ -103,6 +107,89 @@ async function session(m: typeof desk, env: Record<string, string> = {}, cwd = m
   };
 }
 const openHome = () => event({ type: "app_home_opened", user: A, tab: "home", channel: `D${A.slice(1)}` });
+
+await check("Permission in Slack: only my press on this message reaches this hook", async () => {
+  const s = await session(desk);
+  const worker = await session(desk, { BAGGAGE: `hypha.agent=${s.name}` });
+  const text = "Trust the folder on desk?";
+  await s.call("call_person", { text });
+  await s.call("call_person", { text });
+  const dm = `D${A.slice(1)}`;
+  const containing = (words: string) =>
+    posts().filter((p) => p.answer.channel === dm && JSON.stringify(p.params.blocks).includes(words));
+  expect(containing(text).length === 1, "the lead did not send exactly one DM");
+  const command = "echo <@U123> /hypha \u202E";
+  const one = worker.permission("Bash", { command, description: "Print a name" });
+  const two = s.permission("Bash", { command: "touch local" }, { agent_id: "helper" });
+  const long = s.permission("Bash", { command: "too-long" + "x".repeat(4000) });
+  const plan = worker.permission("ExitPlanMode", { plan: "ready-plan" });
+  const all = [one, two, long, plan];
+  try {
+    await until(
+      "the four private questions",
+      () =>
+        containing("Print a name").length &&
+        containing("touch local").length &&
+        containing("too-long").length &&
+        containing("ready-plan").length,
+      35000,
+    );
+    const first = containing("Print a name")[0]!,
+      second = containing("touch local")[0]!;
+    const shown = JSON.stringify(first.params.blocks);
+    expect(
+      shown.includes(worker.name) &&
+        shown.includes(s.name) &&
+        shown.includes("<@U123> /hypha") &&
+        !shown.includes("\u202E") &&
+        shown.includes("202E"),
+      "wrong worker or hidden command",
+    );
+    expect(
+      !buttons(now(containing("too-long")[0]!)).length && !buttons(now(containing("ready-plan")[0]!)).length,
+      "a question that needs the computer has buttons",
+    );
+    const action = (user: string, post: typeof first, button: any) =>
+      interact(user, {
+        type: "block_actions",
+        actions: [button],
+        container: { type: "message", channel_id: dm, message_ts: post.answer.ts },
+      });
+    const [allow, deny] = buttons(now(first)),
+      old = buttons(now(second))[0];
+    const refused = async (user: string, post: typeof first, button: any) => {
+      const from = slack.calls.length;
+      await action(user, post, button);
+      await until(
+        "an inactive button",
+        () => slack.calls.slice(from).some((c) => c.method === "chat.postEphemeral" && c.params.user === user),
+        3000,
+      );
+    };
+    await refused(B, first, deny);
+    await refused(A, second, deny);
+    two.kill("SIGTERM");
+    expect(!(await new Response(two.stdout).text()), "a hook answered after it ended");
+    await until("the terminal answer", () => !buttons(now(second)).length);
+    await refused(A, second, old);
+    await action(A, first, allow);
+    const out = await new Response(one.stdout).text();
+    expect(JSON.parse(out).hookSpecificOutput.decision.behavior === "allow", "the wrong decision reached the hook");
+    await until("the decision", () => !buttons(now(first)).length);
+    await refused(A, first, deny);
+    await worker.close();
+    const ts = containing("ready-plan")[0]!.answer.ts;
+    await until(
+      "the worker’s last question to close",
+      () => slack.calls.some((c) => c.method === "chat.update" && c.params.ts === ts && c.answer.ok),
+      3000,
+    );
+  } finally {
+    for (const p of all) if (p.exitCode === null) p.kill();
+    await Promise.all(all.map((p) => p.exited));
+    await s.close();
+  }
+});
 
 await check("Start a session: it is on Home at once, then with what it does, and gone once it is closed", async () => {
   const s = await session(desk);

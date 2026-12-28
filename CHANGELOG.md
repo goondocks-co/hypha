@@ -11,6 +11,13 @@ release they lead to.
   change it and remove it, without a terminal. `hypha-host cloud` does the same, and now goes on with a set-up that stopped
   part-way instead of having you start over.
 
+## v0.27.0 — 2026-12-28
+
+[Full notes](docs/releases/v0.27.0.md)
+
+- When a Claude Code session stops on a permission question and nobody answers at the computer, its person gets it in Slack, with
+  Allow and Deny. A session can also call its person to the computer. Off under General on a machine's settings page.
+
 ## v0.26.0 — 2026-12-28
 
 [Full notes](docs/releases/v0.26.0.md)

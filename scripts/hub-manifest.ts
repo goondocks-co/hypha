@@ -1,7 +1,7 @@
 // The next release, and the releases a hub can go to it from by itself. List one only after reviewing whether its Worker
 // can still use the data that this one stores.
 const reviewed = {
-  release: "0.26.0",
+  release: "0.27.0",
   from: [
     "0.16.0",
     "0.17.0",
@@ -24,6 +24,7 @@ const reviewed = {
     "0.25.0",
     "0.25.1",
     "0.25.2",
+    "0.26.0",
   ],
 };
 

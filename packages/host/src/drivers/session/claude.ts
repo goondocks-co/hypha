@@ -42,6 +42,23 @@ export const claude: SessionDriver = {
       once: env.CLAUDE_CODE_ENTRYPOINT === "sdk-cli",
       helper: typeof j.agent_id === "string" && j.agent_id !== "",
     };
+    if (
+      j.hook_event_name === "PermissionRequest" &&
+      typeof j.tool_name === "string" &&
+      j.tool_name &&
+      args &&
+      typeof args === "object" &&
+      !Array.isArray(args)
+    ) {
+      const reason = j.permission_reason ?? j.permission_decision_reason ?? j.decision_reason ?? j.reason;
+      input.permission = {
+        tool: j.tool_name,
+        input: args,
+        ...(typeof reason === "string" && { reason }),
+        ...(input.helper && { worker: String(j.agent_id) }),
+        automatic: j.permission_mode === "bypassPermissions",
+      };
+    }
     const skill = (j.tool_input as { skill?: unknown } | undefined)?.skill;
     if (j.tool_name === "Skill" && typeof skill === "string") input.skill = skill;
     if (typeof args?.agent === "string" && typeof args.task_id === "string" && answer !== undefined)
@@ -110,6 +127,7 @@ export const claude: SessionDriver = {
       hooks: {
         SessionStart: [{ hooks: [run("declare", { timeout: 15 }), wait] }],
         UserPromptSubmit: [{ hooks: [run("context", { timeout: 15 })] }],
+        PermissionRequest: [{ hooks: [run("permission", { timeout: 600 })] }],
         // A wake ends the background hook. Until then the shell alone checks for its mark.
         PreToolUse: [{ hooks: [run("rearm", { timeout: 7500, async: true, asyncRewake: true })] }],
         PostToolUse: [
