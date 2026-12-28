@@ -15,7 +15,7 @@ release they lead to.
 
 [Full notes](docs/releases/v0.26.0.md)
 
-- **The hub's `/setup` page is no longer open to everybody.** Once Slack is connected it asks for a Slack sign-in, and opens for
+- **The hub's `/setup` page is no longer open to everybody.** Once the hub is used from Slack it asks for a Slack sign-in, and opens for
   the hub's operators and the workspace's admins. It showed no secrets and no work, but how the hub is set up. `/updates` now
   tells others the hub's release and nothing more.
 - Routines on Hypha's Home, under Talk with Hypha: add one with a form, change, pause, resume and remove it, or run it now. When
