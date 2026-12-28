@@ -15,6 +15,8 @@ export function standin() {
     /** Wrangler is signed in, the Worker is there, and what it was given. */
     signedIn: true,
     there: false,
+    /** Its container application, which outlives the Worker until it is deleted by itself. */
+    container: false,
     on: true,
     secrets: {} as Record<string, string>,
     /** What Cloudflare says to the next sign-ins, when it does not take them. */
@@ -36,10 +38,11 @@ export function standin() {
       if (args[0] === "deployments")
         return is.there ? { code: 0, out: "{}" } : { code: 1, out: "This Worker does not exist on your account" };
       if (args[0] === "deploy") {
-        is.there = true;
+        is.there = is.container = true;
         return {
           code: 0,
-          out: "https://hypha-cloud.mine.workers.dev\nCurrent Version ID: 11111111-1111-4111-8111-111111111111",
+          // It says the Worker's settings first, and the hub's address is one of them.
+          out: 'env.HUB ("https://hypha-hub.mine.workers.dev")  Environment Variable\nhttps://hypha-cloud.mine.workers.dev\nCurrent Version ID: 11111111-1111-4111-8111-111111111111',
         };
       }
       if (args[0] === "secret") {
@@ -49,10 +52,19 @@ export function standin() {
           else is.secrets[name] = value;
       }
       if (args[0] === "delete") is.there = false;
+      if (args[0] === "containers" && args[1] === "list")
+        return {
+          code: 0,
+          out: JSON.stringify([
+            { id: "another", name: "another-machine" },
+            ...(is.container ? [{ id: "its", name: "hypha-cloud-machine" }] : []),
+          ]),
+        };
+      if (args[0] === "containers" && args[1] === "delete" && args[2] === "its") is.container = false;
       return { code: 0, out: "" };
     },
     async call(r, path, body) {
-      if (r.key !== is.secrets.KEY) throw new Error("404");
+      if (r.key !== is.secrets.KEY || r.url !== "https://hypha-cloud.mine.workers.dev") throw new Error("404");
       if (path === "/link") return { say: "/hypha link ABCD-EFGH" };
       if (path === "/linked") return { linked: (is.linked = is.typed) };
       if (path === "/projects") is.projects = body as string[];

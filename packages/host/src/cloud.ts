@@ -180,7 +180,11 @@ export async function begin(
   w: World,
   want: { account: string; machine: string; size: Size; projects: string[]; signIns: SignIns },
 ): Promise<CloudRecord> {
-  const wrong = wrongName(want.machine) ?? wrongProject(want.projects) ?? wrongSignIn(want.signIns);
+  const wrong =
+    wrongName(want.machine) ??
+    (want.projects.length ? null : "Choose at least one project: without one it is given no work.") ??
+    wrongProject(want.projects) ??
+    wrongSignIn(want.signIns);
   if (wrong) throw new Stopped(`${wrong} Nothing was done.`);
   if (!want.signIns.claude) throw new Stopped("It needs a sign-in for Claude Code. Nothing was done.");
   // Left empty, Wrangler would choose an account by itself.
@@ -284,7 +288,7 @@ async function deploy(w: World, r: CloudRecord): Promise<CloudRecord> {
   writeFileSync(join(w.stage, "wrangler.json"), JSON.stringify(config(r), null, 2) + "\n");
   const out = await w.wrangler(["deploy", "--config", "wrangler.json"], { account: r.account });
   going(w);
-  const at = deployed(all(out)),
+  const at = deployed(all(out), r.name),
     url = at.url ?? r.url;
   if (out.code !== 0 || !at.version)
     throw new Stopped(
@@ -481,6 +485,15 @@ export const remove = (w: World, typed: string): Promise<CloudRecord> =>
     empty(w.stage);
     const out = await w.wrangler(["delete", r.name, "--force"], { account: r.account });
     if (out.code !== 0 && !NO_WORKER.test(all(out))) throw new Stopped("Cloudflare did not delete it.", all(out));
+    // Wrangler leaves the Worker's container application behind. The record stays until that is gone too.
+    const list = await w.wrangler(["containers", "list", "--json"], { account: r.account });
+    let gone = list;
+    if (list.code === 0) {
+      const app = (JSON.parse(list.out) as { id: string; name: string }[]).find((a) => a.name === `${r.name}-machine`);
+      if (app) gone = await w.wrangler(["containers", "delete", app.id], { account: r.account });
+    }
+    if (gone.code !== 0)
+      throw new Stopped("Its Worker is deleted, but Cloudflare did not delete its container. Try again.", all(gone));
     rmSync(w.recordFile, { force: true });
     return r;
   });

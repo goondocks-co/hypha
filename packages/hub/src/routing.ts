@@ -127,7 +127,7 @@ const load = (h: people.Agent) => {
   const t = (h.card.tasks ?? {}) as { limit?: number; running?: number; waiting?: number };
   return { free: Number(t.running ?? 0) < Number(t.limit ?? 1), waiting: Number(t.waiting ?? 0) };
 };
-const carries = (h: people.Agent, project: string | null) =>
+export const carries = (h: people.Agent, project: string | null) =>
   !project ||
   (Array.isArray(h.card.projects) && h.card.projects.some((p) => String(p).toLowerCase() === project.toLowerCase()));
 const eligible = (h: people.Agent, project: string | null) =>

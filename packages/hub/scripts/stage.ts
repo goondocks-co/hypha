@@ -61,7 +61,7 @@ const own = model((last, role, talk) => {
     return last.includes('"machines"') ? `Here: ${last.match(/"name":"([a-z-]+)"/)?.[1]}.` : "Asked.";
   if (last.includes("this arrived for you in Hypha")) return `Done: ${last.match(/hypha\/t-\d+/)?.[0]}.`;
   const work = last.match(/have (\S+) do: ([\s\S]+)/);
-  if (work) return ["start_work", { project: PROJECT, machine: work[1], brief: work[2] }];
+  if (work) return ["start_work", { project: PROJECT, machine: work[1] === "anyone" ? null : work[1], brief: work[2] }];
   if (last.includes("Your routine")) return "Ran the check.";
   const move = last.match(/Move (R-\w+)/);
   if (move) return ["change_routine", { id: move[1], at: "", minutes: 45, days: null }];

@@ -7,6 +7,16 @@ release they lead to.
 
 ## Unreleased
 
+## v0.28.1 — 2026-12-28
+
+[Full notes](docs/releases/v0.28.1.md)
+
+- Setting up a cloud machine no longer stops at signing it in to Hypha. It had kept the hub's address as the machine's.
+- A cloud machine is set up with at least one project, since without one it is given no work.
+- Hypha's own agent leaves the choice of a machine to the hub, which knows what each one has. With many projects it could
+  miss the machine that has the one you ask about.
+- Removing a cloud machine also deletes its container application in Cloudflare, which was left behind.
+
 ## v0.28.0 — 2026-12-28
 
 [Full notes](docs/releases/v0.28.0.md)

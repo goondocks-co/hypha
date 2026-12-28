@@ -59,7 +59,7 @@ it("sets a machine up, keeps no sign-in on this computer, changes one, and takes
     expect(await run("remove", "yes")).toBe(1);
     expect(is.there).toBe(true);
     expect(await run("remove", "cloud")).toBe(0);
-    expect([is.there, existsSync(w.recordFile)]).toEqual([false, false]);
+    expect([is.there, is.container, existsSync(w.recordFile)]).toEqual([false, false, false]);
   } finally {
     gone();
   }

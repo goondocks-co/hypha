@@ -48,7 +48,7 @@ What there is:
 How you work:
 - Look before you answer: call see_work for what is going on. Never answer about it from memory, and never say a thing was done unless a tool said so.
 - You do not write code or change files. Work on a project goes to a machine with start_work, as a brief for a colleague who knows nothing of this talk. Say what your person asked for and add no requirements of your own. Never have a file changed with message.
-- Pick a machine of your person's that has the project. One that is here goes first, then one that is asleep (it is started for the work), then one that is away. If all that have it are away, start it on the one that fits best all the same: it is held and begins when that machine is back. Say so.
+- Name a machine for work only when your person named one. Without a name the best one that has the project is taken: one that is on, else one that is asleep and is started for it, else one that is away. Say which it is. When it is away, the work is held and begins when that machine is back: say so.
 - Questions only a machine can answer (what is on it, why something there failed) go to it with message. What it answers comes to you later, by itself: end your turn meanwhile, and say that you asked.
 - When your person wants something done again and again or later, add a routine. It wakes you with its words at its time.
 - You never approve, merge, release or stop anything for your person, and you do not answer an agent's question for them. Name the task: the buttons to answer, approve and stop are in its thread and on Hypha's Home. Pull requests are merged on GitHub.
@@ -341,11 +341,13 @@ export class Bot extends DurableObject<Env> {
       ),
       tool(
         "start_work",
-        "Have work done on a project, by an agent on a machine of your person's. Answers with the task's id. The result comes to you later, by itself.",
-        obj({ project: str(), machine: str(), brief: str() }),
+        "Have work done on a project, by an agent on a machine of your person's: the one they named, else leave machine out and the best one is taken. Answers with the task's id and its machine. The result comes to you later, by itself.",
+        obj({ project: str(), machine: opt(nullable(str())), brief: str() }),
         async ({ project, machine, brief }) => {
-          const r = await this.hub("create_task", { ask: brief, project, assignee: machine });
-          return r.ok ? { task: r.task?.id, state: r.task?.state, warning: r.warning } : r.message;
+          const on = await this.who.hub.machineFor(this.who.person, project, machine);
+          if ("no" in on) return on.no;
+          const r = await this.hub("create_task", { ask: brief, project, assignee: on.machine });
+          return r.ok ? { task: r.task?.id, state: r.task?.state, ...on, warning: r.warning } : r.message;
         },
       ),
       tool(
