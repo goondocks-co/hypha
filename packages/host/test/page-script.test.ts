@@ -226,7 +226,12 @@ describe("the host's own page, as a browser runs it", () => {
     // Typed in Slack: the rest goes by itself.
     cloud.is.typed = true;
     await shows("Up to date as of");
-    expect(cloud.is.secrets).toEqual({ KEY: expect.any(String), CLAUDE_TOKEN: CLAUDE, GITHUB_TOKEN: GITHUB });
+    expect(cloud.is.secrets).toEqual({
+      KEY: expect.any(String),
+      CLAUDE_TOKEN: CLAUDE,
+      CLAUDE_ENDS: expect.any(String),
+      GITHUB_TOKEN: GITHUB,
+    });
     expect([cloud.is.projects, cloud.is.called]).toEqual([["acme/shop"], true]);
 
     await press("Remove…");

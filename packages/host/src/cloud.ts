@@ -13,6 +13,7 @@ import { holder, take } from "./auto";
 import { all, deployed, empty, needs, nodeFor, NO_WORKER, runner, wranglerAt, type Wrangler } from "./cloudflare";
 import { home, load, signedInAt, state } from "./config";
 import { projects as found } from "./git";
+import { newer } from "./update";
 import { VERSION } from "./version";
 
 /** What setting one up goes through, in order. */
@@ -31,6 +32,8 @@ export interface CloudRecord {
   release: string;
   /** When Claude Code's long-lived token ends. Left out for an API key. */
   claudeEnds?: string;
+  /** Why its Worker could not be brought to this program's release, when that was last tried. */
+  behind?: string;
   /** While it is not ready yet: the step it is at, and the projects it is to have. */
   pending?: { at: Step; projects: string[] };
 }
@@ -289,17 +292,43 @@ async function deploy(w: World, r: CloudRecord): Promise<CloudRecord> {
       all(out),
     );
   if (!url) throw new Stopped("Cloudflare gave the machine no workers.dev address.", all(out));
-  return keep(w, { ...r, url, release: VERSION });
+  const { behind: _, ...rest } = r;
+  return keep(w, { ...rest, url, release: VERSION });
 }
+
+/**
+ * Bring its Worker to this program's release: the daily updater has this done (main.ts), so it says what became of it in
+ * words and leaves what went wrong in the record, for the page. Not while it is on, which would cut into its work.
+ */
+export const refresh = (w: World): Promise<string> =>
+  alone(w, async (had) => {
+    const r = ready(had);
+    if (r.pending) return "It is not set up to the end yet.";
+    // From a checkout the version says so, which makes it no release to compare.
+    const [mine, its] = [VERSION, r.release].map((v) => v.replace("+checkout", "")) as [string, string];
+    if (!newer(mine, its)) return "It is up to date.";
+    if ((await stateOf(w, r)).on) return "It is on. It is updated another time, while it is off.";
+    try {
+      await deploy(w, r);
+      return `It is on ${VERSION} now.`;
+    } catch (e) {
+      keep(w, { ...r, behind: (e as Error).message });
+      throw e;
+    }
+  });
 
 /** Hand the Worker its sign-ins, through Wrangler's stdin and nowhere else. */
 async function give(w: World, r: CloudRecord, { claude, github }: SignIns): Promise<CloudRecord> {
-  const token = claude?.startsWith("sk-ant-oat");
+  const token = claude?.startsWith("sk-ant-oat"),
+    // The machine has its person told in Slack before that day.
+    year = new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10);
   const secrets: Record<string, string | null> = {
     KEY: r.key,
     ...(claude && { [token ? "CLAUDE_TOKEN" : "ANTHROPIC_API_KEY"]: claude }),
+    ...(token && { CLAUDE_ENDS: year }),
     // One of the two: the machine is told which it has. A new Worker has none to take away.
     ...(claude && !needsSignIns(r) && { [token ? "ANTHROPIC_API_KEY" : "CLAUDE_TOKEN"]: null }),
+    ...(claude && !token && !needsSignIns(r) && { CLAUDE_ENDS: null }),
     ...(github && { GITHUB_TOKEN: github }),
   };
   empty(w.stage);
@@ -316,7 +345,8 @@ async function give(w: World, r: CloudRecord, { claude, github }: SignIns): Prom
     );
   if (!claude) return r;
   const { claudeEnds: _, ...rest } = r;
-  const year = new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10);
+  // Asked how it is, it looks at the new day.
+  if (r.url && !needsSignIns(r)) await stateOf(w, r).catch(() => {});
   return keep(w, { ...rest, ...(token && { claudeEnds: year }) });
 }
 

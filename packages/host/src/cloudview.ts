@@ -797,7 +797,7 @@ function cloudSignIns(m, s) {
     el(
       "div",
       "rows",
-      row("Claude Code", claude, !s.signIns.claude || (left !== null && left < 21), cloudOpener("claude", "Change", "Change its Claude Code sign-in")),
+      row("Claude Code", claude, !s.signIns.claude || (left !== null && left <= 30), cloudOpener("claude", "Change", "Change its Claude Code sign-in")),
       row("GitHub", s.signIns.github ? "Signed in" : "Not signed in: public projects only, and nothing is pushed", !s.signIns.github, cloudOpener("github", s.signIns.github ? "Change" : "Add", "Change its GitHub sign-in")),
     ),
   );

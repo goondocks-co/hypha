@@ -10,6 +10,7 @@ import {
   parts,
   prepare,
   readRecord,
+  refresh,
   remove,
   resize,
   setProjects,
@@ -27,7 +28,7 @@ import {
   type Tell,
   type World,
 } from "./cloud";
-import { accounts, ask, cloudflare, needs, type Ask, type Say } from "./cloudflare";
+import { accounts, ask, cloudflare, installWrangler, needs, wranglerAt, type Ask, type Say } from "./cloudflare";
 
 const YES = /^y(es)?$/i;
 
@@ -40,6 +41,7 @@ const USAGE = `hypha-host cloud <what>
   projects [add|remove <owner/name>…]
                  the projects it has; what else they need, its agents install there, and it stays
   prepare        bring its programs and projects up to date now; it does so by itself once a day it is used
+  update         bring its Worker to this program's release; the daily update does so by itself
   signin [claude|github]
                  give it another sign-in
   size <small|medium|large>
@@ -64,7 +66,7 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
   const had = readRecord(w.recordFile);
   try {
     if (what === "install") return await install();
-    if (!what || !["status", "projects", "prepare", "signin", "size", "log", "off", "remove"].includes(what))
+    if (!what || !["status", "projects", "prepare", "update", "signin", "size", "log", "off", "remove"].includes(what))
       return (say(USAGE), !what || what === "--help" || what === "-h" ? 0 : 2);
     if (!had)
       return (say("No cloud machine was set up from this computer. To set one up: hypha-host cloud install"), 1);
@@ -96,6 +98,8 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
       }
       case "prepare":
         return prepared(r);
+      case "update":
+        return (say(await refresh(w)), 0);
       case "signin": {
         const [which] = args;
         if (which && which !== "claude" && which !== "github") return (say(USAGE), 2);
@@ -245,6 +249,12 @@ export async function main(rest: string[]): Promise<number> {
     // Seen to first, and installed when the person says so.
     if (reaches && (rest[0] === "install" || readRecord(w.recordFile)))
       if (!(await cloudflare(await needs(), w.stage, say, rest.includes("--yes")))) return 1;
+    // Nobody is there to ask when the daily update runs this. They agreed to a Wrangler here when they set the machine
+    // up, and a release may be held to a newer one.
+    if (rest[0] === "update" && readRecord(w.recordFile)) {
+      const { wrangler } = await needs();
+      if (!wranglerAt(wrangler)) await installWrangler(wrangler);
+    }
     return await cloud(rest, { ...w, ask, say });
   } catch (e) {
     say(e instanceof Error ? e.message : String(e));

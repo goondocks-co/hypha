@@ -762,9 +762,10 @@ function overview() {
     "",
     "Cloud",
   );
+  issue("The cloud machine could not be updated", cloud?.behind ? cloud.behind + " It goes on as it was." : null, "", "Cloud");
   issue(
     "The cloud machine's sign-in is ending",
-    cloud?.claudeEnds && cloudDays(cloud.claudeEnds) < 21 ? "Its Claude Code token is good until " + cloud.claudeEnds + "." : null,
+    cloud?.claudeEnds && cloudDays(cloud.claudeEnds) <= 30 ? "Its Claude Code token is good until " + cloud.claudeEnds + "." : null,
     "",
     "Cloud",
   );

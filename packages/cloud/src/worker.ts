@@ -372,6 +372,7 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
       await this.stopHost();
       await this.box.destroy();
     }
+    await this.ctx.storage.delete("preparing");
     await this.ctx.storage.deleteAlarm();
     await this.rest();
   }

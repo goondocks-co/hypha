@@ -1,7 +1,7 @@
 // `hypha-host cloud`: what a person goes through to have a machine of their own in Cloudflare, with Cloudflare, the
 // Worker and the keyboard stood in for. What the Worker does is tried on a real one.
 import { expect, it } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { cloud } from "../src/cloudtool";
 import { API, CLAUDE, GITHUB, standin } from "./cloud-standin";
 
@@ -23,7 +23,12 @@ it("sets a machine up, keeps no sign-in on this computer, changes one, and takes
     is.refuses = "";
     expect(await run("install", CLAUDE, "y")).toBe(0);
     expect(is.commands.filter((c) => c.startsWith("deploy "))).toHaveLength(1);
-    expect(is.secrets).toEqual({ KEY: expect.any(String), CLAUDE_TOKEN: CLAUDE, GITHUB_TOKEN: GITHUB });
+    expect(is.secrets).toEqual({
+      KEY: expect.any(String),
+      CLAUDE_TOKEN: CLAUDE,
+      CLAUDE_ENDS: expect.stringMatching(/^20\d\d-/),
+      GITHUB_TOKEN: GITHUB,
+    });
     expect([is.projects, is.called]).toEqual([["acme/shop"], true]);
     expect(said.join("\n")).toContain("/hypha link ABCD-EFGH");
 
@@ -34,6 +39,15 @@ it("sets a machine up, keeps no sign-in on this computer, changes one, and takes
     // No sign-in is said, given on a command line, or kept here.
     const seen = [...said, ...is.commands, readFileSync(w.recordFile, "utf8")].join("\n");
     for (const secret of [CLAUDE, API, GITHUB]) expect(seen).not.toContain(secret);
+
+    // Of an earlier release, its Worker is brought to this one, but not under work that goes on there.
+    const kept = JSON.parse(readFileSync(w.recordFile, "utf8"));
+    writeFileSync(w.recordFile, JSON.stringify({ ...kept, release: "0.1.0" }));
+    const deploys = () => is.commands.filter((c) => c.startsWith("deploy ")).length;
+    expect([await run("update"), deploys()]).toEqual([0, 1]);
+    is.on = false;
+    expect([await run("update"), deploys()]).toEqual([0, 2]);
+    expect(JSON.parse(readFileSync(w.recordFile, "utf8"))).toEqual(kept);
 
     // Another name than the machine's deletes nothing.
     expect(await run("remove", "yes")).toBe(1);

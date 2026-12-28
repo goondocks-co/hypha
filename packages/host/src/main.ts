@@ -14,6 +14,7 @@ import { connect, hubSaid, releaseOf } from "./hub";
 import { ghSignedIn, remotes } from "./remotes";
 import { run } from "./runner";
 import { serve as servePage } from "./page";
+import { cloudFile } from "./cloud";
 import { desk, tools } from "./cloudpage";
 import { pick } from "./sandbox";
 import { shown as keptSecrets } from "./secrets";
@@ -28,7 +29,7 @@ import { leave, session } from "./session";
 import { program } from "./session/alive";
 import { holder, other, ours } from "./single";
 import { lineFor, resultFor } from "./claude-plugin";
-import { background, begin, end, files, holder as updating, locked, mover, standing, wish } from "./auto";
+import { apart, background, begin, end, files, holder as updating, locked, mover, standing, wish } from "./auto";
 import { clearOld, isChannel, update } from "./update";
 import { BUILT, VERSION } from "./version";
 import { versions } from "./harness-version";
@@ -106,6 +107,10 @@ if (cmd === "--version" || cmd === "-v") {
   console.log(VERSION);
   process.exit(0);
 }
+/** Have the program that is in place now, which may be newer than this one, bring its person's cloud machine to its release. */
+function updateCloud(): void {
+  if (BUILT && existsSync(cloudFile())) apart([process.execPath, "cloud", "update"], state());
+}
 // A hub of one's own, in one's own Cloudflare account (hubtool.ts). It needs no settings of this host's.
 if (cmd === "hub") process.exit(await (await import("./hubtool")).main(rest));
 // A machine of one's own there, which Hypha turns on when it is needed (cloudtool.ts).
@@ -115,7 +120,8 @@ if (cmd === "cloud") process.exit(await (await import("./cloudtool")).main(rest)
 // current, which may be what mends it. Nobody reads what it says: what it did is written down, and shown by
 // `update --check`, the host's page and a session's status.
 if (cmd === "update" && rest.length === 1 && rest[0] === "--background") {
-  await background({ current: VERSION, self: process.execPath, built: BUILT, claude: { env: process.env } });
+  if (await background({ current: VERSION, self: process.execPath, built: BUILT, claude: { env: process.env } }))
+    updateCloud();
   process.exit(0);
 }
 try {
@@ -328,6 +334,7 @@ if (cmd === "update") {
     process.exit(1);
   }
   (r.ok ? console.log : console.error)(r.note);
+  if (!check) updateCloud();
   const told = resultFor(r.plugin, process.env);
   if (told) console.log(told);
   // And what the program does by itself here, and how its last try went.

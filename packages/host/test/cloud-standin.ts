@@ -15,6 +15,7 @@ export function standin() {
     /** Wrangler is signed in, the Worker is there, and what it was given. */
     signedIn: true,
     there: false,
+    on: true,
     secrets: {} as Record<string, string>,
     /** What Cloudflare says to the next sign-ins, when it does not take them. */
     refuses: "",
@@ -59,7 +60,7 @@ export function standin() {
       if (path === "/called") return { ok: (is.called = is.linked && is.prepared > 0) };
       if (path === "/log") return { log: "== the machine\n== acme/shop\n== ready" };
       return {
-        on: true,
+        on: is.on,
         linked: is.linked,
         projects: is.projects,
         signIns: { claude: is.secrets.CLAUDE_TOKEN ? "subscription" : "key", github: !!is.secrets.GITHUB_TOKEN },

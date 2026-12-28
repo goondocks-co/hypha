@@ -246,6 +246,7 @@ export function desk(t: Tools): Desk {
           account: r.account,
           size: r.size,
           claudeEnds: r.claudeEnds ?? null,
+          behind: r.behind ?? null,
           pending: r.pending ? { ...r.pending, signIns: needsSignIns(r) } : null,
         },
         job: doing,
