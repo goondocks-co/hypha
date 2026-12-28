@@ -69,8 +69,8 @@ it("records only an accepted signed Events challenge, for the address Slack chec
   const accepted = await post(challenge, signing);
   expect(accepted.status).toBe(200);
   expect(await accepted.text()).toBe("synthetic-challenge");
-  const html = await (await get("/setup", bindings)).text();
-  expect(html).toContain("Last signed Slack Events challenge received for this address");
-  expect(html).not.toContain("synthetic-challenge");
-  expect(await (await get("/setup", bindings, "https://hub.workers.dev")).text()).toContain(pending);
+  const kept = await env.OAUTH_KV.list({ prefix: "setup:" });
+  expect(kept.keys.map((k) => k.name)).toEqual([`setup:slack-events:${new URL(hub).host}`]);
+  // From then on it is for those who run the hub, who sign in with Slack.
+  expect((await get("/setup", bindings)).status).toBe(401);
 });

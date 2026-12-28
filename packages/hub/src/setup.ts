@@ -1,4 +1,5 @@
 import { slackManifest } from "@hypha/protocol/slack-manifest";
+import { RELEASE } from "./release";
 import { installation } from "./updates/cloudflare";
 import { esc, frame, header, menu, STYLE } from "@hypha/ui";
 
@@ -24,6 +25,25 @@ export async function recordSlackVerification(env: Env, url: URL): Promise<void>
   });
 }
 
+/** Slack is connected: from then on `/setup` says how this hub is set up, and only to those who run it (pipeline.ts). */
+export const connected = async (env: Env): Promise<boolean> =>
+  complete(env) &&
+  (await env.OAUTH_KV.list({ prefix: "setup:", limit: 1 }).then(
+    (r) => r.keys.length > 0,
+    () => true,
+  ));
+/** Slack told the hub something, so it is in use, also where the address was checked before a receipt of that was kept. */
+export async function recordInUse(env: Env): Promise<void> {
+  if (!(await connected(env))) await env.OAUTH_KV.put("setup:in-use", "yes").catch(() => {});
+}
+const complete = (env: Env) => secrets.every(([name]) => Boolean(env[name]));
+
+const UPDATES = `<p>Follow the <a href="https://hypha.build/setup/#keeping-the-hub-current">setup guide</a> to configure updates for the existing Worker. In <code>deploy/hub</code>, save <code>{"name":"hypha-hub","automatic":true}</code> as <code>path.json</code>, replacing <code>hypha-hub</code> with the Worker’s name. Set <code>CLOUDFLARE_ACCOUNT_ID</code> in your local environment. Run <code>npm run plan -- path.json</code> to review the changes, then <code>npm run apply -- path.json</code> to apply them.</p>
+  <p>Create a Cloudflare account-owned API token with Editor access limited to this Worker. Store the token only as the Worker secret <code>UPDATE_TOKEN</code> in Variables and Secrets.</p>
+  <p>Per-Worker automatic updates require <code>HYPHA_ACCOUNT_ID</code> (32 lowercase hexadecimal characters), a valid <code>HYPHA_WORKER_NAME</code>, and <code>UPDATE_TOKEN</code>. <code>AUTO_UPDATE</code> defaults to <code>on</code>. Without an update token or a legacy hook, the hub sends notices only. Set <code>AUTO_UPDATE</code> to <code>off</code> to receive notices only with either method.</p>
+  <p>Existing Workers Builds installations can still use the <code>DEPLOY_HOOK</code> secret with the hub’s exact HTTPS origin in <code>HYPHA_ORIGIN</code>. Keep the installation repository connected for this method. Applying per-Worker settings disables the hook, even before you add the token.</p>
+  <p>Slack notices go to members named in <code>OPERATORS</code>. Naming someone also lets them revoke other members’ sign-ins. Leave this empty if nobody should have that permission.</p>`;
+
 const SETUP_STYLE = `
 .setup{max-width:50rem}
 .setup>p,.setup section>*+*{margin-top:.75rem}
@@ -31,6 +51,10 @@ const SETUP_STYLE = `
 .setup ul{padding-left:1.25rem}
 .setup li+li{margin-top:.35rem}
 .setup .button{display:inline-block}
+.setup .table{overflow-x:auto}
+.setup table{width:100%;border-collapse:collapse;text-align:left}
+.setup th,.setup td{padding:.5rem .75rem .5rem 0;border-bottom:1px solid var(--line);vertical-align:top}
+.setup summary{cursor:pointer}
 .setup textarea{display:block;width:100%;padding:.75rem;border:1px solid var(--edge);border-radius:6px;background:var(--well);color:inherit;resize:vertical;font:13px/1.55 ui-monospace,monospace}
 `;
 
@@ -42,19 +66,78 @@ function updateReadiness(env: Env): string {
   return "Per-Worker automatic updates are enabled. Deployment permissions still need verification.";
 }
 
-export async function setup(env: Env, url: URL): Promise<Response> {
-  const first = slackManifest(url.href, true, env.SLASH_COMMAND);
-  const create = new URL("https://api.slack.com/apps");
-  create.searchParams.set("new_app", "1");
-  create.searchParams.set("manifest_json", first);
-  const complete = secrets.every(([name]) => Boolean(env[name]));
-  const verification = await env.OAUTH_KV.get(verificationKey(url)).then(
+const verified = (env: Env, url: URL): Promise<string> =>
+  env.OAUTH_KV.get(verificationKey(url)).then(
     (at) =>
       at
         ? `Last signed Slack Events challenge received for this address at <time>${esc(at)}</time>.`
         : "No signed Slack Events challenge has been recorded for this address yet.",
     () => "The Slack Events verification status is temporarily unavailable.",
   );
+
+/** How this hub is set up, once it is in use: for those who run it. Nothing is changed from here, and no secret is shown. */
+export async function hubPage(
+  env: Env,
+  url: URL,
+  of: { viewer: string; operators: string[]; update: string; model?: string | undefined },
+): Promise<string> {
+  const setting = (name: string, value: string, what: string) =>
+    `<tr><td><code>${name}</code></td><td>${esc(value)}</td><td class="dim">${what}</td></tr>`;
+  const content = `<div class="setup">
+<h1>This hub</h1>
+<p class="dim"><strong>${esc(url.host)}</strong> runs Hypha ${esc(RELEASE)}.</p>
+<section class="card">
+  <h2>Updates</h2>
+  <p>${esc(of.update)}</p>
+  <p>${updateReadiness(env)}</p>
+  <details><summary>Set up automatic updates</summary>${UPDATES}</details>
+</section>
+<section class="card">
+  <h2>Settings</h2>
+  <p>To change one, run <code>hypha-host hub set</code> with its name and value on a computer that is signed in to this hub’s Cloudflare account.</p>
+  <div class="table"><table><thead><tr><th>Setting</th><th>Now</th><th>What it is</th></tr></thead><tbody>
+  ${[
+    setting(
+      "OPERATORS",
+      of.operators.join(", ") || "nobody",
+      "Who may take back other people’s sign-ins, and is told of updates",
+    ),
+    setting("AGENT_MODEL", of.model ?? "off", "The model of Talk with Hypha"),
+    setting("RETAIN_DAYS", env.RETAIN_DAYS || "90", "Days a finished task is kept"),
+    setting("CLOSE_AFTER_HOURS", env.CLOSE_AFTER_HOURS || "24", "Hours an unclaimed task waits"),
+    setting("SLASH_COMMAND", env.SLASH_COMMAND || "/hypha", "The command in Slack"),
+  ].join("")}
+  </tbody></table></div>
+</section>
+<section class="card">
+  <h2>Slack app</h2>
+  <p>${await verified(env, url)}</p>
+  <details><summary>The app’s manifest</summary>
+    <p>When a release asks for it: in the <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">Slack app’s settings</a>, open <strong>Features → App Manifest</strong>, switch to JSON, put this in place of what is there, and select <strong>Save Changes</strong>.</p>
+    <textarea aria-label="Slack manifest" readonly rows="9" spellcheck="false">${esc(slackManifest(url.href, false, env.SLASH_COMMAND))}</textarea>
+  </details>
+</section>
+</div>`;
+  return `<style>${SETUP_STYLE}</style>${frame(
+    header(
+      "Hub",
+      "Setup",
+      `<form class="end" method="post" action="/pipeline/out"><span class="dim">Signed in as <strong>${esc(of.viewer)}</strong></span><button>Sign out</button></form>`,
+    ),
+    menu([
+      { label: "Setup", href: "/setup", current: true },
+      { label: "Pipeline", href: "/pipeline" },
+    ]),
+    content,
+  )}`;
+}
+
+export async function setup(env: Env, url: URL): Promise<Response> {
+  const first = slackManifest(url.href, true, env.SLASH_COMMAND);
+  const create = new URL("https://api.slack.com/apps");
+  create.searchParams.set("new_app", "1");
+  create.searchParams.set("manifest_json", first);
+  const verification = await verified(env, url);
   const content = `<div class="setup">
 <h1>Set up Slack</h1>
 <p class="dim">Set up the Slack app for <strong>${esc(url.host)}</strong>.</p>
@@ -81,7 +164,7 @@ export async function setup(env: Env, url: URL): Promise<Response> {
   <ul>${secrets.map(([name, where]) => `<li><code>${name}</code> · ${where}</li>`).join("")}</ul>
   <p>If the bot token is missing in Slack, select <strong>Install to Workspace</strong> in <strong>Install App</strong> first.</p>
   <p>Select <strong>Add 4 variables and deploy</strong> in Cloudflare, then <a href="/setup">refresh setup</a>.</p>
-  <p>${complete ? "All four Slack values are present on the Worker. Their validity still needs to be checked." : "The Worker is still missing one or more Slack values."}</p>
+  <p>${complete(env) ? "All four Slack values are present on the Worker. Their validity still needs to be checked." : "The Worker is still missing one or more Slack values."}</p>
 </section>
 <section class="card">
   <h2>3. Enable and verify Slack Events</h2>
@@ -101,11 +184,7 @@ export async function setup(env: Env, url: URL): Promise<Response> {
 <section class="card">
   <h2>5. Keep the hub up to date</h2>
   <p>${updateReadiness(env)} <a href="/updates">Check the latest status</a>.</p>
-  <p>Follow the <a href="https://hypha.build/setup/#keeping-the-hub-current">setup guide</a> to configure updates for the existing Worker. In <code>deploy/hub</code>, save <code>{"name":"hypha-hub","automatic":true}</code> as <code>path.json</code>, replacing <code>hypha-hub</code> with the Worker’s name. Set <code>CLOUDFLARE_ACCOUNT_ID</code> in your local environment. Run <code>npm run plan -- path.json</code> to review the changes, then <code>npm run apply -- path.json</code> to apply them.</p>
-  <p>Create a Cloudflare account-owned API token with Editor access limited to this Worker. Store the token only as the Worker secret <code>UPDATE_TOKEN</code> in Variables and Secrets.</p>
-  <p>Per-Worker automatic updates require <code>HYPHA_ACCOUNT_ID</code> (32 lowercase hexadecimal characters), a valid <code>HYPHA_WORKER_NAME</code>, and <code>UPDATE_TOKEN</code>. <code>AUTO_UPDATE</code> defaults to <code>on</code>. Without an update token or a legacy hook, the hub sends notices only. Set <code>AUTO_UPDATE</code> to <code>off</code> to receive notices only with either method.</p>
-  <p>Existing Workers Builds installations can still use the <code>DEPLOY_HOOK</code> secret with the hub’s exact HTTPS origin in <code>HYPHA_ORIGIN</code>. Keep the installation repository connected for this method. Applying per-Worker settings disables the hook, even before you add the token.</p>
-  <p>Slack notices go to members named in <code>OPERATORS</code>. Naming someone also lets them revoke other members’ sign-ins. Leave this empty if nobody should have that permission.</p>
+  ${UPDATES}
 </section>
 </div>`;
   const page = frame(
