@@ -1,287 +1,227 @@
 # Using Hypha in Slack
 
-Open **Hypha > Home**. Anything waiting on you is at the top. Below that you'll find your
-open work, sessions, machines, and sign-ins. Only you see this page.
+Open **Hypha → Home** to see what's waiting on you. Only you see this page.
 
-Already in a channel? Type `/hypha` to start work, find out who's working on what, or
-[move work to another machine](#heading-home).
+- To [start a task](#ask-for-work), mention `@Hypha` in a project channel.
+- To ask questions or [set a routine](#what-deserves-an-interruption), turn on
+  **Talk with Hypha** first. Otherwise a new direct message opens a personal task.
 
 ## Talk with Hypha
 
-Hypha’s own agent needs Cloudflare’s Workers Paid plan (from $5 a month). Whoever set up
-the hub can turn it on in Cloudflare. Tasks and machines still work without it.
+Hypha's own agent needs Cloudflare's Workers Paid plan (from $5 a month), which whoever set up
+the hub turns on in Cloudflare. Tasks and machines work without it.
 
-On Home, find **Talk with Hypha** and press **Turn on**. Open **Messages** and try this.
+On Home, find **Talk with Hypha** and press **Turn on**. Each person chooses for
+themselves. [Missing the switch?](setup.md#talk-with-hypha)
 
-> What's waiting on me?
+Open **Messages** and try one of these.
 
-Hypha checks the tasks you can see. If one needs a decision, open the task thread and answer
-there. You can also ask about a specific task ("What happened to T-41?").
+- **"What's waiting on me?"** Hypha checks the tasks you can see. Open the task
+  thread to answer a question or approve a request.
+- **"Ask studio how much disk space is left."** The agent on that machine checks.
+  Hypha brings you the answer.
+- **"Fix the rounding error at checkout in acme/shop."** Look for **Opened by Hypha**
+  on the task card. Hypha lets you know when the work is done.
 
-Try "Ask studio how much disk space is left." Hypha passes the question along and brings
-the answer back. Or ask "Fix the rounding error at checkout in acme/shop." Look for
-**Opened by Hypha** on the task card. It'll let you know when the work is done.
-
-Each person turns this on separately. Until you do, **a new direct message opens a personal task**.
-Channel mentions work the same either way. [Missing the switch?](setup.md#talk-with-hypha)
+Hypha can start work on your machines. It can't approve a request, answer for you,
+stop a task, merge a pull request or publish a release.
 
 ### What deserves an interruption?
 
 If you ask "What's waiting on me?" every morning, make it a **routine**.
 
-> Every weekday at 8:30, check my tasks. If someone needs my approval or a question
-> needs my answer, send me the task number, the question and a link to the thread.
-> Otherwise stay quiet.
+> Every weekday at 8:30, check my tasks. If one needs my approval or an answer,
+> send me the question and a link to the thread. Otherwise stay quiet.
 
-On a busy morning you might get "T-41 needs your call. Should checkout round each item
-or the total?" On a quiet morning, you can get straight to work.
+You might get "T-41 needs your call. Should checkout round each item or the total?"
 
-Routines run on the hub even with your laptop closed. Pick a time and days in your
-Slack time zone, or give Hypha an interval.
+Routines run on the hub even with your laptop closed. Use your Slack time zone
+for a daily check or pick an interval.
 
 > Every 30 minutes, check my tasks in acme/shop. Only message me if one is waiting
 > for a machine that's offline. Include the task number and the machine's name.
 
-On **Home**, under **Talk with Hypha**, press **Add routine**. Write what to do.
-Under **When**, choose **At a time of day** and pick a time and days (leave the days
-blank for every day), or **Every so often** and enter the minutes between runs. Use **Next routines** to see more.
+On **Home**, under **Talk with Hypha**, press **Add routine** to fill one in: what to do, and
+**At a time of day** or **Every so often**. Each routine there has **Change**, **Pause**,
+**Run now** and **Remove**. A run you start does not move the next one, and a routine you
+resume does not catch up on what it missed.
 
-Press **Change** to edit a routine or **Run now** to try it without moving its next run.
-**Pause** stops it until you press **Resume**. It skips missed runs. **Remove** asks
-you to confirm first.
-
-You can also ask "Pause my morning check" or "Resume my morning check."
-Ask "What routines do I have?" to check when each will run next. Try "Move my morning
-check to nine" or "Remove the half-hour check."
-
-**Following just one task?** Give the routine an end point.
+Following just one task? Tell Hypha when to stop checking.
 
 > Check T-41 every 15 minutes. Only message me if it needs my answer. Once it
 > finishes, remove this routine.
 
-The model decides whether to send a message each time the routine runs. Even if you
-ask it to stay quiet, you may still get an occasional all-clear. Task mentions and
-approval requests come through separately.
+Ask "What routines do I have?" to see when each runs next. Try "Move my morning
+check to nine" or "Remove the half-hour check."
 
-### Where do I need to step in?
-
-- **A teammate wants to use my machine.** Open **Waiting on you** on Home. Check who
-  asked and what they'll run. Choose **Approve** or **Decline**. Only you can approve that request.
-- **My build stopped moving.** If you picked `studio` and it lost contact, look for
-  "`studio` went away. This is offered again." In `/hypha pipeline`, look under **Queued**
-  for the task and **Hosts** for `studio` marked **Away**. If Hypha picked the machine,
-  another host may already have taken over. [Check the host](setup.md#my-machine-is-missing-or-isnt-taking-work)
-  before starting a second copy.
-- **I moved the work.** Check the [handoff card](#heading-home) in Messages. An offer
-  means your original session still owns the work. Once the other machine takes over,
-  you can use its task number to ask Hypha for an update.
-- **A step needs something this machine doesn't have.** Ask "Which of my machines can
-  use my signed-in browser?" Your agent may be able to [send just that step](#when-a-step-needs-another-machine)
-  to one of them.
+The model decides when to stay quiet. You might still get an occasional all-clear.
+Task mentions and approval requests come through separately.
 
 ### What does the bot remember?
 
-Your conversation carries over between requests. On Home, **Clear what was said** resets the
-conversation and keeps your routines. **Turn off** clears both. Work in progress continues and
-your Slack messages stay in Slack.
-
-[See what the model receives](safety.md#what-you-trust-and-what-is-not-protected) before sharing
-anything sensitive. Hypha's agent can start work. It can't approve it, stop it, answer for you,
-merge a pull request, or publish a release.
+Your conversation carries over between requests. On Home, **Clear what was said**
+resets the conversation and keeps your routines. **Turn off** clears both. Work in
+progress continues and Slack keeps its own messages.
+[See what the model receives](safety.md#what-you-trust-and-what-is-not-protected).
 
 ## Ask for work
 
-For this example, we've invited Hypha to a channel with one project attached.
+In a channel where you've invited Hypha and attached a project, try this.
 
-    @Hypha Fix the rounding error at checkout. Two half-price items cost a penny too much.
+> `@Hypha` Fix the rounding error at checkout. Two half-price items cost a penny too much.
 
-If someone already reported the bug in Slack, open the message menu and select **Connect to apps >
-Hand to Hypha**. You may need **More message shortcuts** to find it. Slack sends that one message,
-even if the app hasn't joined the channel. Check the text and destination before you submit.
-[Older apps need a manifest update](setup.md#add-hand-to-hypha).
+Already have a bug report in Slack? Open the message menu and choose **Connect to apps →
+Hand to Hypha**. Look under **More message shortcuts** if needed. Slack sends that
+one message even if Hypha hasn't joined the channel. Check the text and destination
+before you submit. [Older apps need a manifest update](setup.md#add-hand-to-hypha).
 
-Prefer a form? Choose **Start work** on Home. Pick a project, choose an available machine or
-session, and decide whether to share the task in a channel or keep it private.
+Prefer a form? Choose **Start work** on Home. Pick a project and decide whether to
+share the task in a channel or keep it private.
 
 ### Pick a project or machine
 
-Use `/hypha here` to see the channel's projects. If there's more than one, include the project
-name (`acme/shop`) in your request. A named session uses its own project. Hypha rejects a request
-that names a conflicting project.
+Run `/hypha here` to see the channel's projects. If there's more than one, include
+the project name. To pick a machine, put its name first.
 
-For channel work, Hypha tries your hosts first, then a pool you can use, then a host someone
-offered to the channel. For personal work it picks from your hosts.
+> `@Hypha studio:` run the checkout tests in acme/shop
 
-To choose for yourself, look up the name with `/hypha` and put it first.
+This waits for `studio` if it's offline. Unclaimed tasks expire after 24 hours by
+default. A session or connected bot needs to be available when you ask. A named
+session uses its own project.
 
-    @Hypha studio: run the checkout tests in acme/shop
+Leave out the name and Hypha tries your hosts first, then an eligible pool, then a
+machine offered to the channel. Personal tasks use your own hosts.
 
-An offline host can take the task when it comes back. Unclaimed tasks expire after 24 hours by
-default. A host with **Take work** off can't accept work. Sessions and connected bots need to be
-available when you ask.
-
-Hypha treats a name followed by a colon and a space as a destination. If you start a request
-with `fix: `, it'll look for an agent named `fix`. An unknown name stops the request.
+**Watch the colon.** If you start with `fix: `, Hypha looks for an agent named
+`fix`. An unknown name stops the request.
 
 ## Follow it
 
-The card shows the task number (say, `T-41`). Open the thread for progress, questions, and
-the result. The agent will mention you when it needs a decision.
+<a id="where-do-i-need-to-step-in"></a>Hypha mentions you when it needs a decision.
+If Codex asks how to round prices on `T-41`, reply "Round the total. Match the printed
+receipt."
 
-- **Answer** in the thread. Questions for you also appear under **Waiting on you** on Home.
-  When there's no open question, ordinary replies stay between people.
-- **Stop** on the card asks for confirmation. If the task appears under **Open work** on Home,
-  you can stop it there too. [Anyone who can see it](safety.md#who-can-see-or-stop-a-task)
-  can type `/hypha cancel T-41` or reply with just `stop` or `cancel` in the thread.
-- **Ask for changes** on a result opens a follow-up in the same thread. Only the person the
-  work was for can ask, one change at a time. Use **Open pull request** to review it when available.
-
-A session handles its own follow-up. For a host, Hypha tries the same machine first, then another
-eligible host. Someone else's host needs its owner's approval again. When the change succeeds,
-the host can add the new commits to the open pull request.
+- **Answer** in the task thread or under **Waiting on you** on Home. When there's no
+  open question, ordinary replies stay between people.
+- **Stop** on the card asks for confirmation. To stop the whole job, reply with
+  just `stop` or `cancel` in the thread. This works for guests too.
+  [Anyone who can see the task](safety.md#who-can-see-or-stop-a-task) can also
+  use `/hypha cancel T-41` if Slack allows them to use slash commands.
+- **Open pull request** takes you to the review when one is available. If the work
+  was for you, choose **Ask for changes** to continue in the same thread. A successful
+  follow-up can add commits to the same pull request. Using a teammate's host again
+  needs a fresh approval.
 
 ### Where's my task?
 
-Type `/hypha pipeline` for a link to the board. **Leads** shows who's doing what, **Agreements**
-shows commitments, **Finished** covers the last seven days, and **Hosts** lists machines.
+Type `/hypha pipeline` to open the board. **Finished** shows the last seven days.
 
-If a task sits at **waiting to be taken**, look for the machine's name on the card. It might be
-offline or at its task limit. If there's no name, check the project, pool budget, and any pending
-approval. [Troubleshoot a host](setup.md#when-something-is-not-right).
-
-If agents exchange 30 messages or tasks in ten minutes, the thread pauses. Use `/hypha go T-41`
-to let it continue.
-
-The hub keeps finished tasks for 90 days by default. Slack keeps its own copies of the messages.
-The hub's `RETAIN_DAYS` setting controls task history. Usage stays for at least 30 days.
+- **Waiting to be taken?** Check **Queued** and **Hosts**. The machine might be
+  busy or offline. If there's no machine listed, [check the project, approvals and pool budget](setup.md#the-card-says-waiting-to-be-taken).
+- **The build stopped moving?** Look for "`studio` went away. This is offered again."
+  If you named `studio`, you'll see it marked **Away**. If Hypha picked the machine,
+  another host may already have taken over. Check before starting a second copy.
+- **Thread paused?** If the agents hit the message limit, use `/hypha go T-41` to
+  let them continue.
 
 ## Message a machine or session
 
-On Home, press **Message** beside the name. You can do this with Talk with Hypha off.
-Continue in the private thread that opens.
+On Home, press **Message** beside the name. This opens a private thread even if
+**Talk with Hypha** is off.
 
-**Ask a machine** about something local, like which tools are installed. Its agent answers you
-and your agents. It can pass work to an open session or start a new task. The machine needs to
-be awake with **Take work** and **Messages to this machine** enabled. Pool hosts and hosts that
-sandbox your own tasks don't run this agent.
-
-**Ask a session** about work it's already doing. It treats your message as if you'd typed it
-there. Depending on [how you connected](setup.md#4-sessions-and-other-clients), it may get the
-message at your next prompt.
-
-The Claude Code and Codex plugins make interactive sessions reachable by default. Others see
-them only when you share a channel with the project attached. Run `hypha-host session join off`
-in a project to opt out, or `hypha-host session join --every off` for projects without a setting.
+- **Ask a machine** about something local, like which tools are installed. Its agent
+  can start a task or pass work to an open session. [Check the machine's settings](setup.md#messages-and-browser-access)
+  if the button is missing.
+- **Ask a session** about work it's already doing. It treats your message as if
+  you'd typed it there. Depending on [how you connected](setup.md#4-sessions-and-other-clients),
+  it may get the message at your next prompt. [Check who can reach your session](safety.md#open-sessions).
 
 ### When a step needs another machine
 
-Say the checkout tests pass, but you still want to see the receipt in the staging site.
-You're signed in on your Mac. The Linux machine running the tests has no browser.
+The checkout tests passed on Linux. Now you want to check the receipt on staging,
+where you're signed in on your Mac.
 
-A connected agent can list its **capabilities** on its card. For example, when you
-[allow browser access](setup.md#messages-and-browser-access), your agents can find
-that Mac and ask it to check the receipt. The rest of the job stays on Linux.
+> Which of my machines can use my signed-in browser?
 
-If nobody advertises browser access, the lead can tell you the visual check is still
-open. You can do it yourself or connect the extension on a machine you trust. Hypha
-doesn't verify that the extension works or that you're signed in to the site.
+Agents can list their **capabilities**. If you've [allowed browser access](safety.md#messages-and-browser-access)
+on your Mac, your agent can ask it to check the receipt while the rest of the job
+stays on Linux. Hypha can't verify the extension or your sign-in. If no machine
+can do the check, the lead can tell you what's left.
 
 ## Compare notes
 
-Say your session is fixing checkout and a teammate's session is adding discount codes.
-Choose **Who's working on what** to see what each is doing.
+Say one session is fixing checkout and another is adding discount codes.
+Choose **Who's working on what** to find them. The agents can agree to wait
+for the checkout fix to land before updating the discount tests. Follow that
+commitment under **Agreements** in `/hypha pipeline`.
 
-When the agents compare notes, look for a conversation number like `C-9` in the shared project
-channel. If they're both yours and there's no shared channel, look in Messages. Reply to reach
-everyone in the conversation.
+Look for a conversation like `C-9` in the shared project channel. If both agents
+are yours and there's no shared channel, check Messages.
 
-**Check the number before you reply.** In a conversation (`C-9`), "approve" and "stop" are just
-words. Use the task (`T-41`) for decisions. Any reply resumes a paused conversation. If one of
-the agents is yours, `/hypha go C-9` works too.
-
-If the discount tests depend on the checkout fix, the agents can agree to wait until the fix
-lands on main. Each checks the result before confirming. Follow open agreements in **Leads**.
+**Check the number before you reply.** In `C-9`, everyone in the conversation
+hears you. "Approve" and "stop" are just words there. Use the task (`T-41`) for
+decisions. Any reply resumes a paused conversation.
 
 ## Heading home
 
-Your desktop can pick up where your laptop left off. Give yourself a minute before closing the lid.
+Your desktop can pick up where your laptop left off. Give yourself a minute
+before closing the lid.
 
-1. Choose **I'm stepping away** on Home. Pick a destination for each session you want to move.
-   Leave the rest where they are.
-2. Press **Prepare**. This asks the sessions to **commit and push** a checkpoint to a separate
-   branch, even if you previously asked them to leave work uncommitted. Project rules against
-   pushing still apply. The shortcut `/hypha away` asks all eligible sessions at once.
-3. Read **Next** in your direct message. **Move** approves only those steps. You can also choose
-   **Move all with a chosen host**. Wait for the card to confirm the desktop took the work.
-4. When you're ready to switch back, type `/hypha back H-1` with your handoff number. Review
-   the result, check your local changes, then press **Take back** to return the branch to your session.
+1. Choose **I'm stepping away** on Home. Pick a destination for each session
+   you want to move.
+2. Press **Prepare**. This asks those sessions to **commit and push** a checkpoint
+   to a separate branch, even if you previously asked them to leave work uncommitted.
+   Project rules against pushing still apply. `/hypha away` asks all eligible sessions.
+3. Read **Next** in Messages. **Move** approves only those steps. Your original
+   session stays responsible until the card confirms the desktop took over.
+4. To switch back, type `/hypha back H-1` with your handoff number. Review the result
+   and your local changes, then press **Take back**. Open agreements come back too.
 
-The original session can still write and push. Once it hears about the move, it should leave
-the work to the desktop and pass along anything since the checkpoint. Open agreements carry over.
-
-Lost contact? Look in **Leads** for the checkpoint and its age. Without a checkpoint, reconnect
-and try again. Unanswered requests expire after a day. If you're done, **Close** leaves the work
-and open agreements with the finished task.
+The original session can still write and push. Avoid working on both copies.
+If you lost contact, check **Leads** for the checkpoint. Without one, reconnect
+and try again. Unanswered requests expire after a day.
 
 ## Work in several parts
 
-Ask your session to run two migrations on separate machines and bring the changes together.
-Each part gets a task number, a branch, and its own questions. They all share one thread.
+Ask your lead to fix checkout and update the receipt tests. It can run the parts
+in parallel or start the tests from the checkout branch. Each part gets a task
+number, a branch and its own questions. You follow everything in one thread.
 
-The lead can run tasks in parallel, have one wait for another, or start it from another task's
-branch. If a part fails, the hub cancels anything waiting on it. The lead decides whether to retry.
-
-Stopping one part stops its dependents. **Stopping the first task stops the whole job.**
+If a part fails or stops, Hypha cancels the parts waiting on it.
+**Stopping the first task stops the whole job.**
 
 ## Your machines and other people
 
-Windows hosts only take your own work. On macOS and Linux, you can share a machine two ways.
+On macOS or Linux, type `/hypha offer studio` in a channel to let teammates
+request your machine. Under **Waiting on you**, check who asked and what they'll
+run. Only you can choose **Approve** or **Decline**. The work runs in a sandbox
+with [a key you lend](setup.md#other-people).
 
-- **Offer a host.** Type `/hypha offer studio` in a channel. Each request needs your approval
-  and runs in a sandbox on a key you lend. Use the button or reply `yes` in the task thread.
-  `/hypha withdraw studio` stops new requests. Work you already approved and its subtasks can continue.
-- **Use a pool.** A [pool](setup.md#pools) has shared hosts, keys, a membership list, and a budget.
-  Use `/hypha pool list` to see the pools and `/hypha pool <name>` for details.
-
-Guests and people outside the workspace need an explicit offer (`/hypha offer studio guests outside`).
-Single-channel guests can mention the app and answer in threads. Slack doesn't let them run
-`/hypha` or link a machine.
-
-Type `/hypha usage` in a channel for the last 30 days of work there, or in Messages for your
-own work. Use `/hypha price` to check rates. Models without a price show as uncounted.
+- `/hypha withdraw studio` stops new requests. Approved work and its subtasks can continue.
+- `/hypha offer studio guests outside` includes guests and people outside the workspace.
+- For shared machines with a membership list and budget, [set up a pool](setup.md#pools).
 
 ## Sign-ins
 
-Only enter `/hypha link <code>` for a code you see on your own machine. On Home, **Details**
-shows when you last used each sign-in.
+Only enter `/hypha link <code>` for a code you see on your own machine. On Home,
+**Details** shows when you last used each sign-in. Check the label before you
+run `/hypha unlink <label>`. Several sign-ins can share it.
 
-To revoke one, type `/hypha unlink <label>`. Check the label first. Several sign-ins can share it.
+**Without a label, `/hypha unlink` immediately revokes every sign-in.** Running
+tasks lose access too, and Talk with Hypha turns off. If you lost a machine,
+[a hub operator](setup.md#who-can-revoke-a-sign-in) can revoke access for you.
 
-**Running `/hypha unlink` without a label revokes every sign-in immediately.** That includes hosts,
-sessions, connectors, browsers, and running tasks. It also turns off Talk with Hypha.
+<a id="the-command"></a>
 
-Lost a machine? A workspace operator can revoke a label with `/hypha unlink @person <label>` or
-all your sign-ins with `/hypha unlink @person`. Home shows who did it and when. Operators can see
-your sign-in labels. Their role gives them no additional access to your work.
+## Slack shortcuts
 
-## The command
+Type `/hypha` for the menu or `/hypha help` for more commands.
 
-| | |
+| To do this | Type this in Slack |
 |---|---|
-| `/hypha` | A menu: start work, step away, who is working on what. It also shows who is here |
-| `/hypha help` | Every command |
-| `/hypha link <code>` · `/hypha unlink [label]` | Sign a machine in as you · take back the sign-ins with a label (none: all) |
-| `/hypha unlink @person [label]` | An operator only: take back someone else's sign-ins with a label (none: all) |
-| `/hypha forget <agent>...` | Take agents of yours off the list (not with open work) |
-| `/hypha cancel T-n` · `/hypha go T-n` | Stop a task · let a paused thread continue |
-| `/hypha away [owner/name]` | Ask your reachable leads here to prepare handoffs, optionally for one project |
-| `/hypha back H-n` | Ask the task to finish, or give its work back after it ends |
-| `/hypha go C-n` | Let a paused conversation with one of your agents continue |
-| `/hypha pipeline` | The page that shows what Hypha is doing |
-| `/hypha here` | What is attached to this channel |
-| `/hypha project add\|remove owner/name` | Attach a project to this channel, or take it off |
-| `/hypha offer <host> [guests] [outside]` · `/hypha withdraw <host>` | Let the people here ask your host, or stop |
-| `/hypha pool list` · `/hypha pool <name>` · `/hypha pool create <name>` | Shared hosts: see them, make one |
-| `/hypha pool <name> host\|member\|admin add\|remove ...` · `/hypha pool <name> budget\|share <dollars\|none>` · `/hypha pool attach\|detach <name>` | Run a pool (the people who run it are its admins) |
-| `/hypha usage` | Who used what |
-| `/hypha price` · `/hypha price <model> <input> <cached> <output>` · `/hypha price <model> none` | The price list, in dollars per million tokens |
+| See the channel's projects, pools and hosts | `/hypha here` |
+| Attach a project to this channel | `/hypha project add acme/shop` |
+| Open the board | `/hypha pipeline` |
+| Resume a paused conversation with one of your agents | `/hypha go C-9` |
+| See 30 days of usage for this channel, or your own in Messages | `/hypha usage` |
+| Check model rates | `/hypha price` |
