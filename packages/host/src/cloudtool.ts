@@ -32,6 +32,8 @@ import { accounts, ask, cloudflare, installWrangler, needs, wranglerAt, type Ask
 
 const YES = /^y(es)?$/i;
 
+const LATER = "A task is at work there. It is prepared as soon as that has ended.";
+
 const USAGE = `hypha-host cloud <what>
 
   install [--name <name>] [--size small|medium|large] [--account <id>]
@@ -209,6 +211,7 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
   async function prepared(r: CloudRecord): Promise<number> {
     say("Preparing it. You can leave this and look again with: hypha-host cloud status");
     const s = await prepare(w, r);
+    if (s.due) return (say(LATER), 0);
     const code = outcome(s);
     if (!code) say("It is prepared.");
     return code;
@@ -225,6 +228,7 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
     if (r.pending && !r.url) throw new Stopped(`${r.machine} is not in Cloudflare yet.`);
     const s = await stateOf(w, r);
     say(`${r.machine}: ${s.preparing ? "being prepared" : s.on ? "on" : "off, and turned on when it is needed"}`);
+    if (s.due) say(LATER);
     if (s.preparing) for (const part of await parts(w, r)) say(`  ${part}`);
     say(`Size: ${r.size} (${SIZES[r.size].is})`);
     say(`Projects: ${s.projects.join(", ") || "none"}`);

@@ -32,9 +32,15 @@ it("sets a machine up, keeps no sign-in on this computer, changes one, and takes
     expect([is.projects, is.called]).toEqual([["acme/shop"], true]);
     expect(said.join("\n")).toContain("/hypha link ABCD-EFGH");
 
-    // An API key in place of the subscription: the machine holds one of the two.
+    // An API key in place of the subscription, but not under work that runs on that: the machine holds one of the two.
+    expect([await run("signin claude", API), is.secrets.CLAUDE_TOKEN]).toEqual([1, CLAUDE]);
+    is.on = false;
     expect(await run("signin claude", API)).toBe(0);
     expect(is.secrets).toEqual({ KEY: expect.any(String), ANTHROPIC_API_KEY: API, GITHUB_TOKEN: GITHUB });
+    // None for GitHub takes away the one it has.
+    expect(await run("signin github", "n", "")).toBe(0);
+    expect(is.secrets).toEqual({ KEY: expect.any(String), ANTHROPIC_API_KEY: API });
+    is.on = true;
 
     // No sign-in is said, given on a command line, or kept here.
     const seen = [...said, ...is.commands, readFileSync(w.recordFile, "utf8")].join("\n");

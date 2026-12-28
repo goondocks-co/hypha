@@ -697,6 +697,7 @@ function cloudHead(m) {
   if (s && !s.linked) card.append(el("div", "alert", el("b", "", "It is not signed in to Hypha any more. Remove it and set it up again.")));
   for (const w of wrongs) card.append(el("div", "alert", el("b", "", w.message), ...(w.said ? [cloudSaidThere(w.said)] : [])));
   if (s?.preparing) card.append(el("p", "", "It takes no work until this is done, which can take a few minutes. You can close this page."), cloudParts(parts.length ? parts : ["starting"]));
+  else if (s?.due) card.append(el("p", "", "It is prepared as soon as the tasks at work there have ended."));
   else if (s) card.append(el("p", "dim", s.on ? "It turns itself off a few minutes after its work is done." : "Hypha turns it on when a task waits and none of your computers is on."));
   card.append(
     el(

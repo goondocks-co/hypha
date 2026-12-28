@@ -201,12 +201,28 @@ cp ${CA} /usr/local/share/ca-certificates/hypha-machine.crt && update-ca-certifi
     else await this.prepare();
   }
 
-  /** Have the machine prepared. It takes minutes, so it goes on there by itself and the alarm sees to its end. */
+  /** Have the machine prepared: now when no task is at work there, else when the last one has ended. */
   async prepare(): Promise<void> {
     if (await this.kept("preparing")) return;
-    if (!this.box.running && (await this.kept("prepared"))) await this.start();
-    await this.stopHost();
+    if (await this.tasks()) await this.keep("due", true);
+    else await this.prepareNow();
+  }
+  /**
+   * It takes minutes, so it goes on there by itself and the alarm sees to its end. The machine is saved as it is
+   * before anything on it changes: when this fails, that is what the next start begins from.
+   */
+  private async prepareNow(): Promise<void> {
+    // First, so that a call from the hub does not start the host in between.
     await this.keep("preparing", Date.now());
+    await this.ctx.storage.delete(["due", "trouble"]);
+    try {
+      await this.stopHost();
+      if (await this.kept("prepared")) await this.save();
+    } catch (e) {
+      await this.ctx.storage.delete("preparing");
+      await this.host();
+      throw e;
+    }
     const projects = (await this.kept<string[]>("projects")) ?? [];
     await this.run(`${this.files(await this.hubToken(), projects)}
 ${this.write("/run/hypha-projects", projects.join("\n") + "\n")}
@@ -243,6 +259,8 @@ rm -f /run/hypha-prepared
           available: true,
           // Projects are kept by owner, and the host looks one folder down.
           folders: [...new Set(projects.map((name) => `${HOME}/Repos/${name.split("/")[0]}`))],
+          // One that was taken off the list still has its folder there.
+          projects,
           agent: { on: false, model: "" },
           autoUpdate: false,
         }),
@@ -289,6 +307,17 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
     );
   }
 
+  /**
+   * The tasks that run there or wait for a place, as the host's own page shows them. A task that waits for a person is
+   * neither: the host has written it down, and takes it up again when the answer brings the hub's call.
+   */
+  private async tasks(): Promise<number> {
+    const { out } = await this.run(
+      `curl -s -m 10 http://127.0.0.1:7878/api/state | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);console.log(x.running.length+(x.waiting?.length??x.waiting??0))})'`,
+    );
+    return Number(out) || 0;
+  }
+
   /** Looks at the machine while it is on. */
   override async alarm(): Promise<void> {
     if (!this.box.running) return this.asleep();
@@ -300,18 +329,13 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
       await this.prepareEnded(end.out ? Number(end.out) : 124);
       return this.ctx.storage.setAlarm(Date.now() + 5_000);
     }
-    // What the host's own page shows as running or waiting for a place. A task that waits for a person is neither:
-    // the host has written it down, and takes it up again when the answer brings the hub's call.
-    const at = await this.run(
-      `curl -s -m 10 http://127.0.0.1:7878/api/state | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);console.log(x.running.length+(x.waiting?.length??x.waiting??0))})'`,
-    );
-    if (Number(at.out) > 0) await this.keep("busy", now);
+    if (await this.tasks()) await this.keep("busy", now);
+    else if (await this.kept("due")) return this.prepareNow();
     const last = Math.max((await this.kept<number>("busy")) ?? now, (await this.kept<number>("wanted")) ?? 0);
     if (now - last < IDLE) return this.ctx.storage.setAlarm(now + 30_000);
-    await this.stopHost();
-    const prepared = await this.kept<Prepared>("prepared");
     // Its work is over: the time to bring it up to date, so that nobody waits for that.
-    if (now - (prepared?.at ?? 0) > FRESH) return this.prepare();
+    if (now - ((await this.kept<Prepared>("prepared"))?.at ?? 0) > FRESH) return this.prepareNow();
+    await this.stopHost();
     await this.save();
     await this.box.destroy();
     // Called while it was being saved: whatever it was called for still waits.
@@ -351,17 +375,25 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
   private async prepareEnded(code: number): Promise<void> {
     const failed = (await this.run("cat /run/hypha-failed 2>/dev/null")).out.split("\n").filter(Boolean);
     const log = (await this.run("tail -c 6000 /var/log/hypha-prepare.log")).out;
-    const before = await this.kept<Prepared>("prepared");
-    // One that did not get through is not saved over one that did.
-    if (code === 0) await this.save();
-    if (code === 0 || before) await this.keep("prepared", { at: Date.now(), code, failed, log } satisfies Prepared);
+    const before = await this.kept<Prepared>("prepared"),
+      now: Prepared = { at: Date.now(), code, failed, log };
+    if (code === 0) {
+      await this.save();
+      await this.keep("prepared", now);
+      // Only now: until it is saved, a call from the hub must not start the host.
+      await this.ctx.storage.delete("preparing");
+      // Its quiet time starts now: the preparing alone took longer than that.
+      await this.keep("busy", Date.now());
+      return this.host();
+    }
+    // What did not get through is thrown away with the machine: the next start begins from what was saved before it,
+    // and one that never was prepared waits for its person instead of trying again and again at their cost.
+    if (before) await this.keep("prepared", now);
     else await this.keep("trouble", log);
-    if (code === 0) await this.ctx.storage.delete("trouble");
-    // Only now: until it is saved, a call from the hub must not start the host.
+    const since = await this.kept<number>("preparing");
+    await this.box.destroy();
     await this.ctx.storage.delete("preparing");
-    // Its quiet time starts now: the preparing alone took longer than that.
-    await this.keep("busy", Date.now());
-    if (code === 0 || before) await this.host();
+    if (before && ((await this.kept<number>("wanted")) ?? 0) > since!) await this.start();
   }
   private async save(): Promise<void> {
     await this.keep("saved", await this.box.snapshotContainer({}));
@@ -372,7 +404,7 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
       await this.stopHost();
       await this.box.destroy();
     }
-    await this.ctx.storage.delete("preparing");
+    await this.ctx.storage.delete(["preparing", "due"]);
     await this.ctx.storage.deleteAlarm();
     await this.rest();
   }
@@ -431,6 +463,10 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
   }
   async projects(list: string[]): Promise<void> {
     await this.keep("projects", list);
+    // The host that runs hears of it as from its own page, which cuts into no task and tells the hub.
+    if (this.box.running && !(await this.kept("preparing")))
+      await this.run(`${this.write("/run/hypha-list.json", JSON.stringify({ projects: list }))}
+curl -s -m 10 -H 'origin: http://127.0.0.1:7878' -H 'content-type: application/json' -d @/run/hypha-list.json http://127.0.0.1:7878/api/config`);
   }
   async state() {
     await this.rest(); // a sign-in may have been changed since
@@ -439,6 +475,7 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
       on: this.box.running,
       linked: !!all.link,
       preparing: (all.preparing as number | undefined) ?? null,
+      due: !!all.due,
       prepared: (all.prepared as Prepared | undefined) ?? null,
       trouble: (all.trouble as string | undefined) ?? null,
       projects: (all.projects as string[] | undefined) ?? [],

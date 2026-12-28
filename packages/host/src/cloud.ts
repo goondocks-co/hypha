@@ -329,7 +329,7 @@ async function give(w: World, r: CloudRecord, { claude, github }: SignIns): Prom
     // One of the two: the machine is told which it has. A new Worker has none to take away.
     ...(claude && !needsSignIns(r) && { [token ? "ANTHROPIC_API_KEY" : "CLAUDE_TOKEN"]: null }),
     ...(claude && !token && !needsSignIns(r) && { CLAUDE_ENDS: null }),
-    ...(github && { GITHUB_TOKEN: github }),
+    ...((github || (github === "" && !needsSignIns(r))) && { GITHUB_TOKEN: github || null }),
   };
   empty(w.stage);
   const out = await w.wrangler(["secret", "bulk", "--name", r.name], {
@@ -350,11 +350,23 @@ async function give(w: World, r: CloudRecord, { claude, github }: SignIns): Prom
   return keep(w, { ...rest, ...(token && { claudeEnds: year }) });
 }
 
-/** Give a machine that is set up another sign-in. */
+/** Give a machine that is set up another sign-in. An empty one for GitHub takes away the one it has. */
 export async function changeSignIns(w: World, signIns: SignIns): Promise<void> {
   const wrong = wrongSignIn(signIns);
   if (wrong) throw new Stopped(`${wrong} Nothing was done.`);
-  if (signIns.claude || signIns.github) await alone(w, async (r) => give(w, ready(r), signIns));
+  await alone(w, async (had) => {
+    const r = ready(had),
+      kind = signIns.claude?.startsWith("sk-ant-oat") ? "subscription" : "key";
+    if (signIns.claude) {
+      // It is told as it starts which of the two it has, and what runs there would be left with neither.
+      const { on, signIns: its } = await stateOf(w, r);
+      if (on && its.claude && its.claude !== kind)
+        throw new Stopped(
+          "It is on, and its work runs on the sign-in it has. Change between a subscription and an API key while it is off. Nothing was done.",
+        );
+    }
+    return give(w, r, signIns);
+  });
 }
 
 /** Change its size, from its next start. */
@@ -366,6 +378,8 @@ interface MachineState {
   linked: boolean;
   /** Something is being prepared there now. */
   preparing: boolean;
+  /** It is to be prepared once the tasks at work there have ended. */
+  due?: boolean;
   prepared: { at: number; code: number; failed: string[]; log: string } | null;
   trouble: string | null;
   projects: string[];
@@ -405,11 +419,11 @@ export async function parts(w: World, r: CloudRecord): Promise<string[]> {
   return (log.match(/^== (?!ready).+$/gm) ?? []).map((line) => line.slice(3).trim());
 }
 
-/** Have it bring itself up to date. It goes on there by itself. */
+/** Have it bring itself up to date. It goes on there by itself, and begins when no task is at work. */
 export async function startPreparing(w: World, r: CloudRecord): Promise<void> {
   await w.call(r, "/prepare");
 }
-/** Have it bring itself up to date, and wait until it has. Throws when it could not; `wrongs` says what else is not right. */
+/** Have it bring itself up to date, and wait until it has, unless a task there comes first (`due`). Throws when it could not; `wrongs` says what else is not right. */
 export async function prepare(w: World, r: CloudRecord): Promise<MachineState> {
   const before = (await stateOf(w, r)).prepared?.at ?? 0;
   await startPreparing(w, r);
@@ -420,6 +434,7 @@ export async function prepare(w: World, r: CloudRecord): Promise<MachineState> {
     w,
     async () => {
       s = await stateOf(w, r);
+      if (s.due) return true;
       // Off for more than a look is one that was turned off, or fell over.
       if ((off = s.on ? 0 : off + 1) > 2) return true;
       const now = await parts(w, r);
@@ -429,6 +444,7 @@ export async function prepare(w: World, r: CloudRecord): Promise<MachineState> {
     2700,
   );
   if (!done) throw new Stopped("It is still being prepared, after 45 minutes. Look again a little later.");
+  if (s.due) return s;
   if (off && !((s.prepared?.at ?? 0) > before) && !s.trouble)
     throw new Stopped("The machine went off before it was prepared. Go on, and it starts again.");
   if (s.trouble) throw new Stopped(wrongs(s)[0]!.message, wrongs(s)[0]!.said);

@@ -203,7 +203,9 @@ export function desk(t: Tools): Desk {
             off = names(b.remove);
           const more = await setProjects(w, (now) => [...now.filter((n) => !off.includes(n)), ...add]);
           if (more) await startPreparing(w, readRecord(t.recordFile)!);
-          return more ? "Saved. The new projects are there once it is prepared." : "Saved.";
+          return more
+            ? "Saved. The new projects are there once it is prepared, which waits for the tasks at work."
+            : "Saved.";
         });
       case "signin":
         return run("signin", async (w) => {
