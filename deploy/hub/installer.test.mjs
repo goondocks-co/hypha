@@ -44,7 +44,7 @@ function trial(bindings, fault) {
     format: 1,
     migration: "v1",
     // The release this checkout makes says what it is made of. The one before it did not.
-    ...(release === NOW && { objects: Object.keys(base.exports) }),
+    ...(release === NOW && { objects: Object.keys(base.exports), ai: !!base.ai }),
     rollbackFrom: ["upgrade", "part"].includes(fault) ? ["0.16.0"] : [],
     bindings: { HUB: "Hub", LINKS: "Links", OAUTH_KV: "kv_namespace" },
     compatibility_date: base.compatibility_date,
@@ -98,7 +98,8 @@ function trial(bindings, fault) {
       return "";
     }
     staged = [
-      ...structuredClone(bindings).filter((b) => !Object.hasOwn(config.vars, b.name)),
+      ...structuredClone(bindings).filter((b) => !Object.hasOwn(config.vars, b.name) && b.name !== "AI"),
+      ...(config.ai ? [{ name: config.ai.binding, type: "ai" }] : []),
       ...Object.entries(config.vars).map(([k, v]) => plain(k, v)),
     ];
     if (fault === "storage") staged.find((b) => b.name === "OAUTH_KV").namespace_id = account;
