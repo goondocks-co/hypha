@@ -5,6 +5,7 @@ import * as channels from "./channels";
 import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import { tripped } from "./messages";
+import * as own from "./own";
 import * as people from "./people";
 import { deliver, get, leaseCurrent, record, refreshFor } from "./tasks";
 
@@ -221,6 +222,8 @@ function open(c: Ctx, from: people.Agent, to: people.Agent, project: string) {
   join(c, id, from);
 
   // What a machine's own agent says can be of any project there: it is for its person alone.
+  // Hypha's own agent tells its person itself what it asked and heard. The page has the exchange.
+  if (own.is(c, from.name) || own.is(c, to.name)) return id;
   const channel =
     (from.kind === "standing" || to.kind === "standing"
       ? null
