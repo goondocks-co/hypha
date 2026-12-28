@@ -14,7 +14,6 @@ import * as pipeline from "./pipeline";
 import * as retention from "./retention";
 import * as routing from "./routing";
 import * as slack from "./slack";
-import { escape } from "./slack-text";
 import * as tasks from "./tasks";
 import * as wake from "./wake";
 
@@ -169,19 +168,10 @@ export class Hub extends DurableObject<Env> {
     if (!this.setUp || !own.on(this.c, person)) return null;
     return own.work(this.c, person, await this.board(person, this.ctx.id.name ?? ""));
   }
-  /** Its answer. False when its person has turned it off meanwhile. Throws when Slack may take it later. */
-  async say(person: string, channel: string, thread: string | null, text: string): Promise<boolean> {
+  /** Its answer to `op`. False when its person has turned it off meanwhile. Throws when Slack may take it later. */
+  async say(person: string, op: string, channel: string, thread: string | null, text: string): Promise<boolean> {
     if (!this.setUp || !own.on(this.c, person)) return false;
-    const words = text.slice(0, 11_000);
-    const r = await this.send("chat.postMessage", {
-      channel,
-      ...(thread && { thread_ts: thread }),
-      text: escape(words.slice(0, 2900)),
-      blocks: [{ type: "markdown", text: words }],
-      unfurl_links: false,
-    });
-    if (r.error === "ratelimited") throw new Error(r.error);
-    if (!r.ok) console.error("own agent", String(r.error)); // the person or their messages are not there any more
+    await slack.answer(this.c, this.send, `${person}:${op}`, channel, thread, text);
     return true;
   }
   /** What a person wrote to it, or pressed about it. Done again when it fails, and once however often it is done. */

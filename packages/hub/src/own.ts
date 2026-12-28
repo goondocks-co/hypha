@@ -24,16 +24,30 @@ export const on = (c: Ctx, person: string): boolean =>
 export const all = (c: Ctx): string[] =>
   rows(c, "SELECT owner FROM agents WHERE wake_url = ?", OWN).map((r) => String(r.owner));
 
+/** Was this opened by such an agent that is off now? Then nobody but the hub tells its person what came of it. */
+export const left = (c: Ctx, by: string): boolean =>
+  !!first(
+    c,
+    "SELECT 1 FROM agents WHERE 'agent:' || name = ? AND name = 'hypha-' || lower(owner) AND wake_url IS NULL",
+    by,
+  );
+
 export function turn(c: Ctx, person: string, to: "on" | "off"): void {
   const name = nameFor(person);
-  if (to === "off") return people.drop(c, name);
+  // What came for it before is not news any more, or is not for it.
+  c.sql.exec("DELETE FROM inbox WHERE agent = ?", name);
+  if (to === "off") {
+    // Its place in the list stays: the work it had started is still its person's.
+    c.sql.exec("UPDATE agents SET wake_url = NULL, available = 0 WHERE name = ? AND owner = ?", name, person);
+    return;
+  }
   const r = people.declare(c, person, {
     name,
     kind: "standing",
     available: true,
     card: { description: "Hypha itself: it answers its person and has work started for them." },
   });
-  if (r.ok) c.sql.exec("UPDATE agents SET wake_url = ? WHERE name = ?", OWN, name);
+  if (r.ok) c.sql.exec("UPDATE agents SET wake_url = ?, wake_status = NULL, wake_due = NULL WHERE name = ?", OWN, name);
 }
 
 /** Is this for it? What a person writes to Hypha itself is, unless it answers in the thread of a task or a conversation. */

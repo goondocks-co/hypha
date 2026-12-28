@@ -19,8 +19,10 @@ import { model, nameFor } from "./own";
 const NOTHING = "NOTHING";
 /** An answer that never comes looks like one that is still coming, so one that takes this long is given up and says so. */
 const ANSWER_MS = 90_000;
+/** An answer Slack does not take is tried again for most of a day, ever less often. */
 const RETRY_MS = 30_000;
-const TRIES = 20;
+const MAX_RETRY_MS = 15 * 60_000;
+const TRIES = 90;
 /** What was said longer ago than this many tokens is kept as a summary: every request sends all of it again. */
 const REMEMBERS = 48_000;
 const ANSWER_TOKENS = 4096;
@@ -215,6 +217,8 @@ export class Bot extends DurableObject<Env> {
     if (used && used !== this.model.id) await this.harness.session().setModel(this.model);
     if (used !== this.model.id) await this.ctx.storage.put("model", this.model.id);
     this.sql.exec("INSERT OR IGNORE INTO owed (op, channel, thread) VALUES (?, ?, ?)", op, channel, thread);
+    // Should this object stop before the answer is out, its alarm brings it back to deliver.
+    await this.scheduler.set(new Date(Date.now() + ANSWER_MS + RETRY_MS), "deliver", { op });
     const now = new Date().toLocaleString("en-US", { timeZone: zone, dateStyle: "full", timeStyle: "short" });
     await this.harness.submit(`[${now}, ${zone}]\n${words}`, { operationId: op });
     this.ctx.waitUntil(this.deliver(op));
@@ -233,7 +237,7 @@ export class Bot extends DurableObject<Env> {
         (r.status === "done" && r.text?.trim()) ||
         `I could not finish this (${r.reason ?? "the model said nothing"}). Your tasks and machines are not affected. Ask me again.`;
       const { hub, person } = this.who;
-      if (said !== NOTHING && !(await hub.say(person, String(row.channel), row.thread as string | null, said)))
+      if (said !== NOTHING && !(await hub.say(person, op, String(row.channel), row.thread as string | null, said)))
         return await this.clear(false);
       this.sql.exec("DELETE FROM owed WHERE op = ?", op);
     } catch (e) {
@@ -241,7 +245,11 @@ export class Bot extends DurableObject<Env> {
       const tries = Number(row.tries) + 1;
       if (tries < TRIES) {
         this.sql.exec("UPDATE owed SET tries = ? WHERE op = ?", tries, op);
-        await this.scheduler.set(new Date(Date.now() + RETRY_MS * tries), "deliver", { op });
+        await this.scheduler.set(
+          new Date(Date.now() + Math.min(RETRY_MS * 2 ** (tries - 1), MAX_RETRY_MS)),
+          "deliver",
+          { op },
+        );
       } else this.sql.exec("DELETE FROM owed WHERE op = ?", op);
     } finally {
       this.delivering.delete(op);

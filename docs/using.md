@@ -195,7 +195,7 @@ The sharing and pool commands below apply to macOS and Linux hosts.
 `/hypha link <code>` signs a machine or a program in as you, when it shows you a code. Type a code only
 when it is on a machine of yours.
 `/hypha unlink <label>` takes back the sign-ins with that label; the Home tab names them, **Details** there shows when each was last used, and one label can cover several. **`/hypha unlink` with no label takes back all of your sign-ins at once**: every host, session and
-connector, the browsers signed in to the pipeline page, and the access of tasks running now. Nothing asks first.
+connector, the browsers signed in to the pipeline page, and the access of tasks running now. It turns off [Talk with Hypha](#talk-with-hypha) too. Nothing asks first.
 
 Your sign-ins are yours to take back. The one exception is an **operator**: a person whoever deployed the
 hub has named for the times you cannot do it yourself (a lost machine while you are away, someone who has

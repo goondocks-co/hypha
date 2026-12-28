@@ -70,7 +70,7 @@ const CAME = "a.seen_at >= a.woken_at";
  */
 function owed(c: Ctx) {
   const since = c.now() - WAKE_FOR_MS,
-    cols = `a.name, a.wake_url, a.wake_key, a.woken_at, a.wake_due, a.wake_calls, ${CAME} AS came, MAX(i.id) AS up_to`;
+    cols = `a.name, a.wake_url, a.wake_key, a.woken_at, a.wake_due, a.wake_status, a.wake_calls, ${CAME} AS came, MAX(i.id) AS up_to`;
   const fresh = rows(
     c,
     `SELECT ${cols} FROM directory a JOIN inbox i ON i.agent IN (a.name, a.address)
@@ -86,8 +86,11 @@ function owed(c: Ctx) {
     since,
   );
   return [
-    // The hub's own agent is called at once each time: no vendor counts its runs.
-    ...fresh.map((r) => ({ r, due: r.wake_url === OWN ? 0 : Number(r.woken_at) + WAKE_GAP_MS })),
+    // The hub's own agent is called at once, since no vendor counts its runs, unless its last call failed.
+    ...fresh.map((r) => {
+      const failed = r.wake_status !== null && Number(r.wake_status) !== 200;
+      return { r, due: r.wake_url === OWN && !failed ? 0 : Number(r.woken_at) + WAKE_GAP_MS };
+    }),
     ...again
       .filter((r) => !fresh.some((f) => f.name === r.name))
       .map((r) => ({ r, due: Number(r.wake_due ?? Number(r.woken_at) + WAKE_AGAIN_MS) })),

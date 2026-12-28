@@ -319,7 +319,9 @@ await check(
     const heard = (from: number) =>
       slack.calls
         .slice(from)
-        .filter((x) => x.method === "chat.postMessage" && x.answer.channel === dm && !x.params.metadata)
+        .filter(
+          (x) => x.method === "chat.postMessage" && x.answer.channel === dm && x.params.metadata?.event_payload?.own,
+        )
         .map((x) => String(x.params.text));
     const say = async (text: string, want: RegExp) => {
       const from = slack.calls.length;
@@ -339,7 +341,18 @@ await check(
     await say("What did I say?", /^[1-9]\d* before/);
     await press("own-clear");
     await say("What did I say?", /^0 before/);
+    // Work it had started is still its person's when it is off, and then the hub tells them.
+    await say("have laptop do: Play greet", /^Asked/);
+    const started = slack.calls.length;
     await press("own-off");
+    await until(
+      "the work to end, with its person named",
+      () =>
+        slack.calls
+          .slice(started)
+          .some((x) => x.method === "chat.postMessage" && String(x.params.text).startsWith(`<@${A}> done`)),
+      60_000,
+    );
     await until("it to be off", () => buttons(homeOf(A)).some((x) => x.action_id === "own-on"));
     // As without it: a message to Hypha opens a task.
     const off = slack.calls.length;

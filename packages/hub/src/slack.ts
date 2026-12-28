@@ -313,7 +313,10 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
           t.id,
           e.id,
         );
-      const news = !t.parentId && t.createdBy.startsWith("person:") && (stop ? stop.actor : e.actor) !== t.createdBy;
+      const news =
+        !t.parentId &&
+        (t.createdBy.startsWith("person:") || own.left(c, t.createdBy)) &&
+        (stop ? stop.actor : e.actor) !== t.createdBy;
       // The hub's own reasons may name them already.
       const named =
         e.actor === "hub" &&
@@ -596,6 +599,22 @@ async function post(
   c.sql.exec("UPDATE slack_posts SET ts = ?, channel = ? WHERE id = ?", ts, sentTo, id);
   rememberDM(c, body.channel, sentTo);
   return { ts, channel: sentTo };
+}
+
+/** An answer of Hypha's own agent. Sent once however often it is asked for with this id; throws when it may still go through later. */
+export async function answer(c: Ctx, send: Send, id: string, channel: string, thread: string | null, text: string) {
+  const words = text.slice(0, 11_900);
+  const body = {
+    channel,
+    ...(thread && { thread_ts: thread }),
+    text: escape(words.slice(0, 2900)),
+    blocks: [{ type: "markdown", text: words }],
+    unfurl_links: false,
+  };
+  await post(c, send, `own:${id}`, body, { own: true }).catch((e) => {
+    if (!GONE.test(String(e))) throw e;
+    console.error("own agent", String(e)); // the person or their messages are not there any more
+  });
 }
 
 function rememberDM(c: Ctx, person: string, channel: string): void {
@@ -1309,6 +1328,12 @@ const OPERATOR_HELP =
   "You are an operator of this Hypha: `/hypha unlink @person` takes back every sign-in of theirs, `/hypha unlink @person <label>` the ones with that label.";
 const help = (user: string, operators: string[]) => (operators.includes(user) ? `${HELP}\n${OPERATOR_HELP}` : HELP);
 
+/** Every sign-in is taken back: the browsers reading the pipeline page too, and Hypha's own agent acts for them no more. */
+function leave(c: Ctx, person: string): void {
+  pipeline.signOutAll(c, person);
+  own.turn(c, person, "off");
+}
+
 /**
  * An operator takes back someone else's sign-ins, all or those with one label: a person who has left, a
  * machine that is lost. It is written down, and the person's Home says who did it. It does not keep anyone out: whoever is still in
@@ -1320,10 +1345,7 @@ function unlinkOther(c: Ctx, by: string, person: string, label: string | undefin
       ? `Only an operator of this Hypha takes back someone else's sign-ins: ${operators.map((o) => `<@${o}>`).join(", ")}. \`/hypha unlink\` with no name takes back your own.`
       : "Nobody can take back someone else's sign-ins here: this Hypha names no operator. Whoever deployed the hub names them in its `OPERATORS` setting.";
   const n = people.revoke(c, person, label);
-  if (!label) {
-    pipeline.signOutAll(c, person);
-    own.turn(c, person, "off");
-  }
+  if (!label) leave(c, person);
   if (!n) {
     const theirs = people.signIns(c, person).map((s) => `\`${s.label}\``);
     return label && theirs.length
@@ -1424,7 +1446,7 @@ export function onCommand(
       if (other && other !== user) return { text: unlinkOther(c, user, other, label, operators) };
       if (other) rest = label ?? ""; // their own name: as if it were not there
       const n = people.revoke(c, user, rest || undefined);
-      if (!rest) pipeline.signOutAll(c, user); // every sign-in: the browsers reading the pipeline page too
+      if (!rest) leave(c, user);
       return {
         text: n
           ? `Took back ${n} sign-in${n === 1 ? "" : "s"}. ${people.signIns(c, user).length} left.`
