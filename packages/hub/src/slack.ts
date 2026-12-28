@@ -112,7 +112,7 @@ const SETTINGS = page(
   "Open settings",
   "http://127.0.0.1:7878",
 );
-const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
+export const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
   type: "button",
   text: { type: "plain_text", text: label },
   action_id,
@@ -584,7 +584,20 @@ async function findPost(
   }
 }
 
-async function post(
+/** Where a direct message that was sent stands, also when Slack's answer to it was lost. Null: it is not there, or Hypha
+ * cannot look. Throws when Slack does not answer now. */
+export async function whereSent(c: Ctx, send: Send, id: string, person: string) {
+  const row = first(c, "SELECT * FROM slack_posts WHERE id = ?", id);
+  if (!row) return null;
+  if (row.ts) return { ts: row.ts as string, channel: row.channel as string };
+  const channel = first(c, "SELECT channel FROM slack_dms WHERE person = ?", person)?.channel as string | undefined;
+  const ts = channel && (await findPost(send, channel, undefined, row.delivery as string, row.at as number));
+  if (!channel || !ts) return null;
+  c.sql.exec("UPDATE slack_posts SET ts = ?, channel = ? WHERE id = ?", ts, channel, id);
+  return { ts, channel };
+}
+
+export async function post(
   c: Ctx,
   send: Send,
   id: string,
@@ -1381,7 +1394,7 @@ type Press = {
   user?: { id?: string };
   actions?: { action_id?: string; value?: string }[];
   /** Where the button stands: a `message`, or a `view`, which is a person's Home. */
-  container?: { type?: string };
+  container?: { type?: string; channel_id?: string; message_ts?: string };
 };
 /** Whether someone may stop a task can depend on who is in its channel. */
 export async function beforeAction(c: Ctx, read: channels.Read, p: Press): Promise<void> {

@@ -133,6 +133,8 @@ export function standin(port: number, world: World) {
         messages.set(`${at.channel}:${message.ts}`, message);
         return { ok: true, channel: at.channel, ts: message.ts, message };
       }
+      case "chat.postEphemeral":
+        return world.users[p.user] ? { ok: true, message_ts: ts() } : no("user_not_found");
       case "chat.update": {
         const m = messages.get(`${p.channel}:${p.ts}`);
         if (!m) return no("message_not_found");

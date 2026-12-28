@@ -46,6 +46,8 @@ export const HOOK = {
    * without turn, including a request to say what you are doing: at the start and the first call after it, then at most every half
    * hour, or every four hours when what you said has only grown old. */
   peers: { method: "GET", path: "/hook/peers", fields: ["agent", "session", "seen", "turn"] },
+  /** A private question. First call brings the words, subsequent waits only the id. End after writing or on cancellation. */
+  permission: { method: "POST", path: "/hook/permission", fields: ["agent", "session", "id", "question", "end"] },
   /** Where to call an agent that runs only when called. No address takes the calling away. */
   wake: { method: "POST", path: "/hook/wake", fields: ["agent", "url", "key"] },
 } as const satisfies Record<string, { method: "GET" | "POST"; path: string; fields: readonly string[] }>;

@@ -29,6 +29,10 @@ const call = (event: string, harness: string) => `hypha-host session ${event} --
 export function sh(event: string, harness: string, rewake?: number): string {
   const found = "command -v hypha-host >/dev/null 2>&1",
     run = call(event, harness);
+  // Forward a terminal answer even when Claude Code signals only the shell. Keep the shell to
+  // swallow an old program's exit code, and give the child the original stdin even in the background.
+  if (event === "permission")
+    return `PATH="$PATH:$HOME/.local/bin"; ${found} || exit 0; exec 3<&0 2>/dev/null; ${run} <&3 & child=$!; trap 'kill -TERM "$child"' TERM INT HUP PIPE; wait "$child"; exit 0`;
   const does =
     event === "declare"
       ? `${found} || { echo '${NOT_INSTALLED}'; exit 0; }; ${run} || echo '${TOO_OLD}'`
@@ -50,7 +54,7 @@ export function sh(event: string, harness: string, rewake?: number): string {
  */
 export function powershell(event: string, harness: string, rewake?: number): string {
   const found = "where.exe /q hypha-host; if (-not $LASTEXITCODE)",
-    run = call(event, harness);
+    run = call(event, harness) + (event === "permission" ? " 2>$null" : "");
   const does =
     event === "declare"
       ? `${found} { ${run}; if ($LASTEXITCODE) { '${TOO_OLD}' } } else { '${NOT_INSTALLED}' }`

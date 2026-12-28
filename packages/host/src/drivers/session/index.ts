@@ -14,6 +14,13 @@ export interface Input {
   cwd: string;
   /** True for a helper inside a session (a subagent): the session has already said who it is. */
   helper: boolean;
+  permission?: {
+    tool: string;
+    input: Record<string, unknown>;
+    reason?: string;
+    worker?: string;
+    automatic: boolean;
+  };
   /** A run with nobody at the terminal never inherits the machine default. */
   headless?: boolean | "unknown";
   /** The run ends with the turn it was started for: nobody is there to be woken after it. */
@@ -32,7 +39,7 @@ export interface Input {
 }
 
 /** The events a harness's hooks call the core for. */
-export const EVENTS = ["declare", "context", "wake", "rearm", "news", "keep", "end", "skill"] as const;
+export const EVENTS = ["declare", "context", "wake", "rearm", "news", "keep", "end", "skill", "permission"] as const;
 export type Event = (typeof EVENTS)[number];
 
 export interface SessionDriver {

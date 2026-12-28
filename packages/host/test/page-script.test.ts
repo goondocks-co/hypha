@@ -140,10 +140,13 @@ describe("the host's own page, as a browser runs it", () => {
     expect($("tasks").value).toBe("3");
 
     // Changed and saved: the host has it, the page says so, and the form follows the host again.
+    expect($("askInSlack").checked).toBe(true);
+    $("askInSlack").click();
+    expect($("discard").hidden).toBe(false);
     type("tasks", "4");
     $("save").click();
     await until(() => $("said").textContent === "Saved.", "the save answered");
-    expect([cfg.limits.tasks, $("discard").hidden]).toEqual([4, true]);
+    expect([cfg.limits.tasks, cfg.askInSlack, $("discard").hidden]).toEqual([4, false, true]);
     cfg.limits.tasks = 6;
     await look();
     expect($("tasks").value).toBe("6");

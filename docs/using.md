@@ -124,6 +124,20 @@ Type `/hypha pipeline` to open the board. **Finished** shows the last seven days
 - **Thread paused?** If the agents hit the message limit, use `/hypha go T-41` to
   let them continue.
 
+## Answer Claude Code from Slack
+
+When a session in Hypha has waited 20 seconds for permission, you get a direct
+message with the session or worker, project, machine and proposed tool call.
+Press **Allow** for that call alone or **Deny**. You can still answer at the
+computer. The message loses its buttons when the wait ends.
+
+Answer at the computer if the call is too long to show in full, Claude Code has
+a question for you or a plan is ready. A lead can also send you a short note
+when a worker needs you there, for example to review whether to trust a folder.
+
+To keep permission questions on the machine, open **General** on the host's
+page and turn off **Ask me in Slack when a session needs my permission**.
+
 ## Message a machine or session
 
 On Home, press **Message** beside the name. This opens a private thread even if

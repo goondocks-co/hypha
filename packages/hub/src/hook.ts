@@ -104,6 +104,13 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
     f = (k: string) => form.get(k)?.trim() || undefined;
   const agent = f("agent") ?? "";
 
+  if (route === "permission") {
+    const id = f("id"),
+      session = f("session");
+    if (!agent || !session || !id || !/^[a-f0-9-]{36}$/.test(id) || version < PROTOCOL_VERSION) return text("", 400);
+    const result = await hub.permission(m[2]!, agent, session, id, f("question"), f("end"));
+    return result ? text(id + " " + result) : new Response(null, { status: 204 });
+  }
   if (route === "whoami") {
     // What a status asks: is this sign-in good, and is this caller current. It lists nothing.
     const r = await call("whoami", {});
@@ -117,7 +124,7 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
       ["description", "project", "lead", "harness"].flatMap((k) => (f(k) ? [[k, cut(f(k), 300)]] : [])),
     );
     if (f("capabilities")) card.capabilities = cut(f("capabilities"), 300)!.split(",").filter(Boolean);
-    if (kind === "session" && f("ended") === "1" && available === "0") card.ended = true;
+    if ((kind === "session" || kind === "worker") && f("ended") === "1" && available === "0") card.ended = true;
     const what = {
       ...(Object.keys(card).length && { card }),
       ...(available !== undefined && { available: available === "1" }),
