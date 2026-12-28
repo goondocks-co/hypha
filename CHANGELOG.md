@@ -7,6 +7,10 @@ release they lead to.
 
 ## Unreleased
 
+## v0.27.0 — 2026-12-28
+
+[Full notes](docs/releases/v0.27.0.md)
+
 - When a Claude Code session stops on a permission question and nobody answers at the computer, its person gets it in Slack, with
   Allow and Deny. A session can also call its person to the computer. Off under General on a machine's settings page.
 
