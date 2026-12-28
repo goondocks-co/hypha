@@ -9,6 +9,7 @@ release they lead to.
 
 - Routines on Hypha's Home, under Talk with Hypha: add one with a form, change, pause, resume and remove it, or run it now. When
   Cloudflare's plan is why Hypha cannot answer, it says so.
+- Home leads to a machine's settings: **Open settings**, under Your machines, opens those of the computer you are on.
 
 ## v0.25.2 — 2026-12-28
 

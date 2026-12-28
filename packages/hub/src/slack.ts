@@ -100,6 +100,20 @@ const runs = (a: people.Agent): string => {
 
 const preview = (c: Ctx, t: Task, length: number) => escape(handoffs.about(c, t).slice(0, length));
 
+/** A host's settings are on its own page, which only that computer can open: Home leads there, and can't show them itself. */
+const SETTINGS = {
+  type: "section",
+  text: {
+    type: "mrkdwn",
+    text: "*Settings.* Each machine keeps its own: projects, harnesses, secrets and updates. This opens the settings of the computer you are on.",
+  },
+  accessory: {
+    type: "button",
+    text: { type: "plain_text", text: "Open settings" },
+    action_id: "open",
+    url: "http://127.0.0.1:7878",
+  },
+};
 const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
   type: "button",
   text: { type: "plain_text", text: label },
@@ -1010,6 +1024,7 @@ export function homeView(
       ? []
       : [section("_None yet. A machine appears here once `hypha-host` runs on it with one of your sign-ins._")]),
     ...(machines.length > HOME_LIST ? [section(`and ${machines.length - HOME_LIST} more`)] : []),
+    ...(machines.length ? [SETTINGS] : []),
   );
 
   if (c.own) {

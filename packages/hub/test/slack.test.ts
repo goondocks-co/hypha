@@ -305,7 +305,7 @@ describe("controls", () => {
       people.declare(c, "U1", mac);
       people.declare(c, "U1", { name: "mac-agent", kind: "standing", available: true, card: { host: "mac" } });
       const [first, ...rest] = buttons(slack.homeView(c, "U1").blocks);
-      expect([first!.value, rest.map((b) => b.action_id)]).toEqual([at, ["write"]]);
+      expect([first!.value, rest.map((b) => b.action_id)]).toEqual([at, ["write", "open"]]);
       const asked = await conversations.send(c, "U1", "web-lead", { agent: "web-lead", to: "mac", text: "Busy?" });
       expect(asked).toMatchObject({ ok: true, recipients: [{ name: "mac-agent" }] });
       expect(tasks.inbox(c, "mac-agent")).toHaveLength(1);
