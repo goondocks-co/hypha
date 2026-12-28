@@ -52,6 +52,19 @@ export function pages(preview: boolean) {
     : guides;
 }
 
+// Retire these errata once the next stable tag carries the corrected guides.
+function correct0252(slug: string, source: string) {
+  if (slug === "using") return source.replace("on the task's card or on Home", "on the task's card");
+  if (slug !== "safety") return source;
+  return source
+    .replace(
+      `, if "Put each task's branch on the project's remote as it grows" is\nticked (it is by default).`,
+      ". You can't turn off these automatic pushes.",
+    )
+    .replace("its pipeline entry, its place on the Home tab,", "its pipeline entry,")
+    .replace("on its card or their Home", "on its card");
+}
+
 if (import.meta.main) build(process.argv[2]);
 
 function build(tag: string | undefined) {
@@ -78,14 +91,7 @@ function build(tag: string | undefined) {
     let source = preview
       ? readFileSync(`../${path}`, "utf8")
       : execFileSync("git", ["show", `${tag}:${path}`], { encoding: "utf8" });
-    // The published 0.25.2 safety guide still describes a switch removed in 0.8.0.
-    // Retire this correction once the next stable tag carries the updated guide.
-    if (tag === "v0.25.2" && slug === "safety") {
-      source = source.replace(
-        `, if "Put each task's branch on the project's remote as it grows" is\nticked (it is by default).`,
-        ". You can't turn off these automatic pushes.",
-      );
-    }
+    if (tag === "v0.25.2") source = correct0252(slug, source);
     const version = preview
       ? '<strong class="version">Local preview</strong>'
       : `<a class="version" href="${repo}/blob/${tag}/${path}">${tag} · Source ↗</a>`;

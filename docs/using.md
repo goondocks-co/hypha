@@ -116,10 +116,11 @@ with `fix: `, it'll look for an agent named `fix`. An unknown name stops the req
 The card shows the task number (say, `T-41`). Open the thread for progress, questions, and
 the result. The agent will mention you when it needs a decision.
 
-- **Answer** in the thread or use the buttons there or on Home. When there's no open question,
-  ordinary replies stay between people.
-- **Stop** on the card or Home asks for confirmation. Anyone who can see the task can also type
-  `/hypha cancel T-41` or reply with just `stop` or `cancel` in the thread.
+- **Answer** in the thread. Questions for you also appear under **Waiting on you** on Home.
+  When there's no open question, ordinary replies stay between people.
+- **Stop** on the card asks for confirmation. If the task appears under **Open work** on Home,
+  you can stop it there too. [Anyone who can see it](safety.md#who-can-see-or-stop-a-task)
+  can type `/hypha cancel T-41` or reply with just `stop` or `cancel` in the thread.
 - **Ask for changes** on a result opens a follow-up in the same thread. Only the person the
   work was for can ask, one change at a time. Use **Open pull request** to review it when available.
 

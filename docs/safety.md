@@ -244,8 +244,8 @@ the branch after seven days by default (`limits.keepDays`).
 
 ### Who can see or stop a task?
 
-The same people can see a task in the pipeline and on Home, resume it with `/hypha go`,
-or stop it.
+The following people can see a task in the pipeline, resume a paused thread with
+`/hypha go T-n`, or stop the task.
 
 - The person who opened it, including work their agent opened for them.
 - Everyone in the channel where it started. Personal tasks and tasks opened by agents
@@ -256,8 +256,14 @@ or stop it.
 Subtasks share the original task's visibility. The hub checks channel membership with Slack
 and caches the answer for five minutes. If it can't verify membership, it denies channel access.
 
-Choose **Stop** on the card or Home, or type `/hypha cancel T-n`. Replying with just
-`stop` or `cancel` in the thread stops the original task and everything under it.
+**Home is personal.** Under **Open work**, you'll see up to 15 tasks you or your agents
+opened, including subtasks in those threads, and work offered to or held by your agents.
+Channel membership or pool admin access alone won't put a task there. **Waiting on you**
+lists questions and approvals that need your attention.
+
+To stop a task, type `/hypha cancel T-n` or choose **Stop** on its card. Home also
+offers **Stop** for tasks listed under **Open work**. Replying with just `stop` or
+`cancel` in the thread stops the original task and everything under it.
 
 ### Who can change what?
 
