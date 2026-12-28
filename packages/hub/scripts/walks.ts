@@ -420,7 +420,7 @@ await check(
     await until("it to be on", () => buttons(homeOf(A)).some((x) => x.action_id === "own-off"));
     await say("What is going on?", /^Here: (desk|laptop)/);
     const from = slack.calls.length;
-    await say("have laptop do: Play greet", /^Asked/);
+    await say("have anyone do: Play greet", /^Asked/);
     const branch = await until("the result", () => heard(from).find((x) => /^Done: hypha/.test(x)), 60_000);
     expect(onRemote(branch.slice(6, -1), "hello.txt") === "Hello.", `not on the remote: ${branch}`);
     const cards = JSON.stringify(slack.calls.slice(from).map((x) => x.params.blocks ?? null));

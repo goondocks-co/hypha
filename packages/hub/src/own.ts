@@ -4,6 +4,7 @@
 import type { Board } from "./pipeline";
 import { first, rows, type Ctx } from "./db";
 import * as people from "./people";
+import { candidates, carries } from "./routing";
 import { OWN } from "./wake";
 
 const MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1214";
@@ -113,6 +114,28 @@ export function work(c: Ctx, person: string, b: Board) {
         updated: new Date(t.updated).toISOString(),
         parts: t.parts.map((p) => ({ id: p.id, state: p.state, ask: p.ask.slice(0, 100) })),
       })),
+  };
+}
+
+/**
+ * The machine of this person's for new work on a project. The one they named, if it has the project; else the first by
+ * the hub's own rule (routing.ts); else one that has it and is away, which the work is held for.
+ */
+export function machineFor(
+  c: Ctx,
+  person: string,
+  project: string,
+  named?: string | null,
+): { machine: string; away: boolean } | { no: string } {
+  const have = people.agents(c).filter((h) => h.kind === "host" && h.owner === person && carries(h, project));
+  const ready = candidates(c, { person, channel: null }, project, []).filter((x) => x.rank === 0);
+  const best = named
+    ? have.find((h) => h.name === named.toLowerCase())
+    : (ready[0]?.host ?? have.sort((a, b) => Number(b.available) - Number(a.available) || b.seenAt - a.seenAt)[0]);
+  if (best) return { machine: best.name, away: !ready.some((x) => x.host.name === best.name) };
+  const others = have.map((h) => `\`${h.name}\``).join(", ");
+  return {
+    no: `${named ? `\`${named}\` does not have ${project}.` : `No machine of theirs has ${project}.`} ${others ? `These have it: ${others}.` : ""} Nothing was started.`,
   };
 }
 
