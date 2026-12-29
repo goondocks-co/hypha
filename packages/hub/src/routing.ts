@@ -289,6 +289,11 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
   const named = a.assignee && caller ? directory.visible(c, caller, undefined, a.assignee)[0] : undefined;
   if (a.assignee && !named)
     return fail("not_found", `There is no agent named \`${a.assignee}\`. Check the name with \`/hypha\`.`);
+  // A bot that works in one project is asked for work there, unless it is said otherwise.
+  if (!project && !a.follows && named?.kind === "cloud") {
+    const its = directory.projectsOf(named);
+    if (its.length === 1) project = its[0]!;
+  }
   if (byPerson && named) {
     if (named.kind !== "host" && !named.available)
       return fail("wrong_state", `\`${named.name}\` is not taking work. Choose an available agent with \`/hypha\`.`);

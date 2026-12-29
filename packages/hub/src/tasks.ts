@@ -306,6 +306,8 @@ export function offer(c: Ctx, t: Task, to: string, resume = t.reoffers > 0): voi
   if (t.waiting) return;
   deliver(c, to, "offer", t.id, {
     ask: t.ask,
+    // Whoever is to work in some projects only can tell from this whether it is for them.
+    ...(t.project && { project: t.project }),
     resume,
     ...(t.from?.length ? { from: t.from } : {}),
     ...(t.follows && { changes: t.follows[0] }),

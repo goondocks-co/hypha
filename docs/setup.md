@@ -59,7 +59,7 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.30.0 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.30.1 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -78,7 +78,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.30.0" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.30.1" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -1024,7 +1024,8 @@ each and give each its own name. Every bot remembers only its own.
 
 You can now write `@Hypha shop-keeper: …` in Slack, or let a session hand the bot work.
 
-- **Projects** are what the bot is told. It declines other work itself, and Hypha doesn't hold it to them.
+- **Projects** are what the bot is told. Each offer says which project it is for, and the bot declines other work itself.
+  Hypha doesn't hold it to them. When it has just one, work you give it by name is in that project unless you say otherwise.
 - **Change** gives a bot other projects and shows the message to paste for them. **New address and key** is there too.
 - **Remove** takes it off the list and stops the calls. Delete its Hypha routine in its own app, or it comes back.
   To end the connection for all your Grok Bots, take back their [sign-in](using.md#sign-ins).
@@ -1035,6 +1036,8 @@ You can now write `@Hypha shop-keeper: …` in Slack, or let a session hand the 
   while unread work waits. A refusal stops retries.
 - If the webhook succeeds but the bot doesn't check in within five minutes, Hypha calls
   again, up to three attempts total. Home shows when the bot never arrived.
+- If Home says that the bot came and left its test lying, look at that run in the bot's own app, and paste the message
+  into its chat again.
 - The bot keeps a task for 30 minutes after its last update. While it waits for a person,
   the claim stays open. If the bot doesn't return after an answer, the hub can offer the
   task again within 30 minutes. Hubs through 0.8.0 can close unanswered questions after

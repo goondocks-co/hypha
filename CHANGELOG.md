@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+## v0.30.1 — 2026-12-29
+
+[Full notes](docs/releases/v0.30.1.md)
+
+- An offer of work says which project it is for. A bot told to work in some projects only could not tell, and left such work lying.
+- Work you ask a bot for by name is in its project when it has just one and you name no other.
+- Home says when a bot came and left its test lying, or declined it.
+
 ## v0.30.0 — 2026-12-29
 
 [Full notes](docs/releases/v0.30.0.md)

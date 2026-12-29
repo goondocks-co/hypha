@@ -414,7 +414,7 @@ export const TOOLS = {
   inbox: {
     title: "Read and Acknowledge Inbox",
     description:
-      "What is waiting for you: offers of work, messages, answers to your questions, a request to stop, results of tasks you opened. Each item comes back until you pass its id in ack.",
+      "What is waiting for you: offers of work (each with its project, when it has one), messages, answers to your questions, a request to stop, results of tasks you opened. Each item comes back until you pass its id in ack.",
     input: z.strictObject({
       agent,
       ack: z.array(z.number().int()).optional().describe("Ids of items you have dealt with"),
