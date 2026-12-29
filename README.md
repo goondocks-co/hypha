@@ -89,7 +89,7 @@ Choose what to connect. You can use any combination.
 
 - [Install a personal host](#install-a-personal-host) to start new coding tasks on your machine.
 - [Connect a coding session](#connect-a-coding-session) to reach an agent you already have open.
-- [Connect a Grok Bot](#connect-a-grok-bot) to send work by name to a bot running on its provider's machines.
+- [Add a bot](#add-a-bot), like Grok Bot or Meta Muse, to send work by name to one running on its provider's machines.
 
 ### Install a personal host
 
@@ -126,12 +126,12 @@ or use the address printed by `hypha-host install` if it differs.
 Return to that page to change projects, agents or task limits. In Slack, type `/hypha` to see your host.
 [Try a first task](docs/setup.md#3-a-first-task) · [Updates and beta opt-in](docs/setup.md#updating-a-host)
 
-### Connect a Grok Bot
+### Add a bot
 
-A [connected Grok Bot](docs/setup.md#grok-bot) runs on its provider's machines. Set up its MCP
-connector and webhook, then address it by name in Slack.
+A bot like [Grok Bot](docs/setup.md#grok-bot) or [Meta Muse](docs/setup.md#meta-muse) runs on its provider's machines.
+On Hypha's Home in Slack, press **Add a bot** and follow the steps. Then address it by name.
 
-    @Hypha bot-nora: say hello in the thread and finish
+    @Hypha shop-keeper: say hello in the thread and finish
 
 ### Connect a coding session
 

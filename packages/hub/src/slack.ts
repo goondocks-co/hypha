@@ -6,6 +6,7 @@ import { hex, isTerminal, nameOf, type Actor, type Task, type TaskEvent } from "
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
 import { cut, richText, escape, typed, when } from "./slack-text";
+import * as bots from "./bots";
 import * as changes from "./changes";
 import { asking, begin, byName } from "./forms";
 import * as handoffs from "./handoffs";
@@ -903,7 +904,7 @@ export function reachedAt(c: Ctx, address: string): void {
 const HOME_LIST = 15;
 const PER_PAGE = 3;
 /** Which of a list a Home shows, and the buttons to the rest. */
-function pageOf(count: number, asked: number, of: "routine" | "note") {
+function pageOf(count: number, asked: number, of: "routine" | "note" | "bot") {
   const start = Math.min(asked, Math.max(0, Math.ceil(count / PER_PAGE) - 1)) * PER_PAGE,
     end = Math.min(start + PER_PAGE, count);
   const turning = [
@@ -1044,7 +1045,7 @@ export function homeView(
   if (more.length) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: `and ${more.join(", ")}` }] });
 
   const part = partOf(names),
-    machines = agents.filter((a) => !["session", "worker", "standing"].includes(a.kind) && !part(a));
+    machines = agents.filter((a) => !["session", "worker", "standing", "cloud"].includes(a.kind) && !part(a));
   blocks.push(
     { type: "divider" },
     header("Your machines"),
@@ -1063,6 +1064,51 @@ export function homeView(
     ...(machines.length > HOME_LIST ? [section(`and ${machines.length - HOME_LIST} more`)] : []),
     ...(machines.length ? [SETTINGS] : []),
   );
+
+  const theirs = bots.list(c, person),
+    turned = Number(first(c, "SELECT bot_page FROM slack_home WHERE person = ?", person)?.bot_page ?? 0),
+    shownBots = pageOf(theirs.length, turned, "bot");
+  blocks.push(
+    { type: "divider" },
+    header("Your bots"),
+    section(
+      theirs.length
+        ? "Ask one for work with `@Hypha its-name: …`, or let a session hand it some."
+        : "_None yet._ A bot runs at its maker's, like Grok Bot or Meta Muse, and takes work from Hypha.",
+    ),
+  );
+  for (const b of theirs.slice(shownBots.start, shownBots.end)) {
+    const { ok, text, next } = bots.standing(c, b),
+      busy = bots.work(c, b),
+      { name } = b.agent;
+    blocks.push(
+      section(
+        `${bots.title(b)}\n${text}${busy.length ? `\nHas ${busy.slice(0, 5).join(", ")}${busy.length > 5 ? ` and ${busy.length - 5} more` : ""}` : ""}`,
+      ),
+      {
+        type: "actions",
+        elements: [
+          ...(next ? [press(next[0], next[1], name, "primary")] : []),
+          ...(b.agent.available && (ok || !next || next[0] !== "Continue") ? [press("Test", "bot-test", name)] : []),
+          press("Change", "bot-edit", name),
+          ...(busy.length
+            ? []
+            : [
+                {
+                  ...press("Remove", "bot-remove", name),
+                  ...sure(
+                    "Remove this bot?",
+                    `Hypha takes ${name} off the list and no longer calls it. In its own app, delete its Hypha routine, or it comes back.`,
+                    "Remove",
+                    "Keep it",
+                  ),
+                },
+              ]),
+        ],
+      },
+    );
+  }
+  blocks.push({ type: "actions", elements: [press("Add a bot", "bot-add", "new"), ...shownBots.turning] });
 
   if (c.own) {
     const isOn = own.on(c, person);
@@ -1448,10 +1494,15 @@ export function onAction(c: Ctx, p: Press): boolean {
     user = p.user?.id;
   if (!user || !a?.value || !a.action_id) return false;
   handoffs.press(c, user, a.action_id, a.value, p.state);
-  const list = /^(routine|note)-(?:back|next)$/.exec(a.action_id)?.[1];
-  if (list && own.on(c, user)) {
+  const list = /^(routine|note|bot)-(?:back|next)$/.exec(a.action_id)?.[1];
+  if (list && (list === "bot" || own.on(c, user))) {
     if (/^\d{1,8}$/.test(a.value))
       c.sql.exec(`UPDATE slack_home SET ${list}_page = ? WHERE person = ?`, Number(a.value), user);
+    stale(c, user);
+    return false;
+  }
+  if (a.action_id === "bot-test" || a.action_id === "bot-remove") {
+    (a.action_id === "bot-test" ? bots.test : bots.remove)(c, user, a.value);
     stale(c, user);
     return false;
   }

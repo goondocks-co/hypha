@@ -58,6 +58,14 @@ export function set(
   return { ok: true, agent: name, woken: !!url };
 }
 
+/** Call it for what waits as if it had not been called yet: its person asks to try again. */
+export function again(c: Ctx, name: string): void {
+  c.sql.exec(
+    "UPDATE agents SET woken_item = 0, wake_status = NULL, wake_calls = 0, wake_due = NULL WHERE name = ?",
+    name,
+  );
+}
+
 /** Has the agent been heard from since it was last called? */
 const CAME = "a.seen_at >= a.woken_at";
 
@@ -167,4 +175,4 @@ export const state = (w: { status: number | null; away?: boolean }): string =>
         ? "started when something arrives; the last call did not get through"
         : w.status === 429 || w.status >= 500
           ? `started when something arrives; the last call was turned away for now (${w.status})`
-          : `its address refused the last call (${w.status}): give Hypha the address and key again with \`hypha-host wake <its name>\``;
+          : `its address refused the last call (${w.status}): give Hypha the address and key again, on Home under *Your bots* or with \`hypha-host wake <its name>\``;

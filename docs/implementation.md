@@ -1001,15 +1001,22 @@ Hypha does not run a cloud agent. It is its own lead, on its own vendor's machin
 proxy and counting do not apply, and what it spends is in Hypha's figures only if it reports it itself.
 
 A message written by a bot does not start a cloud agent, so it is woken by its vendor's own trigger: for Grok
-Bot, a routine with a webhook. Its person tells the hub the routine's address and key once, with
-`hypha-host wake <agent>` on a machine signed in as them, so the key never passes through a model; the hub keeps
-it and no call returns it. When something arrives for the agent, the hub calls that address, at most once a
+Bot, a routine with a webhook. Its person gives the hub the routine's address and key once, in a form on Home or
+with `hypha-host wake <agent>` on a machine signed in as them, so the key never passes through a model; the hub
+keeps it and no call returns it. When something arrives for the agent, the hub calls that address, at most once a
 minute, saying only that something waits (the agent's name, the kind of item, the task's id): nothing a person
 wrote travels in a third party's webhook, and the agent reads its inbox itself. A call that does not get
 through, or is turned away for now, is made again each minute until two hours after the item arrived. A call the
 routine takes without the agent turning up within five minutes is made again, three times in all, and then the
 Home tab says it was called and did not come. So the agent needs no second routine on a schedule: the hub is its
-own fallback.
+own fallback. An agent whose vendor offers no such trigger, like Meta Muse, looks in on a schedule instead.
+
+**Add a bot** on Home sets one up (`bots.ts`). The hub keeps what the person said of it: its maker, its projects and
+how often it looks in. It lists the bot before the bot has ever come, so Home can tell which step is missing: it has
+not been heard from under its name, its address refuses, or it was called and did not come. What the bot is to know
+is one message its person pastes, since no vendor lets another program write into a bot's memory. One sign-in can
+serve several bots of a person; the name each declares tells them apart, and the hub keeps the projects its
+person chose whatever the bot declares. They are shown and told to the bot, not enforced. The test is an ordinary task.
 
 ## Hypha's own agent
 
@@ -1196,11 +1203,7 @@ questions only someone at the computer can answer. That DM has no buttons.
 
 ## Considered, and not in version 1
 
-**Cloud fallback is a prototype.** A machine that starts on demand when none of yours is available
-has been tried separately. Released hubs do not start such a machine. A connected [cloud agent](#cloud-agents)
-like Grok Bot is a separate destination you can already address by name.
-
-Other ideas outside this version include the following.
+Ideas outside this version include the following.
 
 - An A2A endpoint, CloudEvents as the log format, MCP events for push, a public agent registry.
 - A second human surface, such as Linear or a board with actions.

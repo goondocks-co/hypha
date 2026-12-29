@@ -149,7 +149,11 @@ export class Hub extends DurableObject<Env> {
         }
         const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" };
         const signal = AbortSignal.timeout(8_000);
-        return (await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal })).status;
+        const { status } = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal });
+        // Refused: its person sees on Home that the address or the key is not right.
+        const bot = people.agent(this.c, (body as wake.Call).hypha.agent);
+        if (bot && status >= 400) slack.stale(this.c, bot.owner);
+        return status;
       });
     } catch (e) {
       console.error("wake", String(e));
@@ -754,6 +758,14 @@ export class Hub extends DurableObject<Env> {
       await this.acceptSlack(`${view.callback_id}:${view.id ?? crypto.randomUUID()}`, { person: user, save });
       this.ctx.waitUntil(this.drainSlack());
       return null;
+    }
+    if (view.callback_id === "bot" || view.callback_id?.startsWith("bot-")) {
+      const reply = this.ctx.storage.transactionSync(() => {
+        people.sawPerson(this.c, user);
+        return forms.sentBot(this.c, user, view);
+      });
+      slack.stale(this.c, user);
+      return this.finish(JSON.parse(slack.renamed(JSON.stringify(reply), this.env.SLASH_COMMAND)) as forms.Reply);
     }
     await this.learnForm(workspace, user, view.callback_id ?? "", view.private_metadata, view);
     const reply = this.ctx.storage.transactionSync(() => {

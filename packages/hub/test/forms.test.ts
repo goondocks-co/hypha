@@ -311,4 +311,74 @@ describe("over the wire", () => {
     takes = false;
     expect(JSON.parse(await command()).text).toContain("*Here now*");
   });
+
+  it("sets up a bot step by step, says on Home which step is wrong, and keeps its key where it is called from only", async () => {
+    const team = "T0BOTS",
+      hub = await used(env.HUB.getByName(team)),
+      inside = <T>(fn: (c: Ctx) => T) =>
+        runInDurableObject(hub, (_o, state) => fn({ sql: state.storage.sql, now: Date.now }));
+    await runInDurableObject(hub, (obj, state) => {
+      const o = obj as any;
+      o.env = { ...o.env, SLACK_BOT_TOKEN: "xoxb-made-up", SLACK_API: "https://slack.test/api" };
+      const c = { sql: state.storage.sql, now: Date.now };
+      host(c, "studio", ["acme/app"]);
+      slack.reachedAt(c, "https://hub.test");
+    });
+    const calls: (string | null)[] = [];
+    let status = 401;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (!String(url).startsWith("https://bot.test/")) return Response.json({ ok: true, ts: "1.0" });
+      calls.push(new Headers(init.headers).get("authorization"));
+      return new Response("", { status });
+    });
+    const send = async (view: any, changes: Record<string, string> = {}): Promise<any> => {
+      const payload = { type: "view_submission", team: { id: team }, user: { id: "U1" }, view: filled(view, changes) };
+      return (await signed("/slack/interactive", new URLSearchParams({ payload: JSON.stringify(payload) }))).json();
+    };
+    const row = () =>
+      inside((c) => {
+        const all = slack.homeView(c, "U1").blocks,
+          i = all.findIndex((b) => b.text?.text?.startsWith("*shop-keeper*"));
+        return { text: all[i]!.text.text, buttons: all[i + 1]!.elements.map((e: any) => e.text.text) };
+      });
+
+    const add = await inside((c) => forms.opens(c, "U1", "bot-add", "new"));
+    expect((await send(add, { name: "studio" })).errors.name).toContain("taken");
+    const told = (await send(add, { name: "shop-keeper" })).view;
+    expect(field(told, "text").element.initial_value).toContain("your name is shop-keeper");
+    expect(await row()).toMatchObject({ buttons: ["Continue", "Change", "Remove"] });
+
+    const address = (await send(told)).view,
+      at = { url: "https://bot.test/r/1", key: "made-up-key" };
+    expect((await send(address, { ...at, url: "http://bot.test/r/1" })).errors.url).toContain("https");
+    expect((await send(address, at)).view.title.text).toBe("Trying it now");
+    await expect.poll(async () => (await row()).text).toContain("refused the last call (401)");
+    expect((await row()).buttons[0]).toBe("Enter them again");
+
+    status = 200;
+    await send(address, at);
+    await expect.poll(() => calls.length).toBe(2);
+    expect(calls[1]).toBe("Bearer made-up-key");
+    await inside((c) => {
+      // It comes under its name, whatever it says of itself, and answers.
+      people.declare(c, "U1", { name: "shop-keeper", kind: "cloud", available: true, card: { project: "acme/other" } });
+      const { epoch } = tasks.claim(c, "T-1", "shop-keeper") as any;
+      tasks.complete(c, "T-1", "shop-keeper", epoch, "completed", "Hello.");
+      const tables = c.sql
+        .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB '_cf_*'")
+        .toArray();
+      const holding = tables.filter(({ name }) =>
+        JSON.stringify(c.sql.exec(`SELECT * FROM "${name}"`).toArray()).includes("made-up-key"),
+      );
+      expect(holding).toEqual([{ name: "agents" }]);
+    });
+    expect(await row()).toMatchObject({
+      text: expect.stringMatching(/Grok Bot · any project\nStarts when something arrives · here now/),
+      buttons: ["Test", "Change", "Remove"],
+    });
+    await inside((c) =>
+      slack.onAction(c, { user: { id: "U1" }, actions: [{ action_id: "bot-remove", value: "shop-keeper" }] }),
+    );
+    expect(await inside((c) => people.agent(c, "shop-keeper"))).toBeUndefined();
+  });
 });

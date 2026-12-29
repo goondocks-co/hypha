@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+## v0.30.0 — 2026-12-29
+
+[Full notes](docs/releases/v0.30.0.md)
+
+- **Add a bot** on Hypha's Home sets up a Grok Bot or Meta Muse step by step: a message to paste, a form for the address and key,
+  and a test. Home shows which step is missing or wrong.
+- **Your bots** on Home lists them apart from your machines, with **Test**, **Change** and **Remove**.
+
 ## v0.29.0 — 2026-12-28
 
 [Full notes](docs/releases/v0.29.0.md)
