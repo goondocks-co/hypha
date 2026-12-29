@@ -137,7 +137,8 @@ Keep this file on the machine you'll use for manual updates. It contains no secr
 You can specify an account with `--account <id>`. We haven't tested skipping login with
 `CLOUDFLARE_API_TOKEN`.
 
-**To use a domain of your own** that Cloudflare manages, add `--domain <host>`, such as `hypha.example.com`. You can
+**To use a domain of your own** that Cloudflare manages, first run `hypha-host update` and check that `hypha-host --version`
+shows 0.30.2 or newer: before that, a domain switched the `workers.dev` address off. Then add `--domain <host>`, such as `hypha.example.com`. You can
 run `hypha-host hub install --domain <host>` for a hub you already have. The `workers.dev` address goes on working, so
 machines and bots that signed in there stay connected.
 
