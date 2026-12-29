@@ -158,11 +158,11 @@ export function standing(c: Ctx, b: Bot): Standing {
   const since = came ? a.seenAt : (t?.createdAt ?? c.now()),
     late = !!b.every && c.now() - since > MISSED * b.every * 60_000;
   const step = (done: boolean | null, words: string) => `${done ? "✓" : done === null ? "○" : "✕"} ${words}`;
-  const steps = (o: { knows?: false; calls?: false; test?: string; wrong?: string }) =>
+  const steps = (o: { knows?: false; calls?: false; test?: string; failed?: true; wrong?: string }) =>
     [
       step(came || (o.knows ?? null), "It knows its name"),
       ...(called(b) ? [step(o.calls ?? (a.woken ? true : null), "Hypha can call it")] : []),
-      step(answered || null, o.test ?? "It answered a test"),
+      step(o.failed ? false : answered || null, o.test ?? "It answered a test"),
       ...(o.wrong ? [`:warning: ${o.wrong}`] : []),
     ].join("\n");
   const unpasted = `Nobody named ${name} has come to Hypha yet. Paste the message into its chat.`;
@@ -193,6 +193,14 @@ export function standing(c: Ctx, b: Bot): Standing {
     const wrong = late ? "The last call did not get through. Hypha tries again by itself." : undefined;
     return { ok: false, text: steps({ test: `Answering the test${how} …`, ...(wrong && { wrong }) }) };
   }
+  if (t && !answered)
+    return {
+      ok: false,
+      text: steps({
+        failed: true,
+        wrong: `The last test ended without an answer: ${escape((t.result ?? "").slice(0, 300)) || "no reason given"}. Press Test to try again.`,
+      }),
+    };
   const comes = a.woken ? "Starts when something arrives" : b.every ? `Looks in every ${b.every} minutes` : "";
   const heard = a.here ? "here now" : `last heard from ${when(a.seenAt)}`;
   const facts = [comes, a.available ? "" : "not taking work", heard].filter(Boolean).join(" · ");

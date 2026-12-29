@@ -563,7 +563,11 @@ export async function learn(
   others: string[] = [],
 ): Promise<void> {
   if (action === "team" || action === "team-project") return directory.learn(c, read, undefined, READ_MS);
-  if (!["start", "project", "place"].includes(action) && !(action === "change" && chosen)) return;
+  if (
+    !["start", "project", "place", "bot-add", "bot-edit", "bot-maker"].includes(action) &&
+    !(action === "change" && chosen)
+  )
+    return;
   let reads = 0;
   const ask: channels.Read = async (method, params) => (reads++ < READS ? read(method, params) : { ok: false });
   const known = (p: string) => () => channels.learnPerson(c, ask, workspace, p);
@@ -714,8 +718,9 @@ function botForm(c: Ctx, person: string, old: string, now: Partial<Draft>): View
     often = bots.EVERY.map((n) => option(`Every ${n} minutes`, String(n)));
   const of = (all: Option[], value?: string) => all.find((o) => o.value === value) ?? all[0]!;
   const maker = of(makers, now.maker),
-    known = projects(c, person, []),
-    all = [...known, ...(now.projects ?? []).filter((p) => !known.some((o) => o.value === p)).map((p) => option(p, p))],
+    known = projects(c, person, places(c, person, "")),
+    others = [...bots.list(c, person).flatMap((b) => b.projects), ...(now.projects ?? [])],
+    all = [...known, ...[...new Set(others)].filter((p) => !known.some((o) => o.value === p)).map((p) => option(p, p))],
     chosen = all.filter((o) => now.projects?.includes(o.value));
   return modal(
     old ? "Change bot" : "Add a bot",
@@ -749,7 +754,11 @@ function botForm(c: Ctx, person: string, old: string, now: Partial<Draft>): View
               optional: true,
             },
           ]
-        : []),
+        : [
+            context(
+              "Hypha knows no project of yours yet, so this bot may work in any. `/hypha project add owner/name`, typed in a channel, adds one. *Change* on Home then offers it.",
+            ),
+          ]),
       ...(maker.value === "muse"
         ? [
             input(
