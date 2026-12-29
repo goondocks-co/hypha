@@ -51,7 +51,8 @@ export function turn(c: Ctx, person: string, to: "on" | "off"): void {
       person,
     );
     c.sql.exec(
-      "UPDATE slack_home SET routines = NULL, routine_page = 0, notes = NULL, note_page = 0, told_event = 0, told_at = 0 WHERE person = ?",
+      "UPDATE slack_home SET routines = NULL, routine_page = 0, notes = NULL, note_page = 0, told_event = (SELECT COALESCE(MAX(id), 0) FROM events), told_at = ? WHERE person = ?",
+      c.now(),
       person,
     );
     // Its place in the list stays: the work it had started is still its person's.

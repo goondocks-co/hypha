@@ -406,7 +406,7 @@ export class Bot extends DurableObject<Env> {
               {
                 key: `out:${crypto.randomUUID()}`,
                 at: Date.now(),
-                who: `you, to ${r.recipients?.join(", ") || a.to}`,
+                who: `you, to ${r.recipients?.map((x: { name: string }) => x.name).join(", ") || a.to}`,
                 words: a.text,
               },
             ]);
@@ -415,7 +415,7 @@ export class Bot extends DurableObject<Env> {
       ),
       tool(
         "recall",
-        "Search everything that was ever said between you and your person, what agents wrote to you, every task that ended, and what your person's sessions said they were working on. words: what to look for, in one string, like staging seed command. Any of them is enough, and other forms of a word are found too, so when two searches find nothing it was not said. from and to: days, as 2026-11-09, both included. Leave words out to read those days from their start. entry: the number of one that is cut short, to read it whole.",
+        "Search everything that was ever said between you and your person, what agents wrote to you, every task that ended, and what your person's sessions said they were working on. words: what to look for, in one string, like staging seed command. Any of them is enough, and other forms of a word are found too, so when two searches find nothing it was not said. from and to: days, as 2026-11-09, both included. Leave words out to read those days from their start. entry: the number of one that is cut short, to read it whole, a page at a time when it is long.",
         obj({
           words: opt(nullable(str())),
           from: opt(nullable(str())),

@@ -22,7 +22,9 @@ export interface Said {
   who: string;
   words: string;
 }
-const LONGEST = 20_000;
+/** A row of the object holds two million bytes. */
+const LONGEST = 500_000;
+const PART = 10_000;
 export function keep(sql: SqlStorage, said: Said[]): void {
   for (const { key, at, who, words } of said) {
     const [row] = sql
@@ -75,7 +77,15 @@ export function look(sql: SqlStorage, zone: string, a: Look): unknown {
     new Date(Number(at)).toLocaleString("en-US", { timeZone: zone, dateStyle: "medium", timeStyle: "short" });
   if (a.entry) {
     const [r] = sql.exec("SELECT at, who, words FROM history WHERE id = ?", a.entry).toArray();
-    return r ? { when: when(r.at), who: r.who, words: r.words } : "There is no such entry.";
+    if (!r) return "There is no such entry.";
+    const part = Math.max(1, a.page ?? 1),
+      words = String(r.words);
+    return {
+      when: when(r.at),
+      who: r.who,
+      words: words.slice((part - 1) * PART, part * PART),
+      ...(words.length > part * PART && { more: `There is more: ask for page ${part + 1}.` }),
+    };
   }
   const day = /^\d{4}-\d{2}-\d{2}$/;
   if ([a.from, a.to].some((d) => d && !day.test(d))) return "Give days as 2026-11-09.";
