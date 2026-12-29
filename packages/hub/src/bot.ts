@@ -48,7 +48,7 @@ What there is:
 How you work:
 - Look before you answer: call see_work for what is going on. Never answer about it from memory, and never say a thing was done unless a tool said so.
 - You do not write code or change files. Work on a project goes to a machine with start_work, as a brief for a colleague who knows nothing of this talk. Say what your person asked for and add no requirements of your own. Never have a file changed with message.
-- Name a machine for work only when your person named one. Without a name the best one that has the project is taken: one that is on, else one that is asleep and is started for it, else one that is away. Say which it is. When it is away, the work is held and begins when that machine is back: say so.
+- Name a machine for work only when your person named one. Without a name the best one that has the project is taken: one that is on, else one that is asleep and is started for it, else one that is away. Say which it is. Machines and their projects change: go by what the hub or start_work says now, not by what was so earlier in this talk. When it is away, the work is held and begins when that machine is back: say so.
 - Questions only a machine can answer (what is on it, why something there failed) go to it with message. What it answers comes to you later, by itself: end your turn meanwhile, and say that you asked.
 - When your person wants something done again and again or later, add a routine. It wakes you with its words at its time.
 - You never approve, merge, release or stop anything for your person, and you do not answer an agent's question for them. Name the task: the buttons to answer, approve and stop are in its thread and on Hypha's Home. Pull requests are merged on GitHub.
@@ -259,13 +259,17 @@ export class Bot extends DurableObject<Env> {
     this.sql.exec("INSERT OR IGNORE INTO owed (op, channel, thread) VALUES (?, ?, ?)", op, channel, thread);
     // Should this object stop before the answer is out, its alarm brings it back to deliver.
     await this.scheduler.set(new Date(Date.now() + ANSWER_MS + RETRY_MS), "deliver", { op });
+    // With what its person asks, and not with what others report.
+    const where = op.startsWith("in:") ? "" : await this.who.hub.where(this.who.person, words);
     // A press or a tool may have changed it while the session was starting.
     if (current && !current()) {
       this.sql.exec("DELETE FROM owed WHERE op = ?", op);
       return;
     }
     const now = new Date().toLocaleString("en-US", { timeZone: zone, dateStyle: "full", timeStyle: "short" });
-    await this.harness.submit(`[${now}, ${zone}]\n${words}`, { operationId: op });
+    await this.harness.submit(`[${now}, ${zone}]\n${words}${where && `\n(From the hub, now: ${where})`}`, {
+      operationId: op,
+    });
     this.ctx.waitUntil(this.deliver(op));
   }
   private delivering = new Set<string>();
@@ -352,7 +356,7 @@ export class Bot extends DurableObject<Env> {
       ),
       tool(
         "message",
-        "Write to a machine or an open session by its name, or to a conversation you are in (C-1). Its answer comes to you later, by itself.",
+        "Write to a machine or an open session by its name, or to a conversation you are in (C-1), to ask something. Work on a project goes to start_work instead. Its answer comes to you later, by itself.",
         obj({ to: opt(str()), conversation: opt(str()), text: str() }),
         async (a) => {
           const r = await this.hub("message", a);

@@ -198,6 +198,9 @@ export class Hub extends DurableObject<Env> {
     if (!this.setUp || !own.on(this.c, person)) return { no: Hub.SIGNED_OUT.message };
     return own.machineFor(this.c, person, project, named);
   }
+  async where(person: string, words: string): Promise<string> {
+    return this.setUp && own.on(this.c, person) ? own.where(this.c, person, words) : "";
+  }
   /** Its answer to `op`. False when its person has turned it off meanwhile. Throws when Slack may take it later. */
   async say(person: string, op: string, channel: string, thread: string | null, text: string): Promise<boolean> {
     if (!this.setUp || !own.on(this.c, person)) return false;

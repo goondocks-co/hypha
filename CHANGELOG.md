@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+## v0.28.2 — 2026-12-28
+
+[Full notes](docs/releases/v0.28.2.md)
+
+- Hypha's own agent no longer goes by what it said before about where work can be done. Name a project, and the hub tells it
+  which of your machines has it now.
+
 ## v0.28.1 — 2026-12-28
 
 [Full notes](docs/releases/v0.28.1.md)
