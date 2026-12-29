@@ -289,7 +289,14 @@ describe("a session's name", () => {
     expect(await named(ann, { ...first, session: "eeee5555eeee5555", agent: "notes-ann" })).toBe(
       "403 The name notes-ann is your host's. Ask for another for this session.",
     );
-    expect((await ann.call("agents", {})).agents.find((a: any) => a.name === "notes-ann").kind).toBe("host");
+    // Nor is it to be had by an agent that names itself.
+    const card = { project: "acme/notes" };
+    for (const as of [{ kind: "cloud", card }, { card }, { available: true }])
+      expect(await ann.call("declare", { agent: "notes-ann", ...as })).toMatchObject({ error: "not_yours" });
+    expect((await ann.call("agents", {})).agents.find((a: any) => a.name === "notes-ann")).toMatchObject({
+      kind: "host",
+      card: {},
+    });
     const long = await named(ann, { ...first, session: "ffff6666ffff6666", project: "acme/" + "x".repeat(60) });
     expect(long).toMatch(/^x{33}-ann$/);
     // What a project or a login may hold that a name may not.

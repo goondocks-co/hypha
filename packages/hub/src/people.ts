@@ -131,6 +131,9 @@ const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 
 const projectIn = (card: unknown) => String(JSON.parse(String(card)).project ?? "").toLowerCase();
 
+/** What a machine's own program declares: the machine, and the agent that answers for it. */
+const MACHINE = ["host", "standing"];
+
 /** Say what an agent is, or say it again to stay listed. The first person to use a name keeps it. */
 export function declare(
   c: Ctx,
@@ -146,6 +149,14 @@ export function declare(
   const was = first(c, "SELECT * FROM agents WHERE name = ?", a.name);
   if (was && was.owner !== person)
     return { ok: false, error: "not_yours", message: `The name ${a.name} belongs to someone else's agent.` };
+  // An agent that names itself may hit on what a machine of the same person's is called ("cloud"). The machine and its
+  // projects would be gone from the list, and no work would find it.
+  if (was && MACHINE.includes(String(was.kind)) && a.kind !== was.kind)
+    return {
+      ok: false,
+      error: "not_yours",
+      message: `${a.name} is the name of a machine of your person's, not yours. Declare yourself under another name.`,
+    };
   prune(c); // as one arrives, those long gone leave
   c.sql.exec(
     `INSERT INTO agents (name, owner, kind, card, available, seen_at) VALUES (?, ?, ?, ?, ?, ?)

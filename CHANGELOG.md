@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+## v0.28.3 — 2026-12-28
+
+[Full notes](docs/releases/v0.28.3.md)
+
+- A machine keeps its name. Another agent of yours that called itself the same, such as `cloud`, took the machine's place in the
+  list, and no work found the machine until it was started again.
+
 ## v0.28.2 — 2026-12-28
 
 [Full notes](docs/releases/v0.28.2.md)
