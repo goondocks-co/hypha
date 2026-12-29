@@ -252,11 +252,11 @@ describe("controls", () => {
     private_metadata: about,
     state: { values: { text: { text: { value } } } },
   });
-  /** The buttons under what is listed. Home begins with three that are always there. */
+  /** The buttons under what is listed. Four are always on Home. */
   const buttons = (blocks: any[]) =>
     blocks
       .flatMap((b) => [...(b.type === "actions" ? b.elements : []), ...(b.accessory ? [b.accessory] : [])])
-      .filter((b) => !["start", "away", "team"].includes(b.action_id));
+      .filter((b) => !["start", "away", "team", "bot-add"].includes(b.action_id));
 
   it("shows each session on Home with what it does, and a message starts one private thread both can write in", () =>
     world(async ({ c, calls, send }) => {

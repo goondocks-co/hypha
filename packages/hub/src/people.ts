@@ -158,6 +158,12 @@ export function declare(
       message: `${a.name} is the name of a machine of your person's, not yours. Declare yourself under another name.`,
     };
   prune(c); // as one arrives, those long gone leave
+  // A bot its person has set up (bots.ts) works in the projects they said, whatever it says of itself.
+  const bot = first(c, "SELECT projects FROM bots WHERE name = ? AND maker IS NOT NULL", a.name);
+  if (bot) {
+    const { project: _, ...card } = a.card ?? (was ? JSON.parse(was.card as string) : {});
+    a = { ...a, kind: "cloud", card: { ...card, projects: JSON.parse(String(bot.projects)) } };
+  }
   c.sql.exec(
     `INSERT INTO agents (name, owner, kind, card, available, seen_at) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, card = excluded.card, available = excluded.available, ${heard("excluded.seen_at")}`,
@@ -383,6 +389,7 @@ function drop(c: Ctx, name: string): void {
   remember(c, name);
   c.sql.exec("DELETE FROM agents WHERE name = ?", name);
   c.sql.exec("DELETE FROM inbox WHERE agent = ?", name);
+  c.sql.exec("DELETE FROM bots WHERE name = ?", name);
   c.sql.exec("DELETE FROM channel_hosts WHERE host = ?", name);
   c.sql.exec("DELETE FROM pool_hosts WHERE host = ?", name);
 }

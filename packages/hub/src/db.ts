@@ -298,6 +298,11 @@ const MIGRATIONS: string[] = [
    ALTER TABLE slack_home ADD COLUMN note_page INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE slack_home ADD COLUMN told_event INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE slack_home ADD COLUMN told_at INTEGER NOT NULL DEFAULT 0;`,
+  // What a person said of a bot of theirs (bots.ts), and the last test it was sent. added_at: 0 when it was there before.
+  `CREATE TABLE bots (
+    name TEXT PRIMARY KEY, maker TEXT, projects TEXT, every INTEGER, added_at INTEGER NOT NULL DEFAULT 0, test TEXT
+  );
+  ALTER TABLE slack_home ADD COLUMN bot_page INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

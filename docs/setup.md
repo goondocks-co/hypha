@@ -9,7 +9,7 @@ address if you're connecting a tool or machine.
 | Ask what's waiting or set a routine | [Turn on Talk with Hypha](#talk-with-hypha) in Slack |
 | Run a coding task on a machine you control | [Install a host](#2-a-host-once-per-machine-that-takes-work), then [try a task](#3-a-first-task) |
 | Reach a session you already have open | Connect [Claude Code](#claude-code), [Codex](#codex) or [another MCP client](#other-mcp-clients) |
-| Send tasks to a bot running on its provider's machines | [Connect Grok Bot](#grok-bot) |
+| Send tasks to a bot running on its provider's machines | Add a [Grok Bot](#grok-bot) or [Meta Muse](#meta-muse) in Slack |
 
 You can talk to Hypha or connect a session without running a host service. To have Hypha's own agent
 start coding work for you, link a machine and enable the project there.
@@ -59,7 +59,7 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.29.0 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.30.0 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -78,7 +78,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.29.0" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.30.0" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -996,47 +996,40 @@ an idle session. To stop taking offers, ask it to declare again with the same na
 
 ### Grok Bot
 
-Grok Bot runs on its provider's machines, outside the host sandbox. It uses the connections
-you give it there. The provider tracks usage. A webhook starts a run when work arrives,
-so you don't need a schedule.
+A bot runs at its maker's, outside the host sandbox, even with your laptop closed. It uses the
+connections you give it there, and its maker counts what it spends. Hypha knows how to guide you
+through Grok Bot and [Meta Muse](#meta-muse).
 
-1. **Connect the bot.** In its desktop app, choose **Connect apps → Add a custom connector**.
-   Select **Remote HTTPS** and set **Server URL** to `<hub>/mcp`. Leave the other fields blank.
+In Slack, open Hypha's **Home** and press **Add a bot** under **Your bots**.
 
-   In the browser, choose **Continue with Slack** and approve the connection. On the
-   connector page, choose **Always allow** for Hypha's tools so an unattended run can use
-   them. Check Home in Slack for a new sign-in. It may use the connector maker's name.
-2. **Name it.** Send the bot this instruction once.
+1. **Say which bot.** Choose its maker, a name such as `shop-keeper`, and the projects it works in.
+   You ask it for work by that name.
+2. **Tell it.** Copy the message Hypha shows and paste it into the bot's chat. It gives the bot its
+   name and asks it to make the routine that Hypha starts it with.
 
-       In Hypha your name is bot-<you>. Call whoami, then declare with that name, kind cloud, and
-       available true.
+   For your first Grok Bot, connect Hypha before you paste. In its desktop app, choose **Connect apps →
+   Add a custom connector → Remote HTTPS** and set **Server URL** to `<hub>/mcp`. Sign in with Slack in the
+   browser. On the connector page, choose **Always allow** for Hypha's tools, so that a run nobody watches
+   can use them. Home shows a new sign-in, which may have the connector maker's name.
+3. **Let Hypha call it.** In the bot's desktop app, open its routine **Hypha**. The **Webhook** section shows
+   an address ("POST to") and a key. The phone apps don't show them. Enter both in Slack. The hub keeps the
+   key and sends it only to that address. No agent can read it.
 
-   `/hypha` in Slack now lists `bot-<you> (cloud, @you)`.
-3. **Give it a routine to be called on.** Say to the Bot:
+Hypha then sends the bot a small test. The answer comes in your messages with Hypha. Home shows each step
+with a tick, and when one is wrong, what to do about it. You can close the form at any point and press
+**Continue** on Home later.
 
-       Make a routine named "Hypha" with a webhook trigger and this instruction:
-       Something is waiting for you in Hypha. Call whoami, declare and inbox as bot-<you>. Deal with every
-       item. Answer a message with message. Take an offer with claim, do the work, post as you go, and end
-       it with complete and the result (a pull request's address when there is one), passing the task id and
-       epoch each time. When a person must decide, ask with ask_human and end the run, since the answer
-       starts a new one, which goes on with that task. Pass the ids of what you dealt with as ack. Then end.
+**More than one Grok Bot.** They share one connection to Hypha, so you connect once. Press **Add a bot** for
+each and give each its own name. Every bot remembers only its own.
 
-4. **Tell Hypha where to call.** Open that routine in the desktop app (the phone apps do not show this).
-   Its **Webhook** section shows an address ("POST to") and a key. On a machine signed in to Hypha as you:
+You can now write `@Hypha shop-keeper: …` in Slack, or let a session hand the bot work.
 
-       hypha-host wake bot-<you>
+- **Projects** are what the bot is told. It declines other work itself, and Hypha doesn't hold it to them.
+- **Change** gives a bot other projects and shows the message to paste for them. **New address and key** is there too.
+- **Remove** takes it off the list and stops the calls. Delete its Hypha routine in its own app, or it comes back.
+  To end the connection for all your Grok Bots, take back their [sign-in](using.md#sign-ins).
 
-At the prompts, enter the URL and key. Use a terminal so the CLI hides the key.
-   The hub stores the key and sends it only to that URL as a bearer token. No tool
-   returns it. Run `hypha-host wake bot-<you> --off` to stop calls.
-5. **Test it.** In Slack, send `@Hypha bot-<you>: say hello in the thread and finish`.
-   Look for a card and a reply. If nothing happens, check Home. For two minutes after
-   the bot contacts Hypha, Home shows "here" in place of the last webhook response.
-
-You can now address the bot in Slack or use `create_task` from a session. The webhook
-names the agent and task. The bot reads the message itself through the connector.
-
-**If the bot doesn't respond**, check the last response on Home.
+**If the bot doesn't respond**, look at **Your bots** on Home.
 
 - For a timeout, server error or 429, Hypha retries once a minute for up to two hours
   while unread work waits. A refusal stops retries.
@@ -1046,6 +1039,19 @@ names the agent and task. The bot reads the message itself through the connector
   the claim stays open. If the bot doesn't return after an answer, the hub can offer the
   task again within 30 minutes. Hubs through 0.8.0 can close unanswered questions after
   `CLOSE_AFTER_HOURS`.
+
+You can give the address and key in a terminal instead, on a machine signed in to Hypha as you, with
+`hypha-host wake <its name>`. With `--off` the calls stop.
+
+### Meta Muse
+
+Muse has no address that Hypha could call. It looks in by itself, every 15, 30 or 60 minutes. **Each look
+counts as a run**, even when nothing waits.
+
+Press **Add a bot** on Home and choose **Meta Muse**. Paste the message into a new chat with Muse. It adds
+Hypha as a connector, shows a link to sign in, and makes its recurring task. Approve the connection in your
+browser. If Muse asks whether it may share with your hub's address, allow it for the site, so that later looks don't
+wait for you. The test is answered at its next look.
 
 ## Removing Hypha from a machine
 
