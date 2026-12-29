@@ -901,7 +901,17 @@ export function reachedAt(c: Ctx, address: string): void {
     c.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES('address',?)", address);
 }
 const HOME_LIST = 15;
-const ROUTINES_PER_PAGE = 3;
+const PER_PAGE = 3;
+/** Which of a list a Home shows, and the buttons to the rest. */
+function pageOf(count: number, asked: number, of: "routine" | "note") {
+  const start = Math.min(asked, Math.max(0, Math.ceil(count / PER_PAGE) - 1)) * PER_PAGE,
+    end = Math.min(start + PER_PAGE, count);
+  const turning = [
+    ...(start ? [press(`Previous ${of}s`, `${of}-back`, String(start / PER_PAGE - 1))] : []),
+    ...(end < count ? [press(`Next ${of}s`, `${of}-next`, String(end / PER_PAGE))] : []),
+  ];
+  return { start, end, turning };
+}
 
 function repeats(r: own.Routine) {
   if (r.minutes) return r.minutes === 1 ? "Every minute" : `Every ${r.minutes} minutes`;
@@ -1062,7 +1072,7 @@ export function homeView(
       section(
         isOn
           ? "*On.* Write to Hypha under *Messages*, in your own words. It tells you what is going on, has work started on your machines, and does things at the times you set."
-          : `*Off.* Talk with Hypha needs Cloudflare’s Workers Paid plan. A message to Hypha opens a task. Turn this on, and it is answered: ask what is going on, have work started, or be told something every morning. A model on Cloudflare (\`${c.own.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said is kept until you clear it.`,
+          : `*Off.* Talk with Hypha needs Cloudflare’s Workers Paid plan. A message to Hypha opens a task. Turn this on, and it is answered: ask what is going on, have work started, or be told something every morning. A model on Cloudflare (\`${c.own.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said, and what became of your tasks, is kept until you clear it.`,
       ),
       {
         type: "actions",
@@ -1072,7 +1082,7 @@ export function homeView(
                 ...press("Clear what was said", "own-clear", "own"),
                 ...sure(
                   "Clear what was said?",
-                  "Hypha forgets your conversation. Your routines stay, and so do the messages in Slack.",
+                  "Hypha forgets your conversation and what it knows of past work. Your notes and routines stay, and so do the messages in Slack.",
                   "Clear it",
                   "Keep it",
                 ),
@@ -1081,7 +1091,7 @@ export function homeView(
                 ...press("Turn off", "own-off", "own"),
                 ...sure(
                   "Turn it off?",
-                  "Hypha forgets your conversation and your routines. Work that is under way goes on.",
+                  "Hypha forgets your conversation, your notes and your routines. Work that is under way goes on.",
                   "Turn it off",
                   "Leave it on",
                 ),
@@ -1092,14 +1102,13 @@ export function homeView(
     );
     if (isOn) {
       const list = own.routines(c, person);
-      const page = Number(first(c, "SELECT routine_page FROM slack_home WHERE person = ?", person)?.routine_page ?? 0);
-      const start = Math.min(page, Math.max(0, Math.ceil(list.length / ROUTINES_PER_PAGE) - 1)) * ROUTINES_PER_PAGE;
-      const end = Math.min(start + ROUTINES_PER_PAGE, list.length);
+      const pages = first(c, "SELECT routine_page, note_page FROM slack_home WHERE person = ?", person);
+      const { start, end, turning } = pageOf(list.length, Number(pages?.routine_page ?? 0), "routine");
       blocks.push(
         section(
           !list.length
             ? "A routine tells Hypha what to do and when, like checking your tasks every morning."
-            : list.length > ROUTINES_PER_PAGE
+            : list.length > PER_PAGE
               ? `*Your routines* · ${start + 1}–${end} of ${list.length}`
               : "*Your routines*",
         ),
@@ -1123,12 +1132,31 @@ export function homeView(
       }
       blocks.push({
         type: "actions",
-        elements: [
-          press("Add routine", "routine-add", "new"),
-          ...(start ? [press("Previous routines", "routine-back", String(start / ROUTINES_PER_PAGE - 1))] : []),
-          ...(end < list.length ? [press("Next routines", "routine-next", String(end / ROUTINES_PER_PAGE))] : []),
-        ],
+        elements: [press("Add routine", "routine-add", "new"), ...turning],
       });
+      const notes = own.notes(c, person),
+        at = pageOf(notes.length, Number(pages?.note_page ?? 0), "note");
+      blocks.push(
+        section(
+          !notes.length
+            ? "A note is what Hypha always keeps in mind for you, like how you want things done. Tell it to remember something, or add a note here."
+            : notes.length > PER_PAGE
+              ? `*Your notes* · ${at.start + 1}–${at.end} of ${notes.length}`
+              : "*Your notes*",
+        ),
+      );
+      for (const n of notes.slice(at.start, at.end))
+        blocks.push(section(`${escape(n.words)}\nSince ${when(n.at)}`), {
+          type: "actions",
+          elements: [
+            press("Change", "note-edit", n.id),
+            {
+              ...press("Remove", "note-remove", n.id),
+              ...sure("Remove this note?", cut(escape(n.words), 300), "Remove", "Keep it"),
+            },
+          ],
+        });
+      blocks.push({ type: "actions", elements: [press("Add note", "note-add", "new"), ...at.turning] });
     }
   }
 
@@ -1420,9 +1448,10 @@ export function onAction(c: Ctx, p: Press): boolean {
     user = p.user?.id;
   if (!user || !a?.value || !a.action_id) return false;
   handoffs.press(c, user, a.action_id, a.value, p.state);
-  if ((a.action_id === "routine-back" || a.action_id === "routine-next") && own.on(c, user)) {
+  const list = /^(routine|note)-(?:back|next)$/.exec(a.action_id)?.[1];
+  if (list && own.on(c, user)) {
     if (/^\d{1,8}$/.test(a.value))
-      c.sql.exec("UPDATE slack_home SET routine_page = ? WHERE person = ?", Number(a.value), user);
+      c.sql.exec(`UPDATE slack_home SET ${list}_page = ? WHERE person = ?`, Number(a.value), user);
     stale(c, user);
     return false;
   }

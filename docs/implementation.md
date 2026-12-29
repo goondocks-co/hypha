@@ -1026,7 +1026,14 @@ forms and task threads independently.
   An alarm lets it resume after an interruption. A model request that exceeds 90 seconds ends with
   a failure notice.
 - **Memory.** The agent sends the conversation with each request, summarizing older turns.
-  Clearing it leaves routines in place. Turning the agent off clears both. See
+  Two things outlast the summary (`memory.ts`). *Notes* are single lines sent with every request, up to 40.
+  Only a turn that the person's own message began can write one. The program checks this, whatever the
+  model decides, so a message or a result from an agent cannot put words into later conversations.
+  *History* holds each message and answer, and what the hub hands over: how the person's tasks ended and
+  what their sessions said they were working on. It is stored as written, without a model, and searched by
+  words and days in SQLite's full-text index. How machines and tasks stand now is never remembered. It is
+  read from the hub each time.
+  Clearing the conversation empties the history and leaves notes and routines. Turning the agent off clears all. See
   [what the model receives](safety.md#what-you-trust-and-what-is-not-protected).
 
 It uses Cloudflare's Agents SDK and the Pi harness inside it, whose interface is still marked experimental. Both are

@@ -65,7 +65,7 @@ const input = (block_id: string, label: string, element: object, hint = "", tell
 });
 /** The most that can be typed into a form. */
 const LONGEST = 3000;
-const writing = (label: string, text = "", hint = "") =>
+const writing = (label: string, text = "", hint = "", longest = LONGEST) =>
   input(
     FIELD,
     label,
@@ -73,7 +73,7 @@ const writing = (label: string, text = "", hint = "") =>
       type: "plain_text_input",
       action_id: FIELD,
       multiline: true,
-      max_length: LONGEST,
+      max_length: longest,
       ...(text && { initial_value: text }),
     },
     hint,
@@ -526,7 +526,19 @@ function signIns(c: Ctx, person: string): View {
 
 // ---------- opening, changing and taking a form ----------
 
-const OPENS = new Set(["routine-add", "routine-edit", "write", "answer", "change", "start", "away", "team", "signins"]);
+const OPENS = new Set([
+  "routine-add",
+  "routine-edit",
+  "note-add",
+  "note-edit",
+  "write",
+  "answer",
+  "change",
+  "start",
+  "away",
+  "team",
+  "signins",
+]);
 const CHANGES = new Set(["project", "place", "team-project", "routine-when"]);
 const CHANGE = "Ask for changes";
 /** Whether a press is one that a form answers. */
@@ -662,6 +674,17 @@ export function submittedRoutine(c: Ctx, person: string, view: Shown): own.SaveR
   return { action: id ? "edit" : "add", id: id || own.routineId(), routine };
 }
 
+const oldNote = () => note("Notes", "Open Home again to see your notes.");
+export function submittedNote(c: Ctx, person: string, view: Shown): own.SaveNote | Exclude<Reply, null> {
+  const id = view.private_metadata ?? "";
+  if (!c.own || !own.on(c, person)) return { response_action: "update", view: oldNote() };
+  const others = own.notes(c, person).filter((n) => n.id !== id).length;
+  const words = (filled(view)[FIELD] ?? "").replace(/\s+/g, " ").trim(),
+    error = own.noteProblem(words, others);
+  if (error) return { response_action: "errors", errors: { [FIELD]: error } };
+  return { action: "note", id: id || own.noteId(), words };
+}
+
 /** The form a press asks for, or the open form as it is after a choice in it. Nothing when the press is not about a form. */
 export function opens(c: Ctx, person: string, action: string, value: string, view?: Shown): View | undefined {
   if (action === "routine-add" || action === "routine-edit" || action === "routine-when") {
@@ -681,6 +704,23 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
       { id: r.id, at: r.at ?? "09:00", days: r.days ?? [], minutes: r.minutes?.toString() ?? "" },
       r.what,
       !!r.minutes,
+    );
+  }
+  if (action === "note-add" || action === "note-edit") {
+    if (!c.own || !own.on(c, person)) return;
+    const n = own.notes(c, person).find((n) => n.id === value);
+    if (!n && action === "note-edit") return oldNote();
+    return modal(
+      n ? "Change note" : "Add note",
+      [
+        writing(
+          "What should Hypha keep in mind?",
+          n?.words,
+          "One line. It goes to the model with every message.",
+          own.NOTE_LENGTH,
+        ),
+      ],
+      { callback_id: "note", private_metadata: n?.id ?? "", submit: plain(n ? "Save" : "Add") },
     );
   }
   if (action === "start") return startForm(c, person, channels.isChannel(value) ? value : "");

@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+## v0.29.0 — 2026-12-28
+
+[Full notes](docs/releases/v0.29.0.md)
+
+- Hypha's own agent has a lasting memory. It keeps notes of what you tell it to remember, which you see, change and remove on
+  Home, and it can look up what was said and what became of every task, also from months ago.
+- **Clear what was said** keeps your notes and routines. **Turn off** clears everything.
+
 ## v0.28.3 — 2026-12-28
 
 [Full notes](docs/releases/v0.28.3.md)
