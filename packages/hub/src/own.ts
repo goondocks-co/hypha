@@ -145,14 +145,17 @@ export function machineFor(
  */
 export function where(c: Ctx, person: string, words: string): string {
   const mine = people.agents(c).filter((h) => h.kind === "host" && h.owner === person);
-  const projects = [
-    ...new Set(mine.flatMap((h) => (Array.isArray(h.card.projects) ? h.card.projects.map(String) : []))),
-  ];
-  const short = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-  const named = (name: string, flags = "") =>
-    new RegExp(`(?<![\\w/.-])${name.replace(/[^\w/-]/g, "\\$&")}(?![\\w/-])`, flags).test(words);
+  const listed = mine.flatMap((h) => (Array.isArray(h.card.projects) ? h.card.projects.map(String) : []));
+  const projects = [...new Map(listed.map((p) => [p.toLowerCase(), p])).values()];
+  const said = (words.toLowerCase().match(/[\w./-]+/g) ?? []).map((w) => w.replace(/\.+$/, ""));
+  const short = (p: string) => p.toLowerCase().split("/").at(-1)!;
   return projects
-    .filter((p) => named(p, "i") || (named(short(p)) && projects.filter((x) => short(x) === short(p)).length === 1))
+    .filter(
+      (p) =>
+        // Also in the middle of an address: github.com/acme/app/pull/3.
+        said.some((w) => `/${w}/`.includes(`/${p.toLowerCase()}/`)) ||
+        (said.includes(short(p)) && projects.filter((x) => short(x) === short(p)).length === 1),
+    )
     .slice(0, 3)
     .flatMap((p) => {
       const to = machineFor(c, person, p);

@@ -259,13 +259,14 @@ export class Bot extends DurableObject<Env> {
     this.sql.exec("INSERT OR IGNORE INTO owed (op, channel, thread) VALUES (?, ?, ?)", op, channel, thread);
     // Should this object stop before the answer is out, its alarm brings it back to deliver.
     await this.scheduler.set(new Date(Date.now() + ANSWER_MS + RETRY_MS), "deliver", { op });
+    // With what its person asks, and not with what others report.
+    const where = op.startsWith("in:") ? "" : await this.who.hub.where(this.who.person, words);
     // A press or a tool may have changed it while the session was starting.
     if (current && !current()) {
       this.sql.exec("DELETE FROM owed WHERE op = ?", op);
       return;
     }
     const now = new Date().toLocaleString("en-US", { timeZone: zone, dateStyle: "full", timeStyle: "short" });
-    const where = await this.who.hub.where(this.who.person, words);
     await this.harness.submit(`[${now}, ${zone}]\n${words}${where && `\n(From the hub, now: ${where})`}`, {
       operationId: op,
     });
