@@ -425,7 +425,7 @@ describe("a pool", () => {
     }));
 });
 
-describe("a session named in Slack", () => {
+describe("a session or a bot named in Slack", () => {
   it("is offered the work when it takes messages, and is not when it is only listed", () =>
     world(async (w) => {
       const { say, c } = w;
@@ -450,5 +450,10 @@ describe("a session named in Slack", () => {
       expect(offers(w, "app-u1")).toHaveLength(1);
       expect(offers(w, "site-u1")).toEqual([]);
       expect(offers(w, "my-laptop")).toEqual([]);
+      // A bot is told which project the work is for: its own one before the channel's, and the one that was named first.
+      people.declare(c, "U1", { name: "keeper", kind: "cloud", available: true, card: { projects: ["acme/shop"] } });
+      await say("U1", "C1", "keeper: tidy up");
+      await say("U1", "C1", `keeper: tidy up ${PROJECT}`);
+      expect(tasks.inbox(c, "keeper").map((i) => i.body.project)).toEqual(["acme/shop", PROJECT]);
     }));
 });

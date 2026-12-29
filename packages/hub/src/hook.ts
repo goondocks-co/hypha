@@ -9,6 +9,7 @@ import {
   messageWords,
   quote,
   MAX_WAIT_MS,
+  PROJECT,
   PEERS_SEEN,
   PROTOCOL_VERSION,
   REFUSED,
@@ -45,7 +46,7 @@ export function words(i: InboxItem): string {
       const changes = b.changes
         ? ` It asks for changes to ${b.changes}, which is finished: read that with get_task, and go on with the same work.`
         : "";
-      return `You are offered ${i.taskId}${b.resume ? ", which someone began and could not finish" : ""}.${b.project ? ` It is work on ${b.project}.` : ""}${changes || builds} Take it with claim, or say no with decline and the reason:\n${quoted(b.ask)}`;
+      return `You are offered ${i.taskId}${b.resume ? ", which someone began and could not finish" : ""}.${PROJECT.test(String(b.project)) ? ` It is work on ${b.project}.` : ""}${changes || builds} Take it with claim, or say no with decline and the reason:\n${quoted(b.ask)}`;
     }
     case "answer":
       return `${b.name ?? b.by} answered your question in ${i.taskId}:\n${quoted(b.text)}`;
