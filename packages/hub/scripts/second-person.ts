@@ -144,7 +144,7 @@ await check(
       why.includes("other people's work only on a key its owner has lent") && why.includes(PROJECT),
       `the reason reads: ${short(why)}`,
     );
-    expect(said(k).includes("other people's work only on a key"), "the reason is not in the thread");
+    await until("the reason in the thread", () => said(k).includes("other people's work only on a key"));
     return `shown: ${short(why)}`;
   },
 );
@@ -232,7 +232,7 @@ await check(
         why.includes(`<@${who}> is a guest in this workspace, and \`${HOST}\` is not offered to guests`),
         `the reason reads: ${short(why)}`,
       );
-      expect(said(k).includes("is a guest in this workspace"), "the reason is not in the thread");
+      await until("the reason in the thread", () => said(k).includes("is a guest in this workspace"));
     }
     await cmd(A, ch, `offer ${HOST} guests`);
     const k = await asked(GUEST, ch);
