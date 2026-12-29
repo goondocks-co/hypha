@@ -107,7 +107,7 @@ describe("Start work", () => {
         createdBy: "person:U1",
       });
       // The machine may have gone since the form was opened.
-      people.declare(c, "U1", { name: "studio", available: false });
+      people.declare(c, "U1", { name: "studio", kind: "host", available: false });
       expect(errors(forms.sent(c, "U1", filled(view, { text: "x", who: "studio" })))[1]).toContain(
         "studio cannot take",
       );

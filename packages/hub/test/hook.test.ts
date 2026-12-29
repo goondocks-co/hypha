@@ -291,7 +291,7 @@ describe("a session's name", () => {
     );
     // Nor is it to be had by an agent that names itself.
     const card = { project: "acme/notes" };
-    for (const as of [{ kind: "cloud", card }, { card }])
+    for (const as of [{ kind: "cloud", card }, { card }, { available: true }])
       expect(await ann.call("declare", { agent: "notes-ann", ...as })).toMatchObject({ error: "not_yours" });
     expect((await ann.call("agents", {})).agents.find((a: any) => a.name === "notes-ann")).toMatchObject({
       kind: "host",

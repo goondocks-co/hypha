@@ -151,7 +151,7 @@ export function declare(
     return { ok: false, error: "not_yours", message: `The name ${a.name} belongs to someone else's agent.` };
   // An agent that names itself may hit on what a machine of the same person's is called ("cloud"). The machine and its
   // projects would be gone from the list, and no work would find it.
-  if (was && MACHINE.includes(String(was.kind)) && (a.kind ? a.kind !== was.kind : a.card))
+  if (was && MACHINE.includes(String(was.kind)) && a.kind !== was.kind)
     return {
       ok: false,
       error: "not_yours",
