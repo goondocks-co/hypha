@@ -367,7 +367,11 @@ export function create(c: Ctx, a: NewTask): Result<{ task: Task }> {
   const handoff = a.checkpoint ? "open" : parent?.handoff;
   if (handoff) c.sql.exec("UPDATE tasks SET handoff=? WHERE id=?", handoff, id);
   const task = get(c, id)!;
+  // Whose wish it is, kept as it was now: an agent's name can go to someone else while its work still waits.
+  const by = a.createdBy.slice(a.createdBy.indexOf(":") + 1),
+    person = a.createdBy.startsWith("person:") ? by : first(c, "SELECT owner FROM agents WHERE name = ?", by)?.owner;
   record(c, task, "created", a.createdBy, {
+    ...(person ? { person } : {}),
     assignee: task.assignee,
     parentId: task.parentId,
     ...(task.follows && { changes: task.follows[0] }),
