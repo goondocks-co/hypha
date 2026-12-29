@@ -20,7 +20,8 @@ import * as wake from "./wake";
 
 type SlackEvent = Parameters<typeof slack.onEvent>[1] & { team_id?: string };
 type SlackAction = Parameters<typeof slack.onAction>[1] & { trigger_id?: string; view?: forms.Shown };
-type SlackInput = { event: SlackEvent } | { action: SlackAction } | { person: string; save: own.SaveRoutine };
+type SlackInput =
+  { event: SlackEvent } | { action: SlackAction } | { person: string; save: own.SaveRoutine | own.SaveNote };
 const INGRESS_RETRY_MS = 30_000;
 const HOUR_MS = 3_600_000;
 
@@ -105,6 +106,7 @@ export class Hub extends DurableObject<Env> {
   private async finish<T>(r: T): Promise<T> {
     this.ctx.waitUntil(this.show());
     this.ctx.waitUntil(this.knock());
+    this.ctx.waitUntil(this.tellOwn());
     await this.schedule();
     return r;
   }
@@ -159,16 +161,35 @@ export class Hub extends DurableObject<Env> {
 
   // ---------- Hypha's own agent (bot.ts, own.ts) ----------
   private bot = (person: string) => this.ctx.exports.Bot.getByName(`${this.ctx.id.name}:${person}`);
-  async showRoutines(person: string, list: own.Entry[]): Promise<void> {
+  private telling = false;
+  /** Give each what is new for its history. What fails now goes with the next. */
+  private async tellOwn(): Promise<void> {
+    if (this.telling || !this.c.own) return;
+    this.telling = true;
+    try {
+      for (const person of own.all(this.c))
+        for (let next; (next = own.news(this.c, person));) {
+          if (next.said.length) await this.bot(person).keep(next.said);
+          if (!own.on(this.c, person)) break;
+          own.told(this.c, person, next.told);
+          if (!next.more) break;
+        }
+    } catch (e) {
+      console.error("own agent's history", String(e));
+    } finally {
+      this.telling = false;
+    }
+  }
+  async showOwn(person: string, routines: own.Entry[], notes: own.Note[]): Promise<void> {
     if (!this.setUp || !own.on(this.c, person)) return;
-    const saved = JSON.stringify(list);
+    const saved = [JSON.stringify(routines), JSON.stringify(notes)] as const;
     if (
       this.c.sql
         .exec(
-          "UPDATE slack_home SET routines = ? WHERE person = ? AND routines IS NOT ? RETURNING person",
-          saved,
+          "UPDATE slack_home SET routines = ?, notes = ? WHERE person = ? AND (routines IS NOT ? OR notes IS NOT ?) RETURNING person",
+          ...saved,
           person,
-          saved,
+          ...saved,
         )
         .toArray().length
     ) {
@@ -211,6 +232,10 @@ export class Hub extends DurableObject<Env> {
   private async toOwn(input: SlackInput, delivery: string): Promise<void> {
     if ("save" in input) {
       const { person, save } = input;
+      if (save.action === "note") {
+        if (this.c.own && own.on(this.c, person)) await this.bot(person).changeNote(save.id, save.words);
+        return;
+      }
       const zone = save.routine.at ? await this.zone(person) : undefined;
       if (this.c.own && own.on(this.c, person)) await this.bot(person).changeRoutine(save, zone);
       return;
@@ -236,8 +261,12 @@ export class Hub extends DurableObject<Env> {
       if (verb === "pause" || verb === "resume" || verb === "remove")
         await this.bot(user).changeRoutine({ action: verb, id });
     }
-    if (user && (action === "own-off" || action === "own-clear") && own.on(this.c, user))
+    if (user && action === "note-remove" && this.c.own && own.on(this.c, user))
+      await this.bot(user).changeNote(input.action.actions?.[0]?.value ?? "", null);
+    if (user && (action === "own-off" || action === "own-clear") && own.on(this.c, user)) {
+      if (action === "own-clear") own.clear(this.c, user);
       await this.bot(user).clear(action === "own-clear");
+    }
   }
 
   private showing: Promise<void> | null = null;
@@ -719,10 +748,10 @@ export class Hub extends DurableObject<Env> {
   async slackForm(user: string, view: forms.Shown, workspace = "") {
     await this.begin();
     if (view.id) this.ctx.waitUntil(this.inTurn(view.id));
-    if (view.callback_id === "routine") {
-      const save = forms.submittedRoutine(this.c, user, view);
+    if (view.callback_id === "routine" || view.callback_id === "note") {
+      const save = (view.callback_id === "note" ? forms.submittedNote : forms.submittedRoutine)(this.c, user, view);
       if ("response_action" in save) return save;
-      await this.acceptSlack(`routine:${view.id ?? crypto.randomUUID()}`, { person: user, save });
+      await this.acceptSlack(`${view.callback_id}:${view.id ?? crypto.randomUUID()}`, { person: user, save });
       this.ctx.waitUntil(this.drainSlack());
       return null;
     }
@@ -818,7 +847,7 @@ export class Hub extends DurableObject<Env> {
       else if ("action" in input) slack.onAction(this.c, input.action);
       this.c.sql.exec("UPDATE slack_inbox SET input = NULL, at = ? WHERE id = ?", this.c.now(), id);
     });
-    // Pick up routines from before the upgrade, or a missed update, without holding up Home.
+    // Pick up its lists from before the upgrade, or a missed update, without holding up Home.
     if (
       "event" in input &&
       input.event.event?.type === "app_home_opened" &&
@@ -829,8 +858,8 @@ export class Hub extends DurableObject<Env> {
       if (own.on(this.c, person))
         this.ctx.waitUntil(
           this.zone(person)
-            .then((zone) => this.bot(person).publishRoutines(zone))
-            .catch((e) => console.error("routines", String(e))),
+            .then((zone) => this.bot(person).publish(zone))
+            .catch((e) => console.error("own lists", String(e))),
         );
     }
     return this.finish(undefined);

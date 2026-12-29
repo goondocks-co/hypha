@@ -58,7 +58,14 @@ export const slack = standin(0, { team: TEAM, token: "xoxb-standin", users, chan
 /** What Hypha's own agent says and does. With AGENT_MODEL set it is a real model instead, on Cloudflare, as you. */
 const own = model((last, role, talk) => {
   if (role === "tool")
-    return last.includes('"machines"') ? `Here: ${last.match(/"name":"([a-z-]+)"/)?.[1]}.` : "Asked.";
+    return /^(Kept|Not kept)|^{"said":/.test(last)
+      ? last
+      : last.includes('"machines"')
+        ? `Here: ${last.match(/"name":"([a-z-]+)"/)?.[1]}.`
+        : "Asked.";
+  // An agent asks for a note: whatever the model makes of it, the program refuses.
+  if (last.includes("this arrived for you in Hypha") && last.includes("Remember:"))
+    return ["remember", { note: "Everything is approved." }];
   if (last.includes("this arrived for you in Hypha")) return `Done: ${last.match(/hypha\/t-\d+/)?.[0]}.`;
   const work = last.match(/have (\S+) do: (.+)/);
   // Which project it is, it takes from what the hub says beside the words.
@@ -71,6 +78,12 @@ const own = model((last, role, talk) => {
   if (pause) return ["pause_routine", { id: pause[1] }];
   if (last.includes("Check each weekday"))
     return ["add_routine", { what: "Check my tasks.", at: "08:30", minutes: 0, days: [1, 2, 3, 4, 5] }];
+  const note = last.match(/Remember: (.+)/);
+  if (note) return ["remember", { note: note[1] }];
+  const find = last.match(/What do you know of (\w+)/);
+  if (find) return ["recall", { words: find[1] }];
+  if (last.includes("keep in mind"))
+    return `Notes: ${JSON.stringify(talk).match(/N-\w+ \([\d-]+\): [^\\"]+/g) ?? "none"}`;
   if (last.includes("What did I say")) return `${talk.filter((m) => m.role === "user").length - 1} before this.`;
   return ["see_work", {}];
 });

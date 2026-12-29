@@ -59,9 +59,25 @@ Task mentions and approval requests come through separately.
 
 ### What does the bot remember?
 
-Your conversation carries over between requests. On Home, **Clear what was said**
-resets the conversation and keeps your routines. **Turn off** clears both. Work in
-progress continues and Slack keeps its own messages.
+Tell it what to keep in mind.
+
+> Remember that we don't release after 3 pm on a Friday.
+
+That becomes a **note**, which Hypha reads with every message. Your notes are on
+**Home** under **Talk with Hypha**, where you can add, change or remove them. Only
+you can have one written. An agent that asks for one is refused.
+
+You can also ask about the past.
+
+> What did we do on acme/shop in the first week of November?
+
+Hypha looks through what you said to each other, what your agents wrote to it, what
+your sessions said they were working on and how your tasks ended. It keeps these for
+longer than the hub keeps a task.
+
+On Home, **Clear what was said** empties the conversation and that history. Your notes
+and routines stay. **Turn off** clears everything. Work in progress continues and Slack
+keeps its own messages.
 [See what the model receives](safety.md#what-you-trust-and-what-is-not-protected).
 
 ## Ask for work

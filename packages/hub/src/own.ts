@@ -2,9 +2,12 @@
 // It is listed as an agent of its person's and seen by nobody else. It runs only when something arrives, as a cloud agent
 // does (wake.ts): its address is this Worker.
 import type { Board } from "./pipeline";
+import type { Said } from "./memory";
+import { TERMINAL_STATES } from "@hypha/protocol";
 import { first, rows, type Ctx } from "./db";
 import * as people from "./people";
-import { candidates, carries } from "./routing";
+import * as routing from "./routing";
+import * as tasks from "./tasks";
 import { OWN } from "./wake";
 
 const MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1214";
@@ -47,7 +50,11 @@ export function turn(c: Ctx, person: string, to: "on" | "off"): void {
       "UPDATE slack_inbox SET input = NULL WHERE input IS NOT NULL AND json_extract(input, '$.person') = ? AND json_extract(input, '$.save') IS NOT NULL",
       person,
     );
-    c.sql.exec("UPDATE slack_home SET routines = NULL, routine_page = 0 WHERE person = ?", person);
+    c.sql.exec(
+      "UPDATE slack_home SET routines = NULL, routine_page = 0, notes = NULL, note_page = 0, told_event = (SELECT COALESCE(MAX(id), 0) FROM events), told_at = ? WHERE person = ?",
+      c.now(),
+      person,
+    );
     // Its place in the list stays: the work it had started is still its person's.
     c.sql.exec("UPDATE agents SET wake_url = NULL, available = 0 WHERE name = ? AND owner = ?", name, person);
     return;
@@ -127,8 +134,8 @@ export function machineFor(
   project: string,
   named?: string | null,
 ): { machine: string; away: boolean } | { no: string } {
-  const have = people.agents(c).filter((h) => h.kind === "host" && h.owner === person && carries(h, project));
-  const ready = candidates(c, { person, channel: null }, project, []).filter((x) => x.rank === 0);
+  const have = people.agents(c).filter((h) => h.kind === "host" && h.owner === person && routing.carries(h, project));
+  const ready = routing.candidates(c, { person, channel: null }, project, []).filter((x) => x.rank === 0);
   const best = named
     ? have.find((h) => h.name === named.toLowerCase())
     : (ready[0]?.host ?? have.sort((a, b) => Number(b.available) - Number(a.available) || b.seenAt - a.seenAt)[0]);
@@ -224,8 +231,86 @@ export function problem(r: Routine): [string, string] | undefined {
   if (r.days?.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) return ["days", "Give days as 0 to 6, from Sunday."];
 }
 
-/** The last list sent by this person's agent. Home and its forms never have to call it. */
-export function routines(c: Ctx, person: string): Entry[] {
-  const saved = first(c, "SELECT routines FROM slack_home WHERE person = ?", person);
-  return JSON.parse(String(saved?.routines ?? "[]"));
+/** What it keeps in mind for its person: a line that goes to the model with every message. */
+export type Note = { id: string; words: string; at: number };
+export type SaveNote = { action: "note"; id: string; words: string };
+export const noteId = () => `N-${crypto.randomUUID().slice(0, 8)}`;
+export const NOTE_LENGTH = 300;
+/** All of them are sent every time. */
+const MOST_NOTES = 40;
+export const noteProblem = (words: string, others: number): string | undefined =>
+  !words || words.length > NOTE_LENGTH
+    ? `Write one line of up to ${NOTE_LENGTH} characters.`
+    : others >= MOST_NOTES
+      ? `There are ${MOST_NOTES} notes, and no room for another. Remove one, or put two together.`
+      : undefined;
+
+/** The last lists sent by this person's agent. Home and its forms never have to call it. */
+const shown = (c: Ctx, person: string, list: "routines" | "notes") =>
+  JSON.parse(String(first(c, `SELECT ${list} FROM slack_home WHERE person = ?`, person)?.[list] ?? "[]"));
+export const routines = (c: Ctx, person: string): Entry[] => shown(c, person, "routines");
+export const notes = (c: Ctx, person: string): Note[] => shown(c, person, "notes");
+
+const ENDED = TERMINAL_STATES.map((s) => `'${s}'`).join(", ");
+/** What was handed to it so far: up to which event, and up to when its person's sessions said something. */
+export type Told = { event: number; at: number };
+const AT_ONCE = 100;
+/**
+ * What is new for its history: tasks of its person's that ended, whoever opened them, and what their sessions say they
+ * are working on. The hub forgets both in time. Nothing when there is nothing.
+ */
+export function news(c: Ctx, person: string): { said: Said[]; told: Told; more: boolean } | undefined {
+  const row = first(c, "SELECT told_event, told_at FROM slack_home WHERE person = ?", person);
+  const was = { event: Number(row?.told_event ?? 0), at: Number(row?.told_at ?? 0) };
+  const ended = rows(
+    c,
+    `SELECT id, at, task_id, type FROM events WHERE id > ? AND task_id IS NOT NULL AND type IN (${ENDED}) ORDER BY id LIMIT ?`,
+    was.event,
+    AT_ONCE,
+  );
+  const doing = rows(
+    c,
+    "SELECT name, working_on, said_at FROM agents WHERE owner = ? AND kind = 'session' AND working_on IS NOT NULL AND said_at > ? ORDER BY said_at",
+    person,
+    was.at,
+  );
+  if (!ended.length && !doing.length) return;
+  const said: Said[] = ended.flatMap((e) => {
+    const t = tasks.get(c, String(e.task_id));
+    if (!t || routing.asker(c, t).person !== person) return [];
+    const by = t.createdBy.startsWith("person:") ? "your person" : t.createdBy.replace("agent:", "");
+    return {
+      key: `ended:${e.id}`,
+      at: Number(e.at),
+      who: "the hub",
+      words: `${t.id}${t.project ? ` on ${t.project}` : ""} ended: ${e.type}. Asked by ${is(c, by) ? "you" : by}: ${t.ask}${t.result ? `\nWhat its agent reported: ${t.result}` : ""}`,
+    };
+  });
+  said.push(
+    ...doing.map((a) => ({
+      key: `doing:${a.name}:${a.said_at}`,
+      at: Number(a.said_at),
+      who: String(a.name),
+      words: `Working on: ${a.working_on}`,
+    })),
+  );
+  return {
+    said,
+    told: { event: Number(ended.at(-1)?.id ?? was.event), at: Number(doing.at(-1)?.said_at ?? was.at) },
+    more: ended.length === AT_ONCE,
+  };
 }
+export const told = (c: Ctx, person: string, { event, at }: Told): void =>
+  void c.sql.exec(
+    `INSERT INTO slack_home (person, told_event, told_at) VALUES (?, ?, ?)
+     ON CONFLICT (person) DO UPDATE SET told_event = max(told_event, excluded.told_event), told_at = max(told_at, excluded.told_at)`,
+    person,
+    event,
+    at,
+  );
+/** What came before now is not told to it any more. */
+export const clear = (c: Ctx, person: string): void =>
+  told(c, person, {
+    event: Number(first(c, "SELECT MAX(id) AS id FROM events")?.id ?? 0),
+    at: c.now(),
+  });

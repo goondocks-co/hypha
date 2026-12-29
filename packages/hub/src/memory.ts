@@ -1,0 +1,126 @@
+// What Hypha's own agent (bot.ts) keeps for its person beyond the talk, in that person's own object.
+//
+// Notes: a few lines that go to the model with every message. Its person says what is in them, sees them on Home and
+// changes them there. History: everything that was said, and what the hub says has ended, as it was said. It is written
+// without a model, because a model that picks what to keep loses the rest, and it is searched when a question needs it.
+import type { Note } from "./own";
+
+export const TABLES = `
+  CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, words TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS history (
+    id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, at INTEGER NOT NULL, who TEXT NOT NULL, words TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS history_at ON history (at, id);
+  CREATE VIRTUAL TABLE IF NOT EXISTS history_words
+    USING fts5(words, content = 'history', content_rowid = 'id', tokenize = 'porter unicode61');
+`;
+
+/** The key says what it is, so that the same thing told twice is kept once. */
+export interface Said {
+  key: string;
+  at: number;
+  who: string;
+  words: string;
+}
+/** A row of the object holds two million bytes. */
+const LONGEST = 500_000;
+const PART = 10_000;
+export function keep(sql: SqlStorage, said: Said[]): void {
+  for (const { key, at, who, words } of said) {
+    const [row] = sql
+      .exec(
+        "INSERT OR IGNORE INTO history (key, at, who, words) VALUES (?, ?, ?, ?) RETURNING id, words",
+        key,
+        at,
+        who,
+        words.slice(0, LONGEST),
+      )
+      .toArray();
+    if (row) sql.exec("INSERT INTO history_words (rowid, words) VALUES (?, ?)", row.id!, row.words!);
+  }
+}
+
+export const notes = (sql: SqlStorage): Note[] =>
+  sql
+    .exec("SELECT id, words, at FROM notes ORDER BY at, rowid")
+    .toArray()
+    .map((r) => ({ id: String(r.id), words: String(r.words), at: Number(r.at) }));
+
+/** When this day begins on a clock in this zone. */
+function begins(day: string, zone: string, later = 0): number {
+  const utc = Date.parse(`${day}T00:00:00Z`) + later * 86_400_000;
+  if (!Number.isFinite(utc)) throw new Error(`Not a day: ${day}`);
+  let at = utc;
+  // Twice: the first guess can be on the other side of a change of the clocks.
+  for (let i = 0; i < 2; i++)
+    at += utc - Date.parse(`${new Date(at).toLocaleString("sv-SE", { timeZone: zone }).replace(" ", "T")}Z`);
+  return at;
+}
+
+const COMMON = new Set(
+  "a an the of in on to for and or is was were are be do did does what when why which who how we i you me my our your it that this with about from at".split(
+    " ",
+  ),
+);
+const FOUND = 20;
+const READ = 40;
+export interface Look {
+  words?: string | null;
+  from?: string | null;
+  to?: string | null;
+  page?: number | null;
+  entry?: number | null;
+}
+/** What was said with any of these words, the best first; without words, all of those days in their order. */
+export function look(sql: SqlStorage, zone: string, a: Look): unknown {
+  const when = (at: unknown) =>
+    new Date(Number(at)).toLocaleString("en-US", { timeZone: zone, dateStyle: "medium", timeStyle: "short" });
+  if (a.entry) {
+    const [r] = sql.exec("SELECT at, who, words FROM history WHERE id = ?", a.entry).toArray();
+    if (!r) return "There is no such entry.";
+    const part = Math.max(1, a.page ?? 1),
+      words = String(r.words);
+    return {
+      when: when(r.at),
+      who: r.who,
+      words: words.slice((part - 1) * PART, part * PART),
+      ...(words.length > part * PART && { more: `There is more: ask for page ${part + 1}.` }),
+    };
+  }
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  if ([a.from, a.to].some((d) => d && !day.test(d))) return "Give days as 2026-11-09.";
+  const from = a.from ? begins(a.from, zone) : 0,
+    to = a.to ? begins(a.to, zone, 1) : Number.MAX_SAFE_INTEGER;
+  const words = (a.words ?? "").match(/[\p{L}\p{N}][\p{L}\p{N}._/-]*/gu) ?? [];
+  const telling = words.filter((w) => !COMMON.has(w.toLowerCase()));
+  const size = telling.length ? FOUND : READ,
+    skip = Math.max(0, (a.page ?? 1) - 1) * size;
+  const rows = telling.length
+    ? sql.exec(
+        `SELECT h.id, h.at, h.who, snippet(history_words, 0, '', '', '…', 64) AS words
+         FROM history_words JOIN history h ON h.id = history_words.rowid
+         WHERE history_words MATCH ? AND h.at >= ? AND h.at < ? ORDER BY bm25(history_words), h.id DESC LIMIT ? OFFSET ?`,
+        telling.map((w) => `"${w}"`).join(" OR "),
+        from,
+        to,
+        size + 1,
+        skip,
+      )
+    : sql.exec(
+        `SELECT id, at, who, CASE WHEN length(words) > 400 THEN substr(words, 1, 400) || '…' ELSE words END AS words
+         FROM history WHERE at >= ? AND at < ? ORDER BY at, id LIMIT ? OFFSET ?`,
+        from,
+        to,
+        size + 1,
+        skip,
+      );
+  const found = rows.toArray();
+  if (!found.length) return skip ? "There is no more." : "Nothing was said with these words then.";
+  return {
+    said: found
+      .slice(0, size)
+      .sort((x, y) => Number(x.at) - Number(y.at) || Number(x.id) - Number(y.id))
+      .map((r) => ({ entry: r.id, when: when(r.at), who: r.who, words: r.words })),
+    ...(found.length > size && { more: `There is more: ask for page ${(a.page ?? 1) + 1}.` }),
+  };
+}

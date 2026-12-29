@@ -293,6 +293,11 @@ const MIGRATIONS: string[] = [
     buttons INTEGER NOT NULL, choice TEXT, outcome TEXT, due INTEGER NOT NULL
   );
   CREATE INDEX permission_due ON permissions(due);`,
+  // What Hypha's own agent keeps in mind, as Home shows it, and how far the hub has told it what ended (own.ts).
+  `ALTER TABLE slack_home ADD COLUMN notes TEXT;
+   ALTER TABLE slack_home ADD COLUMN note_page INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE slack_home ADD COLUMN told_event INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE slack_home ADD COLUMN told_at INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

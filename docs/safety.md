@@ -104,6 +104,11 @@ sees the work it handles.
 
 The bot can start tasks on your machines. Check the cards it opens.
 
+Hypha keeps what was said, what your sessions said they were working on, and how your
+tasks ended, until you clear it on Home. That can be longer than the hub keeps the task
+itself. Your notes go to the model with every message. The rest goes only when Hypha
+looks something up.
+
 The person running the hub can read stored conversations. Clearing yours on Home
 leaves Slack's copy intact.
 
