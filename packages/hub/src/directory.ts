@@ -9,8 +9,9 @@ export const address = (c: Ctx, name: string) =>
 
 export const projectOf = (a?: Agent) => (typeof a?.card.project === "string" ? a.card.project : "");
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((p): p is string => typeof p === "string") : []);
-const matches = (a: Agent, project: string) =>
-  [projectOf(a), ...list(a.card.projects)].some((p) => p.toLowerCase() === project.toLowerCase());
+/** All that an agent says it works in. */
+export const projectsOf = (a: Agent) => [projectOf(a), ...list(a.card.projects)].filter(Boolean);
+const matches = (a: Agent, project: string) => projectsOf(a).some((p) => p.toLowerCase() === project.toLowerCase());
 
 function attached(c: Ctx) {
   return rows(c, "SELECT channel, project FROM channel_projects ORDER BY at, rowid").map((r) => ({

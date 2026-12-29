@@ -191,7 +191,13 @@ function sessionProject(agent: people.Agent | undefined): string | null {
   return agent?.kind === "session" && typeof project === "string" && PROJECT.test(project) ? project : null;
 }
 
-/** An explicit project comes first, then a named session's checkout, then the channel default. */
+/** The project of a bot that works in just one. */
+function botProject(agent: people.Agent | undefined): string | null {
+  const its = agent?.kind === "cloud" ? directory.projectsOf(agent) : [];
+  return its.length === 1 ? its[0]! : null;
+}
+
+/** An explicit project comes first, then a named session's checkout or a named bot's one project, then the channel default. */
 export function projectIn(
   c: Ctx,
   viewer: string,
@@ -199,11 +205,12 @@ export function projectIn(
   text: string,
   named?: people.Agent,
 ): string | null {
-  const checkout = sessionProject(named);
+  const checkout = sessionProject(named) ?? botProject(named);
   const here = channels.isChannel(channel) ? channels.projects(c, channel) : [];
   const hosts = text.includes("/") ? directory.visible(c, viewer).filter((a) => a.kind === "host") : [];
   const known = new Set([
     ...here,
+    ...(named?.kind === "cloud" ? directory.projectsOf(named) : []),
     ...hosts.flatMap((h) => (Array.isArray(h.card.projects) ? h.card.projects.map(String) : [])),
   ]);
   const words = new Set(text.split(/\s+/).map((w) => w.replace(/^[`(<"']+|[`)>"'.,;:!?]+$/g, "").toLowerCase()));
@@ -276,7 +283,10 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
         changes: !!a.follows,
       };
   const approved = parent ? approvals(c, parent) : [];
-  let project = a.project ?? parent?.project ?? null;
+  // The caller names the destination, even when opening a part on someone else's behalf.
+  const caller = personOf(c, a.createdBy);
+  const named = a.assignee && caller ? directory.visible(c, caller, undefined, a.assignee)[0] : undefined;
+  let project = a.project ?? parent?.project ?? (a.follows ? null : botProject(named));
   // Work opened in a channel with one project attached is for that project unless it says otherwise.
   // Changes to work that named none are for whatever that was, and not for one attached since.
   if (!project && !parent && !a.follows && who.channel) {
@@ -284,9 +294,6 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
     if (here.length === 1) project = here[0]!;
   }
 
-  // The caller names the destination, even when opening a part on someone else's behalf.
-  const caller = personOf(c, a.createdBy);
-  const named = a.assignee && caller ? directory.visible(c, caller, undefined, a.assignee)[0] : undefined;
   if (a.assignee && !named)
     return fail("not_found", `There is no agent named \`${a.assignee}\`. Check the name with \`/hypha\`.`);
   if (byPerson && named) {

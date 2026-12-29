@@ -209,12 +209,18 @@ export function inbox(c: Ctx, agent: string, ack: number[] = [], root?: string):
   const mine = root === undefined ? "agent IN (?, (SELECT address FROM directory WHERE name = ?))" : "agent = ?";
   const scope = root === undefined ? [agent, agent] : [agent, root];
   for (const id of ack) c.sql.exec(`UPDATE inbox SET acked = 1 WHERE id = ? AND ${mine}${subtree}`, id, ...scope);
-  const items = rows(c, `SELECT * FROM inbox WHERE ${mine} AND acked = 0${subtree} ORDER BY id`, ...scope).map((r) => ({
+  // Whoever is to work in some projects only can tell from an offer's project whether it is for them.
+  const items = rows(
+    c,
+    `SELECT *, (SELECT project FROM tasks WHERE id = inbox.task_id AND inbox.kind = 'offer') AS project FROM inbox
+    WHERE ${mine} AND acked = 0${subtree} ORDER BY id`,
+    ...scope,
+  ).map((r) => ({
     id: r.id as number,
     agent,
     kind: r.kind as InboxKind,
     taskId: r.task_id as string | null,
-    body: JSON.parse(r.body as string),
+    body: { ...JSON.parse(r.body as string), ...(r.project && { project: r.project }) },
     at: r.at as number,
   }));
   // The person may have resumed under a different name since the invitation was sent.

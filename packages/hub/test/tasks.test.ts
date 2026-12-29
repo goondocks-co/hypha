@@ -26,10 +26,12 @@ const open = (c: Ctx, over: Partial<tasks.NewTask> = {}) =>
 describe("the core loop", () => {
   it("opens, is claimed, posts, asks, is answered and completes", () =>
     world((c) => {
-      const t = open(c);
+      const t = open(c, { project: "acme/app" });
       expect(t).toMatchObject({ id: "T-1", contextId: "T-1", state: "submitted", depth: 0, lease: null });
       expect(isTraceparent(t.traceparent)).toBe(true);
-      expect(tasks.inbox(c, "host-a")).toMatchObject([{ kind: "offer", taskId: "T-1", body: { resume: false } }]);
+      expect(tasks.inbox(c, "host-a")).toMatchObject([
+        { kind: "offer", taskId: "T-1", body: { project: "acme/app", resume: false } },
+      ]);
 
       const { epoch } = ok(tasks.claim(c, "T-1", "host-a"));
       expect(tasks.get(c, "T-1")).toMatchObject({ state: "working", lease: { holder: "host-a", epoch: 1 } });
