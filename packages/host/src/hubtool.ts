@@ -137,7 +137,9 @@ export function config(
     name: r.name,
     account_id: r.account,
     main: "worker/index.js",
-    ...(r.domain && { routes: [{ pattern: r.domain, custom_domain: true }] }),
+    // With a route Wrangler switches the workers.dev address off unless told not to. Machines and bots signed in
+    // there would lose the hub at once.
+    ...(r.domain && { routes: [{ pattern: r.domain, custom_domain: true }], workers_dev: true }),
     ...(vars && { vars }),
   };
 }
@@ -449,6 +451,7 @@ export async function hub(rest: string[], w: World): Promise<number> {
         ? `This creates a Worker named ${name} in ${whose}, with its storage, and deploys Hypha hub ${w.release} to it.`
         : `A Worker named ${name} is already in ${whose}, ${live ? `running Hypha ${live}` : "and does not say which release it runs"}. Going on deploys Hypha hub ${w.release} over it; its data, settings and secrets stay.`,
     );
+    if (domain) w.say(`It answers at https://${domain}, and at its workers.dev address as well.`);
     if (!yes && !/^y(es)?$/i.test((await w.ask("Go on? (y/n) ")) ?? "")) return (w.say("Nothing was done."), 1);
     const record = await deploy(
       w,

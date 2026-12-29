@@ -18,8 +18,6 @@ export const EVERY = [15, 30, 60];
 const MISSED = 3;
 /** A test this old is not called about again: a new one takes its place. */
 const TEST_FRESH_MS = 60 * 60_000;
-/** A run that was here this long ago and took nothing takes nothing any more. */
-const LEFT_MS = 3 * 60_000;
 
 export interface Bot {
   agent: people.Agent;
@@ -107,7 +105,8 @@ export function test(c: Ctx, person: string, name: string): void {
     tasks.close(c, b.test, "canceled", "A newer test took its place.", `person:${person}`);
   }
   const made = routing.open(c, {
-    ask: `This is a test from Hypha, to see that work reaches you${b.projects[0] ? `. It counts as work in ${b.projects[0]}, so it is yours to take` : ""}. Change nothing. Claim it as ${name} and complete it with one line that says hello.`,
+    // Said as facts, for a bot that checks what it reads for orders that are not its person's.
+    ask: `A connection test for ${name}${b.projects[0] ? `, in ${b.projects[0]}` : ""}. Its person started it in Slack to see that work arrives. The result is one line that says hello. Nothing is to be changed.`,
     createdBy: `person:${person}`,
     channel: null,
     assignee: name,
@@ -189,16 +188,15 @@ export function standing(c: Ctx, b: Bot): Standing {
     return { ok: false, text: steps({ ...(!came && { knows: false }), wrong }), next: show };
   }
   if (b.maker && !came && !trying) return { ok: false, text: steps({}), next: ["Continue", "bot-paste"] };
-  // It was here after the test was sent and has ended since, and the test still waits.
-  if (t?.state === "submitted" && a.seenAt > t.createdAt && c.now() - a.seenAt > LEFT_MS)
-    return {
-      ok: false,
-      text: steps({
-        wrong: `It came at ${when(a.seenAt)} and left the test lying. Its own app shows what it did then. Paste the message into its chat again if it holds other instructions.`,
-      }),
-      next: show,
-    };
   if (trying) {
+    // It was here after the test was sent, and the test still waits. It may be about to take it, or have left.
+    if (t.state === "submitted" && a.seenAt > t.createdAt)
+      return {
+        ok: false,
+        text: steps({
+          test: `It came at ${when(a.seenAt)} and has not taken the test yet. ${b.every ? "It finds it again at its next look. " : ""}If it goes on like this, the record of that run in its own app says why.`,
+        }),
+      };
     const how = b.every ? `, at its next look (up to ${b.every} minutes)` : "";
     const late = status === 0 || status === 429 || Number(status) >= 500;
     const wrong = late ? "The last call did not get through. Hypha tries again by itself." : undefined;
@@ -209,7 +207,7 @@ export function standing(c: Ctx, b: Bot): Standing {
       ok: false,
       text: steps({
         failed: true,
-        wrong: `${t.state === "rejected" ? "It declined the last test" : "The last test ended without an answer"}: ${escape((t.result ?? "").slice(0, 300)) || "no reason given"}. Press Test to try again.`,
+        wrong: `${t.state === "rejected" ? "It declined the last test" : "The last test ended without an answer"}: ${escape((t.result ?? "").slice(0, 300).replace(/\.$/, "")) || "no reason given"}. Press Test to try again.`,
       }),
     };
   const comes = a.woken ? "Starts when something arrives" : b.every ? `Looks in every ${b.every} minutes` : "";

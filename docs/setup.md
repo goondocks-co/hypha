@@ -59,7 +59,7 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.30.1 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.30.2 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -78,7 +78,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.30.1" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.30.2" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -135,7 +135,11 @@ The CLI saves the account ID, Worker name, URL, and deployment record in `~/.con
 Keep this file on the machine you'll use for manual updates. It contains no secrets.
 
 You can specify an account with `--account <id>`. We haven't tested skipping login with
-`CLOUDFLARE_API_TOKEN` or using `--domain <host>` for a domain managed by Cloudflare.
+`CLOUDFLARE_API_TOKEN`.
+
+**To use a domain of your own** that Cloudflare manages, add `--domain <host>`, such as `hypha.example.com`. You can
+run `hypha-host hub install --domain <host>` for a hub you already have. The `workers.dev` address goes on working, so
+machines and bots that signed in there stay connected.
 
 ### Connect the Slack app
 
@@ -1036,7 +1040,7 @@ You can now write `@Hypha shop-keeper: …` in Slack, or let a session hand the 
   while unread work waits. A refusal stops retries.
 - If the webhook succeeds but the bot doesn't check in within five minutes, Hypha calls
   again, up to three attempts total. Home shows when the bot never arrived.
-- If Home says that the bot came and left its test lying, look at that run in the bot's own app, and paste the message
+- If Home goes on saying that the bot came and has not taken its test, look at that run in the bot's own app, and paste the message
   into its chat again.
 - The bot keeps a task for 30 minutes after its last update. While it waits for a person,
   the claim stays open. If the bot doesn't return after an answer, the hub can offer the
@@ -1055,6 +1059,11 @@ Press **Add a bot** on Home and choose **Meta Muse**. Paste the message into a n
 Hypha as a connector, shows a link to sign in, and makes its recurring task. Approve the connection in your
 browser. If Muse asks whether it may share with your hub's address, allow it for the site, so that later looks don't
 wait for you. The test is answered at its next look.
+
+Muse checks what it reads for orders that don't come from you, and sometimes ends a run because of what waits in
+Hypha. Nothing is lost: whatever it left waits for its next look. If Home still says after several looks that Muse
+hasn't taken its work, open that run in Muse to see why. For work that can't wait, use a session, one of your machines
+or a Grok Bot.
 
 ## Removing Hypha from a machine
 

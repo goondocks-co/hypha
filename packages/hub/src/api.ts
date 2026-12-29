@@ -6,6 +6,7 @@ import {
   PROTOCOL_VERSION,
   TOOLS,
   isTerminal,
+  type Actor,
   type AgentKind,
   type ErrorCode,
   type Result,
@@ -34,6 +35,18 @@ const no = (error: ErrorCode, message: string) => ({ ok: false as const, error, 
  * call is the agent's own word, so the agent was heard from now. Not so when the hub reads again for a call
  * that has been waiting: whoever asked may have gone since.
  */
+/** Who asks for a task, in words for the agent it is offered to: their own person first of all. */
+function askedBy(c: Ctx, reader: string, by: Actor): string {
+  const name = by.slice(by.indexOf(":") + 1);
+  if (by.startsWith("person:")) return name === reader ? "your person" : people.nameOf(c, name);
+  const owner = people.agent(c, name)?.owner;
+  return owner === reader
+    ? `${name}, an agent of your person's`
+    : owner
+      ? `an agent of ${people.nameOf(c, owner)}'s`
+      : "an agent";
+}
+
 function actAs(c: Ctx, who: people.Who, name: string, heard = true): Result<{ agent: string }> {
   name = name.toLowerCase();
   if (who.taskId)
@@ -272,7 +285,12 @@ export async function call(
       return conversations.read(c, who.person, me, a as ToolArgs<"conversation">, read);
     case "inbox": {
       const d = a as ToolArgs<"inbox">;
-      return { ok: true, items: tasks.inbox(c, me, d.ack, who.taskId ?? undefined) };
+      // An offer says who asks, so that its reader can tell its own person's wish from a stranger's.
+      const items = tasks.inbox(c, me, d.ack, who.taskId ?? undefined).map((i) => {
+        const t = i.kind === "offer" && i.taskId ? tasks.get(c, i.taskId) : undefined;
+        return t ? { ...i, body: { ...i.body, askedBy: askedBy(c, who.person, t.createdBy) } } : i;
+      });
+      return { ok: true, items };
     }
     case "create_task": {
       const d = a as ToolArgs<"create_task">;

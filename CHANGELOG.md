@@ -7,6 +7,15 @@ release they lead to.
 
 ## Unreleased
 
+## v0.30.2 — 2026-12-29
+
+[Full notes](docs/releases/v0.30.2.md)
+
+- A hub given a domain of its own goes on answering at its workers.dev address, so nothing signed in there is cut off.
+- An offer of work says who asks for it: the reader's own person, one of that person's agents, or someone else.
+- The test that Hypha sends a bot is worded as facts, not orders. Meta Muse checks what it reads for orders that aren't its person's.
+- Home says when a bot has come and not taken its test, right from its look.
+
 ## v0.30.1 — 2026-12-29
 
 [Full notes](docs/releases/v0.30.1.md)
