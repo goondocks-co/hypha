@@ -7,6 +7,12 @@ release they lead to.
 
 ## Unreleased
 
+## v0.35.4 — 2026-12-30
+
+[Full notes](docs/releases/v0.35.4.md)
+
+- In a long talk, Hypha keeps what was said word for word for longer, and no longer makes a new summary of the older part at every message.
+
 ## v0.35.3 — 2026-12-30
 
 [Full notes](docs/releases/v0.35.3.md)

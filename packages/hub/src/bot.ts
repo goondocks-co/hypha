@@ -159,7 +159,13 @@ export class Bot extends DurableObject<Env> {
         ],
         tools: this.tools(),
       });
-      const compaction = { reserveTokens: 2 * ANSWER_TOKENS, keepRecentTokens: REMEMBERS / 4 };
+      // From half of what it remembers, old talk is summarized beside the answer. The library's own number for this is
+      // made for larger models: here it left so little room above what is kept that every message made a new summary.
+      const compaction = {
+        reserveTokens: 2 * ANSWER_TOKENS,
+        backgroundTokens: REMEMBERS / 2,
+        keepRecentTokens: REMEMBERS / 4,
+      };
       return Harness.open(storage, { models: this.models, registry, onWake, settings: { compaction } }, context);
     },
     defaults: { model: this.model, maxTurns: 12 },
