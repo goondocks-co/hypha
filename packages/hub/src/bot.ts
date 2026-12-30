@@ -27,6 +27,7 @@ import {
   type RoutineInput,
   type Entry,
   type Routine,
+  type Run,
 } from "./own";
 
 /** What it answers when there is nothing to tell its person. */
@@ -39,6 +40,8 @@ const MAX_RETRY_MS = 15 * 60_000;
 const TRIES = 90;
 /** Its memory is put in order this long after a message. */
 const TIDY_MS = 60_000;
+/** How many of a routine's last runs are kept. */
+const RUNS = 5;
 /** What was said longer ago than this many tokens is kept as a summary: every request sends all of it again. */
 const REMEMBERS = 48_000;
 const ANSWER_TOKENS = 4096;
@@ -99,6 +102,8 @@ const TABLES = `
   CREATE TABLE IF NOT EXISTS owed (op TEXT PRIMARY KEY, channel TEXT NOT NULL, thread TEXT, tries INTEGER NOT NULL DEFAULT 0);
   -- due: when it runs next. NULL until that is worked out, and 0 while it is paused, which is no time to any release.
   CREATE TABLE IF NOT EXISTS routines (id TEXT PRIMARY KEY, routine TEXT NOT NULL, due INTEGER);
+  -- What its last runs did. While one is under way, did is NULL and op is its answer's.
+  CREATE TABLE IF NOT EXISTS runs (op TEXT PRIMARY KEY, routine TEXT NOT NULL, at INTEGER NOT NULL, did TEXT);
   ${upkeep.TABLES}
 `;
 
@@ -302,6 +307,11 @@ export class Bot extends DurableObject<Env> {
   private async run(id: string, saved: string, op: string, due?: number) {
     const { what, paused } = JSON.parse(saved) as Routine;
     if (paused) return;
+    this.sql.exec("INSERT OR IGNORE INTO runs (op, routine, at) VALUES (?, ?, ?)", op, id, Date.now());
+    this.sql.exec(
+      "DELETE FROM runs WHERE routine = ? AND op NOT IN (SELECT op FROM runs WHERE routine = ? ORDER BY at DESC LIMIT ?)",
+      ...[id, id, RUNS],
+    );
     await this.take(
       op,
       `(Your routine ${id}, set by your person, is due. Do this now: ${what})\nWhat you answer is sent to them. Answer only ${NOTHING} if the routine says to be silent now.`,
@@ -374,6 +384,9 @@ export class Bot extends DurableObject<Env> {
       if (r.status === "done" && said !== NOTHING)
         this.keep([{ key: `answer:${op}`, at: Date.now(), who: "you", words: said }]);
       this.sql.exec("DELETE FROM owed WHERE op = ?", op);
+      const did = said === NOTHING ? "Nothing to tell you." : said.length > 300 ? `${said.slice(0, 299)}…` : said;
+      if (this.sql.exec("UPDATE runs SET did = ? WHERE op = ? RETURNING op", did, op).toArray().length)
+        await this.publish();
     } catch (e) {
       console.error("own agent", String(e));
       const tries = Number(row.tries) + 1;
@@ -384,7 +397,10 @@ export class Bot extends DurableObject<Env> {
           "deliver",
           { op },
         );
-      } else this.sql.exec("DELETE FROM owed WHERE op = ?", op);
+      } else {
+        this.sql.exec("DELETE FROM owed WHERE op = ?", op);
+        this.sql.exec("UPDATE runs SET did = 'What came of it could not be sent to you.' WHERE op = ?", op);
+      }
     } finally {
       this.delivering.delete(op);
     }
@@ -409,7 +425,12 @@ export class Bot extends DurableObject<Env> {
           return { output: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v) }] };
         },
       }) as ToolRegistration<any>;
-    const schedule = { at: opt(nullable(str())), days: opt(nullable(arr(int()))), minutes: opt(nullable(int())) };
+    const schedule = {
+      title: opt(nullable(str())),
+      at: opt(nullable(str())),
+      days: opt(nullable(arr(int()))),
+      minutes: opt(nullable(int())),
+    };
     return [
       tool(
         "see_work",
@@ -480,7 +501,7 @@ export class Bot extends DurableObject<Env> {
       tool("forget", "Take a line out of your memory, by its id.", obj({ id: str() }), ({ id }) => this.note(id, null)),
       tool(
         "add_routine",
-        "Have yourself woken with these words: either at a time of day (at, as 08:30 on your person's clock, with days 0 to 6 from Sunday; no days means every day) or every so many minutes.",
+        "Have yourself woken with these words, and give it a title of two to five words. Either at a time of day (at, as 08:30 on your person's clock, with days 0 to 6 from Sunday; no days means every day) or every so many minutes.",
         obj({ what: str(), ...schedule }),
         (r: RoutineInput) => this.byPerson({ action: "add", id: routineId(), routine: r }),
       ),
@@ -547,6 +568,11 @@ export class Bot extends DurableObject<Env> {
         due: r.due == null ? null : Number(r.due),
       }));
   }
+  private runs = (id: string): Run[] =>
+    this.sql
+      .exec("SELECT at, did FROM runs WHERE routine = ? AND did IS NOT NULL ORDER BY at DESC", id)
+      .toArray()
+      .map((r) => ({ at: Number(r.at), did: String(r.did) }));
   private async routines() {
     const timeZone = await this.zone();
     return this.entries().map(({ due, ...r }) => ({
@@ -558,9 +584,14 @@ export class Bot extends DurableObject<Env> {
   async publish(zone?: string): Promise<void> {
     await this.setZone(zone);
     const { hub, person } = this.who;
-    await hub.showOwn(person, this.entries(), memory.notes(this.sql), upkeep.latest(this.ctx.storage, Date.now()));
+    await hub.showOwn(person, {
+      routines: this.entries().map((r) => ({ ...r, runs: this.runs(r.id) })),
+      notes: memory.notes(this.sql),
+      changes: upkeep.latest(this.ctx.storage, Date.now()),
+      zone: await this.zone(),
+    });
   }
-  async changeRoutine(change: RoutineChange, zone?: string): Promise<unknown> {
+  async changeRoutine(change: RoutineChange, zone?: string, yours = false): Promise<unknown> {
     const { id, action } = change;
     await this.lifecycle.start();
     await this.setZone(zone);
@@ -571,8 +602,10 @@ export class Bot extends DurableObject<Env> {
       if (row) await this.run(id, String(row.routine), change.operation);
       return;
     }
-    if (action === "remove") this.sql.exec("DELETE FROM routines WHERE id = ?", id);
-    else if (action === "pause" || action === "resume") {
+    if (action === "remove") {
+      this.sql.exec("DELETE FROM routines WHERE id = ?", id);
+      this.sql.exec("DELETE FROM runs WHERE routine = ?", id);
+    } else if (action === "pause" || action === "resume") {
       if (!old || !!old.paused === (action === "pause")) return "Already set.";
       this.sql.exec(
         "UPDATE routines SET routine = ?, due = ? WHERE id = ?",
@@ -584,7 +617,13 @@ export class Bot extends DurableObject<Env> {
       const input = routine(change.routine, action === "change" ? old : undefined);
       const error = problem(input);
       if (error) return error[1];
-      const saved = JSON.stringify({ ...input, paused: old?.paused ?? false });
+      const saved = JSON.stringify({
+        // The form in Slack does not show it.
+        ...(old?.title && { title: old.title }),
+        ...input,
+        paused: old?.paused ?? false,
+        ...(action === "add" ? { made: Date.now(), ...(yours && { yours }) } : { made: old?.made, yours: old?.yours }),
+      });
       if (action === "add") this.sql.exec("INSERT OR IGNORE INTO routines (id, routine) VALUES (?, ?)", id, saved);
       else {
         const sameTime =

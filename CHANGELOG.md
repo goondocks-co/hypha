@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+## v0.33.0 — 2026-12-30
+
+[Full notes](docs/releases/v0.33.0.md)
+
+- The hub has pages for your own Hypha: **Routines**, with a switch, the job, who made it and what its last runs came to, and
+  **Memory**, with what changed lately and an Undo. You can change both there, as in Slack.
+- A routine has a name, and Home shows what its last run came to.
+
 ## v0.32.0 — 2026-12-30
 
 [Full notes](docs/releases/v0.32.0.md)

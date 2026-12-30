@@ -183,15 +183,43 @@ export interface Routine {
   days?: number[];
   minutes?: number;
   paused?: boolean;
+  /** A few words to know it by. */
+  title?: string;
+  /** Its person made it in a form; without this, Hypha did when they asked. */
+  yours?: boolean;
+  made?: number;
+}
+/** What it is called where it is listed. */
+export const titleOf = (r: Routine): string => {
+  const words = r.title || r.what.replace(/\s+/g, " ").trim();
+  return words.length > TITLE ? `${words.slice(0, TITLE - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : words;
+};
+export const TITLE = 80;
+/** When it comes round, in words. */
+export function repeats(r: Routine): string {
+  if (r.minutes) return r.minutes === 1 ? "Every minute" : `Every ${r.minutes} minutes`;
+  const days = weekdays.filter((_, i) => r.days?.includes(i));
+  const on =
+    !days.length || days.length === 7
+      ? "Every day"
+      : days.join() === "Mon,Tue,Wed,Thu,Fri"
+        ? "Weekdays"
+        : days.join() === "Sun,Sat"
+          ? "Weekends"
+          : days.join(", ");
+  const [h = 0, m = 0] = (r.at ?? "").split(":").map(Number);
+  return `${on} at ${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 }
 export const routineId = () => `R-${crypto.randomUUID().slice(0, 8)}`;
-export type Entry = Routine & { id: string; due: number | null };
+export type Run = { at: number; did: string };
+export type Entry = Routine & { id: string; due: number | null; runs?: Run[] };
 export type SaveRoutine = { action: "add" | "edit"; id: string; routine: Routine };
 export type RoutineInput = {
   what?: string | null;
   at?: string | null;
   days?: number[] | null;
   minutes?: number | null;
+  title?: string | null;
 };
 export type RoutineChange =
   | { action: "change" | "add" | "edit"; id: string; routine: RoutineInput }
@@ -206,8 +234,10 @@ export function routine(input: RoutineInput, old?: Routine): Routine {
   const time = at ?? (minutes === undefined ? old?.at || undefined : undefined);
   const interval = minutes ?? (!at ? old?.minutes || undefined : undefined);
   const days = input.days ?? (minutes === undefined ? old?.days : undefined);
+  const title = (input.title ?? old?.title ?? "").replace(/\s+/g, " ").trim();
   return {
     what: input.what ?? old?.what ?? "",
+    ...(title && { title }),
     ...(time && { at: time }),
     ...(interval !== undefined && { minutes: interval }),
     ...(days?.length && { days }),
@@ -217,6 +247,7 @@ export function routine(input: RoutineInput, old?: Routine): Routine {
 /** A form and the model get the same answer, beside the field that needs changing. */
 export function problem(r: Routine): [string, string] | undefined {
   if (!r.what?.trim() || r.what.length > 3000) return ["text", "Write what to do in up to 3,000 characters."];
+  if (r.title && r.title.length > TITLE) return ["title", `Give it a name of up to ${TITLE} characters.`];
   if ((r.at === undefined) === (r.minutes === undefined))
     return ["at", "Give either a time of day or an interval in minutes."];
   if (r.at !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(r.at)) return ["at", "Use a 24-hour time like 08:30."];
@@ -261,6 +292,9 @@ const shown = (c: Ctx, person: string, list: "routines" | "notes" | "changes") =
 export const routines = (c: Ctx, person: string): Entry[] => shown(c, person, "routines");
 export const notes = (c: Ctx, person: string): Note[] => shown(c, person, "notes");
 export const changes = (c: Ctx, person: string): Change[] => shown(c, person, "changes");
+/** Their time zone as Slack last said it. Undefined until it has. */
+export const zone = (c: Ctx, person: string): string | undefined =>
+  (first(c, "SELECT zone FROM slack_home WHERE person = ?", person)?.zone as string | null | undefined) ?? undefined;
 
 const ENDED = TERMINAL_STATES.map((s) => `'${s}'`).join(", ");
 /** What was handed to it so far: up to which event, and up to when its person's sessions said something. */

@@ -218,6 +218,85 @@ describe("a browser", () => {
     expect((await get("/pipeline", s.cookie)).status).toBe(401);
   });
 
+  it("lets a person arrange the routines and memory of their own agent, from the hub's own page only", async () => {
+    await env.HUB.getByName("TMINE").slackCommand("UPAT", "");
+    // The page that was asked for is the one they come back to, and never one elsewhere.
+    expect(await (await get("/pipeline?view=memory")).text()).toContain("/pipeline/in?to=memory");
+    const asked = await signIn({ workspace: "TMINE", person: "UPAT" }, {}, "/pipeline/in?to=memory"),
+      other = await signIn({ workspace: "TMINE", person: "UPAT" }, {}, "/pipeline/in?to=//elsewhere.example");
+    expect([asked, other].map((s) => s.back.headers.get("location"))).toEqual(["/pipeline?view=memory", "/pipeline"]);
+    const pat = asked.cookie,
+      lee = (await signIn({ workspace: "TMINE", person: "ULEE" })).cookie;
+    const press = (cookie: string, fields: [string, string][], origin = HUB) =>
+      SELF.fetch(`${HUB}/pipeline/do`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { cookie, origin },
+        body: new URLSearchParams(fields),
+      });
+    const see = async (cookie: string, view: string) => (await get(`/pipeline?view=${view}`, cookie)).text();
+    const act = (act: string, id: string): [string, string][] => [
+      ["do", act],
+      ["id", id],
+    ];
+    const routine: [string, string][] = [
+      ...act("routine-add", "R-one"),
+      ["title", "Morning <b>"],
+      ["what", "Say what waits on me."],
+    ];
+    expect(await see(pat, "routines")).toContain("Talk with Hypha is off");
+    for (const cookie of [pat, lee]) expect((await press(cookie, act("own-on", "own"))).status).toBe(303);
+
+    // Another site, and nobody.
+    const at: [string, string][] = [
+      ["when", "minutes"],
+      ["at", "09:00"],
+      ["minutes", "30"],
+    ];
+    expect((await press(pat, [...routine, ...at], "https://elsewhere.example")).status).toBe(403);
+    expect((await press("", [...routine, ...at])).status).toBe(401);
+    // What does not fit comes back as it was typed, and what is sent twice is there once.
+    const wrong = await press(pat, [...routine, ["at", ""], ["minutes", ""]]);
+    expect([wrong.status, (await wrong.text()).includes("Say what waits on me.</textarea>")]).toEqual([400, true]);
+    // A time of day needs their clock, and Slack does not say it here.
+    const unknown = await press(pat, [...routine, ["at", "08:30"], ["days", "1"], ["days", "2"]]);
+    expect(await unknown.text()).toMatch(
+      /did not go through[^]*Say what waits on me\.<\/textarea>[^]*value="2" checked/,
+    );
+    for (let i = 0; i < 2; i++) expect((await press(pat, [...routine, ...at])).status).toBe(303);
+    const added = await see(pat, "routines");
+    expect(added.match(/routine-pause/g)).toHaveLength(1);
+    expect(added).toContain("Morning &#60;b&#62;");
+    expect(added).toMatch(/Every 30 minutes[^]*Next [^]*Made by you/);
+
+    // What was typed is kept, on its own page of the list and also when its routine is gone. A new one is another one.
+    for (let i = 0; i < 20; i++) await press(pat, [...act("routine-add", `R-n${i}`), ["what", `Look ${i}`], ...at]);
+    const last = await (await press(pat, [...act("routine-edit", "R-n19"), ["what", "Kept"], ["when", "at"]])).text(),
+      lost = await (await press(pat, [...act("routine-edit", "R-gone"), ["what", "Kept"], ...at])).text();
+    expect(last).toMatch(/Give either a time[^]*>Kept<\/textarea>/);
+    expect(last.match(/value="R-n19"/g)?.length).toBeGreaterThan(1);
+    expect(lost).toMatch(/was removed in the meantime[^]*>Kept<\/textarea>/);
+    expect(lost).not.toContain('value="R-gone"');
+    for (let i = 0; i < 20; i++) await press(pat, act("routine-remove", `R-n${i}`));
+
+    await press(pat, act("routine-pause", "R-one"));
+    expect(await see(pat, "routines")).toContain('aria-checked="false"');
+    await press(pat, [...act("note-add", "N-one"), ["words", "Only failing checks are news."]]);
+    expect(await see(pat, "memory")).toMatch(/Only failing checks are news\.[^]*In your own words/);
+
+    // Somebody else neither sees nor reaches them.
+    for (const [what, id] of [
+      ["routine-remove", "R-one"],
+      ["note-remove", "N-one"],
+    ] as const)
+      await press(lee, act(what, id));
+    expect((await see(lee, "routines")) + (await see(lee, "memory"))).not.toMatch(/Morning|failing checks/);
+    expect(await see(pat, "memory")).toContain("Only failing checks are news.");
+    await press(pat, act("note-remove", "N-one"));
+    await press(pat, act("routine-remove", "R-one"));
+    expect((await see(pat, "memory")) + (await see(pat, "routines"))).not.toMatch(/failing checks|Morning/);
+  });
+
   it("is not signed in by an answer that is not its own, by another workspace's cookie, or once every sign-in is taken back", async () => {
     await env.HUB.getByName("TPIPE2").slackCommand("UPIPE", "");
     const who = { workspace: "TPIPE2", person: "UPIPE" };
