@@ -216,7 +216,7 @@ export function render(c: Ctx, person: string, view: View, page: number, wrong?:
         runs = r.runs ?? [];
       return `<div class="item">${press("", r.paused ? "routine-resume" : "routine-pause", r.id, ` class="sw" role="switch" aria-checked="${!r.paused}" aria-label="${esc(own.titleOf(r))}"`).replace("></button>", "><i></i></button>")}
 <div><h3>${esc(own.titleOf(r))} <span class="tag">${esc(own.repeats(r))}</span></h3>${r.title || r.what.length > own.TITLE ? `<p>${esc(r.what)}</p>` : ""}
-<p class="dim">${r.paused ? own.pause(r, "Off") : r.due ? `Next ${when(r.due)}` : "Finding the next time"}${r.made ? ` · ${r.yours ? "Made by you" : "Made by Hypha when you asked"} on ${day(r.made)}` : ""}</p>
+<p class="dim">${own.status(r, "Off", when)}${r.made ? ` · ${r.yours ? "Made by you" : "Made by Hypha when you asked"} on ${day(r.made)}` : ""}</p>
 <div class="does"><details${mine ? " open" : ""}><summary>Edit</summary>${routineForm(r, false, mine)}</details>
 <details><summary>Past runs</summary>${runs.length ? `<dl class="runs">${runs.map((x) => `<dt>${when(x.at)}</dt><dd>${esc(x.did)}</dd>`).join("")}</dl>` : '<p class="dim">It has not run yet.</p>'}</details>
 ${r.paused ? "" : press("Run now", "routine-run", r.id)}${sure("Remove", "Remove this routine for good?", "routine-remove", r.id)}</div></div></div>`;

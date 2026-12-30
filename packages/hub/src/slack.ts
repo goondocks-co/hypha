@@ -1196,10 +1196,9 @@ export function homeView(
         const words = r.what.replace(/\s+/g, " ").trim();
         const preview = words.length > 140 ? words.slice(0, 139).replace(/[\uD800-\uDBFF]$/, "") + "…" : words;
         const last = r.runs?.[0];
-        const status = r.paused ? own.pause(r, "Paused") : r.due ? `Next ${when(r.due)}` : "Finding the next time";
         blocks.push(
           section(
-            `${r.title ? `*${escape(r.title)}*\n` : ""}${escape(preview)}\n${own.repeats(r)} · ${status}${last ? `\nLast run ${when(last.at)}: ${cut(escape(last.did.replace(/\s+/g, " ")), 140)}` : ""}`,
+            `${r.title ? `*${escape(r.title)}*\n` : ""}${escape(preview)}\n${own.repeats(r)} · ${own.status(r, "Paused", when)}${last ? `\nLast run ${when(last.at)}: ${cut(escape(last.did.replace(/\s+/g, " ")), 140)}` : ""}`,
           ),
           {
             type: "actions",
