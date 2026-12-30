@@ -284,6 +284,27 @@ describe("a browser", () => {
     await press(pat, [...act("note-add", "N-one"), ["words", "Only failing checks are news."]]);
     expect(await see(pat, "memory")).toMatch(/Only failing checks are news\.[^]*In your own words/);
 
+    // A bot, with the form that Slack has: what it offers is all that can be chosen, and the next step comes after it.
+    const bot = (more: [string, string][]): [string, string][] => [
+      ["do", "form"],
+      ["open", "bot-add"],
+      ["form", "bot"],
+      ["f|maker|bot-maker|s", "muse"],
+      ["f|name|name|t", "shop-keeper"],
+      ...more,
+    ];
+    const refused = await press(pat, bot([["f|every|every|s", "7"]]));
+    expect([refused.status, (await refused.text()).includes("no longer there")]).toEqual([400, true]);
+    const next = await press(pat, bot([["f|every|every|s", "30"]]));
+    expect([next.status, await next.text()]).toEqual([
+      200,
+      expect.stringMatching(/Tell the bot[^]*your name is shop-keeper[^]*every 30 minutes/),
+    ]);
+    expect(await see(pat, "bots")).toMatch(/shop-keeper[^]*Meta Muse[^]*Continue/);
+    await press(lee, act("bot-remove", "shop-keeper"));
+    expect(await see(lee, "form&open=bot-edit&about=shop-keeper")).toContain("no longer on your list");
+    expect(await see(pat, "bots")).toContain("shop-keeper");
+
     // Somebody else neither sees nor reaches them.
     for (const [what, id] of [
       ["routine-remove", "R-one"],

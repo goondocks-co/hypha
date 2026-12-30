@@ -845,7 +845,9 @@ export function sentBot(c: Ctx, person: string, view: Shown): Reply {
     const set = wake.set(c, person, old, url, key);
     if (!set.ok) return errors({ url: bare(c, set.message) });
   }
-  bots.test(c, person, old);
+  // The last step. Each test is a run of the bot, so one window or page asks for one.
+  if (!view.id || !done(c, view.id)) bots.test(c, person, old);
+  if (view.id) seen(c, `form:${view.id}`);
   return update(
     note(
       "Trying it now",

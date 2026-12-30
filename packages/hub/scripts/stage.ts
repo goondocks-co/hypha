@@ -109,6 +109,19 @@ export async function browser(user: string) {
   return {
     see: async (view: string) => (await go(`/pipeline?view=${view}`, cookie)).text(),
     press: async (form: Record<string, string>) => (await go("/pipeline/do", cookie, form)).status,
+    /** Send a form as it stands on its page, with these fields filled in. Returns the page that comes back. */
+    send: async (view: string, fill: Record<string, string>) => {
+      const page = await (await go(`/pipeline?view=${view}`, cookie)).text(),
+        form = page.match(/<form class="edit asked"[^]*?<\/form>/)?.[0] ?? "";
+      const fields = Object.fromEntries([
+        ...[...form.matchAll(/type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((x) => [x[1]!, x[2]!]),
+        ...Object.entries(fill).map(([name, value]) => [
+          form.match(new RegExp(`name="(f\\|${name}\\|[^"]+)"`))?.[1],
+          value,
+        ]),
+      ]) as Record<string, string>;
+      return (await go("/pipeline/do", cookie, fields)).text();
+    },
   };
 }
 export async function until<T>(

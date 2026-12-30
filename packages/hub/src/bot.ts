@@ -521,13 +521,13 @@ export class Bot extends DurableObject<Env> {
       tool("forget", "Take a line out of your memory, by its id.", obj({ id: str() }), ({ id }) => this.note(id, null)),
       tool(
         "add_routine",
-        "Have yourself woken with these words, and give it a title of two to five words. Either at a time of day (at, as 08:30 on your person's clock, with days 0 to 6 from Sunday; no days means every day) or every so many minutes.",
+        "Have yourself woken to do something, and give it a title of two to five words. what: the job as your person would put it to you, like: Tell me which releases came out, and stay quiet if there are none. They read it and can change it, so use their words and no names of tools. Either at a time of day (at, as 08:30 on your person's clock, with days 0 to 6 from Sunday; no days means every day) or every so many minutes.",
         obj({ what: str(), ...schedule }),
         (r: RoutineInput) => this.byPerson({ action: "add", id: routineId(), routine: r }),
       ),
       tool(
         "change_routine",
-        "Change a routine by id. Give only what changes. Use at (HH:MM) or minutes to switch schedules, and days [] for every day. A paused routine stays paused.",
+        "Change a routine by id. Give only what changes, and what as your person would put it. Use at (HH:MM) or minutes to switch schedules, and days [] for every day. A paused routine stays paused.",
         obj({ id: str(), what: opt(nullable(str())), ...schedule }),
         ({ id, ...fields }) => this.byPerson({ action: "change", id, routine: fields }),
       ),

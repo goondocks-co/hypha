@@ -2,12 +2,14 @@
 // agent (bot.ts); the others show what it last sent (own.ts). And what is pressed here is done by the same functions as a press in Slack. Nothing here needs a script: each
 // button is a form of its own, and the page that comes back shows what became of it.
 import { esc } from "@hypha/ui";
+import * as bots from "./bots";
 import type { Ctx } from "./db";
 import * as markdown from "./markdown";
 import type { Line, Talk } from "./memory";
 import * as own from "./own";
+import * as parts from "./page-parts";
 
-export const VIEWS = { talk: "Talk", routines: "Routines", memory: "Memory" };
+export const VIEWS = { talk: "Talk", routines: "Routines", memory: "Memory", bots: "Bots" };
 export type View = keyof typeof VIEWS;
 export const is = (view: string): view is View => Object.hasOwn(VIEWS, view);
 
@@ -38,6 +40,10 @@ export const STYLE = `
 .edit{display:grid;gap:14px;padding:12px 0 4px;max-width:46rem}
 .edit textarea{font:inherit;width:100%;padding:.5rem .6rem;border:1px solid var(--edge);border-radius:6px;background:var(--well);color:inherit;resize:vertical}
 .edit input[type=time]{font:inherit;min-height:2.4rem;padding:.4rem .6rem;border:1px solid var(--edge);border-radius:6px;background:var(--well);color:inherit}
+.does>a{padding:7px 0;color:var(--mint);font:600 14px/1.4 system-ui;text-decoration:none}
+.asked{gap:16px}.asked p{margin:0;overflow-wrap:anywhere}.enter{position:absolute;left:-99em}.asked .row{margin-top:2px}
+.pick{display:flex;gap:8px}.pick select{flex:1;min-width:0}.wrong{color:var(--amber);font-size:14px}
+.many{border:0;padding:0;margin:0}.many legend{font-weight:600;padding:0 0 .3rem}.many>div{display:grid;gap:4px;max-height:230px;overflow:auto;border:1px solid var(--edge);border-radius:6px;background:var(--well);padding:8px 10px}
 .days{display:flex;flex-wrap:wrap;gap:6px 14px;border:0;padding:0;margin:0}.days legend{font-weight:600;padding:0 0 .3rem}
 .edit .at{display:grid;gap:14px}.edit:has([value=minutes]:checked) .at,.edit:has([value=at]:checked) .every{display:none}
 .runs{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;margin:8px 0 4px;font-size:14px}
@@ -168,6 +174,7 @@ ${alert}${now}
 
 /** One of these pages, and how many there are of each for the menu. */
 export function render(c: Ctx, person: string, view: View, page: number, wrong?: Wrong, talk?: Said): string {
+  if (view === "bots") return botsPage(c, person, page);
   if (!c.own || !own.on(c, person))
     return `<p class="lead">Hypha can be your own agent: you write to it here or in Slack, it looks things up, has work started and does things at the times you set.</p>
 <div class="card items"><div class="item plain"><h3>Talk with Hypha is off</h3>${
@@ -203,9 +210,7 @@ export function render(c: Ctx, person: string, view: View, page: number, wrong?:
     const all = list as own.Entry[],
       pages = Math.max(1, Math.ceil(all.length / PER_PAGE)),
       // A form that comes back is on the page it was sent from.
-      at = of ? Math.floor(all.indexOf(of as own.Entry) / PER_PAGE) + 1 : Math.min(page, pages),
-      turn = (to: number, label: string) =>
-        `<a class="button" href="/pipeline?view=routines&amp;page=${to}">${label}</a>`;
+      at = of ? Math.floor(all.indexOf(of as own.Entry) / PER_PAGE) + 1 : Math.min(page, pages);
     const item = (r: own.Entry) => {
       const mine = of?.id === r.id ? typed : undefined,
         runs = r.runs ?? [];
@@ -224,9 +229,9 @@ ${
         .slice((at - 1) * PER_PAGE, at * PER_PAGE)
         .map(item)
         .join("")}</div>`
-    : `<div class="blank card"><h2>No routines yet</h2><p class="dim">Write to Hypha in Slack: “Every weekday morning, tell me what waits on me.”</p></div>`
+    : `<div class="blank card"><h2>No routines yet</h2><p class="dim">Write to Hypha: “Every weekday morning, tell me what waits on me.”</p></div>`
 }
-${pages > 1 ? `<div class="row pages">${at > 1 ? turn(at - 1, "← Previous") : ""}<small>${at} of ${pages}</small>${at < pages ? turn(at + 1, "Next →") : ""}</div>` : ""}`;
+${turning("routines", at, pages)}`;
   }
 
   const notes = list as own.Note[];
@@ -257,14 +262,51 @@ ${
           forNow.length || changes.length ? "Until something changes" : "",
           notes.filter((n) => !n.until),
         )
-      : `<div class="blank card"><h2>Nothing yet</h2><p class="dim">Write to Hypha in Slack: “Remember that I only want to hear about checks that fail.”</p></div>`
+      : `<div class="blank card"><h2>Nothing yet</h2><p class="dim">Write to Hypha: “Remember that I only want to hear about checks that fail.”</p></div>`
   }`;
 }
 const PER_PAGE = 20;
-export const counts = (c: Ctx, person: string): Partial<Record<View, number>> | undefined =>
-  c.own && own.on(c, person)
-    ? { routines: own.routines(c, person).filter((r) => !r.paused).length, memory: own.notes(c, person).length }
-    : undefined;
+export const counts = (c: Ctx, person: string): Partial<Record<View, number>> => ({
+  bots: bots.list(c, person).length,
+  ...(c.own &&
+    own.on(c, person) && {
+      routines: own.routines(c, person).filter((r) => !r.paused).length,
+      memory: own.notes(c, person).length,
+    }),
+});
+
+const turning = (view: View, at: number, pages: number) => {
+  const turn = (to: number, label: string) =>
+    `<a class="button" href="/pipeline?view=${view}&amp;page=${to}">${label}</a>`;
+  return pages > 1
+    ? `<div class="row pages">${at > 1 ? turn(at - 1, "← Previous") : ""}<small>${at} of ${pages}</small>${at < pages ? turn(at + 1, "Next →") : ""}</div>`
+    : "";
+};
+function botsPage(c: Ctx, person: string, page: number): string {
+  const all = bots.list(c, person),
+    pages = Math.max(1, Math.ceil(all.length / PER_PAGE)),
+    at = Math.min(page, pages);
+  const link = (label: string, open: string, name: string) => `<a href="${parts.href(open, name)}">${esc(label)}</a>`;
+  const item = (b: bots.Bot) => {
+    const { ok, text, next } = bots.standing(c, b),
+      busy = bots.work(c, b),
+      { name } = b.agent;
+    return `<div class="item plain"><h3>${esc(name)}${b.maker ? ` <span class="tag">${bots.MAKERS[b.maker]}</span>` : ""}</h3>
+<p class="dim">${b.projects.length ? esc(b.projects.join(", ")) : "Any project"}</p><p>${parts.marks(c, person, text)}</p>
+${busy.length ? `<p>Has ${parts.marks(c, person, busy.slice(0, 5).join(", "))}${busy.length > 5 ? ` and ${busy.length - 5} more` : ""}</p>` : ""}
+<div class="does">${next ? link(next[0], next[1], name) : ""}${b.agent.available && (ok || next?.[0] !== "Continue") ? press("Test", "bot-test", name) : ""}${link("Change", "bot-edit", name)}${busy.length ? "" : sure("Remove", "Hypha no longer calls it. Delete its Hypha routine in its own app too, or it comes back.", "bot-remove", name)}</div></div>`;
+  };
+  return `<p class="lead">A bot runs at its maker’s, like Grok Bot or Meta Muse, and takes work from Hypha. Ask one for work by its name, or let a session hand it some.</p>
+${
+  all.length
+    ? `<div class="card items">${all
+        .slice((at - 1) * PER_PAGE, at * PER_PAGE)
+        .map(item)
+        .join("")}</div>`
+    : `<div class="blank card"><h2>No bots yet</h2><p class="dim">Add one, and Hypha leads you through what to tell it.</p></div>`
+}
+${turning("bots", at, pages)}`;
+}
 
 const gone = (what: string) =>
   `This ${what} was removed in the meantime. Here is what you wrote, to add it as a new one.`;
@@ -279,10 +321,17 @@ export function pressed(
   does?: Press | { person: string; save: own.SaveRoutine | own.SaveNote };
   turn?: "on" | "off";
   say?: { id: string; words: string };
+  /** For what takes a press in Slack (slack.ts). */
+  act?: { user: { id: string }; container: { type: string }; actions: { action_id: string; value: string }[] };
   wrong?: Wrong;
 } | null {
   const { do: act = "", id = "" } = sent,
     view: View = act.startsWith("note-") ? "memory" : act.startsWith("routine-") ? "routines" : "talk";
+  if (act === "bot-test" || act === "bot-remove")
+    return {
+      view: "bots",
+      act: { user: { id: person }, container: { type: "view" }, actions: [{ action_id: act, value: id }] },
+    };
   if (act === "own-on") return { view: is(id) ? id : view, turn: "on" };
   if (!c.own || !own.on(c, person)) return { view };
   if (act === "talk-say") {

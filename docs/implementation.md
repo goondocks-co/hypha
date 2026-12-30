@@ -436,7 +436,8 @@ accepted only from the hub's own address.
 *What is going on* has five pages to look at, each with a project picker, and one for each task (`task-page.ts`): all
 of what was asked, what it waits for in full, its result and what happened. There a person answers, approves, declines,
 stops or asks for changes. That goes through the functions that take it from their Home in Slack, with the same rules on who
-may do what and on a question being answered once. Board shows what needs a person, what is queued and what is working. Finished shows the last
+may do what and on a question being answered once. The forms to start work, write to a lead, step away and set up a bot
+are the ones Slack gets from `forms.ts`: `form-page.ts` draws them as HTML and puts what a browser sends as Slack would. Board shows what needs a person, what is queued and what is working. Finished shows the last
 seven days, ten at a time. Both draw from the 500 tasks changed most recently among open and recently
 finished tasks. A task shows its cost, its parts, what holds it back, its thread and the first web address
 in its result. Leads shows each lead's work, workers, tasks and conversations you may see.

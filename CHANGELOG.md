@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+## v0.34.0 — 2026-12-30
+
+[Full notes](docs/releases/v0.34.0.md)
+
+- Start work, write to one of your sessions or hosts, and prepare to step away from the hub's pages, with the forms Slack has.
+- The hub has a **Bots** page: which step of each bot's setup is missing, a test, and adding, changing or removing one.
+- A routine that Hypha makes says its job in your words.
+
 ## v0.33.0 — 2026-12-30
 
 [Full notes](docs/releases/v0.33.0.md)
