@@ -83,6 +83,8 @@ export interface Line {
   words: string;
   /** Written or answered on the hub's page, and so not in Slack. */
   here: boolean;
+  /** Part of the talk. The rest of what is kept is how work went. */
+  said: boolean;
 }
 export interface Talk {
   lines: Line[];
@@ -99,12 +101,16 @@ const asLine = (r: Record<string, SqlStorageValue>): Line => ({
   who: String(r.who),
   words: String(r.words),
   here: /^(answer:)?said:web-/.test(String(r.key)),
+  said: /^(said|answer):/.test(String(r.key)),
 });
+/** One thing that is kept, all of it. */
+export const one = (sql: SqlStorage, id: number): Line[] =>
+  sql.exec("SELECT id, key, at, who, words FROM history WHERE id = ?", id).toArray().map(asLine);
 /** The last of it, or what came before an entry. */
 export function talk(sql: SqlStorage, before = Number.MAX_SAFE_INTEGER): Omit<Talk, "waits"> {
   const rows = sql
     .exec(
-      `SELECT id, key, at, who, substr(words, 1, ${PART}) AS words FROM history WHERE ${TALKED} AND id < ? ORDER BY id DESC LIMIT ?`,
+      `SELECT id, key, at, who, words FROM history WHERE ${TALKED} AND id < ? ORDER BY id DESC LIMIT ?`,
       before,
       SHOWN + 1,
     )

@@ -677,16 +677,21 @@ export class Hub extends DurableObject<Env> {
   private async talk(person: string, q: URLSearchParams): Promise<mine.Said> {
     const words = (q.get("q") ?? "").trim().slice(0, 200),
       at = Number(q.get("before")),
-      before = Number.isSafeInteger(at) && at > 0 ? { before: at } : {};
+      one = Number(q.get("entry")),
+      asked = {
+        words,
+        ...(Number.isSafeInteger(at) && at > 0 && { before: at }),
+        ...(Number.isSafeInteger(one) && one > 0 && { entry: one }),
+      };
     // Just cleared, it starts again, and the first call can still find it stopping.
     for (let i = 0; i < 2; i++)
       try {
-        return { talk: await this.bot(person).talk({ words, ...before }), words, ...before };
+        return { talk: await this.bot(person).talk(asked), ...asked };
       } catch (e) {
         console.error("own talk", String(e));
         await new Promise((r) => setTimeout(r, 300));
       }
-    return { talk: null, words, ...before };
+    return { talk: null, ...asked };
   }
   /** Something pressed on that person's own pages. Done when this returns, so that the page can show it. */
   async fromPage(

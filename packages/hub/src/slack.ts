@@ -370,24 +370,27 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
   }
 }
 
-const unescaped = (s: string) => s.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+/** `exact`: words that someone decides on or decided with, to be shown to the letter. */
+type Told = { at: number; lead: string; body: string; exact?: true };
 /** What happened to a task, for its page on the hub: each line as in the thread, and apart from it what was said. */
-export function told(c: Ctx, t: Task): { at: number; lead: string; body: string }[] {
+export function told(c: Ctx, t: Task): Told[] {
   const marks = (s: string) => s.replace(/(^|\s)\*(T-\d+)\*/g, "$1**$2**");
   return tasks.events(c, t.id).flatMap((e) => {
     const d = e.data as Record<string, any>,
       by = who(c, e.actor),
       at = e.at;
     if (e.type === "created") return [{ at, lead: `Opened by ${by}.`, body: "" }];
-    if (e.type === "answered") return [{ at, lead: `${by} answered:`, body: String(d.text) }];
+    if (e.type === "answered") return [{ at, lead: `${by} answered:`, body: String(d.text), exact: true }];
     if (e.type === "asked")
-      return [{ at, lead: `${by} ${d.approval ? "needs a yes or no" : "asks"}:`, body: String(d.question) }];
+      return [
+        { at, lead: `${by} ${d.approval ? "needs a yes or no" : "asks"}:`, body: String(d.question), exact: true },
+      ];
     const shown = line(c, e, t);
     if (!shown) return [];
     // What an agent wrote stands in blocks of its own under a line that says who did. A result has its own place.
+    // A message in Slack holds only so much of it, so the words come from what was recorded.
     const lead = String((shown.blocks?.[0] as any)?.text?.text ?? shown.text),
-      rest = isTerminal(e.type as Task["state"]) ? "" : shown.text.slice(lead.length).trim(),
-      body = shown.blocks?.[1]?.type === "rich_text" ? unescaped(rest) : rest;
+      body = e.type === "post" || e.type === "message" ? String(d.text) : "";
     return [{ at, lead: marks(body || shown.blocks ? lead : shown.text), body }];
   });
 }

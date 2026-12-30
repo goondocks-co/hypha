@@ -217,11 +217,12 @@ export class Bot extends DurableObject<Env> {
   async write(id: string, words: string, zone?: string): Promise<void> {
     await this.said(words, `web-${id}`, HERE, null, zone);
   }
-  /** What was said, or what of it has these words. */
-  talk(q: { before?: number; words?: string }): memory.Talk {
+  /** What was said, what is kept with these words, or one entry of it. */
+  talk(q: { before?: number; words?: string; entry?: number }): memory.Talk {
     const waits = !!this.sql.exec("SELECT 1 FROM owed WHERE op LIKE 'said:%' LIMIT 1").toArray().length;
-    return q.words
-      ? { lines: memory.search(this.sql, q.words), earlier: false, later: false, waits: false }
+    const found = q.entry ? memory.one(this.sql, q.entry) : q.words && memory.search(this.sql, q.words);
+    return found
+      ? { lines: found, earlier: false, later: false, waits: false }
       : { ...memory.talk(this.sql, q.before), waits };
   }
   /** Keep the memory in order (upkeep.ts). When it fails it is done with the next message. */
