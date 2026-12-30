@@ -193,20 +193,24 @@ describe("a browser", () => {
     expect((await SELF.fetch(`${HUB}/mcp`, { method: "POST", headers, body: "{}" })).status).toBe(401);
     expect((await SELF.fetch(`${HUB}/hook/inbox?agent=x`, { headers })).status).toBe(401);
 
-    // How the hub is set up is shown to nobody else once Slack is connected: not to a stranger, not to a member.
+    // How the hub is set up is shown to nobody else once Slack is connected: not to a stranger, not to a member. For
+    // those who run it, it is one of the pages, with the same menu.
     const bindings = { ...env, SLACK_BOT_TOKEN: "made-up-bot-token" };
     const setup = async (cookie = "") => {
-      const at = new Request(`${HUB}/setup`, { headers: { cookie } });
-      const r = await worker.fetch(at, bindings, createExecutionContext());
-      return [r.status, (await r.text()).includes("request_url")];
+      const ask = (to: string) =>
+        worker.fetch(new Request(`${HUB}${to}`, { headers: { cookie } }), bindings, createExecutionContext());
+      let r = await ask("/setup");
+      if (r.status === 302) r = await ask(r.headers.get("location")!);
+      const html = await r.text();
+      return [r.status, html.includes("request_url"), /view=board.*view=settings/s.test(html)];
     };
-    expect(await setup()).toEqual([200, true]); // nobody could sign in yet
+    expect(await setup()).toEqual([200, true, false]); // nobody could sign in yet
     await env.OAUTH_KV.put("setup:in-use", "yes");
-    expect(await setup()).toEqual([401, false]);
-    const member = await signIn({ workspace: "TPIPE", person: "UOTHER" }, {}, "/pipeline/in?to=setup");
-    expect(member.back.headers.get("location")).toBe("/setup");
-    expect(await setup(member.cookie)).toEqual([403, false]);
-    expect(await setup(s.cookie)).toEqual([200, true]);
+    expect(await setup()).toEqual([401, false, false]);
+    const member = await signIn({ workspace: "TPIPE", person: "UOTHER" }, {}, "/pipeline/in?to=settings");
+    expect(member.back.headers.get("location")).toBe("/pipeline?view=settings");
+    expect(await setup(member.cookie)).toEqual([403, false, false]);
+    expect(await setup(s.cookie)).toEqual([200, true, true]);
     await env.OAUTH_KV.delete("setup:in-use");
 
     // Only the page's own form signs out.

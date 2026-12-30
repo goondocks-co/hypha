@@ -17,7 +17,7 @@ export default {
   },
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
-    // For the build this hub asked for. What became of an update is said to those who run the hub, on /setup.
+    // For the build this hub asked for. What became of an update is said to those who run the hub, on its Settings page.
     const build = req.headers.get("Hypha-Build");
     if (req.method === "GET" && url.pathname === "/updates") {
       const status = build ? await env.LINKS.getByName("updates").updateStatus(build) : { release: RELEASE };
@@ -25,10 +25,13 @@ export default {
     }
     // Its release too: what `hypha-host hub status` and `hub update` read to know what is deployed.
     if (url.pathname === "/health") return Response.json({ ok: true, release: RELEASE });
-    if (req.method === "GET" && url.pathname === "/setup" && !(await inUse(env))) return setup(env, url);
-    if (req.method === "GET" && url.pathname === "/") {
-      if (!hasSlack(env)) return setup(env, url);
-      return new Response(null, { status: 302, headers: { location: "/pipeline", "cache-control": "no-store" } });
+    // The steps to connect Slack until someone uses the hub there. From then on the hub is one site, and its Settings
+    // page says how it is set up.
+    if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/setup")) {
+      const steps = url.pathname === "/" ? !hasSlack(env) : !(await inUse(env));
+      if (steps) return setup(env, url);
+      const location = url.pathname === "/" ? "/pipeline" : "/pipeline?view=settings";
+      return new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } });
     }
 
     const links = env.LINKS.getByName("links");
@@ -113,9 +116,10 @@ export default {
           form.get("channel_id") ?? "",
           team,
           form.get("trigger_id") ?? undefined,
+          url.origin,
         );
         let text = r.pipeline
-          ? `<${url.origin}/pipeline|Open the pipeline>. It asks Slack who you are, shows the work you may see, and only reads.`
+          ? `<${url.origin}/pipeline|Open the hub>. It asks Slack who you are, and shows what you may see and do.`
           : r.text;
         if (r.link) {
           const a = await links.approve(r.link, team, user);

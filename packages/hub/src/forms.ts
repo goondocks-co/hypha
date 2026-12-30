@@ -30,12 +30,23 @@ const button = (label: string, action_id: string, value: string, primary = false
 });
 const option = (text: string, value: string) => ({ text: plain(short(text)), value });
 type Option = ReturnType<typeof option>;
-const select = (action_id: string, options: Option[], initial?: Option, placeholder = "Choose") => ({
+const select = (action_id: string, options: Option[], initial?: Option, placeholder = "Choose", first = 0) => ({
   type: "static_select",
   action_id,
   placeholder: plain(placeholder),
-  // Slack takes a hundred in one list, and a hundred groups of a hundred.
-  ...(options.length > 100 ? { option_groups: grouped(options) } : { options }),
+  // Slack takes a hundred in one list, and a hundred groups of a hundred. `first`: how many stand apart at the top.
+  ...(first && options.length > first
+    ? {
+        option_groups: [
+          { label: plain("Lately"), options: options.slice(0, first) },
+          ...(options.length - first > 100
+            ? grouped(options.slice(first)).slice(0, 99)
+            : [{ label: plain("All others"), options: options.slice(first) }]),
+        ],
+      }
+    : options.length > 100
+      ? { option_groups: grouped(options) }
+      : { options }),
   ...(initial && { initial_option: initial }),
 });
 /** Projects by their owner, or in plain hundreds when there are too many owners. The list can be typed into. */
@@ -185,6 +196,22 @@ const places = (c: Ctx, person: string, typed: string) =>
     .filter((ch) => bothIn(c, person, ch))
     .slice(0, 99);
 
+/** Of these, the ones this person had work or a session in most recently, the latest first. A host carries every folder
+ * it was given, so the few that are in use would be lost among them. */
+function lately(c: Ctx, person: string, all: Option[]): Option[] {
+  const worked = rows(
+    c,
+    "SELECT project, MAX(created_at) AS at FROM tasks WHERE created_by = ? AND project IS NOT NULL GROUP BY project COLLATE NOCASE",
+    `person:${person}`,
+  ).map((r) => ({ project: String(r.project), at: Number(r.at) }));
+  const open = people
+    .agentsOf(c, person)
+    .map((n) => people.agent(c, n))
+    .filter((a) => a?.kind === "session")
+    .map((a) => ({ project: directory.projectOf(a), at: a!.seenAt }));
+  const names = [...worked, ...open].sort((a, b) => b.at - a.at).map((x) => x.project.toLowerCase());
+  return [...new Set(names)].flatMap((p) => all.find((o) => o.value.toLowerCase() === p) ?? []).slice(0, 6);
+}
 /** Projects there is a machine or a session of theirs for, or that a channel of theirs brings. */
 function projects(c: Ctx, person: string, open: string[]): Option[] {
   // Someone else's machine is offered to the channel, not all it carries: `visible` leaves out what is not shared.
@@ -235,6 +262,7 @@ function startForm(c: Ctx, person: string, about: string, now: Record<string, st
       "Start work",
       "There is no project to choose yet. A host with a sign-in of yours brings its projects once `hypha-host` runs there. For everyone in a channel, `/hypha project add owner/name` typed there attaches one.",
     );
+  const recent = lately(c, person, all);
   const here = [option("Only to me", ONLY_ME), ...open.map((ch) => option(`#${channels.named(c, ch)!.name}`, ch))];
   const attached = channels.projects(c, typed);
   const project = all.find((o) => o.value === (now.project ?? (attached.length === 1 ? attached[0] : "")));
@@ -248,7 +276,13 @@ function startForm(c: Ctx, person: string, about: string, now: Record<string, st
     "Start work",
     [
       writing("What do you want done?", source && now.text, lost.join(" ")),
-      input("project", "Project", select("project", all, project, "Choose a project"), "", true),
+      input(
+        "project",
+        "Project",
+        select("project", [...new Set([...recent, ...all])], project, "Choose a project", recent.length),
+        "",
+        true,
+      ),
       // A new block for each project and place, so that a choice which no longer applies is not kept.
       input(
         `who ${project?.value ?? ""} ${place.value}`,
@@ -484,7 +518,7 @@ function team(c: Ctx, person: string, project = ""): View {
             ),
           ]),
       ...(list.length > TEAM_SHOWN
-        ? [context(`and ${list.length - TEAM_SHOWN} more. Choose a project above, or open \`/hypha pipeline\`.`)]
+        ? [context(`and ${list.length - TEAM_SHOWN} more. Choose a project above, or open \`/hypha hub\`.`)]
         : []),
     ],
     { callback_id: "team" },
@@ -495,19 +529,20 @@ export const byName = (a: string, b: string) => a.localeCompare(b, "en", { numer
 
 // ---------- the menu, and a person's sign-ins ----------
 
-/** The three things to begin with, on Home and in the menu. `from` is the channel they were asked for in. */
-export const begin = (from = "") => ({
+/** What to begin with, on Home and in the menu. `from` is the channel it was asked for in, `hub` the hub's address. */
+export const begin = (from = "", hub = "") => ({
   type: "actions",
   elements: [
     button("Start work", "start", from || "home", true),
     button("I’m stepping away…", "away", "home"),
     button(TEAM, "team", "home"),
+    ...(hub ? [{ type: "button", text: plain("Open hub"), action_id: "open", url: `${hub}/pipeline` }] : []),
   ],
 });
 /** What `/hypha` alone opens. `now` is what the command has to say: trouble showing things, and who is here. */
-export const menu = (from: string, now: string): View =>
+export const menu = (from: string, now: string, hub = ""): View =>
   modal("Hypha", [
-    begin(from),
+    begin(from, hub),
     { type: "divider" },
     section(now.length > 2900 ? `${now.slice(0, now.lastIndexOf("\n", 2900))}\n…` : now),
     context("`/hypha help` lists every command."),
@@ -775,7 +810,7 @@ function botForm(c: Ctx, person: string, old: string, now: Partial<Draft>): View
 }
 
 function botMessage(c: Ctx, person: string, b: bots.Bot): View {
-  const hub = String(first(c, "SELECT v FROM meta WHERE k = 'address'")?.v ?? "https://<your hub>");
+  const hub = pipeline.hubAddress(c) || "https://<your hub>";
   const muse = b.maker === "muse",
     more = bots.needsAddress(b);
   return modal(

@@ -44,7 +44,7 @@ The bot can't answer a task's question, approve, stop, merge or release work for
   agreements](docs/using.md#compare-notes) where people can read along and reply.
 - **Run a job in parts.** Ask one lead to [divide the work](docs/using.md#work-in-several-parts). Each
   part can run on a separate branch, wait for another part or start from its commits. Follow the whole job
-  in one Slack thread. Type `/hypha pipeline` for the board, leads, agreements, results and hosts,
+  in one Slack thread. Type `/hypha hub` for the board, leads, agreements, results and hosts,
   and for your own bot's routines and memory.
 - **Find a missing capability.** The tests ran on Linux, but you're signed in to staging
   on your Mac. Your agents can [find a host with browser access](docs/using.md#when-a-step-needs-another-host)

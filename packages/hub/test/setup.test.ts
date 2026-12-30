@@ -73,5 +73,5 @@ it("records only an accepted signed Events challenge, for the address Slack chec
   // The steps stay until someone uses the hub in Slack. Then it is for those who run it, who sign in there.
   expect((await get("/setup", bindings)).status).toBe(200);
   expect((await post('{"type":"event_callback"}', signing)).status).toBe(200);
-  expect((await get("/setup", bindings)).status).toBe(401);
+  expect((await get("/setup", bindings)).headers.get("location")).toBe("/pipeline?view=settings");
 });

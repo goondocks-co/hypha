@@ -227,7 +227,7 @@ export async function check(store: Store, live: Installation, io: Services, dail
   const available = "Hypha " + m.release + " is available. ";
   if (!compatible(m) || !m.rollbackFrom.includes(live.release))
     return finish(j, available + "Review the storage changes before updating the hub manually.");
-  if (!live.automatic) return finish(j, available + "See the hub’s /setup page to enable automatic updates.");
+  if (!live.automatic) return finish(j, available + "See Settings on the hub to enable automatic updates.");
   const a: Attempt = {
     from: live.release,
     release: m.release,

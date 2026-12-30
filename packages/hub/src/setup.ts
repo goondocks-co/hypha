@@ -26,8 +26,9 @@ export async function recordSlackVerification(env: Env, url: URL): Promise<void>
 }
 
 const IN_USE = "setup:in-use";
-/** Someone uses this hub from Slack. From then on `/setup` says how it is set up only to those who run it (pipeline.ts):
- * before that nobody could sign in, and who sets it up still needs the steps. When KV cannot say, it is in use. */
+/** Someone uses this hub from Slack. From then on `/setup` leads to the Settings page, which only those who run it see
+ * (pipeline.ts): before that nobody could sign in, and who sets it up still needs the steps. When KV cannot say, it is
+ * in use. */
 export const inUse = async (env: Env): Promise<boolean> =>
   complete(env) &&
   (await env.OAUTH_KV.get(IN_USE).then(
@@ -77,24 +78,24 @@ const verified = (env: Env, url: URL): Promise<string> =>
   );
 
 /** How this hub is set up, once it is in use: for those who run it. Nothing is changed from here, and no secret is shown. */
-export async function hubPage(
+export async function settings(
   env: Env,
   url: URL,
-  of: { viewer: string; operators: string[]; update: string; model?: string | undefined },
+  of: { operators: string[]; model?: string | undefined },
 ): Promise<string> {
+  const { message } = (await env.LINKS.getByName("updates").updateStatus("")) as { message: string };
   const setting = (what: string, name: string, value: string) =>
     `<tr><td>${what}<br><small><code>${name}</code></small></td><td>${esc(value)}</td></tr>`;
-  const content = `<div class="setup">
-<h1>This hub</h1>
+  return `<style>${SETUP_STYLE}</style><div class="setup">
 <p class="dim"><strong>${esc(url.host)}</strong> runs Hypha ${esc(RELEASE)}.</p>
 <section class="card">
   <h2>Updates</h2>
-  <p>${esc(of.update)}</p>
+  <p>${esc(message)}</p>
   <p>${updateReadiness(env)}</p>
   <details><summary>Set up automatic updates</summary>${UPDATES}</details>
 </section>
 <section class="card">
-  <h2>Settings</h2>
+  <h2>How it is set up</h2>
   <p>To change one, run <code>hypha-host hub set</code> with its name and value on a computer that is signed in to this hub’s Cloudflare account.</p>
   <table><tbody>
   ${[
@@ -119,18 +120,6 @@ export async function hubPage(
   </details>
 </section>
 </div>`;
-  return `<style>${SETUP_STYLE}</style>${frame(
-    header(
-      "Hub",
-      "Setup",
-      `<form class="end" method="post" action="/pipeline/out"><span class="dim">Signed in as <strong>${esc(of.viewer)}</strong></span><button>Sign out</button></form>`,
-    ),
-    menu([
-      { label: "Setup", href: "/setup", current: true },
-      { label: "Pipeline", href: "/pipeline" },
-    ]),
-    content,
-  )}`;
 }
 
 export async function setup(env: Env, url: URL): Promise<Response> {
@@ -180,7 +169,7 @@ export async function setup(env: Env, url: URL): Promise<Response> {
 <section class="card">
   <h2>4. Try it in Slack</h2>
   <p>In a channel, run <code>/invite @Hypha</code>, then send <code>${esc(env.SLASH_COMMAND || "/hypha")}</code> by itself. A menu opens that only you see, with who is connected.</p>
-  <p>Mention <code>@Hypha</code> with a task and look for a task card in Slack to check Events and bot posting. <a href="/pipeline">Open the pipeline</a> and sign in with Slack to check browser sign-in.</p>
+  <p>Mention <code>@Hypha</code> with a task and look for a task card in Slack to check Events and bot posting. <a href="/pipeline">Open the hub</a> and sign in with Slack to check browser sign-in.</p>
 </section>
 <section class="card">
   <h2>5. Keep the hub up to date</h2>
@@ -188,14 +177,7 @@ export async function setup(env: Env, url: URL): Promise<Response> {
   ${UPDATES}
 </section>
 </div>`;
-  const page = frame(
-    header("Hub", "Setup"),
-    menu([
-      { label: "Setup", href: "/setup", current: true },
-      { label: "Pipeline", href: "/pipeline" },
-    ]),
-    content,
-  );
+  const page = frame(header("Hub", "Setup"), menu([{ label: "Setup", href: "/setup", current: true }]), content);
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Set up Slack · Hypha</title><style>${STYLE}${SETUP_STYLE}</style>${page}`,
     {

@@ -9,7 +9,7 @@ export const STYLE = `
 html{background:var(--bg);color:var(--ink);font:15px/1.55 Inter,system-ui,sans-serif;overflow-wrap:anywhere}
 header,.brand,.row,nav,header form{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
 header{gap:1.5rem;padding:15px 0;border-bottom:1px solid var(--line)}
-.brand{font:bold 26px Georgia,serif;gap:.55rem}
+.brand{font:bold 26px Georgia,serif;gap:.55rem;color:inherit;text-decoration:none}
 .brand svg{width:38px;height:38px}
 .context{border-left:1px solid var(--line);padding-left:1.5rem;font-size:1.15rem;font-weight:bold}
 .cap{display:block}th,.cap{font:600 .72rem/1.4 ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
@@ -114,7 +114,7 @@ const logo = `<svg aria-hidden="true" viewBox="0 0 160 160" fill="none">
 </svg>`;
 
 export function header(label: string, title: string, right = ""): string {
-  return `<header><div class="brand">${logo}Hypha</div><div class="context"><span class="cap">${esc(label)}</span>${esc(title)}</div>${right}</header>`;
+  return `<header><a class="brand" href="/">${logo}Hypha</a><div class="context"><span class="cap">${esc(label)}</span>${esc(title)}</div>${right}</header>`;
 }
 
 export interface MenuItem {

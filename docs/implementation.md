@@ -268,7 +268,7 @@ a checkpoint prepared within the last day can still go.
 ### The event log
 
 Every change to a task is a row in an append-only log, never changed afterwards, beside the task's current
-state. Slack's threads are drawn from the log; the Home tab and the pipeline page read the current state and
+state. Slack's threads are drawn from the log; the Home tab and the hub's pages read the current state and
 some of the log. Each task carries W3C Trace Context from the moment it is opened, a task opened under another
 continues its trace, and a host passes a child span to the lead it starts, so what the lead records under it
 can be joined to the task.
@@ -311,7 +311,7 @@ ways to get one:
 
 Every sign-in is listed on the person's Home tab and taken back with `/hypha unlink <label>` (every sign-in
 with that label); with no label, `/hypha unlink` takes back all of them and signs the person's browsers out
-of the pipeline page.
+of the hub's pages.
 
 Nobody takes back another person's sign-ins, with one exception. The deployment's `OPERATORS` setting names
 Slack member IDs; one of them typing `/hypha unlink @person` takes back all of that person's sign-ins (with
@@ -426,7 +426,8 @@ doing, your hosts, and your sign-ins. It never notifies. In a thread, Slack tell
 names them, so the hub names a person when a question is theirs to answer, when work they asked for has ended,
 and when a session answers them in their private thread. It names nobody for anything else.
 
-The **hub's own pages** (`/hypha pipeline` gives the address) come in two groups. *Your Hypha* is the person's own
+The **hub's own pages** (`/hypha hub` gives the address) are one site with one menu.
+`/` leads there, and so does **Open hub** in Slack. *Your Hypha* is the person's own
 agent: Talk shows the conversation and searches its history, and takes a message as Slack does, with the answer kept
 there instead of sent (`bot.ts`); Routines shows what each does, when it is next due and what its last five runs came to; Memory shows what the
 agent keeps in mind and what it changed lately (`mine.ts`). Each can be changed there. A press on a page becomes the
@@ -442,6 +443,9 @@ seven days, ten at a time. Both draw from the 500 tasks changed most recently am
 finished tasks. A task shows its cost, its parts, what holds it back, its thread and the first web address
 in its result. Leads shows each lead's work, workers, tasks and conversations you may see.
 Agreements shows the longest waits first. Hosts shows each machine, its release and the work you may see on it.
+*This hub* is Settings (`setup.ts`), in the menu of those who run the hub. Slack is asked who is an admin when the page
+is opened, and at most once an hour for the menu. A host's settings are on its own page, which only that computer can
+open, so Hosts and Home link to it.
 A browser signs in with Slack for twelve hours, and that sign-in reaches these pages only.
 
 ## Whose host takes whose work
@@ -497,7 +501,7 @@ one and says so in the thread. If a person named the host, the task ends there a
 an owner has said yes, the work moves only to the asker's own hosts, a pool, or the host already approved,
 never to a third person's.
 
-**Who sees a task.** One rule decides who may see a task, and the pipeline page, `get_task`, `/hypha cancel`,
+**Who sees a task.** One rule decides who may see a task, and the hub's pages, `get_task`, `/hypha cancel`,
 `/hypha go` and a stop in the thread all use it: the person whose work it is, the owners of the agents it or
 work under it is now offered to, held by or waiting on for a yes, the people who run a pool it ran on, and
 the people in the channel it was opened in. Personal work has no channel, so only the first three see it.
@@ -536,7 +540,7 @@ harnesses it leads with and what each one's own program says its version is (`ha
 whether it sandboxes its own tasks, and what it cannot do now (`cannotPush`). The hub keeps a card whole and gives it back
 whole in `agents`: a field it does not know is neither refused nor dropped, so a host says something new
 without a release of the hub. The hub reads the few fields it routes by, and shows a host's release beside
-its name in Slack and on the pipeline's Hosts page, marked "older than the hub" or "newer than the hub" when it
+its name in Slack and on the hub's Hosts page, marked "older than the hub" or "newer than the hub" when it
 is. A host newer than the hub is how a hub learns that a release is out without asking anything outside
 itself: the Home of that host's owner, and of each operator, then says so in one line, with the two commands
 that update a hub.
