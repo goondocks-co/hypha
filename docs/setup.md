@@ -59,7 +59,7 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.33.0 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.34.0 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -78,7 +78,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.33.0" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.34.0" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -1005,7 +1005,7 @@ A bot runs at its maker's, outside the host sandbox, even with your laptop close
 connections you give it there, and its maker counts what it spends. Hypha knows how to guide you
 through Grok Bot and [Meta Muse](#meta-muse).
 
-In Slack, open Hypha's **Home** and press **Add a bot** under **Your bots**.
+In Slack, open Hypha's **Home** and press **Add a bot** under **Your bots**. The hub's **Bots** page has the same steps.
 
 1. **Say which bot.** Choose its maker, a name such as `shop-keeper`, and the projects it works in.
    You ask it for work by that name.

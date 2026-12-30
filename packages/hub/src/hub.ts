@@ -13,6 +13,7 @@ import * as mine from "./mine";
 import { slackApi } from "./oauth";
 import * as own from "./own";
 import * as permissions from "./permissions";
+import * as parts from "./page-parts";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
 import * as retention from "./retention";
@@ -618,12 +619,12 @@ export class Hub extends DurableObject<Env> {
     if (q.get("view") === "form") {
       const name = q.get("open") ?? "",
         about = name === "start" ? "" : (q.get("about") ?? "");
-      if (formPage.opens(name)) await this.learnForm(workspace, person, name, about);
+      if (parts.opens(name)) await this.learnForm(workspace, person, name, about);
       return this.formOf(
         person,
         workspace,
         name,
-        formPage.opens(name) ? forms.opens(this.c, person, name, about) : undefined,
+        parts.opens(name) ? forms.opens(this.c, person, name, about) : undefined,
       );
     }
     const view = q.get("view") ?? "",

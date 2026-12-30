@@ -15,9 +15,9 @@ import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as handoffs from "./handoffs";
 import * as leads from "./leads";
-import * as formPage from "./form-page";
 import * as mine from "./mine";
 import * as own from "./own";
+import * as parts from "./page-parts";
 import * as people from "./people";
 import * as pools from "./pools";
 import { RELEASE, older, said } from "./release";
@@ -552,7 +552,7 @@ function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: stri
         .get(h.name)
         ?.map((t) => `${taskNumber(t)} ${ask(t)}`)
         .join("<br>");
-      return `<div class="entry"><div><strong>${esc(h.name)}</strong><small>${esc(h.whose)}</small>${h.write ? `<small><a href="${formPage.href("write", h.write)}">Message</a></small>` : ""}</div><div>${tag(STATES[h.state], h.state === "taking" ? "ok" : h.state === "away" ? "bad" : "warn")}</div>
+      return `<div class="entry"><div><strong>${esc(h.name)}</strong><small>${esc(h.whose)}</small>${h.write ? `<small><a href="${parts.href("write", h.write)}">Message</a></small>` : ""}</div><div>${tag(STATES[h.state], h.state === "taking" ? "ok" : h.state === "away" ? "bad" : "warn")}</div>
 <div data-label="Release">${esc(h.release ?? "Not reported")}${note ? `<small class="warn">${note}</small>` : ""}</div>
 <div data-label="Leads with">${esc(h.harnesses.map(harnessProduct).join(", ") || "—")}${h.browser ? "<small>Can use its owner’s browser</small>" : ""}</div><div data-label="Working on">${work || "<small>None visible</small>"}</div></div>`;
     });
@@ -694,11 +694,11 @@ export function render(
   const does = !own
     ? ""
     : view === "board"
-      ? `<a class="button go" href="${formPage.href("start")}">Start work</a>`
+      ? `<a class="button go" href="${parts.href("start")}">Start work</a>`
       : view === "leads"
-        ? `<a class="button" href="${formPage.href("away")}">I’m stepping away</a>`
+        ? `<a class="button" href="${parts.href("away")}">I’m stepping away</a>`
         : view === "bots"
-          ? `<a class="button go" href="${formPage.href("bot-add")}">Add a bot</a>`
+          ? `<a class="button go" href="${parts.href("bot-add")}">Add a bot</a>`
           : "";
   const page = (body: string) =>
     frame(

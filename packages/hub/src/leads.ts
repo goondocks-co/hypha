@@ -5,7 +5,7 @@ import { esc } from "@hypha/ui";
 import { access, reachable } from "./conversations";
 import { rows, type Ctx } from "./db";
 import * as directory from "./directory";
-import { href } from "./form-page";
+import { href } from "./page-parts";
 import * as people from "./people";
 import { escape } from "./slack-text";
 

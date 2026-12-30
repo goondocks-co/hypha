@@ -4,10 +4,10 @@
 import { esc } from "@hypha/ui";
 import * as bots from "./bots";
 import type { Ctx } from "./db";
-import * as formPage from "./form-page";
 import * as markdown from "./markdown";
 import type { Line, Talk } from "./memory";
 import * as own from "./own";
+import * as parts from "./page-parts";
 
 export const VIEWS = { talk: "Talk", routines: "Routines", memory: "Memory", bots: "Bots" };
 export type View = keyof typeof VIEWS;
@@ -286,15 +286,14 @@ function botsPage(c: Ctx, person: string, page: number): string {
   const all = bots.list(c, person),
     pages = Math.max(1, Math.ceil(all.length / PER_PAGE)),
     at = Math.min(page, pages);
-  const link = (label: string, open: string, name: string) =>
-    `<a href="${formPage.href(open, name)}">${esc(label)}</a>`;
+  const link = (label: string, open: string, name: string) => `<a href="${parts.href(open, name)}">${esc(label)}</a>`;
   const item = (b: bots.Bot) => {
     const { ok, text, next } = bots.standing(c, b),
       busy = bots.work(c, b),
       { name } = b.agent;
     return `<div class="item plain"><h3>${esc(name)}${b.maker ? ` <span class="tag">${bots.MAKERS[b.maker]}</span>` : ""}</h3>
-<p class="dim">${b.projects.length ? esc(b.projects.join(", ")) : "Any project"}</p><p>${formPage.marks(c, person, text)}</p>
-${busy.length ? `<p>Has ${formPage.marks(c, person, busy.slice(0, 5).join(", "))}${busy.length > 5 ? ` and ${busy.length - 5} more` : ""}</p>` : ""}
+<p class="dim">${b.projects.length ? esc(b.projects.join(", ")) : "Any project"}</p><p>${parts.marks(c, person, text)}</p>
+${busy.length ? `<p>Has ${parts.marks(c, person, busy.slice(0, 5).join(", "))}${busy.length > 5 ? ` and ${busy.length - 5} more` : ""}</p>` : ""}
 <div class="does">${next ? link(next[0], next[1], name) : ""}${b.agent.available && (ok || next?.[0] !== "Continue") ? press("Test", "bot-test", name) : ""}${link("Change", "bot-edit", name)}${busy.length ? "" : sure("Remove", "Hypha no longer calls it. Delete its Hypha routine in its own app too, or it comes back.", "bot-remove", name)}</div></div>`;
   };
   return `<p class="lead">A bot runs at its maker’s, like Grok Bot or Meta Muse, and takes work from Hypha. Ask one for work by its name, or let a session hand it some.</p>

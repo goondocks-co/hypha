@@ -107,7 +107,7 @@ Hand to Hypha**. Look under **More message shortcuts** if needed. Slack sends th
 one message even if Hypha hasn't joined the channel. Check the text and destination
 before you submit. [Older apps need a manifest update](setup.md#add-hand-to-hypha).
 
-Prefer a form? Choose **Start work** on Home. Pick a project and decide whether to
+Prefer a form? Choose **Start work** on Home, or on the hub's board. Pick a project and decide whether to
 share the task in a channel or keep it private.
 
 ### Pick a project or host
@@ -215,7 +215,7 @@ decisions. Any reply resumes a paused conversation.
 Your desktop can pick up where your laptop left off. Give yourself a minute
 before closing the lid.
 
-1. Choose **I'm stepping away** on Home. Pick a destination for each session
+1. Choose **I'm stepping away** on Home, or on the hub's **Leads** page. Pick a destination for each session
    you want to move.
 2. Press **Prepare**. This asks those sessions to **commit and push** a checkpoint
    to a separate branch, even if you previously asked them to leave work uncommitted.
