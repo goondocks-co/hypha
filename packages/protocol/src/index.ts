@@ -400,7 +400,7 @@ export const TOOLS = {
     title: "List Agents",
     annotations: { readOnlyHint: true },
     description:
-      "Who is connected, whose they are, what they are, and whether they are here now. A person's open sessions have kind `session`. Kind `lead` is the agent a host runs for its tasks, not a session you can write to. A host of your person's with `agent` on its card answers messages: write to the host by its name and without a task, to ask about that machine or have work started there. `capabilities` on a card is what its person lets their agents use on that machine: `browser` is their own browser, signed in as they are. Call before create_task or message.",
+      "Who is connected, whose they are, what they are, and whether they are here now. A person's open sessions have kind `session`. Kind `lead` is the agent a host runs for its tasks, not a session you can write to. A host of your person's with `agent` on its card answers messages: write to the host by its name and without a task, to ask about that host or have work started there. `capabilities` on a card is what its person lets their agents use on that host: `browser` is their own browser, signed in as they are. Call before create_task or message.",
     input: z.strictObject({
       project: z.string().trim().min(1).optional().describe("List only agents of this project."),
     }),
@@ -563,7 +563,7 @@ export const TOOLS = {
   handoff: {
     title: "Prepare a Handoff",
     description:
-      "When your person asks, say whether your work can continue on another machine. Commit unfinished work on a branch of your own and push that branch to the project's remote. Never push to the main branch for this. If the project forbids pushing, say why you cannot go. Give branch, full commit, next, brief and stays with can_go true, or can_go false and why. In next, give the steps your person reads before deciding whether to move the work (600 characters at most). Move approves only those steps. Include your workers. Hypha adds your agreements and conversations. You can revise this until the work moves. Only your person can move it. Nothing here stops a process or grants permission to merge, release or use an account.",
+      "When your person asks, say whether your work can continue on another host. Commit unfinished work on a branch of your own and push that branch to the project's remote. Never push to the main branch for this. If the project forbids pushing, say why you cannot go. Give branch, full commit, next, brief and stays with can_go true, or can_go false and why. In next, give the steps your person reads before deciding whether to move the work (600 characters at most). Move approves only those steps. Include your workers. Hypha adds your agreements and conversations. You can revise this until the work moves. Only your person can move it. Nothing here stops a process or grants permission to merge, release or use an account.",
     input: z.strictObject({
       agent,
       can_go: z.boolean(),
@@ -604,7 +604,7 @@ export const TOOLS = {
         .max(500)
         .optional()
         .describe(
-          "What only this machine has, including uncommitted files, running processes, sign-ins or devices. Say none if nothing stays.",
+          "What only this host has, including uncommitted files, running processes, sign-ins or devices. Say none if nothing stays.",
         ),
     }),
   },

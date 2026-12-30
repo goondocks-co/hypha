@@ -651,7 +651,7 @@ describe("the Worker's Slack routes", () => {
     expect(token).toMatch(/^T0SLACK\.hyp_/);
     expect(await (await signIn()).json()).toEqual({
       response_type: "ephemeral",
-      text: "That code is not waiting. Codes last ten minutes; start again on the machine.",
+      text: "That code is not waiting. Codes last ten minutes; start again on the host.",
     });
     await expect
       .poll(() => env.HUB.getByName("T0SLACK").call(token.split(".")[1], "get_task", { task_id: "T-1" }))

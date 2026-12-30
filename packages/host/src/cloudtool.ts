@@ -37,7 +37,7 @@ const LATER = "A task is at work there. It is prepared as soon as that has ended
 const USAGE = `hypha-host cloud <what>
 
   install [--name <name>] [--size small|medium|large] [--account <id>]
-                 set up a machine in your Cloudflare account that Hypha turns on when none of yours is;
+                 set up a host in your Cloudflare account that Hypha turns on when none of yours is;
                  again, it goes on with a set-up that stopped
   status         whether it is on, its projects and its sign-ins
   projects [add|remove <owner/name>…]
@@ -52,16 +52,16 @@ const USAGE = `hypha-host cloud <what>
   off            turn it off now, work and all; the next task turns it on again
   remove         take it away, with all that is on it
 
-All of this is on the host's page too, under Cloud machine.`;
+All of this is on the host's page too, under Cloud host.`;
 
 export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask; say: Say }): Promise<number> {
   const { ask, say } = o;
   const [what, ...args] = rest;
   const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   const tell: Tell = (now) => {
-    if ("type" in now) say(`\nSign the machine in as you. In Slack, type:\n\n  ${now.type}\n`);
+    if ("type" in now) say(`\nSign the host in as you. In Slack, type:\n\n  ${now.type}\n`);
     else if ("part" in now) say(`  ${now.part}`);
-    else if (now.step === "deploy") say("\nPutting the machine in your Cloudflare account…");
+    else if (now.step === "deploy") say("\nPutting the host in your Cloudflare account…");
     else if (now.step === "prepare") say("Signed in. Preparing it: the first time takes a few minutes.");
   };
   const w: World = { ...o, tell };
@@ -70,8 +70,7 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
     if (what === "install") return await install();
     if (!what || !["status", "projects", "prepare", "update", "signin", "size", "log", "off", "remove"].includes(what))
       return (say(USAGE), !what || what === "--help" || what === "-h" ? 0 : 2);
-    if (!had)
-      return (say("No cloud machine was set up from this computer. To set one up: hypha-host cloud install"), 1);
+    if (!had) return (say("No cloud host was set up from this computer. To set one up: hypha-host cloud install"), 1);
     return await look(had);
   } catch (e) {
     if (!(e instanceof Stopped)) throw e;
@@ -108,7 +107,7 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
         const given = await signIns(which ? [which] : ["claude", "github"]);
         if (!given) return 1;
         await changeSignIns(w, given);
-        say("Saved. It is used from the machine's next request on.");
+        say("Saved. It is used from the host's next request on.");
         return 0;
       }
       case "size": {
@@ -125,7 +124,7 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
       default:
         say(`This deletes ${r.machine} from Cloudflare with all that is on it: work not pushed yet is lost.`);
         await remove(w, (await ask(`Type its name to go on (${r.machine}): `)) ?? "");
-        say(`${r.machine} is deleted. End its sign-in in Slack too: open Hypha's Home, then your machines.`);
+        say(`${r.machine} is deleted. End its sign-in in Slack too: open Hypha's Home, then your hosts.`);
         return 0;
     }
   }
@@ -153,16 +152,16 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
     if (!account) {
       say("This sign-in reaches more than one Cloudflare account:");
       reach.forEach((a, i) => say(`  ${i + 1}. ${a.name}  ${a.id}`));
-      account = reach[Number(await ask("Which one is the machine for? (number) ")) - 1]?.id;
+      account = reach[Number(await ask("Which one is the host for? (number) ")) - 1]?.id;
     }
     const chosen = reach.find((a) => a.id === account);
     if (!chosen) return (say("That account is not one this sign-in reaches."), 2);
 
-    say(`This sets up a machine named ${machine} in ${chosen.name}.`);
+    say(`This sets up a host named ${machine} in ${chosen.name}.`);
     say(
       `It needs Cloudflare's Workers Paid plan (from $5 a month). It is ${size}: ${SIZES[size].is}, at most about ${SIZES[size].hour} for each hour it is on.`,
     );
-    say("It is on only while it works: Hypha turns it on when a task waits and none of your own machines is on.");
+    say("It is on only while it works: Hypha turns it on when a task waits and none of your own hosts is on.");
     if (!args.includes("--yes") && !YES.test((await ask("Go on? (y/n) ")) ?? "")) return (say("Nothing was done."), 1);
 
     const given = await signIns(["claude", "github"]);

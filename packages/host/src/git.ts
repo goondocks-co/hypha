@@ -738,7 +738,7 @@ async function copy(
     const missing = from.find((b) => !found.includes(b));
     if (missing && !begun)
       throw new GitError(
-        `this task starts from the branch ${missing}, which is neither on the project's remote nor in this machine's checkout. The host that ran that task could not push it to the remote (its page says why), so only that machine can go on from it`,
+        `this task starts from the branch ${missing}, which is neither on the project's remote nor in this host's checkout. The host that ran that task could not push it to the remote (its page says why), so only that host can go on from it`,
       );
     from = found;
   }
@@ -774,7 +774,7 @@ async function copy(
       await git(hostGit, ["update-ref", `refs/heads/${latest}`, kept]);
     if (changes.here && !begun && !(await has(latest)))
       throw new GitError(
-        `the work to be changed is on the branch ${latest}, which its host could not push to the project's remote, and this machine's checkout has no branch of that name`,
+        `the work to be changed is on the branch ${latest}, which its host could not push to the project's remote, and this host's checkout has no branch of that name`,
       );
     // It starts from the latest. Somebody may have added to the branch of the pull request since: then from there.
     // What is no longer on the remote was merged or removed, also when the checkout has an old copy of it.

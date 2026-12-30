@@ -314,11 +314,10 @@ article p{font-size:13.5px;line-height:1.4}
 article summary,.log summary{color:var(--muted);font-size:13px;margin-top:6px}
 footer,.extra{border-top:1px solid var(--line);padding-top:9px;margin-top:9px}
 .more{display:block;text-align:center;padding:6px;font-size:14px}
-.leads .entry{grid-template-columns:1.25fr .85fr 1fr 1.8fr .7fr 1.15fr}
+.leads .entry{grid-template-columns:2.2fr .75fr 1.15fr .95fr .55fr 1fr}
 .agreements .entry{grid-template-columns:95px 1fr 1.2fr 2fr 1.7fr}
 .agreements .terms{white-space:pre-wrap}
 .agreements .party+.party,.agreements .terms+.terms{margin-top:8px}
-.leads .count{margin:3px 0 0}
 .host .entry{grid-template-columns:1.1fr 1fr 1.3fr 1fr 1.5fr}
 .history .entry{grid-template-columns:85px 95px 1fr 140px 55px}
 .pages{justify-content:space-between;margin-top:14px}
@@ -334,7 +333,6 @@ footer,.extra{border-top:1px solid var(--line);padding-top:9px;margin-top:9px}
 @media(max-width:480px){
 nav{display:grid;grid-template-columns:1fr 1fr;overflow:visible}
 .leads .entry>div:nth-child(2){text-align:right}
-.leads .entry .unsaid{display:inline}
 .filters{display:grid;grid-template-columns:1fr 1fr}.filters b{margin-left:auto;white-space:nowrap}
 }
 `;

@@ -167,14 +167,19 @@ describe("Who’s working on what", () => {
     world(async (c) => {
       session(c, "web");
       session(c, "site-lead", "acme/site");
-      session(c, "bens", "acme/app", "U2", { working_on: "Carts & <!here>" });
+      session(c, "bens", "acme/app", "U2", {
+        working_on: "Carts & <!here>",
+        card: { project: "acme/app", harness: "codex", description: "Codex on Bens-Laptop" },
+      });
       session(c, "hidden", "acme/secret", "U2");
       channels.command(c, "U1", "C1", "project", "add acme/app");
       let view = await open(c, "team");
       const text = () => view.blocks.filter((b: any) => b.type === "section").map((b: any) => b.text.text);
-      const names = () => text().map((x: string) => /^\*(.*?)\*/.exec(x)![1]);
+      const names = () => text().map((x: string) => /`(.*?)`/.exec(x)![1]);
       expect(names()).toEqual(["bens", "web", "site-lead"]);
-      expect(text()[0]).toContain("Carts &amp; &lt;!here&gt;");
+      // What it is doing comes first. Which host someone else's runs on is not said.
+      expect(text()[0]).toMatch(/^\*Carts &amp; &lt;!here&gt;\*\nacme\/app · Codex\n/);
+      expect(text()[1]).toContain("acme/app · Claude Code on Laptop");
       const chosen = { state: { values: { team: { "team-project": { selected_option: { value: "acme/site" } } } } } };
       view = await open(c, "team-project", "", chosen);
       expect(names()).toEqual(["site-lead"]);

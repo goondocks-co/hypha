@@ -233,7 +233,7 @@ function startForm(c: Ctx, person: string, about: string, now: Record<string, st
   if (!all.length)
     return note(
       "Start work",
-      "There is no project to choose yet. A machine with a sign-in of yours brings its projects once `hypha-host` runs there. For everyone in a channel, `/hypha project add owner/name` typed there attaches one.",
+      "There is no project to choose yet. A host with a sign-in of yours brings its projects once `hypha-host` runs there. For everyone in a channel, `/hypha project add owner/name` typed there attaches one.",
     );
   const here = [option("Only to me", ONLY_ME), ...open.map((ch) => option(`#${channels.named(c, ch)!.name}`, ch))];
   const attached = channels.projects(c, typed);
@@ -254,9 +254,7 @@ function startForm(c: Ctx, person: string, about: string, now: Record<string, st
         `who ${project?.value ?? ""} ${place.value}`,
         "Who does it",
         select("who", who, who[0]),
-        project
-          ? "A session is offered the work and can say no."
-          : "Choose a project to see its machines and sessions.",
+        project ? "A session is offered the work and can say no." : "Choose a project to see its hosts and sessions.",
       ),
       input("place", "Where it shows", select("place", here, place), "", true),
     ],
@@ -299,7 +297,7 @@ function start(c: Ctx, person: string, view: Shown): Reply {
       source,
     );
   const stands = t.gate
-    ? `waits for a yes from <@${people.agent(c, t.gate)?.owner}>, whose machine \`${t.gate}\` is`
+    ? `waits for a yes from <@${people.agent(c, t.gate)?.owner}>, whose host \`${t.gate}\` is`
     : t.assignee
       ? `is offered to \`${t.assignee}\``
       : "waits to be taken";
@@ -394,7 +392,7 @@ function awayForm(c: Ctx, person: string): View {
   if (!can.length)
     return note(
       AWAY,
-      "None of your machines that is here can take over a session of yours. A machine can when it takes work and has the session’s project.",
+      "None of your hosts that is here can take over a session of yours. A host can when it takes work and has the session’s project.",
     );
   const none = all.filter((s) => !s.hosts.length).map((s) => `*${s.lead.name}*`);
   return modal(
@@ -403,7 +401,7 @@ function awayForm(c: Ctx, person: string): View {
       section("Each session pushes its work and says what comes next. Nothing moves until you press Move."),
       ...can.slice(0, MOST).map(({ lead, address, project, hosts }) => {
         const options = [
-          ...hosts.slice(0, 98).map((h) => option(h.same ? `${h.name} (the same machine)` : h.name, h.name)),
+          ...hosts.slice(0, 98).map((h) => option(h.same ? `${h.name} (the same host)` : h.name, h.name)),
           option("Leave it where it is", STAY),
         ];
         return input(
@@ -416,9 +414,7 @@ function awayForm(c: Ctx, person: string): View {
       ...(can.length > MOST
         ? [context(`and ${can.length - MOST} more. \`/hypha away owner/name\` asks all those in one project.`)]
         : []),
-      ...(none.length
-        ? [context(short(`No machine of yours that is here can take over ${none.join(", ")}.`, 2000))]
-        : []),
+      ...(none.length ? [context(short(`No host of yours that is here can take over ${none.join(", ")}.`, 2000))] : []),
     ],
     { callback_id: "away", submit: plain("Prepare") },
   );
@@ -435,7 +431,7 @@ function away(c: Ctx, person: string, view: Shown): Reply {
     return {
       response_action: "errors",
       errors: {
-        [Object.keys(view.state?.values ?? {})[0] ?? FIELD]: "Choose a machine for at least one session, or cancel.",
+        [Object.keys(view.state?.values ?? {})[0] ?? FIELD]: "Choose a host for at least one session, or cancel.",
       },
     };
   return { response_action: "update", view: note(AWAY, handoffs.ask(c, person, "", picked)) };
@@ -473,7 +469,11 @@ function team(c: Ctx, person: string, project = ""): View {
         .slice(0, TEAM_SHOWN)
         .map((a) =>
           section(
-            `*${a.name}* · ${a.whose === "yours" ? "yours" : `<@${owners.get(a.name)}>`} · ${escape(a.project)}${a.state === "here" ? "" : ` · away, last heard from ${when(a.heard)}`}\n${a.work ? escape(a.work) : "_Has not said what it is doing yet._"}`,
+            leads.inSlack(a, [
+              a.whose === "yours" ? "yours" : `<@${owners.get(a.name)}>`,
+              a.state !== "here" && `away, last heard from ${when(a.heard)}`,
+              a.said && a.work && `said ${when(a.said)}`,
+            ]),
           ),
         ),
       ...(list.length
@@ -933,13 +933,13 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
         "Message a session",
         "That session has ended, or no longer takes messages. Open Home again to see who is here.",
       );
-    const machine = a.kind === "standing" && String(a.card.host ?? a.name);
+    const host = a.kind === "standing" && String(a.card.host ?? a.name);
     return form(
       "write",
       value,
-      machine ? "Message a machine" : "Message a session",
-      machine
-        ? `To *${escape(machine)}*\nIts agent answers what you ask about it, and has work started there. The answer comes in your messages with Hypha.`
+      host ? "Message a host" : "Message a session",
+      host
+        ? `To *${escape(host)}*\nIts agent answers what you ask about it, and has work started there. The answer comes in your messages with Hypha.`
         : `To *${a.name}*${directory.projectOf(a) ? ` · ${escape(directory.projectOf(a))}` : ""}\nThis is a message, not a task. The answer comes in your messages with Hypha.`,
       "Message",
     );

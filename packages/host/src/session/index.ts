@@ -12,7 +12,7 @@
 //   end       the session ends: say so
 //   skill     after the harness loaded a skill: when it is Hypha's, give the session what to do in Hypha
 // and a person, or a command the plugin gives them, calls:
-//   join [--every] [reachable|listed|off]  choose for this project or set the machine default
+//   join [--every] [reachable|listed|off]  choose for this project or set the host default
 //   status [session id] [hub address]   say why a session here is or is not in Hypha
 //   guide [tools]                       print what a session is told of Hypha, which the plugin's skill asks for
 //   headers [project folder]            the sign-in for the harness's connection to the hub's tools
@@ -124,7 +124,7 @@ function refused(a: Answer, what: string, d: SessionDriver): string {
   const words = a.text.replace(/\s+/g, " ").trim().slice(0, 400) || `HTTP ${a.status}`;
   const advice =
     a.status === 401
-      ? ` The person signs this machine in again with ${d.words.link}.`
+      ? ` The person signs this host in again with ${d.words.link}.`
       : a.status === 403
         ? " Another name can be set with HYPHA_AGENT."
         : "";
@@ -161,6 +161,10 @@ function standing(
     : s;
 }
 
+/** What the session says of itself now goes before what was noted of it: a run can be opened by a person later. */
+const nobody = (input: Pick<Input, "headless">, before: place.Entry | null) =>
+  typeof input.headless === "boolean" ? input.headless : !!before?.headless;
+
 function chosen(
   project: string,
   input: Pick<Input, "session" | "headless">,
@@ -173,8 +177,7 @@ function chosen(
   if (env.HYPHA_MODE)
     return { project, lead, mode: place.isMode(env.HYPHA_MODE) ? env.HYPHA_MODE : "off", source: "HYPHA_MODE" };
   if (!choice && mode !== "off") {
-    if (input.headless === true || before?.headless)
-      return { project, lead, mode: "off", source: "unattended run without a project choice" };
+    if (nobody(input, before)) return { project, lead, mode: "off", source: "unattended run without a project choice" };
     // A detached waiter has no rollout. Only a positive identification in a
     // previous hook can stand in for it. An explicit opt-in proves nothing.
     if (
@@ -191,7 +194,7 @@ function chosen(
   }
   if (mode !== "off" && lead !== null)
     return { project, lead, mode: "listed", source: lead ? `launched by ${lead}` : "worker whose launcher is unknown" };
-  return { project, lead, mode, source: choice ? "project choice" : "machine default", fromDefault: !choice };
+  return { project, lead, mode, source: choice ? "project choice" : "host default", fromDefault: !choice };
 }
 
 /**
@@ -234,7 +237,7 @@ async function enter(
   if (isRefusal(a)) return { say: refused(a, "list this session", d) };
   if (!a.given)
     return {
-      say: "Hypha did not say what this session is called, so it is not listed: the hub is older than the hypha-host on this machine. Tell the person once to update the hub.",
+      say: "Hypha did not say what this session is called, so it is not listed: the hub is older than the hypha-host on this computer. Tell the person once to update the hub.",
     };
   const as = place.listedAs(at, s.project, s.mode);
   const entry = {
@@ -479,7 +482,7 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
       // What is not settled yet is worked out again: only an origin that was known before is kept.
       ...(lead !== null && { lead }),
       ...(s.provisional && { provisional: true as const }),
-      ...((input.headless === true || before?.headless) && { headless: true as const }),
+      ...(nobody(input, before) && { headless: true as const }),
     };
     place.record(k, off);
     return off;
@@ -489,7 +492,7 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
     // No record: the hook of the next prompt looks again, and lists the session once the machine is signed in.
     if (!quiet)
       say(
-        `This project takes part in Hypha, but this machine is not signed in. Tell the person to sign it in with ${d.words.link}.`,
+        `This project takes part in Hypha, but this host is not signed in. Tell the person to sign it in with ${d.words.link}.`,
       );
     return null;
   }
@@ -511,7 +514,7 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
         ? `\nTell your person once in one line: Sessions here now take part in Hypha. Your agents can see them. Others can see them only if the project is attached to a Slack channel they belong to. Use hypha-host session join off for this project or hypha-host session join --every off for all projects without a choice.`
         : "") +
       (differs && differs !== at.hub
-        ? ` Tell the person once: the plugin's Hub address is ${differs}, but this machine is signed in to ${at.hub}, so Hypha's tools are not signed in here. Set the plugin's Hub address to ${at.hub}, or sign in to the other hub with ${d.words.link}.`
+        ? ` Tell the person once: the plugin's Hub address is ${differs}, but this host is signed in to ${at.hub}, so Hypha's tools are not signed in here. Set the plugin's Hub address to ${at.hub}, or sign in to the other hub with ${d.words.link}.`
         : "") +
       (news ? "\n\n" + news.text : ""),
   );
@@ -870,16 +873,14 @@ function join(d: SessionDriver | undefined, args: string[], io: Io): number {
     }
     place.choose(every ? null : p.name, want);
     io.out(
-      `Hypha for ${every ? "projects without a choice on this machine" : p.name}: ${want}. Applies to sessions started from now on, in every harness.\n`,
+      `Hypha for ${every ? "projects without a choice on this host" : p.name}: ${want}. Applies to sessions started from now on, in every harness.\n`,
     );
   } else {
-    io.out(
-      `Hypha for ${p.name}: ${place.chosen(p.name) ?? "machine default"}\nMachine default: ${place.defaultMode()}\n`,
-    );
+    io.out(`Hypha for ${p.name}: ${place.chosen(p.name) ?? "host default"}\nHost default: ${place.defaultMode()}\n`);
   }
   if (!place.signIn())
     io.out(
-      `This machine is not signed in to Hypha yet: sign it in with ${d?.words.link ?? "hypha-host link <hub address>"}.\n`,
+      `This host is not signed in to Hypha yet: sign it in with ${d?.words.link ?? "hypha-host link <hub address>"}.\n`,
     );
   return 0;
 }
@@ -913,8 +914,8 @@ async function status(d: SessionDriver, args: string[], io: Io): Promise<number>
       signal: AbortSignal.timeout(6000),
     }).catch(() => null);
   if (!at) {
-    say(`Hub: none, because this machine is not signed in. Sign it in with ${d.words.link}.`);
-    say("Sign-in: none on this machine.");
+    say(`Hub: none, because this host is not signed in. Sign it in with ${d.words.link}.`);
+    say("Sign-in: none on this host.");
   } else {
     const health = await get("/health");
     if (!health) say(`Hub: ${at.hub} (does not answer: check the address and the network)`);
@@ -943,8 +944,8 @@ async function status(d: SessionDriver, args: string[], io: Io): Promise<number>
       !setting
         ? "Connector: the plugin's Hub address was not given here, so it could not be compared with the sign-in's."
         : at && setting !== at.hub
-          ? `Connector: the plugin's Hub address is ${setting}, which is not the hub this machine is signed in to, so Hypha's tools are not given the sign-in. Set the plugin's Hub address to ${at.hub}, or sign in to the other hub.`
-          : `Connector: the plugin's Hub address is ${setting}${at ? ", the hub this machine is signed in to" : ""}`,
+          ? `Connector: the plugin's Hub address is ${setting}, which is not the hub this host is signed in to, so Hypha's tools are not given the sign-in. Set the plugin's Hub address to ${at.hub}, or sign in to the other hub.`
+          : `Connector: the plugin's Hub address is ${setting}${at ? ", the hub this host is signed in to" : ""}`,
     );
   else
     say(
@@ -1061,7 +1062,7 @@ function guideChanged(d: SessionDriver, input: Input): { text: string; told: () 
 
 const USAGE = `hypha-host session <what> --harness <${Object.keys(SESSION_DRIVERS).join("|")}>
 
-  join [--every] [reachable|listed|off]  choose for this project or set the machine default in Hypha
+  join [--every] [reachable|listed|off]  choose for this project or set the host default in Hypha
   status [session id] [hub address]   say why a session here is or is not in Hypha
   guide [tools]                       print what a session is told of Hypha, which the plugin's skill asks for
   hooks                               print the harness's hooks file, as its plugin ships it

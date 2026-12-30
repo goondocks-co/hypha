@@ -53,7 +53,7 @@ const NOT_FORWARDED = new Set([
   "accept-encoding",
 ]);
 const NOT_LISTED = "this host is not on the list of places a task may reach";
-const LEASE_UNCONFIRMED = "the hub cannot be reached and the task may not write outside this machine until it can";
+const LEASE_UNCONFIRMED = "the hub cannot be reached and the task may not write outside this host until it can";
 
 const rulesFor = (hosts: string[]) =>
   hosts.map((a) => {

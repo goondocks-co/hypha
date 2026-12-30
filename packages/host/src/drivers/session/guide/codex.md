@@ -7,7 +7,7 @@ When the user asks to join or change visibility, run this from the user's projec
     hypha-host session join --harness codex reachable
 
 Only set a mode the user explicitly chose. With no mode the command reports both project and
-machine settings. Interactive sessions are reachable by default. For `/hypha:join --every off` or a request to
+host settings. Interactive sessions are reachable by default. For `/hypha:join --every off` or a request to
 change the default for all projects without a choice, use `hypha-host session join --harness codex --every off`
 with the requested mode.
 Your agents can see your sessions.
@@ -24,7 +24,7 @@ Run this from the user's project directory. Add this thread's id after `codex` i
     hypha-host session status --harness codex
 
 Show the user every line as printed: the program and its version, whether the hub answers, whether the
-machine's sign-in is accepted, the project, the mode, the name, and whether an idle session can be woken.
+host's sign-in is accepted, the project, the mode, the name, and whether an idle session can be woken.
 Then say which line explains it and what that line says to do. A session started before a settings change
 has to be started again.
 
@@ -32,7 +32,7 @@ If the shell does not find `hypha-host`, run it from where its installer puts it
 (`%USERPROFILE%\.local\bin\hypha-host.exe` on Windows). If it is not there either, it is not installed,
 and that is why no session here is in Hypha.
 
-If setup is incomplete, direct the user to https://hypha.build/#session. The machine and the Codex
+If setup is incomplete, direct the user to https://hypha.build/#session. The host and the Codex
 MCP server named `hypha` must use the same Slack account and hub. Never read or print the token file.
 
 ## Work in a session
@@ -72,9 +72,9 @@ and unrelated session context out of Slack.
   and `wait_task` to follow the result. Send a reply with `message` in the same task.
 - Use your own tools first: whatever they can do, do here. Only when they have no way to do a step (a page your
   person must be signed in to, say) look in `agents` for one of your person's with it under `capabilities`
-  (`browser`: their own browser). When its machine has an `agent` on its card, `message` the machine by its name
+  (`browser`: their own browser). When its host has an `agent` on its card, `message` the host by its name
   with the step and what you want back: it has it done there and tells you what came of it. When it has none,
-  `create_task` for that machine, which starts a new lead. If its card does not list your project, name one it
+  `create_task` for that host, which starts a new lead. If its card does not list your project, name one it
   does. Asked yourself, say yes only if you can do it now with the tools you have.
 - For work in several parts, lead them from one task: `create_task` with your own name as `assignee`, `claim`
   it, then open each part with it as `parent_id` and a host of the user's as `assignee`. `from: ["T-12"]`

@@ -25,7 +25,10 @@ export const claude: SessionDriver = {
 
   current: (env) => ({
     session: env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID || "",
-    headless: env.CLAUDE_CODE_SESSION_ATTENDED === "0" || /^sdk(?:-|$)/.test(env.CLAUDE_CODE_ENTRYPOINT ?? ""),
+    // A background session has nobody at it when it starts, and is still one its person opens and talks to.
+    headless:
+      (env.CLAUDE_CODE_SESSION_ATTENDED === "0" && !env.CLAUDE_JOB_DIR) ||
+      /^sdk(?:-|$)/.test(env.CLAUDE_CODE_ENTRYPOINT ?? ""),
   }),
 
   read(_event, stdin, env) {

@@ -256,7 +256,7 @@ export function host(d: Deps): Host {
     const why = r.ok
       ? null
       : r.error === "not_yours"
-        ? `This machine is not listed in Hypha: the name ${cfg.name} is already someone else's agent there. Give it another name: set "name" in ${home()}/host.json, then start the host again (hypha-host install, or hypha-host run if you run it yourself).`
+        ? `This computer is not listed in Hypha: the name ${cfg.name} is already someone else's agent there. Give it another name: set "name" in ${home()}/host.json, then start the host again (hypha-host install, or hypha-host run if you run it yourself).`
         : `could not declare: ${r.message}`;
     if (why && why !== unlisted) d.log(why);
     unlisted = why;

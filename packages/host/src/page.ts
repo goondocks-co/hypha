@@ -316,7 +316,7 @@ const nav = menu(
     { label: "Harnesses", href: "#harnesses", path: "M3 4h18v16H3zM6 8l4 4-4 4M12 16h6", count: 0 },
     { label: "Projects", href: "#projects", path: "M2 5h8l2 3h10v12H2z", count: 0 },
     { label: "Sandbox", href: "#sandbox", path: "M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 5-6" },
-    { label: "Cloud machine", href: "#cloud", path: "M6 18h11a4 4 0 0 0 1-7.9 6 6 0 0 0-11.6-1.6A4.8 4.8 0 0 0 6 18z" },
+    { label: "Cloud host", href: "#cloud", path: "M6 18h11a4 4 0 0 0 1-7.9 6 6 0 0 0-11.6-1.6A4.8 4.8 0 0 0 6 18z" },
     { label: "General", href: "#general", path: "M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z" },
   ],
   "Settings",
@@ -334,19 +334,19 @@ const content = `
 <p class="bad" role="alert" id="warn"></p>
 <div id="settings" hidden>
 <section id="overview">
-<div><h1>Overview</h1><p class="dim">What this machine is doing now, and what needs you.</p></div>
+<div><h1>Overview</h1><p class="dim">What this host is doing now, and what needs you.</p></div>
 <div class="card box lift"><div class="facts" id="facts"></div><div id="begun"></div>
 ${toggle("overviewWork", "Take work", "You can also change this in General.")}</div>
 <div class="row" id="attention"><h2>Needs attention</h2><button class="end" id="again">Look again</button><small role="status" id="checking"></small></div><div id="issues"></div>
 </section>
 <section id="harnesses" hidden>
-<div><h1>Harnesses</h1><p class="dim">Choose which coding agents can lead tasks on this machine.</p></div>
+<div><h1>Harnesses</h1><p class="dim">Choose which coding agents can lead tasks on this host.</p></div>
 <div class="card box"><div class="field"><label for="lead">Default harness</label><select id="lead"></select>
 <span class="hint">Leads a task that names no harness. Choose another default before turning this one off.</span></div></div>
 <div id="panels"></div>
 </section>
 <section id="projects" hidden>
-<div><h1>Projects</h1><p class="dim">Where this machine finds your checkouts, and which of them it takes work on.</p></div>
+<div><h1>Projects</h1><p class="dim">Where this host finds your checkouts, and which of them it takes work on.</p></div>
 <div class="card box"><div class="row"><h2>Folders</h2><span class="end dim" id="found"></span></div>
 ${listField("folder", "Add a folder", "/Users/you/code")}
 <p class="hint">A project is a checkout with a remote, in the folder or one level down. Save changes to look again.</p></div>
@@ -371,7 +371,7 @@ ${listField("read", "Add a folder to read", "/Users/you/reference")}</div>
 <p class="hint">A task can already reach its harness's service, this hub and the domain of each secret it is lent.</p>
 ${listField("reach", "Add an allowed domain", "registry.npmjs.org or *.example.com")}</div>
 <div class="card box"><div class="row"><h2>Secrets</h2><small class="end">Saved as you add or remove them</small></div>
-<p class="hint">A sandboxed task holds a placeholder. This machine puts the value on requests to the one domain it is for. Other people's tasks run on keys you add here and are billed to those keys.</p>
+<p class="hint">A sandboxed task holds a placeholder. This host puts the value on requests to the one domain it is for. Other people's tasks run on keys you add here and are billed to those keys.</p>
 <div id="secrets" class="rows"></div>
 <details id="newSecret"><summary>Add a secret</summary>
 <div class="box">
@@ -387,9 +387,9 @@ ${listField("reach", "Add an allowed domain", "registry.npmjs.org or *.example.c
 </section>
 ${CLOUD}
 <section id="general" hidden>
-<div><h1>General</h1><p class="dim">Whether this machine takes work, how much, and how it keeps itself current.</p></div>
+<div><h1>General</h1><p class="dim">Whether this host takes work, how much, and how it keeps itself current.</p></div>
 <div class="card box"><h2>Work</h2>
-${toggle("available", "Take work", "Off, this machine stays listed and is given nothing.")}
+${toggle("available", "Take work", "Off, this host stays listed and is given nothing.")}
 <div class="two"><div class="field"><label for="tasks">Tasks at once</label><input type="number" id="tasks" min="1" max="16">
 <small>A task waiting for an answer gives up its place so another can run.</small></div>
 <div class="field"><label for="days">Days a failed task's branch is kept</label><input type="number" id="days" min="0" max="90">
@@ -397,15 +397,15 @@ ${toggle("available", "Take work", "Off, this machine stays listed and is given 
 <div class="card box"><h2>Claude Code</h2>
 ${toggle("askInSlack", "Ask me in Slack when a session needs my permission", "After 20 seconds, send the tool and its input to me in a direct message. Off, the question stays on this computer.")}</div>
 <div class="card box"><h2>Browser</h2>
-${toggle("browser", "Let agents here use your browser", "For your own work only, through the extension Claude Code or Codex has for Chrome, Brave and Edge, signed in as you are. Your agents on other machines see it and can pass a step here that they cannot do.")}</div>
-<div class="card box"><h2>Messages to this machine</h2>
-${toggle("agent", "Answer them", "One agent on your default harness answers you and your other agents: what this machine can do, what is going on here, and work you want started. It runs only when something arrives. Off when this machine takes no work, is a pool's, or sandboxes your own tasks.")}
+${toggle("browser", "Let agents here use your browser", "For your own work only, through the extension Claude Code or Codex has for Chrome, Brave and Edge, signed in as you are. Your agents on other hosts see it and can pass a step here that they cannot do.")}</div>
+<div class="card box"><h2>Messages to this host</h2>
+${toggle("agent", "Answer them", "One agent on your default harness answers you and your other agents: what this host can do, what is going on here, and work you want started. It runs only when something arrives. Off when this host takes no work, is a pool's, or sandboxes your own tasks.")}
 <div class="field"><label for="agentModel">Its model</label><input type="text" id="agentModel" placeholder="The one your default harness uses" autocomplete="off">
 <small>Its turns are short, so a smaller model does.</small></div></div>
 <div class="card box"><h2>Updates</h2>
 ${toggle("auto", "Keep hypha-host current by itself", "It looks at most once a day and updates when no task is running or waiting. Off, it changes only when you run hypha-host update.")}
 <div class="field"><label for="channel">Releases to follow</label><select id="channel"><option value="stable">Stable</option><option value="beta">Stable, betas and release candidates</option></select></div></div>
-<div class="card box"><h2>Shared machine</h2>
+<div class="card box"><h2>Shared host</h2>
 ${toggle("pool", "This is a pool's host", "Every task, yours included, runs in the sandbox on a key kept here. None uses your sign-in.")}</div>
 </section></div>
 <div id="savebar" class="card row" role="status" hidden><span><b id="said"></b> <span id="changed" class="dim"></span></span>
@@ -675,7 +675,7 @@ function overview() {
     }
   }
   if (!rows.length)
-    rows.push(el("p", "dim", c.available ? "Nothing is running." : "Turn on Take work when this machine is ready."));
+    rows.push(el("p", "dim", c.available ? "Nothing is running." : "Turn on Take work when this host is ready."));
   refresh("begun", rows);
   const issues = [];
   function issue(title, reason, hint = "", page) {
@@ -710,7 +710,7 @@ function overview() {
     );
   }
   issue(
-    "This machine cannot run git",
+    "This host cannot run git",
     state.noGit,
     "It takes no work. Install git or put it on the host's PATH. It checks every minute.",
   );
@@ -721,7 +721,7 @@ function overview() {
   issue("Claude Code plugin is ahead of this program", state.plugin?.state === "ahead" ? state.plugin.line : null);
   issue("A newer program is waiting", state.newer);
   issue(
-    "This machine cannot sandbox tasks",
+    "This host cannot sandbox tasks",
     state.cannotConfine,
     "Only your own tasks outside the sandbox can run here.",
     "Sandbox",
@@ -761,14 +761,14 @@ function overview() {
   );
   const cloud = state.cloud.machine;
   issue(
-    "The cloud machine is not set up to the end",
+    "The cloud host is not set up to the end",
     cloud?.pending && !state.cloud.job && !state.cloud.elsewhere ? "It stopped part-way. Go on with it or take it away." : null,
     "",
     "Cloud",
   );
-  issue("The cloud machine could not be updated", cloud?.behind ? cloud.behind + " It goes on as it was." : null, "", "Cloud");
+  issue("The cloud host could not be updated", cloud?.behind ? cloud.behind + " It goes on as it was." : null, "", "Cloud");
   issue(
-    "The cloud machine's sign-in is ending",
+    "The cloud host's sign-in is ending",
     cloud?.claudeEnds && cloudDays(cloud.claudeEnds) <= 30 ? "Its Claude Code token is good until " + cloud.claudeEnds + "." : null,
     "",
     "Cloud",

@@ -378,7 +378,7 @@ await check(
     await event({ type: "app_home_opened", user: A, tab: "home", channel: `D${A.slice(1)}` });
     await sessionHere();
     const row = await until("the session on A's Home", () =>
-      homeOf(A).find((x) => String(x.text?.text).includes(`*${SESSION}* · ${PROJECT}\nThe sign-in page`)),
+      homeOf(A).find((x) => String(x.text?.text).startsWith(`*The sign-in page*\n${PROJECT}\n\`${SESSION}\``)),
     );
     const answer = await fill(A, row.accessory, "Is it <done>?");
     expect(answer?.response_action === "update", `the form was answered ${JSON.stringify(answer)}`);

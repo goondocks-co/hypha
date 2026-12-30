@@ -80,7 +80,7 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
   if (!url.pathname.startsWith("/hook/")) return null;
   const auth = req.headers.get("authorization");
   const m = auth?.startsWith("Bearer ") && OWN.exec(auth.slice("Bearer ".length));
-  if (!m) return text("Sign this machine in to Hypha first.", 401);
+  if (!m) return text("Sign this host in to Hypha first.", 401);
   // A plugin says which protocol it speaks, as a host does (mcp.ts), so an old one is told to update. One that
   // says nothing is taken as current: the first plugins said nothing.
   const said = Number(req.headers.get(SAID_PROTOCOL) ?? PROTOCOL_VERSION),

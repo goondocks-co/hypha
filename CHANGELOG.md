@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+## v0.31.0 — 2026-12-30
+
+[Full notes](docs/releases/v0.31.0.md)
+
+- Leads are shown by what they are doing, then the harness and host they run on. Their short name comes last. On Home, in "Who's working on what" and on the Leads page.
+- A Claude Code session that runs in the background is listed like any other. It was taken for a run with nobody at it.
+- Hypha says "host" everywhere: in Slack, on the hub, on the host's own page, in the terminal and in the guides.
+
 ## v0.30.2 — 2026-12-29
 
 [Full notes](docs/releases/v0.30.2.md)

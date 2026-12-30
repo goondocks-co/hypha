@@ -1,15 +1,19 @@
 // The Leads page starts with the same directory as peer news. A conversation can be private even
 // when the viewer can see both agents, and the channel for a project can change after it was opened.
+import { harnessProduct } from "@hypha/protocol";
 import { esc } from "@hypha/ui";
 import { access } from "./conversations";
 import { rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as people from "./people";
+import { escape } from "./slack-text";
 
 export const states = { here: "Here", away: "Away", quiet: "Away 24h+" };
 export interface Lead {
   name: string;
   whose: string;
+  /** What it is and where it runs: "Claude Code on studio". The host is only in what its owner is told. */
+  runs: string;
   workers: number;
   project: string;
   state: keyof typeof states;
@@ -19,6 +23,13 @@ export interface Lead {
   handoff?: { text: string; prepared?: number; link?: string };
   talking: { names: string[]; thread: string | null }[];
 }
+
+const runs = ({ description, harness }: Record<string, unknown>) =>
+  String(description || (harness && harnessProduct(String(harness))) || "").slice(0, 80);
+
+/** One lead in Slack: what it is doing, then what it is and where, then its own name and how it stands. */
+export const inSlack = (a: Lead, facts: (string | false | 0 | null | undefined)[]) =>
+  `*${a.work ? escape(a.work) : "Has not said what it is doing yet"}*\n${[a.project, a.runs].filter(Boolean).map(escape).join(" · ")}\n${[`\`${a.name}\``, ...facts].filter(Boolean).join(" · ")}`;
 
 export function roster(
   c: Ctx,
@@ -35,6 +46,7 @@ export function roster(
   const leads = directory.leads(agents).map((a): Lead => ({
     name: a.name,
     whose: people.whose(c, viewer, a.owner),
+    runs: runs(a.card),
     project: directory.projectOf(a),
     state: directory.state(a, c.now()),
     heard: a.seenAt,
@@ -80,6 +92,7 @@ export function roster(
     leads.push({
       name: String(h.task),
       whose: "yours",
+      runs: `Moved to ${h.assignee}`,
       project: String(h.project),
       workers: 0,
       state: h.state === "working" ? "here" : "away",
@@ -142,11 +155,11 @@ export function table(
     const agreements = n
       ? `<small><a href="/pipeline?view=agreements&amp;lead=${encodeURIComponent(a.name)}">${n} open agreement${n === 1 ? "" : "s"}</a></small>`
       : "";
-    const workers = a.workers ? ` <span class="count">${a.workers} worker${a.workers === 1 ? "" : "s"}</span>` : "";
+    const workers = a.workers ? ` · ${a.workers} worker${a.workers === 1 ? "" : "s"}` : "";
     const state = tag(a.state === "here" ? "Here" : "Away", a.state === "here" ? "ok" : "warn");
     const activity = a.work
-      ? `${esc(a.work)}<small>${age(a.said!)}</small>`
-      : '<small class="unsaid">Has not said</small>';
+      ? `<strong>${esc(a.work)}</strong>`
+      : '<span class="dim">Has not said what it is doing yet</span>';
     const h = a.handoff;
     const handoff = h
       ? `<small>${esc(h.text)}${h.prepared ? " Prepared " + age(h.prepared) + "." : ""}${h.link ? ` <a href="${esc(h.link)}" rel="noreferrer">Open handoff</a>` : ""}</small>`
@@ -157,10 +170,11 @@ export function table(
         return t.thread ? `<a href="${esc(t.thread)}" rel="noreferrer">${names}</a>` : names;
       })
       .join("<br>");
-    return `<div class="entry"><div><strong>${esc(a.name)}</strong>${workers}<small>${esc(a.whose === "yours" ? "Yours" : a.whose)}</small>${agreements}</div>
+    const [harness, host] = a.runs.split(/ on (?=\S+$)/);
+    return `<div class="entry"><div>${activity}<small>${esc(a.name)} · ${esc(a.whose === "yours" ? "yours" : a.whose)}${workers}${a.work ? ` · said ${age(a.said!)}` : ""}</small>${handoff}${agreements}</div>
 <div>${state}${a.state === "here" ? "" : `<small>Last seen ${age(a.heard)}</small>`}</div>
-<div data-label="Project">${esc(a.project || "—")}</div><div data-label="Working on">${activity}${handoff}</div>
+<div data-label="Project">${esc(a.project || "—")}</div><div data-label="Runs in">${esc(harness || "—")}${host ? `<small>on ${esc(host)}</small>` : ""}</div>
 <div data-label="Tasks">${work(a.name) || "—"}</div><div data-label="Talking with">${talking || "—"}</div></div>`;
   });
-  return `<div class="card log leads"><div class="entry cap"><div>Lead / Owner</div><div>State</div><div>Project</div><div>Working on</div><div>Tasks</div><div>Talking with</div></div>${entries.join("")}</div>`;
+  return `<div class="card log leads"><div class="entry cap"><div>Working on</div><div>State</div><div>Project</div><div>Runs in</div><div>Tasks</div><div>Talking with</div></div>${entries.join("")}</div>`;
 }

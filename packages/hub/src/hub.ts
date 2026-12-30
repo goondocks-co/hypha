@@ -219,9 +219,9 @@ export class Hub extends DurableObject<Env> {
     return own.work(this.c, person, await this.board(person, this.ctx.id.name ?? ""));
   }
   /** The machine that work on this project goes to, or why there is none. */
-  async machineFor(person: string, project: string, named?: string | null) {
+  async hostFor(person: string, project: string, named?: string | null) {
     if (!this.setUp || !own.on(this.c, person)) return { no: Hub.SIGNED_OUT.message };
-    return own.machineFor(this.c, person, project, named);
+    return own.hostFor(this.c, person, project, named);
   }
   async where(person: string, words: string): Promise<string> {
     return this.setUp && own.on(this.c, person) ? own.where(this.c, person, words) : "";
@@ -516,7 +516,7 @@ export class Hub extends DurableObject<Env> {
     const name = agent.toLowerCase(),
       at = Date.parse(day);
     if (who.taskId || people.agent(this.c, name)?.owner !== who.person)
-      return { ok: false as const, error: "not_yours" as const, message: `\`${name}\` is not a machine of yours.` };
+      return { ok: false as const, error: "not_yours" as const, message: `\`${name}\` is not a host of yours.` };
     if (!/^\d{4}-\d\d-\d\d$/.test(day) || !Number.isFinite(at) || !Number.isInteger(left))
       return {
         ok: false as const,

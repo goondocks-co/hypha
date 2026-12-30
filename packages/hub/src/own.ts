@@ -91,7 +91,7 @@ export function work(c: Ctx, person: string, b: Board) {
   return {
     person: b.viewer,
     note: "This is what your person may see. Work of other people that is not shared with them is not in it, so say 'nothing I can see' of others, never 'nothing'.",
-    machines: b.hosts.map((h) => {
+    hosts: b.hosts.map((h) => {
       const a = people.agent(c, h.name);
       return a?.owner === person
         ? { ...h, yours: true, answers: typeof a.card.agent === "string", load: a.card.load }
@@ -106,7 +106,7 @@ export function work(c: Ctx, person: string, b: Board) {
       .filter((t) => t.stage !== "finished" || finished++ < FINISHED)
       .map((t) => ({
         id: t.id,
-        state: t.stalled ? "stalled: its machine is not heard from" : t.state,
+        state: t.stalled ? "stalled: its host is not heard from" : t.state,
         project: t.project,
         ask: t.ask,
         by: t.by,
@@ -128,21 +128,21 @@ export function work(c: Ctx, person: string, b: Board) {
  * The machine of this person's for new work on a project. The one they named, if it has the project; else the first by
  * the hub's own rule (routing.ts); else one that has it and is away, which the work is held for.
  */
-export function machineFor(
+export function hostFor(
   c: Ctx,
   person: string,
   project: string,
   named?: string | null,
-): { machine: string; away: boolean } | { no: string } {
+): { host: string; away: boolean } | { no: string } {
   const have = people.agents(c).filter((h) => h.kind === "host" && h.owner === person && routing.carries(h, project));
   const ready = routing.candidates(c, { person, channel: null }, project, []).filter((x) => x.rank === 0);
   const best = named
     ? have.find((h) => h.name === named.toLowerCase())
     : (ready[0]?.host ?? have.sort((a, b) => Number(b.available) - Number(a.available) || b.seenAt - a.seenAt)[0]);
-  if (best) return { machine: best.name, away: !ready.some((x) => x.host.name === best.name) };
+  if (best) return { host: best.name, away: !ready.some((x) => x.host.name === best.name) };
   const others = have.map((h) => `\`${h.name}\``).join(", ");
   return {
-    no: `${named ? `\`${named}\` does not have ${project}.` : `No machine of theirs has ${project}.`} ${others ? `These have it: ${others}.` : ""} Nothing was started.`,
+    no: `${named ? `\`${named}\` does not have ${project}.` : `No host of theirs has ${project}.`} ${others ? `These have it: ${others}.` : ""} Nothing was started.`,
   };
 }
 
@@ -165,14 +165,14 @@ export function where(c: Ctx, person: string, words: string): string {
     )
     .slice(0, 3)
     .flatMap((p) => {
-      const to = machineFor(c, person, p);
+      const to = hostFor(c, person, p);
       if ("no" in to) return [];
       const is = to.away
         ? "is away, so the work is held until it is back"
-        : mine.find((h) => h.name === to.machine)?.here
+        : mine.find((h) => h.name === to.host)?.here
           ? "is on"
           : "is asleep and is started for it";
-      return `start_work can have work done on ${p}: \`${to.machine}\` has it and ${is}.`;
+      return `start_work can have work done on ${p}: \`${to.host}\` has it and ${is}.`;
     })
     .join("\n");
 }

@@ -306,7 +306,7 @@ const USAGE = `hypha-host hub <what>
   rollback       go back to the version that was serving before the last deploy
   log            show the hub's log as it is written, until Ctrl-C
   remove [<worker>] [--logout]
-                 delete the hub, its data and what this command keeps on this machine, once its name is given;
+                 delete the hub, its data and what this command keeps on this computer, once its name is given;
                  --logout also signs Wrangler out of Cloudflare`;
 
 /** One deploy, from laying out the folder to hearing the hub say its release. */
@@ -326,7 +326,7 @@ async function deploy(
   if (d.code !== 0 || !got.version) {
     w.say(all(d));
     w.say(
-      "The deploy did not go through. Nothing was changed on this machine; the hub is as it was unless the lines above say otherwise.",
+      "The deploy did not go through. Nothing was changed on this computer; the hub is as it was unless the lines above say otherwise.",
     );
     return null;
   }
@@ -362,7 +362,7 @@ export async function hub(rest: string[], w: World): Promise<number> {
   const had = readRecord(w.recordFile);
   const none = () => (
     w.say(
-      "No hub was installed from this machine. To install one, or take over one already there: hypha-host hub install",
+      "No hub was installed from this computer. To install one, or take over one already there: hypha-host hub install",
     ),
     1
   );
@@ -385,7 +385,7 @@ export async function hub(rest: string[], w: World): Promise<number> {
           : "It did not answer.",
     );
     w.say(
-      `Last deployed from this machine: ${had.release ? `Hypha ${had.release}` : "a version whose release is not known"}, ${had.deployedAt}.`,
+      `Last deployed from this computer: ${had.release ? `Hypha ${had.release}` : "a version whose release is not known"}, ${had.deployedAt}.`,
     );
     // Only what the hub itself says is compared: what this machine wrote down may be of a version since replaced.
     if (!h?.release) w.say(`This program is Hypha ${w.release}.`);
@@ -444,7 +444,7 @@ export async function hub(rest: string[], w: World): Promise<number> {
     if (!args.includes("--force") && older(w, name, live)) return 1;
     if (had && !mine)
       w.say(
-        `This machine installed the hub ${had.name} before. Going on makes ${name} the hub this command works on; ${had.name} stays in Cloudflare as it is.`,
+        `This computer installed the hub ${had.name} before. Going on makes ${name} the hub this command works on; ${had.name} stays in Cloudflare as it is.`,
       );
     w.say(
       at === "absent"
@@ -497,9 +497,9 @@ export async function hub(rest: string[], w: World): Promise<number> {
 
   if (what === "rollback") {
     if (!had) return none();
-    if (!had.previous) return (w.say("No earlier version is known: this machine has deployed this hub once."), 1);
+    if (!had.previous) return (w.say("No earlier version is known: this computer has deployed this hub once."), 1);
     w.say(
-      `${had.name} goes back to version ${had.previous}, the one serving before the last deploy from this machine.`,
+      `${had.name} goes back to version ${had.previous}, the one serving before the last deploy from this computer.`,
     );
     // A version of a Worker holds its settings and secrets beside its code.
     w.say(
@@ -649,7 +649,7 @@ export async function hub(rest: string[], w: World): Promise<number> {
     // A Worker already deleted, by hand or by a run of this that stopped part-way, is gone all the same; any
     // other refusal leaves everything as it is.
     if (gone.code !== 0 && !NO_WORKER.test(all(gone)))
-      return (w.say(all(gone)), w.say("The Worker was not deleted. Nothing was changed on this machine."), 1);
+      return (w.say(all(gone)), w.say("The Worker was not deleted. Nothing was changed on this computer."), 1);
     // Its sign-in storage is a namespace of its own, which deleting a Worker leaves. It is deleted only when it
     // is both the one the Worker was bound to and named for this Worker: a namespace an operator bound by
     // hand, or one that merely has the name, is theirs to delete. Until it is gone this machine keeps what it

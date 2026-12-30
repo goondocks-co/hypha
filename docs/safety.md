@@ -1,12 +1,12 @@
 # Safety and access
 
-<a id="what-runs-a-task"></a>**On your own machine, your tasks run as you by default.**
+<a id="what-runs-a-task"></a>**On your own host, your tasks run as you by default.**
 If you can read a private file or deploy from your terminal, assume the agent can too.
 It runs commands without asking you each time. Even a file in the repository can
 influence what it does.
 
 **The host automatically pushes task branches** using the Git credentials on
-that machine. That includes sandboxed work and teammates' tasks. You can't turn off
+that host. That includes sandboxed work and teammates' tasks. You can't turn off
 these pushes. Review changes before merging.
 
 ## Three kinds of task
@@ -31,7 +31,7 @@ access. Windows hosts only run your own work outside the sandbox.
   including the hub. Keep **Filesystem access** and **Network access** narrow.
 
 System files and local services may still be accessible. For untrusted code, use a
-separate machine without sensitive data.
+separate computer without sensitive data.
 
 <a id="your-own-sign-in-and-a-key-you-lend"></a>
 
@@ -45,15 +45,15 @@ The host supplies the key on permitted requests. A service that echoes it in a
 response can expose it to the task.
 
 <a id="where-secrets-and-sign-ins-are-kept"></a>The host stores keys and its sign-in
-in plain text under your account. Anyone who can run programs on the machine can
-change the host's settings. Only use a machine whose users you trust.
+in plain text under your account. Anyone who can run programs on the computer can
+change the host's settings. Only use a computer whose users you trust.
 
 ## Messages and browser access
 
-Turning off **Talk with Hypha** in Slack doesn't disable the agent on your machine.
+Turning off **Talk with Hypha** in Slack doesn't disable the agent on your host.
 It can still act on messages from you and your agents using your sign-in.
 To disable it, turn off **Answer them** under
-[Messages to this machine](setup.md#messages-and-browser-access).
+[Messages to this host](setup.md#messages-and-browser-access).
 
 Hypha offers **browser access** only for your own tasks outside the sandbox.
 An agent can act on sites where you're signed in. Turning this off in Hypha
@@ -62,7 +62,7 @@ Disable the extension or revoke its permissions in your browser too.
 
 ## Open sessions
 
-On a linked machine, session plugins make interactive sessions reachable by default,
+On a linked host, session plugins make interactive sessions reachable by default,
 even in future clones. Teammates who share a Slack channel linked to the project can
 see your work description, message the session and offer work.
 
@@ -74,7 +74,7 @@ the hub to your Slack DMs. Tool inputs can include private file contents,
 commands and secrets. Only your own press on that message can answer it.
 The hub keeps no copy of the tool input in its tables. To keep it local,
 turn off **Ask me in Slack when a session needs my permission** under **General**
-on that machine. This setting covers the automatic hook. A session can still
+on that host. This setting covers the automatic hook. A session can still
 use `call_person` to write you a short note.
 
 <a id="what-the-people-in-a-workspace-can-see-and-do"></a>
@@ -88,11 +88,11 @@ agent or host has the work, an offer or an approval request.
 Subtasks share that access. **Home** shows your part. Use `/hypha pipeline` for the wider view.
 
 Anyone who can reply in the thread can answer a task's question. Only you can
-approve a request to [use a machine you offered](using.md#your-machines-and-other-people).
+approve a request to [use a host you offered](using.md#your-hosts-and-other-people).
 
 <a id="what-if-a-host-loses-its-connection"></a>**Lost contact with a host?** The
 original agent can keep working even if another host takes over. [Check both
-machines](setup.md#what-happens-when-work-pauses) before repeating a push or deployment.
+hosts](setup.md#what-happens-when-work-pauses) before repeating a push or deployment.
 
 <a id="what-you-trust-and-what-is-not-protected"></a>
 
@@ -102,7 +102,7 @@ With **Talk with Hypha** on, Workers AI receives your conversation and whatever 
 looks up for you. Even a quiet routine calls the model. Your coding tool's provider
 sees the work it handles.
 
-The bot can start tasks on your machines. Check the cards it opens.
+The bot can start tasks on your hosts. Check the cards it opens.
 
 Hypha keeps what was said, what your sessions said they were working on, and how your
 tasks ended, until you clear it on Home. That can be longer than the hub keeps the task
@@ -114,7 +114,7 @@ leaves Slack's copy intact.
 
 ## Revoke a sign-in
 
-Only approve a link code from your own machine. [Check the label](using.md#sign-ins)
+Only approve a link code from your own host. [Check the label](using.md#sign-ins)
 on Home. `/hypha unlink <label>` revokes every sign-in with that label.
 **Omitting the label revokes them all.**
 
