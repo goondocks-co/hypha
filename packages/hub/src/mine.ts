@@ -39,6 +39,7 @@ export const STYLE = `
 .edit textarea{font:inherit;width:100%;padding:.5rem .6rem;border:1px solid var(--edge);border-radius:6px;background:var(--well);color:inherit;resize:vertical}
 .edit input[type=time]{font:inherit;min-height:2.4rem;padding:.4rem .6rem;border:1px solid var(--edge);border-radius:6px;background:var(--well);color:inherit}
 .days{display:flex;flex-wrap:wrap;gap:6px 14px;border:0;padding:0;margin:0}.days legend{font-weight:600;padding:0 0 .3rem}
+.edit .at{display:grid;gap:14px}.edit:has([value=minutes]:checked) .at,.edit:has([value=at]:checked) .every{display:none}
 .runs{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;margin:8px 0 4px;font-size:14px}
 .runs dt{color:var(--muted)}.runs dd{margin:0;white-space:pre-line}
 .alert{border-left:3px solid var(--amber);padding:4px 12px;margin:0 0 14px}
@@ -85,15 +86,19 @@ const area = (id: string, name: string, label: string, value: string, hint: stri
 function routineForm(r: Partial<own.Entry> & { id: string }, isNew: boolean, wrong?: Wrong): string {
   const v = wrong?.sent,
     id = esc(r.id),
-    days = v ? (v.days ?? "").split(",") : (r.days ?? []).map(String);
+    days = v ? (v.days ?? "").split(",") : (r.days ?? []).map(String),
+    every = v ? v.when === "minutes" : r.minutes !== undefined;
+  const when = (value: string, label: string, on: boolean) =>
+    `<label><input type="radio" name="when" value="${value}"${on ? " checked" : ""}> ${label}</label>`;
   return `${wrong ? `<p class="alert">${esc(wrong.words)}</p>` : ""}${form(
     { do: isNew ? "routine-add" : "routine-edit", id: r.id },
     `<div class="field"><label for="t-${id}">Name</label><input type="text" id="t-${id}" name="title" maxlength="${own.TITLE}" value="${esc(v?.title ?? r.title ?? "")}" required></div>
 ${area(`w-${id}`, "what", "What should Hypha do?", v?.what ?? r.what ?? "", "Say when to write to you and when to stay quiet.", 3000, 3)}
-<div class="two"><div class="field"><label for="a-${id}">At a time of day</label><input type="time" id="a-${id}" name="at" value="${esc(v?.at ?? r.at ?? (isNew ? "09:00" : ""))}"></div>
-<div class="field"><label for="m-${id}">Or every so many minutes</label><input type="number" id="m-${id}" name="minutes" min="1" value="${esc(v?.minutes ?? String(r.minutes ?? ""))}"></div></div>
-<fieldset class="days"><legend>Days, with a time of day</legend>${own.weekdays.map((d, i) => `<label><input type="checkbox" name="days" value="${i}"${days.includes(String(i)) ? " checked" : ""}> ${d}</label>`).join("")}</fieldset>
-<p class="hint">No day chosen means every day. The time is on your clock in Slack.</p><div><button class="go">${isNew ? "Add routine" : "Save"}</button></div>`,
+<fieldset class="days"><legend>When?</legend>${when("at", "At a time of day", !every)}${when("minutes", "Again and again", every)}</fieldset>
+<div class="at"><div class="field"><label for="a-${id}">Time of day, on your clock in Slack</label><input type="time" id="a-${id}" name="at" value="${esc(v?.at ?? r.at ?? (isNew ? "09:00" : ""))}"></div>
+<fieldset class="days"><legend>Days</legend>${own.weekdays.map((d, i) => `<label><input type="checkbox" name="days" value="${i}"${days.includes(String(i)) ? " checked" : ""}> ${d}</label>`).join("")}</fieldset><span class="hint">No day chosen means every day.</span></div>
+<div class="every field"><label for="m-${id}">Minutes from one time to the next</label><input type="number" id="m-${id}" name="minutes" min="1" value="${esc(v?.minutes ?? String(r.minutes ?? ""))}"></div>
+<div><button class="go">${isNew ? "Add routine" : "Save"}</button></div>`,
     "edit",
   )}`;
 }
@@ -164,10 +169,12 @@ export function render(c: Ctx, person: string, view: View, page: number, wrong?:
         ? `<p>A model on Cloudflare (${esc(c.own.split("/").pop()!)}) then reads what you write and what you may see in Hypha. It needs Cloudflare’s Workers Paid plan. What was said is kept until you clear it.</p><div class="does">${press("Turn it on", "own-on", view, ' class="go"')}</div>`
         : "<p>This hub has no model set up for it.</p>"
     }</div></div>`;
-  const zone = own.zone(c, person),
+  const known = own.zone(c, person),
+    zone = known ?? "UTC",
     when = (at: number) =>
       new Date(at).toLocaleString("en-US", {
         timeZone: zone,
+        ...(!known && { timeZoneName: "short" }),
         weekday: "short",
         month: "short",
         day: "numeric",
@@ -183,12 +190,14 @@ export function render(c: Ctx, person: string, view: View, page: number, wrong?:
   const of = typed && [...list].find((x) => x.id === typed.sent.id);
   const adds = (label: string, body: string) =>
     `<details class="adds"${typed && !of ? " open" : ""}><summary>${label}</summary><div class="card">${body}</div></details>`;
-  const fresh = typed && !of ? typed : undefined;
+  const fresh = typed && !of ? typed : undefined,
+    again = fresh?.sent.do?.endsWith("-add") ? fresh.sent.id : undefined;
 
   if (view === "routines") {
     const all = list as own.Entry[],
       pages = Math.max(1, Math.ceil(all.length / PER_PAGE)),
-      at = Math.min(page, pages),
+      // A form that comes back is on the page it was sent from.
+      at = of ? Math.floor(all.indexOf(of as own.Entry) / PER_PAGE) + 1 : Math.min(page, pages),
       turn = (to: number, label: string) =>
         `<a class="button" href="/pipeline?view=routines&amp;page=${to}">${label}</a>`;
     const item = (r: own.Entry) => {
@@ -202,7 +211,7 @@ export function render(c: Ctx, person: string, view: View, page: number, wrong?:
 ${r.paused ? "" : press("Run now", "routine-run", r.id)}${sure("Remove", "Remove this routine for good?", "routine-remove", r.id)}</div></div></div>`;
     };
     return `${top}<p class="lead">Ask Hypha for something at a time or again and again, and it makes a routine. You see here what each does and what came of it.</p>
-${adds("Add a routine", routineForm({ id: typed?.sent.id ?? own.routineId() }, true, fresh))}
+${adds("Add a routine", routineForm({ id: again ?? own.routineId() }, true, fresh))}
 ${
   all.length
     ? `<div class="card items">${all
@@ -225,7 +234,7 @@ ${pages > 1 ? `<div class="row pages">${at > 1 ? turn(at - 1, "← Previous") : 
   const changes = own.changes(c, person),
     forNow = notes.filter((n) => n.until);
   return `${top}<p class="lead">What Hypha always keeps in mind for you: when to tell you something, how you like things done, who does what. It keeps this in order by itself, from what you write to it.</p>
-${adds("Add to its memory", noteForm({ id: typed?.sent.id ?? own.noteId(), words: "" }, true, fresh))}
+${adds("Add to its memory", noteForm({ id: again ?? own.noteId(), words: "" }, true, fresh))}
 ${
   changes.length
     ? `<section><h2>Changed by Hypha lately</h2><div class="card items">${changes
@@ -251,6 +260,8 @@ export const counts = (c: Ctx, person: string): Partial<Record<View, number>> | 
     ? { routines: own.routines(c, person).filter((r) => !r.paused).length, memory: own.notes(c, person).length }
     : undefined;
 
+const gone = (what: string) =>
+  `This ${what} was removed in the meantime. Here is what you wrote, to add it as a new one.`;
 /** What was pressed, as Slack would have sent it (hub.ts), or what is wrong with it. */
 type Press = { action: { user: { id: string }; actions: { action_id: string; value: string }[] } };
 export function pressed(
@@ -283,12 +294,14 @@ export function pressed(
     };
   if (act === "routine-add" || act === "routine-edit") {
     const known = own.routines(c, person).some((r) => r.id === id);
-    if (!/^R-\w+$/.test(id) || known !== (act === "routine-edit")) return { view };
+    if (!/^R-\w+$/.test(id) || (known && act === "routine-add")) return { view };
+    if (!known && act === "routine-edit") return { view, wrong: { words: gone("routine"), sent } };
+    const every = sent.when === "minutes";
     const routine = own.routine({
       title: sent.title ?? null,
       what: sent.what?.trim() ?? null,
-      ...(sent.minutes ? { minutes: Number(sent.minutes) } : { at: sent.at ?? null }),
-      days: sent.days && !sent.minutes ? sent.days.split(",").map(Number) : [],
+      ...(every ? { minutes: sent.minutes ? Number(sent.minutes) : null } : { at: sent.at ?? null }),
+      days: sent.days && !every ? sent.days.split(",").map(Number) : [],
     });
     const error = own.problem(routine);
     return error
@@ -298,7 +311,8 @@ export function pressed(
   if (act === "note-add" || act === "note-edit") {
     const list = own.notes(c, person),
       known = list.some((n) => n.id === id);
-    if (!/^[A-Z]-\w+$/i.test(id) || known !== (act === "note-edit")) return { view };
+    if (!/^[A-Z]-\w+$/i.test(id) || (known && act === "note-add")) return { view };
+    if (!known && act === "note-edit") return { view, wrong: { words: gone("memory"), sent } };
     const words = (sent.words ?? "").replace(/\s+/g, " ").trim(),
       error = own.noteProblem(words, list.filter((n) => n.id !== id).length);
     return error

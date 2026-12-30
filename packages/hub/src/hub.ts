@@ -219,6 +219,11 @@ export class Hub extends DurableObject<Env> {
     if (!info.ok) throw new Error(`users.info: ${String(info.error)}`);
     return (info.user as { tz?: string } | undefined)?.tz;
   }
+  /** Have that agent send its lists again, by its person's clock as Slack says it now. */
+  private freshOwn = (person: string) =>
+    this.zone(person)
+      .then((zone) => this.bot(person).publish(zone))
+      .catch((e) => console.error("own lists", String(e)));
   /** What that agent does here, as an agent of its person's. For as long as they have it on. */
   async asOwn(person: string, tool: string, args: unknown): Promise<Result<Record<string, unknown>>> {
     if (!this.setUp || !own.on(this.c, person)) return Hub.SIGNED_OUT;
@@ -620,6 +625,11 @@ export class Hub extends DurableObject<Env> {
         again: live ? 30 : 0,
       };
     }
+    if (mine.is(view) && this.c.own && own.on(this.c, person)) {
+      // Times are shown by their clock, so the first page waits for it.
+      if (!own.zone(this.c, person)) await this.freshOwn(person);
+      else if (view !== "talk") this.ctx.waitUntil(this.freshOwn(person));
+    }
     const talk = view === "talk" && this.c.own && own.on(this.c, person) ? await this.talk(person, q) : undefined;
     return {
       body: pipeline.render(await this.board(person, workspace), q, {
@@ -968,12 +978,7 @@ export class Hub extends DurableObject<Env> {
       this.c.own
     ) {
       const person = String(input.event.event.user);
-      if (own.on(this.c, person))
-        this.ctx.waitUntil(
-          this.zone(person)
-            .then((zone) => this.bot(person).publish(zone))
-            .catch((e) => console.error("own lists", String(e))),
-        );
+      if (own.on(this.c, person)) this.ctx.waitUntil(this.freshOwn(person));
     }
     return this.finish(undefined);
   }

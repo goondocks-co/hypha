@@ -292,8 +292,9 @@ const shown = (c: Ctx, person: string, list: "routines" | "notes" | "changes") =
 export const routines = (c: Ctx, person: string): Entry[] => shown(c, person, "routines");
 export const notes = (c: Ctx, person: string): Note[] => shown(c, person, "notes");
 export const changes = (c: Ctx, person: string): Change[] => shown(c, person, "changes");
-export const zone = (c: Ctx, person: string): string =>
-  String(first(c, "SELECT zone FROM slack_home WHERE person = ?", person)?.zone ?? "UTC");
+/** Their time zone as Slack last said it. Undefined until it has. */
+export const zone = (c: Ctx, person: string): string | undefined =>
+  (first(c, "SELECT zone FROM slack_home WHERE person = ?", person)?.zone as string | null | undefined) ?? undefined;
 
 const ENDED = TERMINAL_STATES.map((s) => `'${s}'`).join(", ");
 /** What was handed to it so far: up to which event, and up to when its person's sessions said something. */

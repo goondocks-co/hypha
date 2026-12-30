@@ -249,7 +249,8 @@ describe("a browser", () => {
 
     // Another site, and nobody.
     const at: [string, string][] = [
-      ["at", ""],
+      ["when", "minutes"],
+      ["at", "09:00"],
       ["minutes", "30"],
     ];
     expect((await press(pat, [...routine, ...at], "https://elsewhere.example")).status).toBe(403);
@@ -267,6 +268,16 @@ describe("a browser", () => {
     expect(added.match(/routine-pause/g)).toHaveLength(1);
     expect(added).toContain("Morning &#60;b&#62;");
     expect(added).toMatch(/Every 30 minutes[^]*Next [^]*Made by you/);
+
+    // What was typed is kept, on its own page of the list and also when its routine is gone. A new one is another one.
+    for (let i = 0; i < 20; i++) await press(pat, [...act("routine-add", `R-n${i}`), ["what", `Look ${i}`], ...at]);
+    const last = await (await press(pat, [...act("routine-edit", "R-n19"), ["what", "Kept"], ["when", "at"]])).text(),
+      lost = await (await press(pat, [...act("routine-edit", "R-gone"), ["what", "Kept"], ...at])).text();
+    expect(last).toMatch(/Give either a time[^]*>Kept<\/textarea>/);
+    expect(last.match(/value="R-n19"/g)?.length).toBeGreaterThan(1);
+    expect(lost).toMatch(/was removed in the meantime[^]*>Kept<\/textarea>/);
+    expect(lost).not.toContain('value="R-gone"');
+    for (let i = 0; i < 20; i++) await press(pat, act("routine-remove", `R-n${i}`));
 
     await press(pat, act("routine-pause", "R-one"));
     expect(await see(pat, "routines")).toContain('aria-checked="false"');

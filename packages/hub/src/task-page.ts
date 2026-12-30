@@ -9,6 +9,7 @@ import * as forms from "./forms";
 import * as handoffs from "./handoffs";
 import * as markdown from "./markdown";
 import type { Sent, Wrong } from "./mine";
+import * as own from "./own";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
 import * as slack from "./slack";
@@ -42,7 +43,7 @@ export function render(c: Ctx, person: string, workspace: string, id: string, wr
     link = (x: Task) => `<a class="id" href="/pipeline?view=task&amp;id=${x.id}">${x.id}</a>`,
     when = (at: number) =>
       new Date(at).toLocaleString("en-US", {
-        timeZone: zoneOf(c, person),
+        timeZone: own.zone(c, person) ?? "UTC",
         month: "short",
         day: "numeric",
         hour: "numeric",
@@ -96,8 +97,6 @@ ${stop}</div>`,
 }
 /** People by name. Nothing else is changed: what someone says yes to is what was asked, to the letter. */
 const named = (c: Ctx, s: string) => s.replace(/<@([A-Z0-9]+)>/g, (_, id) => people.nameOf(c, id));
-const zoneOf = (c: Ctx, person: string) =>
-  String(first(c, "SELECT zone FROM slack_home WHERE person = ?", person)?.zone ?? "UTC");
 
 const OVER = "That question has been answered, or its task has ended.";
 /** Which task something sent from its page is about, or null when it is not from there. */
