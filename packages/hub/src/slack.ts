@@ -1141,9 +1141,9 @@ export function homeView(
       if (address)
         blocks.push(
           page(
-            "Its routines, with what came of each run, and its memory are on the hub's own pages too.",
+            "The hub's own pages have all of this too: the whole talk with a search, what came of each run, and its memory.",
             "Open in browser",
-            `${address}/pipeline?view=routines`,
+            `${address}/pipeline?view=talk`,
           ),
         );
       const list = own.routines(c, person);

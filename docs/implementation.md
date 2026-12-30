@@ -427,8 +427,9 @@ names them, so the hub names a person when a question is theirs to answer, when 
 and when a session answers them in their private thread. It names nobody for anything else.
 
 The **hub's own pages** (`/hypha pipeline` gives the address) come in two groups. *Your Hypha* is the person's own
-agent: Routines shows what each does, when it is next due and what its last five runs came to; Memory shows what the
-agent keeps in mind and what it changed lately (`mine.ts`). Both can be changed there. A press on a page becomes the
+agent: Talk shows the conversation and searches its history, and takes a message as Slack does, with the answer kept
+there instead of sent (`bot.ts`); Routines shows what each does, when it is next due and what its last five runs came to; Memory shows what the
+agent keeps in mind and what it changed lately (`mine.ts`). Each can be changed there. A press on a page becomes the
 same call as a press in Slack, so there is one way to do each thing. The pages have no script: every button is a form,
 accepted only from the hub's own address.
 

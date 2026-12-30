@@ -87,6 +87,10 @@ Hypha looks through what you said to each other, what your agents wrote to it, w
 your sessions said they were working on and how your tasks ended. It keeps these for
 longer than the hub keeps a task.
 
+The hub's **Talk** page (`/hypha pipeline`) shows the whole conversation and searches it.
+You can write to Hypha there as well. It is the same conversation as in Slack, and what
+you write on the page is answered on the page.
+
 On Home, **Clear what was said** empties the conversation and that history. Its memory
 and your routines stay. **Turn off** clears everything. Work in progress continues and Slack
 keeps its own messages.

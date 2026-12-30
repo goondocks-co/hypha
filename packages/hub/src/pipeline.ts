@@ -7,7 +7,7 @@
 //
 // A person sees a task when it is theirs to see: they opened it, it runs on a host of theirs or a pool they
 // run, or it was opened in a channel that Slack says they are in. A browser gets to the page by signing in
-// with Slack; what that yields reads these pages and changes only that person's own routines and memory.
+// with Slack; what that yields reads these pages and speaks only to that person's own agent.
 import { harnessProduct, ICON, isTerminal, type Actor, type Task, type TerminalState } from "@hypha/protocol";
 import { esc, frame, header, menu, notice, STYLE } from "@hypha/ui";
 import * as agreements from "./agreements";
