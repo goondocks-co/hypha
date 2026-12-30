@@ -15,6 +15,7 @@ import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as handoffs from "./handoffs";
 import * as leads from "./leads";
+import * as formPage from "./form-page";
 import * as mine from "./mine";
 import * as own from "./own";
 import * as people from "./people";
@@ -172,6 +173,8 @@ export interface Board {
     projects: string[];
     harnesses: string[];
     browser: boolean;
+    /** Where its owner writes to the agent that answers for it. */
+    write?: string;
   }[];
 }
 
@@ -199,6 +202,10 @@ export const threadLink = (workspace: string) => (channel: string, ts: string) =
 export function board(c: Ctx, viewer: string, workspace: string): Board {
   const agents = directory.visible(c, viewer);
   const thread = threadLink(workspace);
+  const answering = (h: people.Agent) => {
+    const by = directory.answers(c, h);
+    return by?.available ? { write: directory.address(c, by.name)! } : {};
+  };
   const all = inView(c),
     byId = new Map(all.map((t) => [t.id, t]));
   const used = usage.sum(usage.used(c), (u) => u.taskId);
@@ -290,6 +297,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
     hosts: agents
       .filter((a) => a.kind === "host")
       .map((h) => ({
+        ...(h.owner === viewer && answering(h)),
         name: h.name,
         whose: pools.of(c, h.name) ? `pool ${pools.of(c, h.name)}` : people.nameOf(c, h.owner),
         release: said(h.card),
@@ -544,7 +552,7 @@ function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: stri
         .get(h.name)
         ?.map((t) => `${taskNumber(t)} ${ask(t)}`)
         .join("<br>");
-      return `<div class="entry"><div><strong>${esc(h.name)}</strong><small>${esc(h.whose)}</small></div><div>${tag(STATES[h.state], h.state === "taking" ? "ok" : h.state === "away" ? "bad" : "warn")}</div>
+      return `<div class="entry"><div><strong>${esc(h.name)}</strong><small>${esc(h.whose)}</small>${h.write ? `<small><a href="${formPage.href("write", h.write)}">Message</a></small>` : ""}</div><div>${tag(STATES[h.state], h.state === "taking" ? "ok" : h.state === "away" ? "bad" : "warn")}</div>
 <div data-label="Release">${esc(h.release ?? "Not reported")}${note ? `<small class="warn">${note}</small>` : ""}</div>
 <div data-label="Leads with">${esc(h.harnesses.map(harnessProduct).join(", ") || "—")}${h.browser ? "<small>Can use its owner’s browser</small>" : ""}</div><div data-label="Working on">${work || "<small>None visible</small>"}</div></div>`;
     });
@@ -662,6 +670,7 @@ export function render(
             item("talk", undefined, "M4 5h16v11H9l-5 4z", "Your Hypha"),
             item("routines", own.counts?.routines, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2"),
             item("memory", own.counts?.memory, "M6 3h12v18l-6-4-6 4z"),
+            item("bots", own.counts?.bots, "M5 8h14v11H5z M12 8V4 M9 13v1 M15 13v1"),
           ]
         : []),
       item("board", open.length, "M3 4h18v16H3z M9 4v16M15 4v16", own && "What is going on"),
@@ -681,7 +690,22 @@ export function render(
     projects.length && !personal
       ? `<details class="picker"><summary aria-label="Project, ${selected}">${selected}</summary><div class="choices">${["", ...projects].map((p) => `<a href="${esc(address(view, filter, 1, p))}"${current(p === project)}>${esc(p || "All projects")}</a>`).join("")}</div></details>`
       : "";
-  const page = (body: string) => frame(top, nav, `<div class="top"><h1>${VIEWS[view]}</h1>${picker}</div>${body}`);
+  // What Slack's Home has a button for, where it belongs.
+  const does = !own
+    ? ""
+    : view === "board"
+      ? `<a class="button go" href="${formPage.href("start")}">Start work</a>`
+      : view === "leads"
+        ? `<a class="button" href="${formPage.href("away")}">I’m stepping away</a>`
+        : view === "bots"
+          ? `<a class="button go" href="${formPage.href("bot-add")}">Add a bot</a>`
+          : "";
+  const page = (body: string) =>
+    frame(
+      top,
+      nav,
+      `<div class="top"><h1>${VIEWS[view]}</h1>${does || picker ? `<div class="row">${does}${picker}</div>` : ""}</div>${body}`,
+    );
   if (own?.title) return frame(top, nav, `<div class="top"><h1>${esc(own.title)}</h1></div>${own.body}`);
   if (personal) return page(own?.body ?? "");
   if (view === "agreements") {
@@ -833,7 +857,8 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     for (const [k, v] of await req.formData()) if (typeof v === "string") sent[k] = k in sent ? `${sent[k]},${v}` : v;
     const r = m ? await env.HUB.getByName(m[1]!).fromPage(m[1]!, m[2]!, sent) : null;
     if (!r) return signInPage(401);
-    if (r.page) return new Response(doc("Hypha pipeline", r.page.body, 0, PAGE), { status: 400, headers: HEADERS });
+    if (r.page)
+      return new Response(doc("Hypha pipeline", r.page.body, 0, PAGE), { status: r.ok ? 200 : 400, headers: HEADERS });
     // Loading the page again must not do it again.
     return new Response(null, {
       status: 303,

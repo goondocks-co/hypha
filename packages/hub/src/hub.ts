@@ -6,6 +6,7 @@ import { isAdmin, type Read } from "./channels";
 import { RELEASE } from "./release";
 import { first, migrate, type Ctx } from "./db";
 import * as directory from "./directory";
+import * as formPage from "./form-page";
 import * as forms from "./forms";
 import { peers } from "./peers";
 import * as mine from "./mine";
@@ -614,6 +615,17 @@ export class Hub extends DurableObject<Env> {
     q: URLSearchParams,
     wrong?: mine.Wrong,
   ): Promise<pipeline.Page> {
+    if (q.get("view") === "form") {
+      const name = q.get("open") ?? "",
+        about = name === "start" ? "" : (q.get("about") ?? "");
+      if (formPage.opens(name)) await this.learnForm(workspace, person, name, about);
+      return this.formOf(
+        person,
+        workspace,
+        name,
+        formPage.opens(name) ? forms.opens(this.c, person, name, about) : undefined,
+      );
+    }
     const view = q.get("view") ?? "",
       id = view === "task" ? (q.get("id") ?? "").toUpperCase() : undefined;
     if (id !== undefined) {
@@ -637,7 +649,24 @@ export class Hub extends DurableObject<Env> {
         body: mine.is(view) ? mine.render(this.c, person, view, Number(q.get("page")) || 1, wrong, talk) : undefined,
       }),
       // What someone types is not loaded away.
-      again: !mine.is(view) ? 30 : talk?.talk?.waits && !talk.before ? 3 : 0,
+      again: !mine.is(view) || view === "bots" ? 30 : talk?.talk?.waits && !talk.before ? 3 : 0,
+    };
+  }
+  /** One of the forms that Slack opens too (forms.ts), as a page. */
+  private async formOf(
+    person: string,
+    workspace: string,
+    name: string,
+    view: formPage.View | undefined,
+    o?: Parameters<typeof formPage.render>[4],
+  ): Promise<pipeline.Page> {
+    const named = view && JSON.parse(slack.renamed(JSON.stringify(view), this.env.SLASH_COMMAND));
+    return {
+      body: pipeline.render(await this.board(person, workspace), new URLSearchParams({ view: "form" }), {
+        counts: mine.counts(this.c, person),
+        ...formPage.render(this.c, person, name, named, o),
+      }),
+      again: 0,
     };
   }
   /** Whether someone sees a task can depend on who is in its channel. */
@@ -664,7 +693,7 @@ export class Hub extends DurableObject<Env> {
     workspace: string,
     secret: string,
     sent: mine.Sent,
-  ): Promise<{ view?: string; page?: pipeline.Page } | null> {
+  ): Promise<{ view?: string; page?: pipeline.Page; ok?: true } | null> {
     const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
     if (!person) return null;
     const task = taskPage.about(sent);
@@ -679,6 +708,20 @@ export class Hub extends DurableObject<Env> {
         ? { page: await this.page(person, workspace, new URLSearchParams({ view: "task", id: task }), { words, sent }) }
         : { view: `task&id=${encodeURIComponent(task)}` };
     }
+    const form = formPage.read(sent);
+    if (form) {
+      const { name, pick, at } = form;
+      await this.learnForm(workspace, person, pick ?? at.callback_id!, at.private_metadata, at);
+      const now = formPage.again(this.c, person, at);
+      if (pick) return { page: await this.formOf(person, workspace, name, now, { at }), ok: true };
+      const wrong = formPage.stray(now, at);
+      const reply = wrong
+        ? ({ response_action: "errors", errors: wrong } as const)
+        : await this.slackForm(person, at, workspace);
+      if (reply?.response_action === "errors")
+        return { page: await this.formOf(person, workspace, name, now, { at, wrong: reply.errors }) };
+      return reply ? { page: await this.formOf(person, workspace, name, reply.view), ok: true } : { view: "board" };
+    }
     const r = mine.pressed(this.c, person, sent);
     if (!r) return { view: "routines" };
     const again = async (wrong: mine.Wrong) => ({
@@ -686,6 +729,13 @@ export class Hub extends DurableObject<Env> {
     });
     if (r.wrong) return again(r.wrong);
     try {
+      if (r.act) {
+        const { act } = r;
+        this.ctx.storage.transactionSync(() => {
+          people.sawPerson(this.c, person);
+          slack.onAction(this.c, act);
+        });
+      }
       if (r.does) await this.toOwn(r.does, `web:${crypto.randomUUID()}`);
       if (r.say) await this.bot(person).write(r.say.id, r.say.words, await this.zone(person).catch(() => undefined));
       if (r.turn && this.c.own) {

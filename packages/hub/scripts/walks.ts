@@ -226,7 +226,7 @@ await check("One piece on another machine: a session opens it there, and is woke
 });
 
 await check(
-  "Answer a question: the task waits, and finishes with the answer pressed in its thread, or typed on its page",
+  "Answer a question: the task waits, and finishes with the answer pressed in its thread, or on the hub's own page, where it can be started too",
   async () => {
     const k = await mention(A, here, "Play colour");
     const asked = await until("the question", () =>
@@ -238,11 +238,13 @@ await check(
     );
     await ends(k);
     expect(onRemote(branchOf(k.id), "colour.txt") === "Blue", "the answer is not in its work");
-    // The same on the hub's own page, by someone who may see it.
-    const two = await mention(A, here, "Play colour"),
-      [page, stranger] = await Promise.all([browser(A), browser(UNLISTED)]);
+    // The same on the hub's own pages alone, by someone who may see it.
+    const [page, stranger] = await Promise.all([browser(A), browser(UNLISTED)]);
+    const made = await page.send("form&open=start", { text: "Play colour", project: PROJECT }),
+      id = made.match(/>(T-\d+)<\/a>/)?.[1] ?? "";
+    expect(id, "the page did not start the work");
     const shown = await until("the question on its page", async () => {
-      const html = await page.see(`task&id=${two.id}`);
+      const html = await page.see(`task&id=${id}`);
       return html.includes(">Blue</button>") && html;
     });
     const typed = {
@@ -251,12 +253,12 @@ await check(
       once: crypto.randomUUID(),
       text: "Make it Red, please.",
     };
-    expect(!(await stranger.see(`task&id=${two.id}`)).includes("colour"), "someone else sees the task");
+    expect(!(await stranger.see(`task&id=${id}`)).includes("colour"), "someone else sees the task");
     expect((await stranger.press(typed)) === 400, "someone else may answer it");
     expect((await page.press(typed)) === 303, "the page did not take the answer");
-    await ends(two);
-    expect(onRemote(branchOf(two.id), "colour.txt") === "Red", "the typed answer is not in its work");
-    expect((await page.see(`task&id=${two.id}`)).includes("answered:"), "its page does not tell what happened");
+    await until(`${id} to end`, async () => (await page.see(`task&id=${id}`)).includes(">done<"), 40_000);
+    expect(onRemote(branchOf(id), "colour.txt") === "Red", "the typed answer is not in its work");
+    expect((await page.see(`task&id=${id}`)).includes("answered:"), "its page does not tell what happened");
     const late = { do: "task-press", press: "choose-0", about: `${typed.about} 0` };
     expect((await page.press(late)) === 400, "a question can be answered twice");
   },

@@ -2,9 +2,10 @@
 // when the viewer can see both agents, and the channel for a project can change after it was opened.
 import { harnessProduct } from "@hypha/protocol";
 import { esc } from "@hypha/ui";
-import { access } from "./conversations";
+import { access, reachable } from "./conversations";
 import { rows, type Ctx } from "./db";
 import * as directory from "./directory";
+import { href } from "./form-page";
 import * as people from "./people";
 import { escape } from "./slack-text";
 
@@ -22,6 +23,8 @@ export interface Lead {
   said: number | null;
   handoff?: { text: string; prepared?: number; link?: string };
   talking: { names: string[]; thread: string | null }[];
+  /** Where its owner writes to it, when it takes messages. */
+  write?: string;
 }
 
 const runs = ({ description, harness }: Record<string, unknown>) =>
@@ -54,6 +57,7 @@ export function roster(
     said: a.said_at ?? null,
     workers: workers.get(a.name) ?? 0,
     talking: [],
+    ...(a.owner === viewer && reachable(a) && { write: directory.address(c, a.name)! }),
   }));
   // A browser can read the card's status. Only a press in the owner's Slack DM moves work.
   const outstanding = rows(
@@ -171,7 +175,7 @@ export function table(
       })
       .join("<br>");
     const [harness, host] = a.runs.split(/ on (?=\S+$)/);
-    return `<div class="entry"><div>${activity}<small>${esc(a.name)} · ${esc(a.whose === "yours" ? "yours" : a.whose)}${workers}${a.work ? ` · said ${age(a.said!)}` : ""}</small>${handoff}${agreements}</div>
+    return `<div class="entry"><div>${activity}<small>${esc(a.name)} · ${esc(a.whose === "yours" ? "yours" : a.whose)}${workers}${a.work ? ` · said ${age(a.said!)}` : ""}</small>${handoff}${agreements}${a.write ? `<small><a href="${href("write", a.write)}">Message</a></small>` : ""}</div>
 <div>${state}${a.state === "here" ? "" : `<small>Last seen ${age(a.heard)}</small>`}</div>
 <div data-label="Project">${esc(a.project || "—")}</div><div data-label="Runs in">${esc(harness || "—")}${host ? `<small>on ${esc(host)}</small>` : ""}</div>
 <div data-label="Tasks">${work(a.name) || "—"}</div><div data-label="Talking with">${talking || "—"}</div></div>`;
