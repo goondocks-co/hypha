@@ -535,7 +535,7 @@ await check(
     await press("own-clear");
     await say("What did I say?", /^0 before/);
     expect(!/ended:/.test(await say("What do you know of greet?", /"said"/)), "work is not forgotten");
-    await say("What do you keep in mind?", /^Notes: N-\w+ \([\d-]+\): Answer in one line\.$/);
+    await say("What do you keep in mind?", /^Memory: N-\w+ \([\d-]+\): Answer in one line\.$/);
     const noted = await opens("change note", async () => click(A, await button("note-edit"), "view"));
     await interact(A, {
       type: "view_submission",
@@ -543,7 +543,12 @@ await check(
     });
     await until("the changed note", () => JSON.stringify(homeOf(A)).includes("Answer in two lines."));
     await press("note-remove");
-    await until("no note", () => !buttons(homeOf(A)).some((x) => x.action_id === "note-edit"));
+    await until("no memory", () => !buttons(homeOf(A)).some((x) => x.action_id === "note-edit"));
+    // One that is over goes by itself. Home says so, and it can be had back.
+    await say("Remember until 2026-01-02: Nora is away.", /^Kept as N-/);
+    await click(A, await button("note-undo"), "view");
+    await button("note-edit");
+    await until("nothing to undo", () => !buttons(homeOf(A)).some((x) => x.action_id === "note-undo"));
     await press("routine-remove");
     await until(
       "one routine left",

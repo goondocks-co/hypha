@@ -303,6 +303,8 @@ const MIGRATIONS: string[] = [
     name TEXT PRIMARY KEY, maker TEXT, projects TEXT, every INTEGER, added_at INTEGER NOT NULL DEFAULT 0, test TEXT
   );
   ALTER TABLE slack_home ADD COLUMN bot_page INTEGER NOT NULL DEFAULT 0;`,
+  // What the upkeep of that memory changed lately, as Home shows it (upkeep.ts).
+  `ALTER TABLE slack_home ADD COLUMN changes TEXT;`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

@@ -51,7 +51,7 @@ export function turn(c: Ctx, person: string, to: "on" | "off"): void {
       person,
     );
     c.sql.exec(
-      "UPDATE slack_home SET routines = NULL, routine_page = 0, notes = NULL, note_page = 0, told_event = (SELECT COALESCE(MAX(id), 0) FROM events), told_at = ? WHERE person = ?",
+      "UPDATE slack_home SET routines = NULL, routine_page = 0, notes = NULL, note_page = 0, changes = NULL, told_event = (SELECT COALESCE(MAX(id), 0) FROM events), told_at = ? WHERE person = ?",
       c.now(),
       person,
     );
@@ -232,7 +232,17 @@ export function problem(r: Routine): [string, string] | undefined {
 }
 
 /** What it keeps in mind for its person: a line that goes to the model with every message. */
-export type Note = { id: string; words: string; at: number };
+export type Note = {
+  id: string;
+  words: string;
+  at: number;
+  /** When it is over: a day, as 2026-11-09, or what has to happen. */
+  until?: string;
+  /** Its person wrote it so on Home, or brought it back: only they, or something new they say, can change the words. */
+  yours?: true;
+};
+/** What its upkeep did to it (upkeep.ts). Without `now`, it ended. */
+export type Change = { id: number; at: number; was: Note[]; now: Note | null; why: string };
 export type SaveNote = { action: "note"; id: string; words: string };
 export const noteId = () => `N-${crypto.randomUUID().slice(0, 8)}`;
 export const NOTE_LENGTH = 300;
@@ -242,14 +252,15 @@ export const noteProblem = (words: string, others: number): string | undefined =
   !words || words.length > NOTE_LENGTH
     ? `Write one line of up to ${NOTE_LENGTH} characters.`
     : others >= MOST_NOTES
-      ? `There are ${MOST_NOTES} notes, and no room for another. Remove one, or put two together.`
+      ? `There are ${MOST_NOTES} memories, and no room for another. Remove one, or put two together.`
       : undefined;
 
 /** The last lists sent by this person's agent. Home and its forms never have to call it. */
-const shown = (c: Ctx, person: string, list: "routines" | "notes") =>
+const shown = (c: Ctx, person: string, list: "routines" | "notes" | "changes") =>
   JSON.parse(String(first(c, `SELECT ${list} FROM slack_home WHERE person = ?`, person)?.[list] ?? "[]"));
 export const routines = (c: Ctx, person: string): Entry[] => shown(c, person, "routines");
 export const notes = (c: Ctx, person: string): Note[] => shown(c, person, "notes");
+export const changes = (c: Ctx, person: string): Change[] => shown(c, person, "changes");
 
 const ENDED = TERMINAL_STATES.map((s) => `'${s}'`).join(", ");
 /** What was handed to it so far: up to which event, and up to when its person's sessions said something. */

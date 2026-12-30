@@ -184,13 +184,13 @@ export class Hub extends DurableObject<Env> {
       this.telling = false;
     }
   }
-  async showOwn(person: string, routines: own.Entry[], notes: own.Note[]): Promise<void> {
+  async showOwn(person: string, routines: own.Entry[], notes: own.Note[], changes: own.Change[]): Promise<void> {
     if (!this.setUp || !own.on(this.c, person)) return;
-    const saved = [JSON.stringify(routines), JSON.stringify(notes)] as const;
+    const saved = [JSON.stringify(routines), JSON.stringify(notes), JSON.stringify(changes)] as const;
     if (
       this.c.sql
         .exec(
-          "UPDATE slack_home SET routines = ?, notes = ? WHERE person = ? AND (routines IS NOT ? OR notes IS NOT ?) RETURNING person",
+          "UPDATE slack_home SET routines = ?, notes = ?, changes = ? WHERE person = ? AND (routines IS NOT ? OR notes IS NOT ? OR changes IS NOT ?) RETURNING person",
           ...saved,
           person,
           ...saved,
@@ -237,7 +237,8 @@ export class Hub extends DurableObject<Env> {
     if ("save" in input) {
       const { person, save } = input;
       if (save.action === "note") {
-        if (this.c.own && own.on(this.c, person)) await this.bot(person).changeNote(save.id, save.words);
+        if (this.c.own && own.on(this.c, person))
+          await this.bot(person).changeNote(save.id, save.words, undefined, true);
         return;
       }
       const zone = save.routine.at ? await this.zone(person) : undefined;
@@ -267,6 +268,8 @@ export class Hub extends DurableObject<Env> {
     }
     if (user && action === "note-remove" && this.c.own && own.on(this.c, user))
       await this.bot(user).changeNote(input.action.actions?.[0]?.value ?? "", null);
+    if (user && action === "note-undo" && this.c.own && own.on(this.c, user))
+      await this.bot(user).undoChange(Number(input.action.actions?.[0]?.value));
     if (user && (action === "own-off" || action === "own-clear") && own.on(this.c, user)) {
       if (action === "own-clear") own.clear(this.c, user);
       await this.bot(user).clear(action === "own-clear");

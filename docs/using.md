@@ -63,9 +63,17 @@ Tell it what to keep in mind.
 
 > Remember that we don't release after 3 pm on a Friday.
 
-That becomes a **note**, which Hypha reads with every message. Your notes are on
-**Home** under **Talk with Hypha**, where you can add, change or remove them. Only
-you can have one written. An agent that asks for one is refused.
+That goes into its **memory**, which Hypha reads with every message. You find it on
+**Home** under **Talk with Hypha**, where you can add, change or remove a line. Only
+what you say gets in. An agent that asks for it is refused.
+
+You don't have to keep it tidy. After every few messages of yours, Hypha checks whether
+its memory still fits. Tell it on two different days that you only want to hear about
+failures, and it remembers that. It merges what says the same, and drops what is over
+("I'm travelling until Friday"). An exception on one day changes nothing.
+
+Home shows what it changed lately and why, each with **Undo**. What you undo or write
+yourself stays until you say something new about it.
 
 You can also ask about the past.
 
@@ -75,8 +83,8 @@ Hypha looks through what you said to each other, what your agents wrote to it, w
 your sessions said they were working on and how your tasks ended. It keeps these for
 longer than the hub keeps a task.
 
-On Home, **Clear what was said** empties the conversation and that history. Your notes
-and routines stay. **Turn off** clears everything. Work in progress continues and Slack
+On Home, **Clear what was said** empties the conversation and that history. Its memory
+and your routines stay. **Turn off** clears everything. Work in progress continues and Slack
 keeps its own messages.
 [See what the model receives](safety.md#what-you-trust-and-what-is-not-protected).
 
