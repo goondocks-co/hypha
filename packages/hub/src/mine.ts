@@ -65,6 +65,7 @@ del{color:var(--muted)}
 .task .answers{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.task .answers form{margin:0}
 article .button{display:inline-block;margin:7px 0 3px}
 .task .write{margin:14px 0 0}
+.exact{white-space:pre-wrap}
 .told{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;margin:0;font-size:14px}.told dt{color:var(--muted);white-space:nowrap}.told dd{margin:0}
 @media(max-width:600px){.told{grid-template-columns:minmax(0,1fr);gap:2px}.told dd{margin-bottom:10px}}
 `;
@@ -110,10 +111,10 @@ const noteForm = (n: { id: string; words: string }, isNew: boolean, wrong?: Wron
   )}`;
 
 /** The talk as it was read, with what was asked of it. */
-export type Said = { talk: Talk | null; words: string; before?: number };
+export type Said = { talk: Talk | null; words: string; before?: number; entry?: number };
 const LONGEST = 8000;
 function talkPage(said: Said | undefined, zone: string, wrong?: Wrong): string {
-  const { talk = null, words = "", before } = said ?? {};
+  const { talk = null, words = "", before, entry } = said ?? {};
   const alert = wrong ? `<p class="alert">${esc(wrong.words)}</p>` : "";
   const day = (at: number) =>
       new Date(at).toLocaleDateString("en-US", { timeZone: zone, weekday: "long", month: "long", day: "numeric" }),
@@ -123,13 +124,18 @@ function talkPage(said: Said | undefined, zone: string, wrong?: Wrong): string {
   if (!talk)
     return `${alert || '<p class="alert">Hypha did not answer just now.</p>'}<p><a class="button" href="/pipeline?view=talk">Try again</a></p>`;
   const from = (l: Line) => (l.who === "your person" ? "You" : l.who === "you" ? "Hypha" : l.who);
-  if (words)
-    return `${find}<h2>${talk.lines.length ? `Found for “${esc(words)}”` : `Nothing with “${esc(words)}”`}</h2>${
+  const heading = entry
+    ? "All of it"
+    : talk.lines.length
+      ? `Found for “${esc(words)}”`
+      : `Nothing with “${esc(words)}”`;
+  if (words || entry)
+    return `${find}<h2>${heading}</h2>${
       talk.lines.length
         ? `<div class="card items">${talk.lines
             .map(
               (l) =>
-                `<div class="item plain"><div class="said"><div>${markdown.html(l.words)}</div></div><p class="dim">${esc(from(l))} · ${day(l.at)}, ${time(l.at)} · <a href="/pipeline?view=talk&amp;before=${l.id + 12}">Show it in the talk</a></p></div>`,
+                `<div class="item plain"><div class="said"><div>${markdown.html(l.words)}</div></div><p class="dim">${esc(from(l))} · ${day(l.at)}, ${time(l.at)} ${l.said ? ` · <a href="/pipeline?view=talk&amp;before=${l.id + 12}">Show it in the talk</a>` : entry ? "" : ` · <a href="/pipeline?view=talk&amp;entry=${l.id}">Show all of it</a>`}</p></div>`,
             )
             .join("")}</div>`
         : ""

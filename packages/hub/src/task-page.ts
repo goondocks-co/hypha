@@ -40,6 +40,8 @@ export function render(c: Ctx, person: string, workspace: string, id: string, wr
   const t = tasks.get(c, id);
   if (!t || !pipeline.sees(c, person, t)) return NONE;
   const prose = (s: string) => `<div class="prose">${markdown.html(named(c, s))}</div>`,
+    // What someone says yes to is shown to the letter: a mark in it can be part of a command.
+    exact = (s: string) => `<div class="prose exact">${esc(named(c, s))}</div>`,
     link = (x: Task) => `<a class="id" href="/pipeline?view=task&amp;id=${x.id}">${x.id}</a>`,
     when = (at: number) =>
       new Date(at).toLocaleString("en-US", {
@@ -68,14 +70,15 @@ export function render(c: Ctx, person: string, workspace: string, id: string, wr
   const yesNo = `<div class="answers">${press("Approve", "approve", about, "go")}${press("Decline", "decline", about, "danger")}</div>`;
   const question = !asks
     ? ""
-    : `<section class="card asks"><h2>${t.state === "auth-required" ? "Waiting for a yes or no" : "Waiting for an answer"}</h2>${prose(t.question ?? "")}${
+    : `<section class="card asks"><h2>${t.state === "auth-required" ? "Waiting for a yes or no" : "Waiting for an answer"}</h2>${exact(t.question ?? "")}${
         t.gate && owner !== person
           ? `<p class="dim">Only ${esc(owner ? people.nameOf(c, owner) : "the host’s owner")} can decide this.</p>`
           : t.state === "auth-required"
             ? yesNo
             : `${choices.length ? `<div class="answers">${choices.map((x, i) => press(x, `choose-${i}`, `${about} ${i}`)).join("")}</div>` : ""}${write("task-answer", about, choices.length ? "Or answer in your own words" : "Your answer", "Answer", wrong)}`
       }</section>`;
-  const now = tasks.current(c, t.id) ?? t;
+  // Changes are asked for in the thread, whichever task of it this is. A part has none of its own.
+  const now = t.parentId ? t : (tasks.current(c, t.contextId) ?? t);
   const changing =
     now.id === t.id ? "" : `<p>Changes to this are in ${link(now)}: ${esc(slack.stateWords(c, now))}.</p>`;
   const stop =
@@ -88,10 +91,10 @@ export function render(c: Ctx, person: string, workspace: string, id: string, wr
     live: !isTerminal(t.state) && !asks,
     body: `<div class="task"><p>${pipeline.tag(slack.stateWords(c, t), t.state === "completed" ? "ok" : t.state === "failed" ? "bad" : asks ? "warn" : "")} ${facts.join(" · ")}</p>
 ${wrong ? `<p class="alert">${esc(wrong.words)}</p>` : ""}${question}
-<section class="card"><h2>Asked</h2>${prose(t.checkpoint ? handoffs.about(c, t) : t.ask)}</section>
-${t.result ? `<section class="card"><h2>Result</h2>${prose(t.result)}${changing}${now.id === t.id && changes.changeable(t) ? write("task-change", t.id, "Ask for changes to this", "Ask", wrong) : ""}</section>` : ""}
+<section class="card"><h2>Asked</h2>${(t.state === "auth-required" ? exact : prose)(t.checkpoint ? handoffs.about(c, t) : t.ask)}</section>
+${t.result !== null ? `<section class="card"><h2>Result</h2>${t.result ? prose(t.result) : '<p class="dim">It ended without words.</p>'}${changing}${now.id === t.id && changes.changeable(t) ? write("task-change", t.id, "Ask for changes to this", "Ask", wrong) : ""}</section>` : ""}
 ${parts.length ? `<section class="card"><h2>Parts</h2>${parts.map((p) => `<p>${link(p)} ${pipeline.tag(slack.stateWords(c, p))} ${esc(named(c, handoffs.about(c, p)).slice(0, 200))}</p>`).join("")}</section>` : ""}
-<section class="card"><h2>What happened</h2><dl class="told">${told.map((x) => `<dt>${when(x.at)}</dt><dd>${prose(x.lead)}${x.body ? prose(x.body) : ""}</dd>`).join("")}</dl></section>
+<section class="card"><h2>What happened</h2><dl class="told">${told.map((x) => `<dt>${when(x.at)}</dt><dd>${prose(x.lead)}${x.body ? (x.exact ? exact : prose)(x.body) : ""}</dd>`).join("")}</dl></section>
 ${stop}</div>`,
   };
 }

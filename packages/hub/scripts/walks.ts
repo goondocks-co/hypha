@@ -245,6 +245,7 @@ await check(
       const html = await page.see(`task&id=${two.id}`);
       return html.includes(">Blue</button>") && html;
     });
+    expect(shown.includes("Red or *blue*?"), "the page does not show the question to the letter");
     const typed = {
       do: "task-answer",
       about: shown.match(/name="about" value="(T-\d+ \d+)"/)![1]!,
