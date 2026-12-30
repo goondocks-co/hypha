@@ -433,13 +433,15 @@ agent keeps in mind and what it changed lately (`mine.ts`). Each can be changed 
 same call as a press in Slack, so there is one way to do each thing. The pages have no script: every button is a form,
 accepted only from the hub's own address.
 
-*What is going on* has five read-only pages, each with a project picker. Board shows what needs a person, what is queued and what is working. Finished shows the last
+*What is going on* has five pages to look at, each with a project picker, and one for each task (`task-page.ts`): all
+of what was asked, what it waits for in full, its result and what happened. There a person answers, approves, declines,
+stops or asks for changes. That goes through the functions that take it from their Home in Slack, with the same rules on who
+may do what and on a question being answered once. Board shows what needs a person, what is queued and what is working. Finished shows the last
 seven days, ten at a time. Both draw from the 500 tasks changed most recently among open and recently
 finished tasks. A task shows its cost, its parts, what holds it back, its thread and the first web address
 in its result. Leads shows each lead's work, workers, tasks and conversations you may see.
 Agreements shows the longest waits first. Hosts shows each machine, its release and the work you may see on it.
-A browser signs in with Slack for twelve hours, and that sign-in reaches these pages only. People act on a task in
-its thread.
+A browser signs in with Slack for twelve hours, and that sign-in reaches these pages only.
 
 ## Whose host takes whose work
 

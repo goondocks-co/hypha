@@ -146,7 +146,9 @@ receipt."
 
 ### Where's my task?
 
-Type `/hypha pipeline` to open the board. **Finished** shows the last seven days.
+Type `/hypha pipeline` to open the board. **Finished** shows the last seven days. Open a
+task's number for its own page: what was asked, its result, and what happened. You can
+answer, approve or stop it there, as in its thread.
 
 - **Waiting to be taken?** Check **Queued** and **Hosts**. The host might be
   busy or offline. If there's no host listed, [check the project, approvals and pool budget](setup.md#the-card-says-waiting-to-be-taken).
