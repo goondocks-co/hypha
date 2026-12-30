@@ -78,12 +78,12 @@ const own = model((last, role, talk) => {
   if (pause) return ["pause_routine", { id: pause[1] }];
   if (last.includes("Check each weekday"))
     return ["add_routine", { what: "Check my tasks.", at: "08:30", minutes: 0, days: [1, 2, 3, 4, 5] }];
-  const note = last.match(/Remember: (.+)/);
-  if (note) return ["remember", { note: note[1] }];
+  const note = last.match(/Remember(?: until ([\d-]+))?: (.+)/);
+  if (note) return ["remember", { note: note[2], until: note[1] ?? null }];
   const find = last.match(/What do you know of (\w+)/);
   if (find) return ["recall", { words: find[1] }];
   if (last.includes("keep in mind"))
-    return `Notes: ${JSON.stringify(talk).match(/N-\w+ \([\d-]+\): [^\\"]+/g) ?? "none"}`;
+    return `Memory: ${JSON.stringify(talk).match(/N-\w+ \([\d-]+\): [^\\"]+/g) ?? "none"}`;
   if (last.includes("What did I say")) return `${talk.filter((m) => m.role === "user").length - 1} before this.`;
   return ["see_work", {}];
 });

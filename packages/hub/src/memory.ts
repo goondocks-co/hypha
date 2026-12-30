@@ -1,12 +1,12 @@
 // What Hypha's own agent (bot.ts) keeps for its person beyond the talk, in that person's own object.
 //
-// Notes: a few lines that go to the model with every message. Its person says what is in them, sees them on Home and
-// changes them there. History: everything that was said, and what the hub says has ended, as it was said. It is written
+// Notes, which people know as its memory: a few lines that go to the model with every message. Its person says what is in
+// them, sees them on Home and changes them there; between that they are kept in order by themselves (upkeep.ts). History: everything that was said, and what the hub says has ended, as it was said. It is written
 // without a model, because a model that picks what to keep loses the rest, and it is searched when a question needs it.
 import type { Note } from "./own";
 
-export const TABLES = `
-  CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, words TEXT NOT NULL, at INTEGER NOT NULL);
+const TABLES = `
+  CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, words TEXT NOT NULL, at INTEGER NOT NULL, until TEXT);
   CREATE TABLE IF NOT EXISTS history (
     id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, at INTEGER NOT NULL, who TEXT NOT NULL, words TEXT NOT NULL
   );
@@ -14,6 +14,13 @@ export const TABLES = `
   CREATE VIRTUAL TABLE IF NOT EXISTS history_words
     USING fts5(words, content = 'history', content_rowid = 'id', tokenize = 'porter unicode61');
 `;
+
+/** The tables, also where an earlier release made them. */
+export function open(sql: SqlStorage): void {
+  sql.exec(TABLES);
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('notes') WHERE name = 'until'").toArray().length)
+    sql.exec("ALTER TABLE notes ADD COLUMN until TEXT");
+}
 
 /** The key says what it is, so that the same thing told twice is kept once. */
 export interface Said {
@@ -42,12 +49,17 @@ export function keep(sql: SqlStorage, said: Said[]): void {
 
 export const notes = (sql: SqlStorage): Note[] =>
   sql
-    .exec("SELECT id, words, at FROM notes ORDER BY at, rowid")
+    .exec("SELECT id, words, at, until FROM notes ORDER BY at, rowid")
     .toArray()
-    .map((r) => ({ id: String(r.id), words: String(r.words), at: Number(r.at) }));
+    .map((r) => ({
+      id: String(r.id),
+      words: String(r.words),
+      at: Number(r.at),
+      ...(r.until && { until: String(r.until) }),
+    }));
 
 /** When this day begins on a clock in this zone. */
-function begins(day: string, zone: string, later = 0): number {
+export function begins(day: string, zone: string, later = 0): number {
   const utc = Date.parse(`${day}T00:00:00Z`) + later * 86_400_000;
   if (!Number.isFinite(utc)) throw new Error(`Not a day: ${day}`);
   let at = utc;

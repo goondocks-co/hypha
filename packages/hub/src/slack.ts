@@ -903,13 +903,14 @@ export function reachedAt(c: Ctx, address: string): void {
 }
 const HOME_LIST = 15;
 const PER_PAGE = 3;
+const LISTS = { routine: "routines", note: "memories", bot: "bots" };
 /** Which of a list a Home shows, and the buttons to the rest. */
-function pageOf(count: number, asked: number, of: "routine" | "note" | "bot") {
+function pageOf(count: number, asked: number, of: keyof typeof LISTS) {
   const start = Math.min(asked, Math.max(0, Math.ceil(count / PER_PAGE) - 1)) * PER_PAGE,
     end = Math.min(start + PER_PAGE, count);
   const turning = [
-    ...(start ? [press(`Previous ${of}s`, `${of}-back`, String(start / PER_PAGE - 1))] : []),
-    ...(end < count ? [press(`Next ${of}s`, `${of}-next`, String(end / PER_PAGE))] : []),
+    ...(start ? [press(`Previous ${LISTS[of]}`, `${of}-back`, String(start / PER_PAGE - 1))] : []),
+    ...(end < count ? [press(`Next ${LISTS[of]}`, `${of}-next`, String(end / PER_PAGE))] : []),
   ];
   return { start, end, turning };
 }
@@ -1130,7 +1131,7 @@ export function homeView(
                 ...press("Clear what was said", "own-clear", "own"),
                 ...sure(
                   "Clear what was said?",
-                  "Hypha forgets your conversation and what it knows of past work. Your notes and routines stay, and so do the messages in Slack.",
+                  "Hypha forgets your conversation and what it knows of past work. Its memory of how you want things and your routines stay, and so do the messages in Slack.",
                   "Clear it",
                   "Keep it",
                 ),
@@ -1139,7 +1140,7 @@ export function homeView(
                 ...press("Turn off", "own-off", "own"),
                 ...sure(
                   "Turn it off?",
-                  "Hypha forgets your conversation, your notes and your routines. Work that is under way goes on.",
+                  "Hypha forgets your conversation, its memory and your routines. Work that is under way goes on.",
                   "Turn it off",
                   "Leave it on",
                 ),
@@ -1187,24 +1188,32 @@ export function homeView(
       blocks.push(
         section(
           !notes.length
-            ? "A note is what Hypha always keeps in mind for you, like how you want things done. Tell it to remember something, or add a note here."
-            : notes.length > PER_PAGE
-              ? `*Your notes* · ${at.start + 1}–${at.end} of ${notes.length}`
-              : "*Your notes*",
+            ? "*Memory* is what Hypha always keeps in mind for you, like how you want things done. It adds to it and keeps it up to date from what you write. You can tell it to remember something, or add it here."
+            : `*Memory*${notes.length > PER_PAGE ? ` · ${at.start + 1}–${at.end} of ${notes.length}` : ""}\nHypha keeps this up to date from what you write.`,
         ),
       );
       for (const n of notes.slice(at.start, at.end))
-        blocks.push(section(`${escape(n.words)}\nSince ${when(n.at)}`), {
+        blocks.push(section(`${escape(n.words)}\nSince ${when(n.at)}${n.until ? ` · Until ${escape(n.until)}` : ""}`), {
           type: "actions",
           elements: [
             press("Change", "note-edit", n.id),
             {
               ...press("Remove", "note-remove", n.id),
-              ...sure("Remove this note?", cut(escape(n.words), 300), "Remove", "Keep it"),
+              ...sure("Remove this memory?", cut(escape(n.words), 300), "Remove", "Keep it"),
             },
           ],
         });
-      blocks.push({ type: "actions", elements: [press("Add note", "note-add", "new"), ...at.turning] });
+      blocks.push({ type: "actions", elements: [press("Add memory", "note-add", "new"), ...at.turning] });
+      const changes = own.changes(c, person);
+      if (changes.length) blocks.push(section("*Changed by Hypha lately*"));
+      for (const x of changes) {
+        const was = x.was.map((n) => `~${escape(n.words)}~`),
+          now = x.now ? [`${was.length ? "Now" : "New"}: ${escape(x.now.words)}`] : [];
+        blocks.push({
+          ...section([...was, ...now, `${escape(x.why)} · ${when(x.at)}`].join("\n")),
+          accessory: press("Undo", "note-undo", String(x.id)),
+        });
+      }
     }
   }
 

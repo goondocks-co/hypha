@@ -684,7 +684,7 @@ export function submittedRoutine(c: Ctx, person: string, view: Shown): own.SaveR
   return { action: id ? "edit" : "add", id: id || own.routineId(), routine };
 }
 
-const oldNote = () => note("Notes", "Open Home again to see your notes.");
+const oldNote = () => note("Memory", "Open Home again to see what Hypha remembers.");
 export function submittedNote(c: Ctx, person: string, view: Shown): own.SaveNote | Exclude<Reply, null> {
   const id = view.private_metadata ?? "";
   if (!c.own || !own.on(c, person)) return { response_action: "update", view: oldNote() };
@@ -880,7 +880,7 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
     const n = own.notes(c, person).find((n) => n.id === value);
     if (!n && action === "note-edit") return oldNote();
     return modal(
-      n ? "Change note" : "Add note",
+      n ? "Change memory" : "Add memory",
       [
         writing(
           "What should Hypha keep in mind?",
