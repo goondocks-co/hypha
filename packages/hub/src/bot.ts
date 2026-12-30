@@ -664,8 +664,10 @@ export class Bot extends DurableObject<Env> {
       if (from && !(back && isDay(from) && from < back))
         return "Give from as a day before back, the day it runs again. A pause with no end begins now.";
       this.sql.exec(
-        "UPDATE routines SET routine = ?, due = NULL WHERE id = ?",
+        // A run that is set for before the pause stays as it is.
+        "UPDATE routines SET routine = ?, due = CASE WHEN due > 0 AND due < ? THEN due END WHERE id = ?",
         JSON.stringify({ ...old, paused, from, back }),
+        from && !old.paused && !old.back ? memory.begins(from, await this.zone()) : 0,
         id,
       );
     } else if ("routine" in change) {
