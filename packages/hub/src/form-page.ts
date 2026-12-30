@@ -41,7 +41,16 @@ function field(b: Block, copy: boolean, at?: forms.Shown, wrong?: string): strin
     const picked = was?.selected_option?.value,
       now = list.some((o) => o.value === picked) ? picked : e.initial_option?.value;
     const empty = now === undefined ? `<option value="">${esc(e.placeholder.text)}</option>` : "";
-    return `<div class="field">${label}<div class="pick"><select id="${id}" name="${name("s")}"${must}>${empty}${list.map((o) => `<option value="${esc(o.value)}"${o.value === now ? " selected" : ""}>${esc(o.text.text)}</option>`).join("")}</select>${b.dispatch_action ? `<button name="pick" value="${esc(e.action_id)}" formnovalidate>${PICKS[e.action_id] ?? "Choose"}</button>` : ""}</div>${foot}</div>`;
+    const shown = (all: Choice[]) =>
+      all
+        .map((o) => `<option value="${esc(o.value)}"${o.value === now ? " selected" : ""}>${esc(o.text.text)}</option>`)
+        .join("");
+    const all = e.options
+      ? shown(list)
+      : e.option_groups
+          .map((g: Block) => `<optgroup label="${esc(g.label.text)}">${shown(g.options)}</optgroup>`)
+          .join("");
+    return `<div class="field">${label}<div class="pick"><select id="${id}" name="${name("s")}"${must}>${empty}${all}</select>${b.dispatch_action ? `<button name="pick" value="${esc(e.action_id)}" formnovalidate>${PICKS[e.action_id] ?? "Choose"}</button>` : ""}</div>${foot}</div>`;
   }
   // A key is not sent back to the browser.
   const text = (b.block_id === "key" ? undefined : was?.value) ?? e.initial_value ?? "";

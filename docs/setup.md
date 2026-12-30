@@ -59,7 +59,7 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.34.0 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.35.0 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -78,7 +78,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.34.0" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.35.0" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -206,12 +206,14 @@ For a different model, use the full name (`@cf/...`) of a [Workers AI](https://d
 text model that supports tool calls. Cloudflare bills the hub owner. Each person decides
 whether to turn it on.
 
-### The hub's own page
+<a id="the-hubs-own-page"></a>
 
-Until someone uses the hub from Slack, `<hub>/setup` walks whoever opens it through connecting Slack. From then on it
-shows the hub's updates, settings and Slack app manifest, and asks you to sign in with Slack.
-It opens for the hub's operators and for admins and owners of the Slack workspace. Operators
-also find it on Hypha's Home, under **This hub**. It changes nothing and shows no secret. Can't sign in there?
+### The hub's settings
+
+Until someone uses the hub from Slack, `<hub>/setup` walks whoever opens it through connecting Slack. From then on
+that address leads to **Settings**, the last page in the hub's menu. It shows the hub's updates, how it is set up and the
+Slack app manifest. The hub's operators see it, and so do admins and owners of the Slack workspace. Everyone else's
+menu leaves it out. It changes nothing and shows no secret. Can't sign in there?
 `hypha-host hub status` and `hypha-host hub set` work from the deployment computer.
 
 ### Who can revoke a sign-in?
@@ -257,7 +259,7 @@ Talk with Hypha on can resume their conversation with their routines intact.
 ### Keeping the hub current
 
 A stable hub with the scheduler checks for a signed release every day at 04:17 UTC, even with all hosts
-offline. Open `<hub>/setup` for its status. Members listed in `OPERATORS` also get Slack notices.
+offline. Open **Settings** on the hub for its status. Members listed in `OPERATORS` also get Slack notices.
 Only name people you trust to revoke other members' sign-ins. You can leave the list empty.
 
 **Enable updates for one Worker.** Apply the [configuration file](#install-from-a-configuration-file)
@@ -287,7 +289,7 @@ a Durable Object after the switch. Check **Deployments** if the hub cannot confi
 30 minutes.
 
 If the hub stops before requesting the switch, it tries again at the next daily check, up to three
-attempts per release. See `/setup` for the last completed step and where the attempt stopped.
+attempts per release. See **Settings** on the hub for the last completed step and where the attempt stopped.
 After a later attempt succeeds, the page keeps the time and details of the last stop until another
 stop replaces it. Slack reports the outcome without repeating that history. A refused or unconfirmed
 switch, a failed health check or a rollback pauses that release without another deployment attempt.
@@ -572,7 +574,7 @@ subtask and picks them up after the restart.
     hypha-host update           # install it now
 
 **Avoid `hypha-host install` during a task.** It restarts the service immediately.
-Check `/hypha pipeline` first. See [Restarting a host](#restarting-a-host) for what
+Check `/hypha hub` first. See [Restarting a host](#restarting-a-host) for what
 survives an interruption.
 
 **When does the new version take over?**
@@ -1252,7 +1254,7 @@ off refuses the request. Unclaimed work closes after `CLOSE_AFTER_HOURS` (24 by 
 
 If the host is online, check these two places.
 
-- **Overview → Waiting** or **Queued** in `/hypha pipeline`. A host at its
+- **Overview → Waiting** or **Queued** in `/hypha hub`. A host at its
   **Tasks at once** limit queues work without posting to Slack.
 - **Projects → Take work on**. Search for the project. Under **Folders**, look for
   a missing directory, a path pointing to a file, or a permissions error. On macOS,

@@ -111,7 +111,7 @@ const page = (text: string, label: string, url: string) => ({
 const SETTINGS = page(
   "*Settings.* Each host keeps its own: projects, harnesses, secrets, updates, and setting up a cloud host. This opens the settings of the computer you are on.",
   "Open settings",
-  "http://127.0.0.1:7878",
+  pipeline.HOST_PAGE,
 );
 export const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
   type: "button",
@@ -392,7 +392,15 @@ export function told(c: Ctx, t: Task): Told[] {
     const lead = String((shown.blocks?.[0] as any)?.text?.text ?? shown.text),
       body = e.type === "post" || e.type === "message" ? String(d.text) : "";
     const ended = isTerminal(e.type as Task["state"]);
-    return [{ at, lead: marks(ended ? lead.replace(/:$/, ".") : body || shown.blocks ? lead : shown.text), body }];
+    return [
+      {
+        at,
+        lead: marks(
+          ended ? lead.replace(/^<@\w+>\s*/, "").replace(/:$/, ".") : body || shown.blocks ? lead : shown.text,
+        ),
+        body,
+      },
+    ];
   });
 }
 
@@ -988,7 +996,8 @@ export function homeView(
         pipeline.sees(c, person, t),
     )
     .sort((a, b) => asking(c, a.id).id - asking(c, b.id).id);
-  const blocks: Record<string, any>[] = [begin(), header("Waiting on you")];
+  const address = pipeline.hubAddress(c);
+  const blocks: Record<string, any>[] = [begin("", address), header("Waiting on you")];
   if (!waiting.length) blocks.push(section("_Nothing is waiting on you._"));
   let afterWaiting = blocks.length;
 
@@ -1023,7 +1032,7 @@ export function homeView(
     afterWaiting++;
     blocks.unshift(
       section(
-        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${newest}\`. Its setup page says why. For a manual update, run \`hypha-host update\`, then \`hypha-host hub update\`.`,
+        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${newest}\`. Settings on the hub says why. For a manual update, run \`hypha-host update\`, then \`hypha-host hub update\`.`,
       ),
     );
   }
@@ -1126,7 +1135,6 @@ export function homeView(
   }
   blocks.push({ type: "actions", elements: [press("Add a bot", "bot-add", "new"), ...shownBots.turning] });
 
-  const address = first(c, "SELECT v FROM meta WHERE k='address'")?.v;
   if (c.own) {
     const isOn = own.on(c, person);
     blocks.push(
@@ -1167,8 +1175,8 @@ export function homeView(
       if (address)
         blocks.push(
           page(
-            "The hub's own pages have all of this too: the whole talk with a search, what came of each run, and its memory.",
-            "Open in browser",
+            "The hub has all of this too: the whole talk with a search, what came of each run, and its memory.",
+            "Open in the hub",
             `${address}/pipeline?view=talk`,
           ),
         );
@@ -1277,9 +1285,9 @@ export function homeView(
       { type: "divider" },
       header("This hub"),
       page(
-        `It runs Hypha \`${RELEASE}\`. Its page shows its updates, its settings and the Slack app's manifest, to those who run it.`,
-        "Open hub setup",
-        `${address}/setup`,
+        `It runs Hypha \`${RELEASE}\`. Settings there shows its updates, how it is set up and the Slack app's manifest, to those who run it.`,
+        "Hub settings",
+        `${address}/pipeline?view=settings`,
       ),
     );
   blocks.push({
@@ -1568,7 +1576,7 @@ export function onAction(c: Ctx, p: Press): boolean {
 const HELP = [
   "`/hypha` who is here · `/hypha link <code>` sign a host in as you · `/hypha unlink <label>` take a sign-in back (with no label: every sign-in of yours) · `/hypha forget <agent>` take an agent of yours off the list · `/hypha cancel T-n` stop a task · `/hypha go T-n` or `/hypha go C-n` let a paused thread continue",
   "`/hypha away [owner/name]` prepare handoffs · `/hypha back H-n` ask to finish or take work back",
-  "`/hypha pipeline` the page that shows what Hypha is doing · `/hypha pool` shared hosts · `/hypha usage` who used what · `/hypha price` the price list",
+  "`/hypha hub` the hub in your browser · `/hypha pool` shared hosts · `/hypha usage` who used what · `/hypha price` the price list",
   "In a channel: `/hypha here` what is attached · `/hypha project add|remove owner/name` · `/hypha offer|withdraw <host>` let the people here ask your host · `/hypha pool attach|detach <name>` let the people here use a pool",
 ].join("\n");
 
@@ -1757,6 +1765,7 @@ export function onCommand(
       return { text: usage.report(c, user, channels.isChannel(channel) ? channel : null) };
     case "price":
       return { text: usage.priceCommand(c, user, rest, pools.mayPrice(c, user)) };
+    case "hub":
     case "pipeline":
       return { text: "", pipeline: true }; // the Worker knows the page's address
     default:

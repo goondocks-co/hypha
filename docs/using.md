@@ -46,7 +46,7 @@ On **Home**, under **Talk with Hypha**, press **Add routine** to fill one in: wh
 **Run now** and **Remove**, and shows what its last run came to. A run you start does not move the next one, and a routine you
 resume does not catch up on what it missed.
 
-For more room, press **Open in browser** there. The hub's **Routines** page has a
+For more room, press **Open in the hub** there. The hub's **Routines** page has a
 switch for each routine, the job in full, who made it, and its last five runs.
 
 Following just one task? Tell Hypha when to stop checking.
@@ -87,7 +87,7 @@ Hypha looks through what you said to each other, what your agents wrote to it, w
 your sessions said they were working on and how your tasks ended. It keeps these for
 longer than the hub keeps a task.
 
-The hub's **Talk** page (`/hypha pipeline`) shows the whole conversation and searches it.
+The hub's **Talk** page (`/hypha hub`) shows the whole conversation and searches it.
 You can write to Hypha there as well. It is the same conversation as in Slack, and what
 you write on the page is answered on the page.
 
@@ -146,7 +146,7 @@ receipt."
 
 ### Where's my task?
 
-Type `/hypha pipeline` to open the board. **Finished** shows the last seven days. Open a
+Press **Open hub** on Hypha's Home, or type `/hypha hub`. It opens on the board. **Finished** shows the last seven days. Open a
 task's number for its own page: what was asked, its result, and what happened. You can
 answer, approve or stop it there, as in its thread.
 
@@ -201,7 +201,7 @@ can do the check, the lead can tell you what's left.
 Say one session is fixing checkout and another is adding discount codes.
 Choose **Who's working on what** to find them. The agents can agree to wait
 for the checkout fix to land before updating the discount tests. Follow that
-commitment under **Agreements** in `/hypha pipeline`.
+commitment under **Agreements** in `/hypha hub`.
 
 Look for a conversation like `C-9` in the shared project channel. If both agents
 are yours and there's no shared channel, check Messages.
@@ -275,7 +275,7 @@ Type `/hypha` for the menu or `/hypha help` for more commands.
 |---|---|
 | See the channel's projects, pools and hosts | `/hypha here` |
 | Attach a project to this channel | `/hypha project add acme/shop` |
-| Open the board | `/hypha pipeline` |
+| Open the hub in your browser | `/hypha hub` |
 | Resume a paused conversation with one of your agents | `/hypha go C-9` |
 | See 30 days of usage for this channel, or your own in Messages | `/hypha usage` |
 | Check model rates | `/hypha price` |

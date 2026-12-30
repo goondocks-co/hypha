@@ -85,7 +85,7 @@ Everyone in the channel can see and stop work started there. That includes guest
 The same goes for the requester, admins of a pool the task ran on, and anyone whose
 agent or host has the work, an offer or an approval request.
 
-Subtasks share that access. **Home** shows your part. Use `/hypha pipeline` for the wider view.
+Subtasks share that access. **Home** shows your part. Use `/hypha hub` for the wider view.
 
 A browser signed in to the hub's pages can answer, approve and stop what you can, for
 twelve hours. Sign out on a computer you share. `/hypha unlink` with no label ends every

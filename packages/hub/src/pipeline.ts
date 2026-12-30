@@ -22,7 +22,7 @@ import * as people from "./people";
 import * as pools from "./pools";
 import { RELEASE, older, said } from "./release";
 import * as routing from "./routing";
-import { hubPage, recordInUse } from "./setup";
+import { recordInUse } from "./setup";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
 
@@ -360,6 +360,7 @@ const HEADERS = {
 /** A whole document around a page's body. */
 export const doc = (title: string, body: string, again = 0, style = STYLE): string =>
   `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${again ? `<meta http-equiv="refresh" content="${again}">` : ""}<title>${esc(title)}</title>${ICON}<style>${style}</style>${body}`;
+const tab = (page: Page) => `${page.title ?? "Board"} · Hypha`;
 const html = (title: string, body: string, status = 200, more: [string, string][] = []): Response => {
   const headers = new Headers(HEADERS);
   for (const [k, v] of more) headers.append(k, v);
@@ -382,7 +383,12 @@ const VIEWS = {
   finished: "Finished",
   hosts: "Hosts",
   ...mine.VIEWS,
+  settings: "Settings",
 };
+/** A host's settings are on its own page, which only that computer can open. The hub leads there, and can't show them itself. */
+export const HOST_PAGE = "http://127.0.0.1:7878";
+/** Where Slack reaches this hub, once it has. */
+export const hubAddress = (c: Ctx) => String(first(c, "SELECT v FROM meta WHERE k = 'address'")?.v ?? "");
 type View = keyof typeof VIEWS;
 
 const taskNumber = (t: Card) => `<a class="id" href="/pipeline?view=task&amp;id=${esc(t.id)}">${esc(t.id)}</a>`;
@@ -536,8 +542,9 @@ function history(
 
 function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: string, link: (state: string) => string) {
   if (!hosts.length) return blank("No hosts yet", "Hosts will appear here when they first report to the hub.");
+  const settings = `<p class="dim">Each host keeps its own settings. <a href="${HOST_PAGE}" rel="noreferrer">Open those of the computer you are on</a></p>`;
   const behind = hosts.filter((h) => h.release && older(h.release)).length;
-  const top = `<p class="dim">Hub ${esc(RELEASE)}${behind ? ` · <strong class="warn">${behind} older than the hub</strong>` : ""} · Only work you can see is shown.</p>${filters(
+  const top = `<p class="dim">Hub ${esc(RELEASE)}${behind ? ` · <strong class="warn">${behind} older than the hub</strong>` : ""} · Only work you can see is shown.</p>${settings}${filters(
     STATES,
     hosts.map((h) => h.state),
     filter,
@@ -564,12 +571,17 @@ function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: stri
   );
 }
 
-/** All counts start with this person's board. A host's own totals may include someone else's work. */
 /** One of these pages, and after how many seconds a browser loads it again. */
 export interface Page {
   body: string;
   again: number;
+  /** What a browser's tab says. */
+  title?: string;
+  status?: number;
 }
+/** What the pages are called. */
+export const titleOf = (view: string) => (Object.hasOwn(VIEWS, view) ? VIEWS[view as View] : VIEWS.board);
+/** All counts start with this person's board. A host's own totals may include someone else's work. */
 export function render(
   b: Board,
   q = new URLSearchParams(),
@@ -577,6 +589,8 @@ export function render(
     counts: Partial<Record<mine.View, number>> | undefined;
     body: string | undefined;
     title?: string | undefined;
+    /** This person runs the hub, so how it is set up is theirs to see. */
+    runs?: boolean;
   },
 ): string {
   const choice = (key: string, allowed: string[]) => {
@@ -584,7 +598,7 @@ export function render(
     return allowed.includes(value) ? value : "";
   };
   const view = (choice("view", Object.keys(VIEWS)) as View | "") || "board",
-    personal = mine.is(view);
+    personal = mine.is(view) || view === "settings";
   const visible: Card[] = [];
   function visit(t: Card) {
     visible.push(t);
@@ -652,7 +666,7 @@ export function render(
   const recent = roster.filter((a) => a.state !== "quiet");
   const top = header(
     "Hub",
-    personal ? "Your Hypha" : "Pipeline",
+    view === "settings" ? "This hub" : personal ? "Your Hypha" : "What is going on",
     `<form class="end" method="post" action="/pipeline/out"><span class="dim">Signed in as <strong>${esc(b.viewer)}</strong></span><button>Sign out</button></form>`,
   );
   const item = (to: View, count: number | undefined, path: string, head?: string) => ({
@@ -682,8 +696,18 @@ export function render(
       item("agreements", openCount, "M5 3h14v18H5z M8 8h8 M8 12h8 M8 16l2 2 5-4"),
       item("finished", finished.length, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12l3 3 5-6"),
       item("hosts", hosts.length, "M3 4h18v6H3zM3 14h18v6H3zM6 7h3M6 17h3"),
+      ...(own?.runs
+        ? [
+            item(
+              "settings",
+              undefined,
+              "M4 7h9M17 7h3M4 17h3M11 17h9 M17 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M11 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+              "This hub",
+            ),
+          ]
+        : []),
     ],
-    own ? "" : "Pipeline",
+    own ? "" : "What is going on",
   );
   const selected = esc(project || "All projects");
   const picker =
@@ -809,44 +833,28 @@ export type Identify = (
   redirect: string,
 ) => Promise<{ workspace: string; person: string; name?: string; nonce: unknown } | null>;
 
-/** `/pipeline` and what signs a browser in to it. Null when the address is not one of these. */
+/** The hub's pages, under `/pipeline`, and what signs a browser in to them. Null when the address is not one of these. */
 export async function web(req: Request, env: Env, url: URL, identify: Identify): Promise<Response | null> {
   const p = url.pathname;
-  if (p !== "/pipeline" && !p.startsWith("/pipeline/") && p !== "/setup") return null;
-  // The sign-in is one, whichever page it was asked for on. It comes back to that page.
+  if (p !== "/pipeline" && !p.startsWith("/pipeline/")) return null;
+  // A sign-in comes back to the page it was asked for on.
   const [state, nonce, to] = p === CALLBACK ? (cookie(req, STARTED) ?? "").split(".") : [];
-  const asked = p === "/setup" ? "setup" : to || (url.searchParams.get(p === "/pipeline" ? "view" : "to") ?? ""),
-    setup = asked === "setup",
+  const asked = to || (url.searchParams.get(p === "/pipeline" ? "view" : "to") ?? ""),
+    settings = asked === "settings",
     // Only a page of the hub's own can be come back to.
-    back = setup || mine.is(asked) ? asked : "";
+    back = Object.hasOwn(VIEWS, asked) ? asked : "";
   const signInPage = (status: number, note = "") =>
     html(
-      setup ? "This hub’s setup" : "Hypha pipeline",
-      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>${setup ? "For those who run this hub." : "What Hypha is doing, for the work you may see."}</p><p class="actions"><a class="button go" href="/pipeline/in${back && `?to=${back}`}">Sign in with Slack</a></p>`,
+      settings ? "This hub’s settings" : "Hypha’s hub",
+      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>${settings ? "For those who run this hub." : "Your Hypha, and the work you may see."}</p><p class="actions"><a class="button go" href="/pipeline/in${back && `?to=${back}`}">Sign in with Slack</a></p>`,
       status,
     );
 
-  if (p === "/setup" && req.method === "GET") {
-    const m = cookie(req, SESSION)?.match(OWN),
-      of = m ? await env.HUB.getByName(m[1]!).runs(m[1]!, m[2]!) : null;
-    if (!of) return signInPage(401);
-    if (!of.runs)
-      return html(
-        "This is for those who run the hub",
-        `<p>You are signed in as <strong>${esc(of.viewer)}</strong>. It opens for the operators of this Hypha and for admins of the Slack workspace.</p><p class="actions"><a class="button" href="/pipeline">Open the pipeline</a></p>`,
-        403,
-      );
-    const { message } = (await env.LINKS.getByName("updates").updateStatus("")) as { message: string };
-    return new Response(doc("This hub · Hypha", await hubPage(env, url, { ...of, update: message })), {
-      headers: HEADERS,
-    });
-  }
-
   if (p === "/pipeline" && req.method === "GET") {
     const m = cookie(req, SESSION)?.match(OWN);
-    const page = m ? await env.HUB.getByName(m[1]!).pipeline(m[1]!, m[2]!, url.search) : null;
+    const page = m ? await env.HUB.getByName(m[1]!).pipeline(m[1]!, m[2]!, url.href) : null;
     return page
-      ? new Response(doc("Hypha pipeline", page.body, page.again, PAGE), { headers: HEADERS })
+      ? new Response(doc(tab(page), page.body, page.again, PAGE), { status: page.status ?? 200, headers: HEADERS })
       : signInPage(401);
   }
 
@@ -859,7 +867,7 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     const r = m ? await env.HUB.getByName(m[1]!).fromPage(m[1]!, m[2]!, sent) : null;
     if (!r) return signInPage(401);
     if (r.page)
-      return new Response(doc("Hypha pipeline", r.page.body, 0, PAGE), { status: r.ok ? 200 : 400, headers: HEADERS });
+      return new Response(doc(tab(r.page), r.page.body, 0, PAGE), { status: r.ok ? 200 : 400, headers: HEADERS });
     // Loading the page again must not do it again.
     return new Response(null, {
       status: 303,
@@ -906,7 +914,7 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     return new Response(null, {
       status: 302,
       headers: new Headers([
-        ["location", setup ? "/setup" : back ? `/pipeline?view=${back}` : "/pipeline"],
+        ["location", back ? `/pipeline?view=${back}` : "/pipeline"],
         ["cache-control", "no-store"],
         done,
         set(SESSION, `${who.workspace}.${secret}`, SESSION_MS / 1000),

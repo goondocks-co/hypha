@@ -606,6 +606,11 @@ async function load(all = false) {
 function fact(label, value, detail = "") {
   return el("div", "", el("span", "cap", label), el("strong", "", value), el("small", "", detail));
 }
+function hubLink(address) {
+  const a = el("a", "", address.split("://").pop());
+  a.href = address;
+  return a;
+}
 // Saving an empty change asks the running host to repeat its checks without sending the draft.
 $("again").onclick = async () => {
   try {
@@ -625,7 +630,7 @@ function overview() {
   $("pill").className = "end " + (blocked ? "bad" : c.available ? "ok" : "dim");
   $("facts").replaceChildren(
     ...(state.displayName ? [fact("Signed in as", state.displayName)] : []),
-    fact(state.displayName ? "Hub" : "Signed in to the hub", c.hub, state.hub ? "Hypha " + state.hub : ""),
+    fact(state.displayName ? "Hub" : "Signed in to the hub", c.hub ? hubLink(c.hub) : "", state.hub ? "Hypha " + state.hub : ""),
     fact("This program", "hypha-host " + state.version, state.updates),
     ...(state.plugin
       ? [

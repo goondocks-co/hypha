@@ -16,6 +16,7 @@ import * as permissions from "./permissions";
 import * as parts from "./page-parts";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
+import { settings } from "./setup";
 import * as retention from "./retention";
 import * as routing from "./routing";
 import * as slack from "./slack";
@@ -606,9 +607,52 @@ export class Hub extends DurableObject<Env> {
     return pipeline.signOut(this.c, secret);
   }
   /** The page for whoever this browser is, or null when it is not signed in. `workspace` is this object's own name. */
-  async pipeline(workspace: string, secret: string, search: string): Promise<pipeline.Page | null> {
+  async pipeline(workspace: string, secret: string, address: string): Promise<pipeline.Page | null> {
     const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
-    return person ? this.page(person, workspace, new URLSearchParams(search)) : null;
+    if (!person) return null;
+    const url = new URL(address);
+    return url.searchParams.get("view") === "settings"
+      ? this.settings(person, workspace, url)
+      : this.page(person, workspace, url.searchParams);
+  }
+  /** A page in the frame that all of them share. */
+  private async framed(
+    person: string,
+    workspace: string,
+    q: URLSearchParams,
+    again: number,
+    of: { title?: string; body?: string | undefined } = {},
+  ): Promise<pipeline.Page> {
+    return {
+      body: pipeline.render(await this.board(person, workspace), q, {
+        counts: mine.counts(this.c, person),
+        runs: await this.runs(person, workspace),
+        title: of.title,
+        body: of.body,
+      }),
+      again,
+      title: of.title ?? pipeline.titleOf(q.get("view") ?? ""),
+    };
+  }
+  /** Whether they run this hub: an operator it names, or an admin of the Slack workspace. The menu goes by what Slack said
+   * within the hour. The page itself asks. */
+  private ran = new Map<string, { at: number; yes: boolean }>();
+  private async runs(person: string, workspace: string, ask = false): Promise<boolean> {
+    if (people.operators(this.env.OPERATORS, workspace).includes(person)) return true;
+    const known = this.ran.get(person);
+    if (!ask && known && this.c.now() - known.at < 60 * 60 * 1000) return known.yes;
+    const yes = await isAdmin(this.read, workspace, person);
+    this.ran.set(person, { at: this.c.now(), yes });
+    return yes;
+  }
+  private async settings(person: string, workspace: string, url: URL): Promise<pipeline.Page> {
+    const runs = await this.runs(person, workspace, true),
+      operators = people.operators(this.env.OPERATORS, workspace).map((o) => people.nameOf(this.c, o));
+    const body = runs
+      ? await settings(this.env, url, { operators, model: this.c.own })
+      : "<p>This is for those who run the hub: the operators of this Hypha, and admins of the Slack workspace.</p>";
+    const page = await this.framed(person, workspace, url.searchParams, 0, { body });
+    return runs ? page : { ...page, status: 403 };
   }
   private async page(
     person: string,
@@ -632,11 +676,7 @@ export class Hub extends DurableObject<Env> {
     if (id !== undefined) {
       await this.learnTask(person, id);
       const { title, body, live } = taskPage.render(this.c, person, workspace, id, wrong);
-      const counts = mine.counts(this.c, person);
-      return {
-        body: pipeline.render(await this.board(person, workspace), q, { counts, title, body }),
-        again: live ? 30 : 0,
-      };
+      return this.framed(person, workspace, q, live ? 30 : 0, { title, body });
     }
     if (mine.is(view) && this.c.own && own.on(this.c, person)) {
       // Times are shown by their clock, so the first page waits for it.
@@ -644,14 +684,11 @@ export class Hub extends DurableObject<Env> {
       else if (view !== "talk") this.ctx.waitUntil(this.freshOwn(person));
     }
     const talk = view === "talk" && this.c.own && own.on(this.c, person) ? await this.talk(person, q) : undefined;
-    return {
-      body: pipeline.render(await this.board(person, workspace), q, {
-        counts: mine.counts(this.c, person),
-        body: mine.is(view) ? mine.render(this.c, person, view, Number(q.get("page")) || 1, wrong, talk) : undefined,
-      }),
-      // What someone types is not loaded away.
-      again: !mine.is(view) || view === "bots" ? 30 : talk?.talk?.waits && !talk.before ? 3 : 0,
-    };
+    // What someone types is not loaded away.
+    const again = !mine.is(view) || view === "bots" ? 30 : talk?.talk?.waits && !talk.before ? 3 : 0;
+    return this.framed(person, workspace, q, again, {
+      body: mine.is(view) ? mine.render(this.c, person, view, Number(q.get("page")) || 1, wrong, talk) : undefined,
+    });
   }
   /** One of the forms that Slack opens too (forms.ts), as a page. */
   private async formOf(
@@ -662,13 +699,8 @@ export class Hub extends DurableObject<Env> {
     o?: Parameters<typeof formPage.render>[4],
   ): Promise<pipeline.Page> {
     const named = view && JSON.parse(slack.renamed(JSON.stringify(view), this.env.SLASH_COMMAND));
-    return {
-      body: pipeline.render(await this.board(person, workspace), new URLSearchParams({ view: "form" }), {
-        counts: mine.counts(this.c, person),
-        ...formPage.render(this.c, person, name, named, o),
-      }),
-      again: 0,
-    };
+    const form = formPage.render(this.c, person, name, named, o);
+    return this.framed(person, workspace, new URLSearchParams({ view: "form" }), 0, form);
   }
   /** Whether someone sees a task can depend on who is in its channel. */
   private async learnTask(person: string, id: string) {
@@ -754,18 +786,6 @@ export class Hub extends DurableObject<Env> {
     }
     await this.finish(undefined);
     return { view: r.view };
-  }
-  /** Whoever this browser is, and whether they run this hub: an operator it names, or an admin of the Slack workspace. */
-  async runs(workspace: string, secret: string) {
-    const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
-    if (!person) return null;
-    const operators = people.operators(this.env.OPERATORS, workspace);
-    return {
-      viewer: people.nameOf(this.c, person),
-      runs: operators.includes(person) || (await isAdmin(this.read, workspace, person)),
-      operators: operators.map((o) => people.nameOf(this.c, o)),
-      model: this.c.own,
-    };
   }
   private async board(person: string, workspace: string) {
     // Who is in the channels this work was opened in, as Slack says now. Kept briefly; not learned counts as not in.
@@ -960,7 +980,11 @@ export class Hub extends DurableObject<Env> {
     if (
       result.menu &&
       delivery &&
-      !(await this.showForm(forms.menu(channel, result.menu), { trigger_id: delivery }, 1_000))
+      !(await this.showForm(
+        forms.menu(channel, result.menu, pipeline.hubAddress(this.c)),
+        { trigger_id: delivery },
+        1_000,
+      ))
     )
       result.text = "";
     return this.finish(result);

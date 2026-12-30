@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+## v0.35.0 — 2026-12-30
+
+[Full notes](docs/releases/v0.35.0.md)
+
+- The hub is one site: **Open hub** in Slack leads to it, and what was the setup page is **Settings** in its menu.
+- Start work lists the projects you worked in lately first.
+
 ## v0.34.0 — 2026-12-30
 
 [Full notes](docs/releases/v0.34.0.md)
