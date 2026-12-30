@@ -59,7 +59,7 @@ Use the same commands to create a hub or configure one you already run. You need
 account. A new installation also needs permission to create a Worker and its storage. You can run
 the installer without a host, a fork or a Workers Builds connection.
 
-    git clone --depth 1 --branch v0.35.2 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.35.3 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -78,7 +78,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.35.2" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.35.3" }
 
     npm run plan -- hub.json
     npm run apply -- hub.json
@@ -1011,8 +1011,9 @@ In Slack, open Hypha's **Home** and press **Add a bot** under **Your bots**. The
 
 1. **Say which bot.** Choose its maker, a name such as `shop-keeper`, and the projects it works in.
    You ask it for work by that name.
-2. **Tell it.** Copy the message Hypha shows and paste it into the bot's chat. It gives the bot its
-   name and asks it to make the routine that Hypha starts it with.
+2. **Tell it.** In Grok, press **+** beside **Bots** to make a new bot, or open one you have. Copy the message
+   Hypha shows and paste it into the bot's chat. It gives the bot its name and asks it to make the routine
+   that Hypha starts it with.
 
    For your first Grok Bot, connect Hypha before you paste. In its desktop app, choose **Connect apps →
    Add a custom connector → Remote HTTPS** and set **Server URL** to `<hub>/mcp`. Sign in with Slack in the

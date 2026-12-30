@@ -1,6 +1,6 @@
 {
   "name": "hypha",
-  "version": "0.35.2",
+  "version": "0.35.3",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -13,6 +13,9 @@
     "test": "bun run --filter '*' test",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
+  },
+  "overrides": {
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/bun": "^1.4.0",

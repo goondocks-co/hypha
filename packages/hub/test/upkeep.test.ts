@@ -1,8 +1,11 @@
 // The memory of Hypha's own agent, kept in order by a model that may be wrong: what it names is done only when its
 // person's own messages bear it out, and its person has the last word.
 import { env, runInDurableObject } from "cloudflare:test";
+import { exports } from "cloudflare:workers";
 import { expect, it } from "vitest";
+import { next, type Bot } from "../src/bot";
 import * as memory from "../src/memory";
+import type { RoutineChange } from "../src/own";
 import * as upkeep from "../src/upkeep";
 import { used } from "./used";
 
@@ -91,5 +94,34 @@ it("changes memory only on what its person said on two days, and an undo or a li
     upkeep.set(s, "N-host", "Atlas goes where there is room.", day(9));
     expect(upkeep.apply(s, seen, [{ ...rack, messages: [6, 7], why: "So." }], day(9))).toHaveLength(1);
     expect(words(s)).toContain("Atlas goes where there is room.");
+  });
+});
+
+it("a routine comes once on each of its days, also when the clocks change", () => {
+  const times = (zone: string, from: string, r: { at: string; days?: number[] }) => {
+    const out: string[] = [];
+    for (let t = Date.parse(from); out.length < 3; out.push(new Date(t).toISOString().slice(5, 16)))
+      t = next({ what: "Look.", ...r }, zone, t);
+    return out;
+  };
+  // New York goes from 02:00 to 03:00 on Sunday 14 March, and from 02:00 back to 01:00 on Sunday 7 November.
+  const forward = "2027-03-13T14:00Z",
+    back = "2027-11-06T14:00Z";
+  const ny = "America/New_York";
+  expect(times(ny, forward, { at: "08:30" })).toEqual(["03-14T12:30", "03-15T12:30", "03-16T12:30"]);
+  expect(times(ny, forward, { at: "02:15", days: [0] })).toEqual(["03-14T07:00", "03-21T06:15", "03-28T06:15"]);
+  expect(times(ny, back, { at: "01:30" })).toEqual(["11-07T05:30", "11-08T06:30", "11-09T06:30"]);
+});
+
+it("a pause with a last day ends by itself", async () => {
+  const stub = (exports as unknown as { Bot: DurableObjectNamespace<Bot> }).Bot.getByName("upkeep:U1");
+  await runInDurableObject(stub, async (bot, { storage: s }) => {
+    const back = new Date(Date.now() + 9 * 86_400_000).toISOString().slice(0, 10);
+    const change = (c: RoutineChange) => bot.changeRoutine(c, "UTC");
+    await change({ action: "add", id: "R-1", routine: { what: "Look.", at: "00:00" } });
+    expect(await change({ action: "pause", id: "R-1", back: "2026-01-01" })).toMatch(/still to come/);
+    expect(await change({ action: "pause", id: "R-1", back })).toMatchObject({ paused: true, back });
+    // Its next time is on that day, so there is nothing to lift.
+    expect(Number(s.sql.exec("SELECT due FROM routines").one().due)).toBe(Date.parse(back));
   });
 });

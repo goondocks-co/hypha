@@ -826,7 +826,7 @@ function botMessage(c: Ctx, person: string, b: bots.Bot): View {
       section(
         muse && !b.came
           ? "Paste this into a *new chat* with Muse. When it offers to connect, approve that in your browser."
-          : `Paste this into the chat of *${b.agent.name}*.`,
+          : `${muse || b.came ? "Paste" : "In Grok, press *+* beside *Bots* to make a new bot, or open one you have. Then paste"} this into the chat of *${b.agent.name}*.`,
       ),
       {
         ...writing("Message", bots.message(b, hub), "Click into it, select all, and copy."),

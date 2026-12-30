@@ -16,13 +16,14 @@ import { DurableObject } from "cloudflare:workers";
 import * as memory from "./memory";
 import * as upkeep from "./upkeep";
 import {
+  asOfNow,
   model,
   nameFor,
   noteId,
   problem,
   routine,
   routineId,
-  weekdays,
+  titleOf,
   type RoutineChange,
   type RoutineInput,
   type Entry,
@@ -71,31 +72,38 @@ What you remember:
 
 How you write: Markdown, plain words, short, the answer first. No tables and no headings. Link to a task's thread only with a link a tool gave you. A task you just started shows its card by itself, so only say that it is started.`;
 
-function unfinished(reason?: string, detail?: unknown) {
+function unfinished(reason?: string, detail?: unknown, routine?: Routine) {
   if (
     /\b(?:plans?|billing|credits?|(?:paid|free) (?:tier|accounts?|subscription)|daily (?:free )?(?:allocation|allowance|limit|quota)|neurons?)\b/i.test(
       `${reason} ${JSON.stringify(detail)}`,
     )
   )
     return "Hypha’s own agent needs Cloudflare’s Workers Paid plan (from $5 a month). Whoever set up this hub can turn it on in Cloudflare. Your tasks and hosts keep working without it.";
-  return `I could not finish this (${reason ?? "the model said nothing"}). Your tasks and hosts are not affected. Ask me again.`;
+  const why = `(${reason ?? "the model said nothing"}). Your tasks and hosts are not affected.`;
+  return routine
+    ? `Your routine “${titleOf(routine)}” could not be done this time ${why} It comes again at its next time. “Run now” on Home does it at once.`
+    : `I could not finish this ${why} Ask me again.`;
 }
 
-/** The next time a routine comes round. It goes by its person's clock: when the clocks change, the hour stays. */
+const MIN_MS = 60_000;
+/**
+ * The next time a routine comes round. It goes by its person's clock, once on each of its days: at a time that the clocks
+ * skip when they go forward it comes right after, and at one that they repeat when they go back it comes the first time.
+ */
 export function next(r: Routine, zone: string, now: number): number {
-  if (r.minutes) return now + r.minutes * 60_000;
-  const clock = new Intl.DateTimeFormat("en-US", {
-    timeZone: zone,
-    hourCycle: "h23",
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  // A weekly time can fall in the hour skipped when clocks go forward.
-  for (let t = Math.floor(now / 60_000 + 1) * 60_000; t < now + 15 * 86_400_000; t += 60_000) {
-    const p = Object.fromEntries(clock.formatToParts(t).map((x) => [x.type, x.value]));
-    const day = weekdays.indexOf(p.weekday!);
-    if (`${p.hour}:${p.minute}` === r.at && (!r.days?.length || r.days.includes(day))) return t;
+  const from = r.back ? Math.max(now, memory.begins(r.back, zone) - 1) : now;
+  if (r.minutes) return from + r.minutes * MIN_MS;
+  const [h = 0, m = 0] = r.at!.split(":").map(Number);
+  const clock = (t: number) => new Date(t).toLocaleString("sv-SE", { timeZone: zone });
+  const today = clock(from).slice(0, 10);
+  for (let d = 0; d <= 7; d++) {
+    const noon = new Date(Date.parse(`${today}T12:00:00Z`) + d * 86_400_000),
+      day = noon.toISOString().slice(0, 10);
+    if (r.days?.length && !r.days.includes(noon.getUTCDay())) continue;
+    // So long after midnight, unless the clocks changed in between: look from an hour before.
+    let due = memory.begins(day, zone) + Math.max(0, h * 60 + m - 60) * MIN_MS;
+    while (clock(due) < `${day} ${r.at}`) due += MIN_MS;
+    if (due > from) return due;
   }
   throw new Error("That time never comes.");
 }
@@ -344,8 +352,8 @@ export class Bot extends DurableObject<Env> {
     for (const r of this.sql.exec("SELECT id, routine FROM routines WHERE due IS NULL").toArray()) {
       const routine = JSON.parse(String(r.routine)) as Routine;
       const id = String(r.id),
-        due = next(routine, zone, Date.now());
-      await this.scheduler.set(new Date(due), "routine", { id, due });
+        due = routine.paused ? 0 : next(routine, zone, Date.now());
+      if (due) await this.scheduler.set(new Date(due), "routine", { id, due });
       this.sql.exec("UPDATE routines SET due = ? WHERE id = ? AND routine = ? AND due IS NULL", due, id, r.routine!);
     }
     this.ctx.waitUntil(this.publish());
@@ -391,7 +399,7 @@ export class Bot extends DurableObject<Env> {
       const r = await this.harness.wait(op).finally(() => clearTimeout(late));
       const said =
         (r.status === "done" && r.text?.trim()) ||
-        unfinished(r.reason, r.reason === "model_error" ? await this.failureDetail?.(op) : undefined);
+        unfinished(r.reason, r.reason === "model_error" ? await this.failureDetail?.(op) : undefined, this.ofRun(op));
       const { hub, person } = this.who;
       const here = row.channel === HERE;
       if (
@@ -532,7 +540,13 @@ export class Bot extends DurableObject<Env> {
         ({ id, ...fields }) => this.byPerson({ action: "change", id, routine: fields }),
       ),
       tool("routines", "Your person's routines, and when each is next.", obj({}), () => this.routines(), true),
-      ...(["pause", "resume", "remove"] as const).map((action) =>
+      tool(
+        "pause_routine",
+        "To pause a routine, give its id. back, when your person says how long: the first day it runs again, as 2026-11-09. It then starts again by itself, so add no other routine for that.",
+        obj({ id: str(), back: opt(nullable(str())) }),
+        ({ id, back }) => this.byPerson({ action: "pause", id, ...(back && { back }) }),
+      ),
+      ...(["resume", "remove"] as const).map((action) =>
         tool(`${action}_routine`, `To ${action} a routine, give its id.`, obj({ id: str() }), ({ id }) =>
           this.byPerson({ action, id }),
         ),
@@ -588,6 +602,11 @@ export class Bot extends DurableObject<Env> {
         due: r.due == null ? null : Number(r.due),
       }));
   }
+  private ofRun = (op: string): Routine | undefined =>
+    this.sql
+      .exec("SELECT r.routine FROM runs JOIN routines r ON r.id = runs.routine WHERE runs.op = ?", op)
+      .toArray()
+      .map((r) => JSON.parse(String(r.routine)) as Routine)[0];
   private runs = (id: string): Run[] =>
     this.sql
       .exec("SELECT at, did FROM runs WHERE routine = ? AND did IS NOT NULL ORDER BY at DESC", id)
@@ -596,7 +615,7 @@ export class Bot extends DurableObject<Env> {
   private async routines() {
     const timeZone = await this.zone();
     return this.entries().map(({ due, ...r }) => ({
-      ...r,
+      ...asOfNow(r, timeZone),
       next: due ? new Date(due).toLocaleString("en-US", { timeZone }) : null,
     }));
   }
@@ -626,11 +645,14 @@ export class Bot extends DurableObject<Env> {
       this.sql.exec("DELETE FROM routines WHERE id = ?", id);
       this.sql.exec("DELETE FROM runs WHERE routine = ?", id);
     } else if (action === "pause" || action === "resume") {
-      if (!old || !!old.paused === (action === "pause")) return "Already set.";
+      const back = action === "pause" ? change.back : undefined;
+      const paused = action === "pause" && !back;
+      if (!old || (!!old.paused === paused && old.back === back)) return "Already set.";
+      if (back && !(/^\d{4}-\d{2}-\d{2}$/.test(back) && memory.begins(back, await this.zone()) > Date.now()))
+        return "Give back as a day that is still to come, like 2026-11-09.";
       this.sql.exec(
-        "UPDATE routines SET routine = ?, due = ? WHERE id = ?",
-        JSON.stringify({ ...old, paused: action === "pause" }),
-        action === "pause" ? 0 : null,
+        "UPDATE routines SET routine = ?, due = NULL WHERE id = ?",
+        JSON.stringify({ ...old, paused, back }),
         id,
       );
     } else if ("routine" in change) {
@@ -642,6 +664,7 @@ export class Bot extends DurableObject<Env> {
         ...(old?.title && { title: old.title }),
         ...input,
         paused: old?.paused ?? false,
+        back: old?.back,
         ...(action === "add" ? { made: Date.now(), ...(yours && { yours }) } : { made: old?.made, yours: old?.yours }),
       });
       if (action === "add") this.sql.exec("INSERT OR IGNORE INTO routines (id, routine) VALUES (?, ?)", id, saved);
