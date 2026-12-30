@@ -854,7 +854,8 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     if (req.headers.get("origin") !== url.origin) return new Response("Not allowed", { status: 403 });
     const m = cookie(req, SESSION)?.match(OWN),
       sent: mine.Sent = {};
-    for (const [k, v] of await req.formData()) if (typeof v === "string") sent[k] = k in sent ? `${sent[k]},${v}` : v;
+    for (const [k, v] of await req.formData())
+      if (typeof v === "string") sent[k] = Object.hasOwn(sent, k) ? `${sent[k]},${v}` : v;
     const r = m ? await env.HUB.getByName(m[1]!).fromPage(m[1]!, m[2]!, sent) : null;
     if (!r) return signInPage(401);
     if (r.page)

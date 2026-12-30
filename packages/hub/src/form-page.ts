@@ -105,16 +105,21 @@ export function render(
 export function read(sent: Sent): { name: string; pick?: string; at: forms.Shown } | null {
   const { do: act, open: name = "", form = "", about = "", once = "", pick } = sent;
   if (act !== "form" || !opens(name) || !/^(start|write|away|bot|bot-paste|bot-address)$/.test(form)) return null;
-  const state: NonNullable<NonNullable<forms.Shown["state"]>["values"]> = {};
+  // What a browser calls its fields is its own: nothing is looked up by it until it is a plain entry.
+  type Field = NonNullable<NonNullable<forms.Shown["state"]>["values"]>[string][string];
+  const blocks = new Map<string, Map<string, Field>>();
   for (const [k, v] of Object.entries(sent)) {
     const [, block, action, kind] = k.match(/^f\|(.*)\|([\w-]+)\|([tsm])$/s) ?? [];
     if (block === undefined || !action) continue;
-    (state[block] ??= {})[action] =
+    const fields = blocks.get(block) ?? new Map<string, Field>();
+    blocks.set(block, fields);
+    const value: Field =
       kind === "t"
         ? { value: v }
         : kind === "s"
           ? { selected_option: v ? { value: v } : null }
           : { selected_options: v.split(",").map((value) => ({ value })) };
+    fields.set(action, value);
   }
   return {
     name,
@@ -124,7 +129,7 @@ export function read(sent: Sent): { name: string; pick?: string; at: forms.Shown
       callback_id: form,
       // Only Slack says from which message work was started.
       private_metadata: form === "start" && !channels.isChannel(about) ? "" : about,
-      state: { values: state },
+      state: { values: Object.fromEntries([...blocks].map(([k, fields]) => [k, Object.fromEntries(fields)])) },
     },
   };
 }

@@ -229,7 +229,7 @@ ${
         .slice((at - 1) * PER_PAGE, at * PER_PAGE)
         .map(item)
         .join("")}</div>`
-    : `<div class="blank card"><h2>No routines yet</h2><p class="dim">Write to Hypha in Slack: “Every weekday morning, tell me what waits on me.”</p></div>`
+    : `<div class="blank card"><h2>No routines yet</h2><p class="dim">Write to Hypha: “Every weekday morning, tell me what waits on me.”</p></div>`
 }
 ${turning("routines", at, pages)}`;
   }
@@ -262,7 +262,7 @@ ${
           forNow.length || changes.length ? "Until something changes" : "",
           notes.filter((n) => !n.until),
         )
-      : `<div class="blank card"><h2>Nothing yet</h2><p class="dim">Write to Hypha in Slack: “Remember that I only want to hear about checks that fail.”</p></div>`
+      : `<div class="blank card"><h2>Nothing yet</h2><p class="dim">Write to Hypha: “Remember that I only want to hear about checks that fail.”</p></div>`
   }`;
 }
 const PER_PAGE = 20;

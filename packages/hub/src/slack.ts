@@ -391,7 +391,8 @@ export function told(c: Ctx, t: Task): Told[] {
     // A message in Slack holds only so much of it, so the words come from what was recorded.
     const lead = String((shown.blocks?.[0] as any)?.text?.text ?? shown.text),
       body = e.type === "post" || e.type === "message" ? String(d.text) : "";
-    return [{ at, lead: marks(body || shown.blocks ? lead : shown.text), body }];
+    const ended = isTerminal(e.type as Task["state"]);
+    return [{ at, lead: marks(ended ? lead.replace(/:$/, ".") : body || shown.blocks ? lead : shown.text), body }];
   });
 }
 

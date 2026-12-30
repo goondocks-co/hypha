@@ -13,6 +13,7 @@ release they lead to.
 
 - Start work, write to one of your sessions or hosts, and prepare to step away from the hub's pages, with the forms Slack has.
 - The hub has a **Bots** page: which step of each bot's setup is missing, a test, and adding, changing or removing one.
+- A routine that Hypha makes says its job in your words.
 
 ## v0.33.0 — 2026-12-30
 
