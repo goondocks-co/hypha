@@ -2,9 +2,10 @@
 // person's own messages bear it out, and its person has the last word.
 import { env, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { next, type Bot } from "../src/bot";
 import * as memory from "../src/memory";
+import type { RoutineChange } from "../src/own";
 import * as upkeep from "../src/upkeep";
 import { used } from "./used";
 
@@ -108,26 +109,19 @@ it("a routine comes once on each of its days, also when the clocks change", () =
     back = "2027-11-06T14:00Z";
   const ny = "America/New_York";
   expect(times(ny, forward, { at: "08:30" })).toEqual(["03-14T12:30", "03-15T12:30", "03-16T12:30"]);
-  expect(times(ny, forward, { at: "02:30", days: [0] })).toEqual(["03-14T07:00", "03-21T06:30", "03-28T06:30"]);
+  expect(times(ny, forward, { at: "02:15", days: [0] })).toEqual(["03-14T07:00", "03-21T06:15", "03-28T06:15"]);
   expect(times(ny, back, { at: "01:30" })).toEqual(["11-07T05:30", "11-08T06:30", "11-09T06:30"]);
 });
 
 it("a pause with a last day ends by itself", async () => {
   const stub = (exports as unknown as { Bot: DurableObjectNamespace<Bot> }).Bot.getByName("upkeep:U1");
   await runInDurableObject(stub, async (bot, { storage: s }) => {
-    const routine = () => {
-      const r = s.sql.exec("SELECT * FROM routines").one();
-      return { ...(JSON.parse(String(r.routine)) as { paused?: boolean }), due: Number(r.due) };
-    };
     const back = new Date(Date.now() + 9 * 86_400_000).toISOString().slice(0, 10);
-    await bot.changeRoutine({ action: "add", id: "R-1", routine: { what: "Look.", at: "00:00" } }, "UTC");
-    expect(await bot.changeRoutine({ action: "pause", id: "R-1", back: "2026-01-01" })).toMatch(/still to come/);
-    await bot.changeRoutine({ action: "pause", id: "R-1", back });
-    const { due, paused } = routine();
-    expect([paused, due < Date.parse(back)]).toEqual([true, true]);
-    vi.spyOn(Date, "now").mockReturnValue(due);
-    await (Reflect.get(bot, "due") as (p: object) => Promise<void>).call(bot, { id: "R-1", due });
-    vi.restoreAllMocks();
-    expect(routine()).toMatchObject({ paused: false, due: Date.parse(back) });
+    const change = (c: RoutineChange) => bot.changeRoutine(c, "UTC");
+    await change({ action: "add", id: "R-1", routine: { what: "Look.", at: "00:00" } });
+    expect(await change({ action: "pause", id: "R-1", back: "2026-01-01" })).toMatch(/still to come/);
+    expect(await change({ action: "pause", id: "R-1", back })).toMatchObject({ paused: true, back });
+    // Its next time is on that day, so there is nothing to lift.
+    expect(Number(s.sql.exec("SELECT due FROM routines").one().due)).toBe(Date.parse(back));
   });
 });

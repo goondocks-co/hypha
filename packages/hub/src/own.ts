@@ -183,7 +183,7 @@ export interface Routine {
   days?: number[];
   minutes?: number;
   paused?: boolean;
-  /** The day a pause ends by itself, as 2027-04-05. */
+  /** Paused only until this day, as 2027-04-05: its next time is looked for from there. */
   back?: string;
   /** A few words to know it by. */
   title?: string;
@@ -228,7 +228,12 @@ export type RoutineChange =
   | { action: "resume" | "remove"; id: string }
   | { action: "pause"; id: string; back?: string }
   | { action: "run"; id: string; operation: string };
-/** How a paused one is called where it is listed. */
+/** As it is listed now: paused for good, or until a day that is still to come. */
+export function asOfNow<R extends Routine>({ back, ...r }: R, zone: string) {
+  const until = back && new Date().toLocaleDateString("sv-SE", { timeZone: zone }) < back ? back : undefined;
+  return { ...r, paused: !!r.paused || !!until, ...(until && { back: until }) };
+}
+/** How one that is off is called where it is listed. */
 export const pause = (r: Routine, word: string): string =>
   r.back
     ? `${word} until ${new Date(`${r.back}T12:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" })}`
@@ -297,7 +302,8 @@ export const noteProblem = (words: string, others: number): string | undefined =
 /** The last lists sent by this person's agent. Home and its forms never have to call it. */
 const shown = (c: Ctx, person: string, list: "routines" | "notes" | "changes") =>
   JSON.parse(String(first(c, `SELECT ${list} FROM slack_home WHERE person = ?`, person)?.[list] ?? "[]"));
-export const routines = (c: Ctx, person: string): Entry[] => shown(c, person, "routines");
+export const routines = (c: Ctx, person: string): Entry[] =>
+  (shown(c, person, "routines") as Entry[]).map((r) => asOfNow(r, zone(c, person) ?? "UTC"));
 export const notes = (c: Ctx, person: string): Note[] => shown(c, person, "notes");
 export const changes = (c: Ctx, person: string): Change[] => shown(c, person, "changes");
 /** Their time zone as Slack last said it. Undefined until it has. */

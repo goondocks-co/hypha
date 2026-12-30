@@ -16,6 +16,7 @@ import { DurableObject } from "cloudflare:workers";
 import * as memory from "./memory";
 import * as upkeep from "./upkeep";
 import {
+  asOfNow,
   model,
   nameFor,
   noteId,
@@ -90,19 +91,19 @@ const MIN_MS = 60_000;
  * skip when they go forward it comes right after, and at one that they repeat when they go back it comes the first time.
  */
 export function next(r: Routine, zone: string, now: number): number {
-  if (r.minutes) return now + r.minutes * MIN_MS;
+  const from = r.back ? Math.max(now, memory.begins(r.back, zone) - 1) : now;
+  if (r.minutes) return from + r.minutes * MIN_MS;
   const [h = 0, m = 0] = r.at!.split(":").map(Number);
   const clock = (t: number) => new Date(t).toLocaleString("sv-SE", { timeZone: zone });
-  const today = clock(now).slice(0, 10);
+  const today = clock(from).slice(0, 10);
   for (let d = 0; d <= 7; d++) {
     const noon = new Date(Date.parse(`${today}T12:00:00Z`) + d * 86_400_000),
       day = noon.toISOString().slice(0, 10);
     if (r.days?.length && !r.days.includes(noon.getUTCDay())) continue;
-    // So long after midnight, unless the clocks changed in between, by an hour or by half of one.
-    const due = [-60, -30, 0, 30, 60]
-      .map((off) => memory.begins(day, zone) + (h * 60 + m + off) * MIN_MS)
-      .find((t) => clock(t) >= `${day} ${r.at}`);
-    if (due && due > now) return due;
+    // So long after midnight, unless the clocks changed in between: look from an hour before.
+    let due = memory.begins(day, zone) + Math.max(0, h * 60 + m - 60) * MIN_MS;
+    while (clock(due) < `${day} ${r.at}`) due += MIN_MS;
+    if (due > from) return due;
   }
   throw new Error("That time never comes.");
 }
@@ -110,7 +111,6 @@ export function next(r: Routine, zone: string, now: number): number {
 const TABLES = `
   CREATE TABLE IF NOT EXISTS owed (op TEXT PRIMARY KEY, channel TEXT NOT NULL, thread TEXT, tries INTEGER NOT NULL DEFAULT 0);
   -- due: when it runs next. NULL until that is worked out, and 0 while it is paused, which is no time to any release.
-  -- A pause that ends by itself has the time it ends.
   CREATE TABLE IF NOT EXISTS routines (id TEXT PRIMARY KEY, routine TEXT NOT NULL, due INTEGER);
   -- What its last runs did. While one is under way, did is NULL and op is its answer's.
   CREATE TABLE IF NOT EXISTS runs (op TEXT PRIMARY KEY, routine TEXT NOT NULL, at INTEGER NOT NULL, did TEXT);
@@ -322,14 +322,7 @@ export class Bot extends DurableObject<Env> {
   private async due({ id, due }: { id: string; due: number }): Promise<void> {
     const row = this.sql.exec("SELECT routine FROM routines WHERE id = ? AND due = ?", id, due).toArray()[0];
     if (!row) return; // taken away since, or its time was changed
-    const { paused, back: _, ...r } = JSON.parse(String(row.routine)) as Routine;
-    if (paused)
-      this.sql.exec(
-        "UPDATE routines SET routine = ?, due = NULL WHERE id = ?",
-        JSON.stringify({ ...r, paused: false }),
-        id,
-      );
-    else await this.run(id, String(row.routine), `routine:${id}:${due}`, due);
+    await this.run(id, String(row.routine), `routine:${id}:${due}`, due);
     this.sql.exec("UPDATE routines SET due = NULL WHERE id = ? AND due = ? AND routine = ?", id, due, row.routine!);
     await this.arm();
   }
@@ -359,9 +352,8 @@ export class Bot extends DurableObject<Env> {
     for (const r of this.sql.exec("SELECT id, routine FROM routines WHERE due IS NULL").toArray()) {
       const routine = JSON.parse(String(r.routine)) as Routine;
       const id = String(r.id),
-        // A pause ends just before its day, so that one at midnight comes that day too.
-        due = routine.paused ? memory.begins(routine.back!, zone) - MIN_MS : next(routine, zone, Date.now());
-      await this.scheduler.set(new Date(due), "routine", { id, due });
+        due = routine.paused ? 0 : next(routine, zone, Date.now());
+      if (due) await this.scheduler.set(new Date(due), "routine", { id, due });
       this.sql.exec("UPDATE routines SET due = ? WHERE id = ? AND routine = ? AND due IS NULL", due, id, r.routine!);
     }
     this.ctx.waitUntil(this.publish());
@@ -623,8 +615,8 @@ export class Bot extends DurableObject<Env> {
   private async routines() {
     const timeZone = await this.zone();
     return this.entries().map(({ due, ...r }) => ({
-      ...r,
-      next: due && !r.paused ? new Date(due).toLocaleString("en-US", { timeZone }) : null,
+      ...asOfNow(r, timeZone),
+      next: due ? new Date(due).toLocaleString("en-US", { timeZone }) : null,
     }));
   }
   /** Its routines and its memory, for its person's Home. */
@@ -654,13 +646,13 @@ export class Bot extends DurableObject<Env> {
       this.sql.exec("DELETE FROM runs WHERE routine = ?", id);
     } else if (action === "pause" || action === "resume") {
       const back = action === "pause" ? change.back : undefined;
-      if (!old || (!!old.paused === (action === "pause") && old.back === back)) return "Already set.";
+      const paused = action === "pause" && !back;
+      if (!old || (!!old.paused === paused && old.back === back)) return "Already set.";
       if (back && !(/^\d{4}-\d{2}-\d{2}$/.test(back) && memory.begins(back, await this.zone()) > Date.now()))
         return "Give back as a day that is still to come, like 2026-11-09.";
       this.sql.exec(
-        "UPDATE routines SET routine = ?, due = ? WHERE id = ?",
-        JSON.stringify({ ...old, paused: action === "pause", back }),
-        action === "pause" && !back ? 0 : null,
+        "UPDATE routines SET routine = ?, due = NULL WHERE id = ?",
+        JSON.stringify({ ...old, paused, back }),
         id,
       );
     } else if ("routine" in change) {
