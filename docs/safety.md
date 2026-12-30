@@ -87,6 +87,10 @@ agent or host has the work, an offer or an approval request.
 
 Subtasks share that access. **Home** shows your part. Use `/hypha pipeline` for the wider view.
 
+A browser signed in to the hub's pages can answer, approve and stop what you can, for
+twelve hours. Sign out on a computer you share. `/hypha unlink` with no label ends every
+browser's sign-in too.
+
 Anyone who can reply in the thread can answer a task's question. Only you can
 approve a request to [use a host you offered](using.md#your-hosts-and-other-people).
 

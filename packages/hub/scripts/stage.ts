@@ -89,6 +89,28 @@ const own = model((last, role, talk) => {
 });
 const real = process.env.AGENT_MODEL;
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** A person's browser, signed in to the hub's own pages. */
+export async function browser(user: string) {
+  const go = (path: string, cookie: string, form?: Record<string, string>) =>
+    fetch(HUB + path, {
+      redirect: "manual",
+      headers: { cookie, ...(form && { origin: HUB }) },
+      ...(form && { method: "POST", body: new URLSearchParams(form) }),
+    });
+  const kept = (r: Response) =>
+    r.headers
+      .getSetCookie()
+      .map((x) => x.split(";")[0]!)
+      .join("; ");
+  const begun = await go("/pipeline/in", ""),
+    q = new URL(begun.headers.get("location")!).searchParams;
+  const back = await go(`/pipeline/callback?code=${user}.${q.get("nonce")}&state=${q.get("state")}`, kept(begun)),
+    cookie = kept(back);
+  return {
+    see: async (view: string) => (await go(`/pipeline?view=${view}`, cookie)).text(),
+    press: async (form: Record<string, string>) => (await go("/pipeline/do", cookie, form)).status,
+  };
+}
 export async function until<T>(
   what: string,
   fn: () => T | undefined | null | false | Promise<T | undefined | null | false>,
@@ -313,6 +335,10 @@ started.push(
       "SLACK_BOT_TOKEN:xoxb-standin",
       "--var",
       `SLACK_SIGNING_SECRET:${secret}`,
+      "--var",
+      "SLACK_CLIENT_ID:standin",
+      "--var",
+      "SLACK_CLIENT_SECRET:standin",
       ...(real ? ["--var", `AGENT_MODEL:${real}`] : ["--local", "--var", `AI_API:http://127.0.0.1:${own.port}`]),
       "--env-file",
       "/dev/null", // not this checkout's own .dev.vars

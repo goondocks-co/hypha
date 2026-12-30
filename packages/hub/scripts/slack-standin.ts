@@ -175,8 +175,23 @@ export function standin(port: number, world: World) {
       }
       const method = url.pathname.match(/^\/api\/([\w.]+)$/)?.[1];
       if (!method || req.method !== "POST") return new Response("Not found", { status: 404 });
-      const body = await req.text(),
-        json = (req.headers.get("content-type") ?? "").includes("json");
+      const body = await req.text();
+      // Who signs in is what the code says, with the nonce their browser was sent with: `U123.<nonce>`.
+      if (method === "openid.connect.token") {
+        const [user, nonce] = (new URLSearchParams(body).get("code") ?? "").split("."),
+          part = (x: object) => Buffer.from(JSON.stringify(x)).toString("base64url");
+        const claims = {
+          iss: "https://slack.com",
+          aud: new URLSearchParams(body).get("client_id"),
+          exp: Math.floor(Date.now() / 1000) + 300,
+          nonce,
+          name: world.users[user!]?.name,
+          "https://slack.com/team_id": world.team,
+          "https://slack.com/user_id": user,
+        };
+        return Response.json({ ok: true, id_token: `${part({})}.${part(claims)}.standin` });
+      }
+      const json = (req.headers.get("content-type") ?? "").includes("json");
       let params: Record<string, any> = {};
       try {
         params = json ? JSON.parse(body) : Object.fromEntries(new URLSearchParams(body));

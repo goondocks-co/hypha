@@ -40,6 +40,8 @@ const MAX_RETRY_MS = 15 * 60_000;
 const TRIES = 90;
 /** Its memory is put in order this long after a message. */
 const TIDY_MS = 60_000;
+/** In place of a channel of Slack: the hub's own page. */
+const HERE = "web";
 /** How many of a routine's last runs are kept. */
 const RUNS = 5;
 /** What was said longer ago than this many tokens is kept as a summary: every request sends all of it again. */
@@ -59,7 +61,7 @@ How you work:
 - Name a host for work only when your person named one. Without a name the best one that has the project is taken: one that is on, else one that is asleep and is started for it, else one that is away. Say which it is. Hosts and their projects change: go by what the hub or start_work says now, not by what was so earlier in this talk. When it is away, the work is held and begins when that host is back: say so.
 - Questions only a host can answer (what is on it, why something there failed) go to it with message. What it answers comes to you later, by itself: end your turn meanwhile, and say that you asked.
 - When your person wants something done again and again or later, add a routine. It wakes you with its words at its time.
-- You never approve, merge, release or stop anything for your person, and you do not answer an agent's question for them. Name the task: the buttons to answer, approve and stop are in its thread and on Hypha's Home. Pull requests are merged on GitHub.
+- You never approve, merge, release or stop anything for your person, and you do not answer an agent's question for them. Name the task: the buttons to answer, approve and stop are in its thread, on Hypha's Home and on the hub's pages. Pull requests are merged on GitHub.
 
 What you remember:
 - This is one talk that goes on for weeks. You have the older part as a summary, which leaves out most of it.
@@ -202,7 +204,7 @@ export class Bot extends DurableObject<Env> {
   }
 
   /** Its person wrote to it. Once this returns, the words are kept and will be answered. */
-  async said(words: string, ts: string, channel: string, thread: string | null, zone: string): Promise<void> {
+  async said(words: string, ts: string, channel: string, thread: string | null, zone?: string): Promise<void> {
     await this.lifecycle.start();
     await this.setZone(zone);
     this.keep([{ key: `said:${ts}`, at: Date.now(), who: "your person", words }]);
@@ -210,6 +212,18 @@ export class Bot extends DurableObject<Env> {
     // Later, when this has been answered, and so once for several messages.
     if (upkeep.waiting(this.ctx.storage))
       await this.scheduler.set(new Date(Date.now() + TIDY_MS), "tidy", {}, { idempotent: true });
+  }
+  /** The same, on the hub's own page, where it is answered too. Sent twice, it is said once. */
+  async write(id: string, words: string, zone?: string): Promise<void> {
+    await this.said(words, `web-${id}`, HERE, null, zone);
+  }
+  /** What was said, what is kept with these words, or one entry of it. */
+  talk(q: { before?: number; words?: string; entry?: number }): memory.Talk {
+    const waits = !!this.sql.exec("SELECT 1 FROM owed WHERE op LIKE 'said:%' LIMIT 1").toArray().length;
+    const found = q.entry ? memory.one(this.sql, q.entry) : q.words && memory.search(this.sql, q.words);
+    return found
+      ? { lines: found, earlier: false, later: false, waits: false }
+      : { ...memory.talk(this.sql, q.before), waits };
   }
   /** Keep the memory in order (upkeep.ts). When it fails it is done with the next message. */
   private async tidy(): Promise<void> {
@@ -379,9 +393,15 @@ export class Bot extends DurableObject<Env> {
         (r.status === "done" && r.text?.trim()) ||
         unfinished(r.reason, r.reason === "model_error" ? await this.failureDetail?.(op) : undefined);
       const { hub, person } = this.who;
-      if (said !== NOTHING && !(await hub.say(person, op, String(row.channel), row.thread as string | null, said)))
+      const here = row.channel === HERE;
+      if (
+        said !== NOTHING &&
+        !here &&
+        !(await hub.say(person, op, String(row.channel), row.thread as string | null, said))
+      )
         return await this.clear(false);
-      if (r.status === "done" && said !== NOTHING)
+      // The page shows what is kept, and so also that it could not be done.
+      if ((r.status === "done" || here) && said !== NOTHING)
         this.keep([{ key: `answer:${op}`, at: Date.now(), who: "you", words: said }]);
       this.sql.exec("DELETE FROM owed WHERE op = ?", op);
       const did = said === NOTHING ? "Nothing to tell you." : said.length > 300 ? `${said.slice(0, 299)}…` : said;

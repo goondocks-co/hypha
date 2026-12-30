@@ -54,7 +54,7 @@ const PARTS: Record<string, (turn: number) => Promise<string> | string> = {
     return "Wrote hello.txt.\nVERDICT: done";
   },
   colour(turn) {
-    if (turn === 1) return "I need a colour.\nQUESTION: Red or blue?\nCHOICES: Red | Blue\nVERDICT: blocked";
+    if (turn === 1) return "I need a colour.\nQUESTION: Red or *blue*?\nCHOICES: Red | Blue\nVERDICT: blocked";
     commit("colour.txt", prompt.match(/\b(Red|Blue)\b/g)?.at(-1) ?? "no answer");
     return "Wrote colour.txt.\nVERDICT: done";
   },

@@ -87,6 +87,10 @@ Hypha looks through what you said to each other, what your agents wrote to it, w
 your sessions said they were working on and how your tasks ended. It keeps these for
 longer than the hub keeps a task.
 
+The hub's **Talk** page (`/hypha pipeline`) shows the whole conversation and searches it.
+You can write to Hypha there as well. It is the same conversation as in Slack, and what
+you write on the page is answered on the page.
+
 On Home, **Clear what was said** empties the conversation and that history. Its memory
 and your routines stay. **Turn off** clears everything. Work in progress continues and Slack
 keeps its own messages.
@@ -142,7 +146,9 @@ receipt."
 
 ### Where's my task?
 
-Type `/hypha pipeline` to open the board. **Finished** shows the last seven days.
+Type `/hypha pipeline` to open the board. **Finished** shows the last seven days. Open a
+task's number for its own page: what was asked, its result, and what happened. You can
+answer, approve or stop it there, as in its thread.
 
 - **Waiting to be taken?** Check **Queued** and **Hosts**. The host might be
   busy or offline. If there's no host listed, [check the project, approvals and pool budget](setup.md#the-card-says-waiting-to-be-taken).

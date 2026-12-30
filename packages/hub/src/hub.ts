@@ -9,6 +9,7 @@ import * as directory from "./directory";
 import * as forms from "./forms";
 import { peers } from "./peers";
 import * as mine from "./mine";
+import { slackApi } from "./oauth";
 import * as own from "./own";
 import * as permissions from "./permissions";
 import * as people from "./people";
@@ -16,6 +17,7 @@ import * as pipeline from "./pipeline";
 import * as retention from "./retention";
 import * as routing from "./routing";
 import * as slack from "./slack";
+import * as taskPage from "./task-page";
 import * as tasks from "./tasks";
 import * as wake from "./wake";
 
@@ -52,7 +54,7 @@ export class Hub extends DurableObject<Env> {
 
   /** Where Slack's Web API is. Slack's own, unless this deployment names another (a stand-in, when trying things out). */
   private get slackApi(): string {
-    return (this.env.SLACK_API || "https://slack.com/api").replace(/\/+$/, "");
+    return slackApi(this.env);
   }
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -602,39 +604,99 @@ export class Hub extends DurableObject<Env> {
     return pipeline.signOut(this.c, secret);
   }
   /** The page for whoever this browser is, or null when it is not signed in. `workspace` is this object's own name. */
-  async pipeline(workspace: string, secret: string, search: string): Promise<string | null> {
+  async pipeline(workspace: string, secret: string, search: string): Promise<pipeline.Page | null> {
     const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
-    return person && this.page(person, workspace, new URLSearchParams(search));
+    return person ? this.page(person, workspace, new URLSearchParams(search)) : null;
   }
-  private async page(person: string, workspace: string, q: URLSearchParams, wrong?: mine.Wrong): Promise<string> {
-    const view = q.get("view") ?? "";
-    if (mine.is(view) && this.c.own && own.on(this.c, person)) {
-      const fresh = this.freshOwn(person);
-      // Times are shown by their clock, so the first page waits for it.
-      if (own.zone(this.c, person)) this.ctx.waitUntil(fresh);
-      else await fresh;
+  private async page(
+    person: string,
+    workspace: string,
+    q: URLSearchParams,
+    wrong?: mine.Wrong,
+  ): Promise<pipeline.Page> {
+    const view = q.get("view") ?? "",
+      id = view === "task" ? (q.get("id") ?? "").toUpperCase() : undefined;
+    if (id !== undefined) {
+      await this.learnTask(person, id);
+      const { title, body, live } = taskPage.render(this.c, person, workspace, id, wrong);
+      const counts = mine.counts(this.c, person);
+      return {
+        body: pipeline.render(await this.board(person, workspace), q, { counts, title, body }),
+        again: live ? 30 : 0,
+      };
     }
-    return pipeline.render(await this.board(person, workspace), q, {
-      counts: mine.counts(this.c, person),
-      body: mine.is(view) ? mine.render(this.c, person, view, Number(q.get("page")) || 1, wrong) : undefined,
-    });
+    if (mine.is(view) && this.c.own && own.on(this.c, person)) {
+      // Times are shown by their clock, so the first page waits for it.
+      if (!own.zone(this.c, person)) await this.freshOwn(person);
+      else if (view !== "talk") this.ctx.waitUntil(this.freshOwn(person));
+    }
+    const talk = view === "talk" && this.c.own && own.on(this.c, person) ? await this.talk(person, q) : undefined;
+    return {
+      body: pipeline.render(await this.board(person, workspace), q, {
+        counts: mine.counts(this.c, person),
+        body: mine.is(view) ? mine.render(this.c, person, view, Number(q.get("page")) || 1, wrong, talk) : undefined,
+      }),
+      // What someone types is not loaded away.
+      again: !mine.is(view) ? 30 : talk?.talk?.waits && !talk.before ? 3 : 0,
+    };
+  }
+  /** Whether someone sees a task can depend on who is in its channel. */
+  private async learnTask(person: string, id: string) {
+    const task = tasks.get(this.c, id);
+    if (task) await pipeline.learnVisibility(this.c, this.read, person, task);
+  }
+  private async talk(person: string, q: URLSearchParams): Promise<mine.Said> {
+    const words = (q.get("q") ?? "").trim().slice(0, 200),
+      at = Number(q.get("before")),
+      one = Number(q.get("entry")),
+      asked = {
+        words,
+        ...(Number.isSafeInteger(at) && at > 0 && { before: at }),
+        ...(Number.isSafeInteger(one) && one > 0 && { entry: one }),
+      };
+    // Just cleared, it starts again, and the first call can still find it stopping.
+    for (let i = 0; i < 2; i++)
+      try {
+        return { talk: await this.bot(person).talk(asked), ...asked };
+      } catch (e) {
+        console.error("own talk", String(e));
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    return { talk: null, ...asked };
   }
   /** Something pressed on that person's own pages. Done when this returns, so that the page can show it. */
-  async fromPage(workspace: string, secret: string, sent: mine.Sent): Promise<{ view?: string; page?: string } | null> {
+  async fromPage(
+    workspace: string,
+    secret: string,
+    sent: mine.Sent,
+  ): Promise<{ view?: string; page?: pipeline.Page } | null> {
     const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
     if (!person) return null;
+    const task = taskPage.about(sent);
+    if (task !== null) {
+      await this.learnTask(person, task);
+      const words = this.ctx.storage.transactionSync(() => {
+        people.sawPerson(this.c, person);
+        return taskPage.act(this.c, person, sent);
+      });
+      await this.finish(undefined);
+      return words
+        ? { page: await this.page(person, workspace, new URLSearchParams({ view: "task", id: task }), { words, sent }) }
+        : { view: `task&id=${encodeURIComponent(task)}` };
+    }
     const r = mine.pressed(this.c, person, sent);
     if (!r) return { view: "routines" };
     const again = async (wrong: mine.Wrong) => ({
       page: await this.page(person, workspace, new URLSearchParams({ view: r.view }), wrong),
     });
     if (r.wrong) return again(r.wrong);
-    if (r.on && this.c.own) {
-      own.turn(this.c, person, "on");
-      slack.stale(this.c, person);
-    }
     try {
       if (r.does) await this.toOwn(r.does, `web:${crypto.randomUUID()}`);
+      if (r.say) await this.bot(person).write(r.say.id, r.say.words, await this.zone(person).catch(() => undefined));
+      if (r.turn && this.c.own) {
+        own.turn(this.c, person, r.turn);
+        slack.stale(this.c, person);
+      }
     } catch (e) {
       console.error("own page", String(e));
       return again({ words: "That did not go through. Try it again in a moment.", sent });

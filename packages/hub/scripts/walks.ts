@@ -10,9 +10,11 @@ import hooks from "../../plugin/hooks/hooks.json";
 import {
   A,
   B,
+  UNLISTED,
   a,
   agents,
   b,
+  browser,
   buttons,
   channel,
   check,
@@ -223,18 +225,43 @@ await check("One piece on another machine: a session opens it there, and is woke
   await s.close();
 });
 
-await check("Answer a question: the task waits, and finishes with the answer pressed in its thread", async () => {
-  const k = await mention(A, here, "Play colour");
-  const asked = await until("the question", () =>
-    lines(k).find((x) => String(x.params.text).startsWith(`<@${A}>`) && buttons(x.params.blocks ?? []).length),
-  );
-  await click(
-    A,
-    buttons(asked.params.blocks).find((x) => x.text.text === "Blue"),
-  );
-  await ends(k);
-  expect(onRemote(branchOf(k.id), "colour.txt") === "Blue", "the answer is not in its work");
-});
+await check(
+  "Answer a question: the task waits, and finishes with the answer pressed in its thread, or typed on its page",
+  async () => {
+    const k = await mention(A, here, "Play colour");
+    const asked = await until("the question", () =>
+      lines(k).find((x) => String(x.params.text).startsWith(`<@${A}>`) && buttons(x.params.blocks ?? []).length),
+    );
+    await click(
+      A,
+      buttons(asked.params.blocks).find((x) => x.text.text === "Blue"),
+    );
+    await ends(k);
+    expect(onRemote(branchOf(k.id), "colour.txt") === "Blue", "the answer is not in its work");
+    // The same on the hub's own page, by someone who may see it.
+    const two = await mention(A, here, "Play colour"),
+      [page, stranger] = await Promise.all([browser(A), browser(UNLISTED)]);
+    const shown = await until("the question on its page", async () => {
+      const html = await page.see(`task&id=${two.id}`);
+      return html.includes(">Blue</button>") && html;
+    });
+    expect(shown.includes("Red or *blue*?"), "the page does not show the question to the letter");
+    const typed = {
+      do: "task-answer",
+      about: shown.match(/name="about" value="(T-\d+ \d+)"/)![1]!,
+      once: crypto.randomUUID(),
+      text: "Make it Red, please.",
+    };
+    expect(!(await stranger.see(`task&id=${two.id}`)).includes("colour"), "someone else sees the task");
+    expect((await stranger.press(typed)) === 400, "someone else may answer it");
+    expect((await page.press(typed)) === 303, "the page did not take the answer");
+    await ends(two);
+    expect(onRemote(branchOf(two.id), "colour.txt") === "Red", "the typed answer is not in its work");
+    expect((await page.see(`task&id=${two.id}`)).includes("answered:"), "its page does not tell what happened");
+    const late = { do: "task-press", press: "choose-0", about: `${typed.about} 0` };
+    expect((await page.press(late)) === 400, "a question can be answered twice");
+  },
+);
 
 await check("Stop: the agent has ended, and so has the part under it on the other machine", async () => {
   const k = await mention(A, here, "desk: Play split. Parts: endless on laptop, endless on desk, join on desk");
@@ -537,6 +564,22 @@ await check(
     await say("What did I say?", /^0 before/);
     expect(!/ended:/.test(await say("What do you know of greet?", /"said"/)), "work is not forgotten");
     await say("What do you keep in mind?", /^Memory: N-\w+ \([\d-]+\): Answer in one line\.$/);
+    // The same talk on the hub's own page: what was written in Slack is there, and what is written there is answered there.
+    const page = await browser(A),
+      quiet = slack.calls.length;
+    expect((await page.see("talk")).includes("What do you keep in mind?"), "the page lacks what was said in Slack");
+    const typed = { do: "talk-say", id: crypto.randomUUID(), words: "Remember: Use <b> sparingly." };
+    for (let i = 0; i < 2; i++) expect((await page.press(typed)) === 303, "the page did not take the words");
+    const answered = await until("the answer on the page", async () => {
+      const html = await page.see("talk");
+      return /<p>Kept as N-/.test(html) && html;
+    });
+    expect(answered.split("Use &#60;b&#62; sparingly.").length === 2, "what was typed is not there once");
+    expect(!heard(quiet).length, "an answer for the page went to Slack");
+    expect((await page.see("talk&q=sparingly")).includes("Found for"), "the search does not find it");
+    const [, kept = ""] = (await page.see("memory")).match(/Use &#60;b&#62;[^]*?value="(N-\w+)"/) ?? [];
+    await page.press({ do: "note-remove", id: kept });
+    expect(!(await page.see("memory")).includes("sparingly"), "the page did not take it from the memory");
     const noted = await opens("change note", async () => click(A, await button("note-edit"), "view"));
     await interact(A, {
       type: "view_submission",

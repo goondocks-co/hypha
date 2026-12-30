@@ -1,13 +1,12 @@
 // The pipeline shows what Hypha is doing, and a person's own pages what their Hypha agent does for them (mine.ts).
 //
 // Hypha keeps no backlog. Its pipeline starts when someone opens a task and ends when the task has a result.
-// In between a task waits for a person, waits for a host, or is being worked on. The page shows that, and
-// nothing can be done to a task from it: answering, approving and stopping happen in the task's thread, which
-// each card links to.
+// In between a task waits for a person, waits for a host, or is being worked on. The board shows that,
+// and leads to a page for each task, where it can be answered, approved and stopped as in its thread (task-page.ts).
 //
 // A person sees a task when it is theirs to see: they opened it, it runs on a host of theirs or a pool they
 // run, or it was opened in a channel that Slack says they are in. A browser gets to the page by signing in
-// with Slack; what that yields reads these pages and changes only that person's own routines and memory.
+// with Slack; what that yields does here what that person can do in Slack.
 import { harnessProduct, ICON, isTerminal, type Actor, type Task, type TerminalState } from "@hypha/protocol";
 import { esc, frame, header, menu, notice, STYLE } from "@hypha/ui";
 import * as agreements from "./agreements";
@@ -351,8 +350,8 @@ const HEADERS = {
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 /** A whole document around a page's body. */
-export const doc = (title: string, body: string, refresh = false, style = refresh ? PAGE : STYLE): string =>
-  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="30">' : ""}<title>${esc(title)}</title>${ICON}<style>${style}</style>${body}`;
+export const doc = (title: string, body: string, again = 0, style = STYLE): string =>
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${again ? `<meta http-equiv="refresh" content="${again}">` : ""}<title>${esc(title)}</title>${ICON}<style>${style}</style>${body}`;
 const html = (title: string, body: string, status = 200, more: [string, string][] = []): Response => {
   const headers = new Headers(HEADERS);
   for (const [k, v] of more) headers.append(k, v);
@@ -378,12 +377,9 @@ const VIEWS = {
 };
 type View = keyof typeof VIEWS;
 
-const taskNumber = (t: Card) =>
-  t.thread
-    ? `<a class="id" href="${esc(t.thread)}" rel="noreferrer">${esc(t.id)}</a>`
-    : `<b class="id">${esc(t.id)}</b>`;
+const taskNumber = (t: Card) => `<a class="id" href="/pipeline?view=task&amp;id=${esc(t.id)}">${esc(t.id)}</a>`;
 const ask = (t: Card) => esc(t.ask.length > 180 ? `${t.ask.slice(0, 180)}…` : t.ask);
-const tag = (label: string, color = "") => `<span class="tag ${color}">${esc(label)}</span>`;
+export const tag = (label: string, color = "") => `<span class="tag ${color}">${esc(label)}</span>`;
 const result = (state: TerminalState) =>
   tag(MARK[state], state === "completed" ? "ok" : state === "failed" ? "bad" : "");
 const blank = (title: string, message = "") =>
@@ -424,7 +420,7 @@ function card(t: Card, at: number): string {
         ? tag(`Waits for ${tasks.listed(t.waits)}`, "warn")
         : "";
   const waiting = t.waitingFor
-    ? `<p class="warn">Waiting for <b>${esc(t.waitingFor)}</b>${t.gate ? ` to say whether this may run on ${esc(t.on ?? "their host")}` : t.approval ? " to say yes or no" : " to answer"}${t.question ? ` · ${esc(t.question)}` : ""}</p>`
+    ? `<p class="warn">Waiting for <b>${esc(t.waitingFor)}</b>${t.gate ? ` to say whether this may run on ${esc(t.on ?? "their host")}` : t.approval ? " to say yes or no" : " to answer"}${t.question ? ` · ${esc(t.question)}` : ""}</p><p><a class="button" href="/pipeline?view=task&amp;id=${esc(t.id)}">Read and decide</a></p>`
     : "";
   const status = [!waiting && (t.on || "No host yet"), t.last].filter(Boolean).join(" · ");
   return `<div class="row">${taskNumber(t)}${badge}<time>${ago(at, t.updated)}</time></div><h3>${ask(t)}</h3>${waiting}${status && t.stage !== "finished" ? `<p class="${t.stage === "working" ? "ok" : "dim"}">${esc(status)}</p>` : ""}${details(t, at)}`;
@@ -561,10 +557,19 @@ function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: stri
 }
 
 /** All counts start with this person's board. A host's own totals may include someone else's work. */
+/** One of these pages, and after how many seconds a browser loads it again. */
+export interface Page {
+  body: string;
+  again: number;
+}
 export function render(
   b: Board,
   q = new URLSearchParams(),
-  own?: { counts: Record<mine.View, number> | undefined; body: string | undefined },
+  own?: {
+    counts: Partial<Record<mine.View, number>> | undefined;
+    body: string | undefined;
+    title?: string | undefined;
+  },
 ): string {
   const choice = (key: string, allowed: string[]) => {
     const value = q.get(key) ?? "";
@@ -645,7 +650,7 @@ export function render(
   const item = (to: View, count: number | undefined, path: string, head?: string) => ({
     label: VIEWS[to],
     href: address(to),
-    current: view === to,
+    current: view === to && !own?.title,
     count,
     path,
     head,
@@ -654,7 +659,8 @@ export function render(
     [
       ...(own
         ? [
-            item("routines", own.counts?.routines, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2", "Your Hypha"),
+            item("talk", undefined, "M4 5h16v11H9l-5 4z", "Your Hypha"),
+            item("routines", own.counts?.routines, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2"),
             item("memory", own.counts?.memory, "M6 3h12v18l-6-4-6 4z"),
           ]
         : []),
@@ -676,6 +682,7 @@ export function render(
       ? `<details class="picker"><summary aria-label="Project, ${selected}">${selected}</summary><div class="choices">${["", ...projects].map((p) => `<a href="${esc(address(view, filter, 1, p))}"${current(p === project)}>${esc(p || "All projects")}</a>`).join("")}</div></details>`
       : "";
   const page = (body: string) => frame(top, nav, `<div class="top"><h1>${VIEWS[view]}</h1>${picker}</div>${body}`);
+  if (own?.title) return frame(top, nav, `<div class="top"><h1>${esc(own.title)}</h1></div>${own.body}`);
   if (personal) return page(own?.body ?? "");
   if (view === "agreements") {
     const list = b.agreements.list(project, lead);
@@ -734,7 +741,7 @@ export function render(
     ? `${hosts.filter((h) => h.state === "taking").length} of ${hosts.length} host${hosts.length === 1 ? "" : "s"} taking work · ${hosts.filter((h) => h.state === "away").length} away`
     : "No hosts yet";
   return page(`<p><a href="${esc(address("hosts"))}">${summary} →</a></p>
-<p class="dim">Open a task number to answer, approve or stop in its thread. The live board refreshes every 30 seconds.</p>
+<p class="dim">Open a task number to read all of it, and to answer, approve or stop. The live board refreshes every 30 seconds.</p>
 <div class="grid">${column("needs", "Waiting for approval or an answer.")}${column("queued", "No host has taken these yet.")}${column("working", "A host holds each task.")}</div>
 ${open.length ? "" : blank("Nothing in flight", `<a href="${esc(address("finished"))}">See finished work</a>`)}`);
 }
@@ -813,10 +820,10 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
 
   if (p === "/pipeline" && req.method === "GET") {
     const m = cookie(req, SESSION)?.match(OWN);
-    const body = m ? await env.HUB.getByName(m[1]!).pipeline(m[1]!, m[2]!, url.search) : null;
-    // What someone types is not loaded away.
-    const still = mine.is(url.searchParams.get("view") ?? "");
-    return body ? new Response(doc("Hypha pipeline", body, !still, PAGE), { headers: HEADERS }) : signInPage(401);
+    const page = m ? await env.HUB.getByName(m[1]!).pipeline(m[1]!, m[2]!, url.search) : null;
+    return page
+      ? new Response(doc("Hypha pipeline", page.body, page.again, PAGE), { headers: HEADERS })
+      : signInPage(401);
   }
 
   if (p === "/pipeline/do" && req.method === "POST") {
@@ -826,11 +833,11 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     for (const [k, v] of await req.formData()) if (typeof v === "string") sent[k] = k in sent ? `${sent[k]},${v}` : v;
     const r = m ? await env.HUB.getByName(m[1]!).fromPage(m[1]!, m[2]!, sent) : null;
     if (!r) return signInPage(401);
-    if (r.page) return new Response(doc("Hypha pipeline", r.page, false, PAGE), { status: 400, headers: HEADERS });
+    if (r.page) return new Response(doc("Hypha pipeline", r.page.body, 0, PAGE), { status: 400, headers: HEADERS });
     // Loading the page again must not do it again.
     return new Response(null, {
       status: 303,
-      headers: { location: `/pipeline?view=${r.view}`, "cache-control": "no-store" },
+      headers: { location: `/pipeline?view=${r.view ?? "board"}`, "cache-control": "no-store" },
     });
   }
 
