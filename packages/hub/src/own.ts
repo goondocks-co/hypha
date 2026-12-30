@@ -183,6 +183,8 @@ export interface Routine {
   days?: number[];
   minutes?: number;
   paused?: boolean;
+  /** The day a pause ends by itself, as 2027-04-05. */
+  back?: string;
   /** A few words to know it by. */
   title?: string;
   /** Its person made it in a form; without this, Hypha did when they asked. */
@@ -223,8 +225,14 @@ export type RoutineInput = {
 };
 export type RoutineChange =
   | { action: "change" | "add" | "edit"; id: string; routine: RoutineInput }
-  | { action: "pause" | "resume" | "remove"; id: string }
+  | { action: "resume" | "remove"; id: string }
+  | { action: "pause"; id: string; back?: string }
   | { action: "run"; id: string; operation: string };
+/** How a paused one is called where it is listed. */
+export const pause = (r: Routine, word: string): string =>
+  r.back
+    ? `${word} until ${new Date(`${r.back}T12:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" })}`
+    : word;
 export const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /** Empty optional arguments from a model mean omitted. A new kind of schedule replaces the old one. */

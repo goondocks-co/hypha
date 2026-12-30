@@ -46,6 +46,10 @@ On **Home**, under **Talk with Hypha**, press **Add routine** to fill one in: wh
 **Run now** and **Remove**, and shows what its last run came to. A run you start does not move the next one, and a routine you
 resume does not catch up on what it missed.
 
+Away for a while? Say until when, and the routine starts again by itself.
+
+> I'm on holiday next week. No summary then, please.
+
 For more room, press **Open in the hub** there. The hub's **Routines** page has a
 switch for each routine, the job in full, who made it, and its last five runs.
 

@@ -7,6 +7,15 @@ release they lead to.
 
 ## Unreleased
 
+## v0.35.3 — 2026-12-30
+
+[Full notes](docs/releases/v0.35.3.md)
+
+- A routine comes once on each of its days, also when the clocks change. Before, a time in the skipped hour was left out that day and one in the repeated hour came twice.
+- Tell Hypha "no summary next week" and the routine pauses until a day, then starts again by itself. Home and the hub show until when.
+- When a routine cannot be done, the message names it and says what to do.
+- Adding a Grok Bot says how to make a new one in Grok.
+
 ## v0.35.2 — 2026-12-30
 
 [Full notes](docs/releases/v0.35.2.md)
