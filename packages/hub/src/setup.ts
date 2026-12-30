@@ -21,10 +21,11 @@ const verificationKey = (url: URL): string => VERIFIED + url.host;
  * before, where a browser would have to sign in a second time. Null when it is this one, or none is known. */
 export async function elsewhere(env: Env, url: URL): Promise<string | null> {
   try {
-    const { keys } = await env.OAUTH_KV.list({ prefix: VERIFIED });
-    const checked = await Promise.all(keys.map(async ({ name }) => ({ name, at: await env.OAUTH_KV.get(name) })));
-    const host = checked.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""))[0]?.name.slice(VERIFIED.length);
-    return !host || host === url.host ? null : `https://${host}${url.pathname}${url.search}`;
+    const at = async (name: string) => ({ name, at: (await env.OAUTH_KV.get(name)) ?? "" });
+    // This address by its own key: the list can lag behind for a minute, when Slack has just checked this one.
+    const [here, { keys }] = await Promise.all([at(verificationKey(url)), env.OAUTH_KV.list({ prefix: VERIFIED })]);
+    const last = (await Promise.all(keys.map((k) => at(k.name)))).reduce((a, b) => (b.at > a.at ? b : a), here);
+    return last.name === here.name ? null : `https://${last.name.slice(VERIFIED.length)}${url.pathname}${url.search}`;
   } catch {
     return null;
   }
