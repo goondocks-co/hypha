@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+## v0.32.0 — 2026-12-30
+
+[Full notes](docs/releases/v0.32.0.md)
+
+- Hypha keeps its memory up to date by itself, from what you write to it. Home shows each change with its reason and an Undo.
+- What it remembers can have an end, like a trip or a hold on a release, and goes when that has come.
+- What an agent writes to Hypha can no longer make, change or remove one of your routines.
+
 ## v0.31.0 — 2026-12-30
 
 [Full notes](docs/releases/v0.31.0.md)
