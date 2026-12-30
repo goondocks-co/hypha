@@ -7,6 +7,12 @@ release they lead to.
 
 ## Unreleased
 
+## v0.35.2 — 2026-12-30
+
+[Full notes](docs/releases/v0.35.2.md)
+
+- A message to a task whose run was cut off is kept with the answer beside it, so the next run cannot end without it.
+
 ## v0.35.1 — 2026-12-30
 
 [Full notes](docs/releases/v0.35.1.md)

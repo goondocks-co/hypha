@@ -797,18 +797,24 @@ export function host(d: Deps): Host {
                 // An answer to a task with no run here, as one that was cut off and is yet to go on, is written
                 // down for its next run. It is not left at the hub: while an answer is unread there, or the end
                 // of a task a lead opened, the hub offers the task to nobody. That end the lead asks for itself.
-                if (!r && item.kind === "answer") {
+                const keep = () => {
                   const kept = record.open(d.tasksDir, about, d.log),
                     { mail } = kept.now;
                   if (!mail.some((x) => x.id === item.id)) kept.must({ mail: [...mail, item] });
-                }
-                // An offer held for room, or a run yet to be recovered, can still read this mail.
+                };
+                if (!r && item.kind === "answer") keep();
+                // An offer held for room, or a run yet to be recovered, can still read this mail. A run that was cut
+                // off could end on an answer kept for it before this is read again, so what was said is kept as well.
+                // Not for work that was moved here: what is unread there goes back with it.
                 if (!r && item.kind === "message") {
                   const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: about });
                   if (
                     !got.ok ? got.error !== "not_found" : !isTerminal(got.task.state) && got.task.assignee === cfg.name
-                  )
-                    continue;
+                  ) {
+                    const cutOff = record.look(d.tasksDir, about)?.stands === "work";
+                    if (!got.ok || got.task.checkpoint || !cutOff || runs.has(about)) continue;
+                    keep();
+                  }
                 }
                 // One being taken up again is given nothing until the hub has said it is still this host's:
                 // an answer told to the hub as read must be one that is written down here.
