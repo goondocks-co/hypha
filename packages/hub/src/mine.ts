@@ -1,11 +1,13 @@
-// A person's own pages of the hub: the routines of their Hypha agent and its memory. They show what that agent last sent
-// (own.ts), and what is pressed here is done by the same functions as a press in Slack. Nothing here needs a script: each
+// A person's own pages of the hub: the talk with their Hypha agent, its routines and its memory. The talk is read from that
+// agent (bot.ts); the others show what it last sent (own.ts). And what is pressed here is done by the same functions as a press in Slack. Nothing here needs a script: each
 // button is a form of its own, and the page that comes back shows what became of it.
 import { esc } from "@hypha/ui";
 import type { Ctx } from "./db";
+import * as markdown from "./markdown";
+import type { Line, Talk } from "./memory";
 import * as own from "./own";
 
-export const VIEWS = { routines: "Routines", memory: "Memory" };
+export const VIEWS = { talk: "Talk", routines: "Routines", memory: "Memory" };
 export type View = keyof typeof VIEWS;
 export const is = (view: string): view is View => Object.hasOwn(VIEWS, view);
 
@@ -44,6 +46,16 @@ export const STYLE = `
 .adds>summary::-webkit-details-marker{display:none}.adds .card{padding:6px 18px 16px;margin-top:10px}
 @media(max-width:600px){.runs{grid-template-columns:minmax(0,1fr);gap:0}.runs dd{margin-bottom:8px}.item h3 .tag{display:table;margin:4px 0}}
 main h2{margin:0 0 9px}
+.find{display:flex;gap:8px;margin:0 0 14px;max-width:46rem}.find input{flex:1;min-width:0}
+.talk{display:flex;flex-direction:column-reverse;overflow:auto;max-height:max(300px,calc(100vh - 400px));padding:4px 18px}
+.talk>div{display:grid;gap:14px;padding:14px 0}
+.day{text-align:center;font-size:13px;color:var(--muted)}
+.said{max-width:min(46rem,92%);display:grid;gap:4px;overflow-wrap:anywhere}
+.said small{color:var(--muted)}.said p,.said ul,.said ol{margin:0 0 .5em}.said>div>:last-child{margin-bottom:0}.said ul,.said ol{padding-left:1.3em}
+.said pre{overflow:auto;background:var(--well);border-radius:6px;padding:8px 10px;margin:0 0 .5em;font-size:13px}.said code{font-size:.92em}
+.said.you{justify-self:end}.said.you>div{background:var(--well);border-radius:12px;padding:9px 13px;white-space:pre-line}.said.you small{justify-self:end}
+.write{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin:12px 0 18px}
+.write textarea{font:inherit;width:100%;padding:.6rem .7rem;border:1px solid var(--edge);border-radius:8px;background:var(--well);color:inherit;resize:vertical}
 del{color:var(--muted)}
 `;
 
@@ -83,13 +95,64 @@ const noteForm = (n: { id: string; words: string }, isNew: boolean, wrong?: Wron
     "edit",
   )}`;
 
+/** The talk as it was read, with what was asked of it. */
+export type Said = { talk: Talk | null; words: string; before?: number };
+const LONGEST = 8000;
+function talkPage(said: Said | undefined, zone: string, wrong?: Wrong): string {
+  const { talk = null, words = "", before } = said ?? {};
+  const alert = wrong ? `<p class="alert">${esc(wrong.words)}</p>` : "";
+  const day = (at: number) =>
+      new Date(at).toLocaleDateString("en-US", { timeZone: zone, weekday: "long", month: "long", day: "numeric" }),
+    time = (at: number) =>
+      new Date(at).toLocaleTimeString("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" });
+  const find = `<form class="find" method="get" action="/pipeline"><input type="hidden" name="view" value="talk"><input type="text" name="q" value="${esc(words)}" maxlength="200" aria-label="Search what was said" placeholder="Search what was said, and how tasks ended"><button>Search</button></form>`;
+  if (!talk)
+    return `${alert || '<p class="alert">Hypha did not answer just now.</p>'}<p><a class="button" href="/pipeline?view=talk">Try again</a></p>`;
+  const from = (l: Line) => (l.who === "your person" ? "You" : l.who === "you" ? "Hypha" : l.who);
+  if (words)
+    return `${find}<h2>${talk.lines.length ? `Found for “${esc(words)}”` : `Nothing with “${esc(words)}”`}</h2>${
+      talk.lines.length
+        ? `<div class="card items">${talk.lines
+            .map(
+              (l) =>
+                `<div class="item plain"><div class="said"><div>${markdown.html(l.words)}</div></div><p class="dim">${esc(from(l))} · ${day(l.at)}, ${time(l.at)} · <a href="/pipeline?view=talk&amp;before=${l.id + 12}">Show it in the talk</a></p></div>`,
+            )
+            .join("")}</div>`
+        : ""
+    }<p><a href="/pipeline?view=talk">Back to now</a></p>`;
+  let last = "";
+  const lines = talk.lines.map((l) => {
+    const today = day(l.at),
+      mine = l.who === "your person",
+      head = today === last ? "" : `<p class="day">${today}</p>`;
+    last = today;
+    return `${head}<div class="said${mine ? " you" : ""}"><small>${from(l)} · ${time(l.at)}${l.here ? " · written here" : ""}</small><div>${mine ? esc(l.words) : markdown.html(l.words)}</div></div>`;
+  });
+  const earlier = talk.earlier
+    ? `<p class="day"><a href="/pipeline?view=talk&amp;before=${talk.lines[0]!.id}">Earlier</a></p>`
+    : "";
+  const now = before
+    ? '<p><a class="button" href="/pipeline?view=talk">Back to now</a></p>'
+    : talk.waits
+      ? '<p class="lead" role="status">Hypha is on it. The answer comes here by itself.</p>'
+      : form(
+          { do: "talk-say", id: wrong?.sent.id ?? crypto.randomUUID() },
+          `<textarea name="words" rows="2" maxlength="${LONGEST}" required aria-label="Write to Hypha" placeholder="Write to Hypha">${esc(wrong?.sent.words ?? "")}</textarea><button class="go">Send</button>`,
+          "write",
+        );
+  return `<p class="lead">One talk, here and under Messages in Slack. What you write in Slack shows here too. What you write here is answered here only.</p>${find}
+<div class="talk card" tabindex="0" role="log" aria-label="What was said"><div>${earlier}${lines.join("") || '<p class="day">Nothing said yet. Ask what waits on you, or have work started.</p>'}</div></div>
+${alert}${now}
+<div class="does">${sure("Clear what was said", "Hypha forgets your conversation and what it knows of past work. Its memory and your routines stay, and so do the messages in Slack.", "own-clear", "own")}${sure("Turn Hypha off", "It forgets your conversation, its memory and your routines. Work that is under way goes on.", "own-off", "own")}</div>`;
+}
+
 /** One of these pages, and how many there are of each for the menu. */
-export function render(c: Ctx, person: string, view: View, page: number, wrong?: Wrong): string {
+export function render(c: Ctx, person: string, view: View, page: number, wrong?: Wrong, talk?: Said): string {
   if (!c.own || !own.on(c, person))
-    return `<p class="lead">Hypha can be your own agent: you write to it in Slack, it looks things up, has work started and does things at the times you set.</p>
+    return `<p class="lead">Hypha can be your own agent: you write to it here or in Slack, it looks things up, has work started and does things at the times you set.</p>
 <div class="card items"><div class="item plain"><h3>Talk with Hypha is off</h3>${
       c.own
-        ? `<p>A model on Cloudflare (${esc(c.own.split("/").pop()!)}) then reads what you write and what you may see in Hypha. It needs Cloudflare’s Workers Paid plan. What was said is kept until you clear it.</p><div class="does">${press("Turn it on", "own-on", "own", ' class="go"')}</div>`
+        ? `<p>A model on Cloudflare (${esc(c.own.split("/").pop()!)}) then reads what you write and what you may see in Hypha. It needs Cloudflare’s Workers Paid plan. What was said is kept until you clear it.</p><div class="does">${press("Turn it on", "own-on", view, ' class="go"')}</div>`
         : "<p>This hub has no model set up for it.</p>"
     }</div></div>`;
   const zone = own.zone(c, person),
@@ -103,6 +166,7 @@ export function render(c: Ctx, person: string, view: View, page: number, wrong?:
         minute: "2-digit",
       }),
     day = (at: number) => new Date(at).toLocaleDateString("en-US", { timeZone: zone, month: "long", day: "numeric" });
+  if (view === "talk") return talkPage(talk, zone, wrong);
   // A press that is not a form has no place of its own for it.
   const typed = wrong && /-(add|edit)$/.test(wrong.sent.do ?? "") ? wrong : undefined,
     top = wrong && !typed ? `<p class="alert">${esc(wrong.words)}</p>` : "";
@@ -173,7 +237,7 @@ ${
   }`;
 }
 const PER_PAGE = 20;
-export const counts = (c: Ctx, person: string): Record<View, number> | undefined =>
+export const counts = (c: Ctx, person: string): Partial<Record<View, number>> | undefined =>
   c.own && own.on(c, person)
     ? { routines: own.routines(c, person).filter((r) => !r.paused).length, memory: own.notes(c, person).length }
     : undefined;
@@ -187,15 +251,27 @@ export function pressed(
 ): {
   view: View;
   does?: Press | { person: string; save: own.SaveRoutine | own.SaveNote };
-  on?: true;
+  turn?: "on" | "off";
+  say?: { id: string; words: string };
   wrong?: Wrong;
 } | null {
   const { do: act = "", id = "" } = sent,
-    view: View = act.startsWith("note-") ? "memory" : "routines";
-  if (act === "own-on") return { view, on: true };
+    view: View = act.startsWith("note-") ? "memory" : act.startsWith("routine-") ? "routines" : "talk";
+  if (act === "own-on") return { view: is(id) ? id : view, turn: "on" };
   if (!c.own || !own.on(c, person)) return { view };
-  if (/^(routine-(pause|resume|run|remove)|note-(remove|undo))$/.test(act))
-    return { view, does: { action: { user: { id: person }, actions: [{ action_id: act, value: id }] } } };
+  if (act === "talk-say") {
+    const words = (sent.words ?? "").replace(/\r\n/g, "\n").trim();
+    if (!/^[\w-]{8,64}$/.test(id)) return { view };
+    return words && words.length <= LONGEST
+      ? { view, say: { id, words } }
+      : { view, wrong: { words: `Write something, in up to ${LONGEST} characters.`, sent } };
+  }
+  if (/^(routine-(pause|resume|run|remove)|note-(remove|undo)|own-(clear|off))$/.test(act))
+    return {
+      view,
+      does: { action: { user: { id: person }, actions: [{ action_id: act, value: id }] } },
+      ...(act === "own-off" && { turn: "off" as const }),
+    };
   if (act === "routine-add" || act === "routine-edit") {
     const known = own.routines(c, person).some((r) => r.id === id);
     if (!/^R-\w+$/.test(id) || known !== (act === "routine-edit")) return { view };

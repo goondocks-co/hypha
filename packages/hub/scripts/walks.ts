@@ -13,6 +13,7 @@ import {
   a,
   agents,
   b,
+  browser,
   buttons,
   channel,
   check,
@@ -537,6 +538,22 @@ await check(
     await say("What did I say?", /^0 before/);
     expect(!/ended:/.test(await say("What do you know of greet?", /"said"/)), "work is not forgotten");
     await say("What do you keep in mind?", /^Memory: N-\w+ \([\d-]+\): Answer in one line\.$/);
+    // The same talk on the hub's own page: what was written in Slack is there, and what is written there is answered there.
+    const page = await browser(A),
+      quiet = slack.calls.length;
+    expect((await page.see("talk")).includes("What do you keep in mind?"), "the page lacks what was said in Slack");
+    const typed = { do: "talk-say", id: crypto.randomUUID(), words: "Remember: Use <b> sparingly." };
+    for (let i = 0; i < 2; i++) expect((await page.press(typed)) === 303, "the page did not take the words");
+    const answered = await until("the answer on the page", async () => {
+      const html = await page.see("talk");
+      return /<p>Kept as N-/.test(html) && html;
+    });
+    expect(answered.split("Use &#60;b&#62; sparingly.").length === 2, "what was typed is not there once");
+    expect(!heard(quiet).length, "an answer for the page went to Slack");
+    expect((await page.see("talk&q=sparingly")).includes("Found for"), "the search does not find it");
+    const [, kept = ""] = (await page.see("memory")).match(/Use &#60;b&#62;[^]*?value="(N-\w+)"/) ?? [];
+    await page.press({ do: "note-remove", id: kept });
+    expect(!(await page.see("memory")).includes("sparingly"), "the page did not take it from the memory");
     const noted = await opens("change note", async () => click(A, await button("note-edit"), "view"));
     await interact(A, {
       type: "view_submission",

@@ -351,8 +351,8 @@ const HEADERS = {
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 /** A whole document around a page's body. */
-export const doc = (title: string, body: string, refresh = false, style = refresh ? PAGE : STYLE): string =>
-  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="30">' : ""}<title>${esc(title)}</title>${ICON}<style>${style}</style>${body}`;
+export const doc = (title: string, body: string, again = 0, style = STYLE): string =>
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${again ? `<meta http-equiv="refresh" content="${again}">` : ""}<title>${esc(title)}</title>${ICON}<style>${style}</style>${body}`;
 const html = (title: string, body: string, status = 200, more: [string, string][] = []): Response => {
   const headers = new Headers(HEADERS);
   for (const [k, v] of more) headers.append(k, v);
@@ -561,10 +561,15 @@ function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: stri
 }
 
 /** All counts start with this person's board. A host's own totals may include someone else's work. */
+/** One of these pages, and after how many seconds a browser loads it again. */
+export interface Page {
+  body: string;
+  again: number;
+}
 export function render(
   b: Board,
   q = new URLSearchParams(),
-  own?: { counts: Record<mine.View, number> | undefined; body: string | undefined },
+  own?: { counts: Partial<Record<mine.View, number>> | undefined; body: string | undefined },
 ): string {
   const choice = (key: string, allowed: string[]) => {
     const value = q.get(key) ?? "";
@@ -654,7 +659,8 @@ export function render(
     [
       ...(own
         ? [
-            item("routines", own.counts?.routines, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2", "Your Hypha"),
+            item("talk", undefined, "M4 5h16v11H9l-5 4z", "Your Hypha"),
+            item("routines", own.counts?.routines, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2"),
             item("memory", own.counts?.memory, "M6 3h12v18l-6-4-6 4z"),
           ]
         : []),
@@ -813,10 +819,10 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
 
   if (p === "/pipeline" && req.method === "GET") {
     const m = cookie(req, SESSION)?.match(OWN);
-    const body = m ? await env.HUB.getByName(m[1]!).pipeline(m[1]!, m[2]!, url.search) : null;
-    // What someone types is not loaded away.
-    const still = mine.is(url.searchParams.get("view") ?? "");
-    return body ? new Response(doc("Hypha pipeline", body, !still, PAGE), { headers: HEADERS }) : signInPage(401);
+    const page = m ? await env.HUB.getByName(m[1]!).pipeline(m[1]!, m[2]!, url.search) : null;
+    return page
+      ? new Response(doc("Hypha pipeline", page.body, page.again, PAGE), { headers: HEADERS })
+      : signInPage(401);
   }
 
   if (p === "/pipeline/do" && req.method === "POST") {
@@ -826,7 +832,7 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     for (const [k, v] of await req.formData()) if (typeof v === "string") sent[k] = k in sent ? `${sent[k]},${v}` : v;
     const r = m ? await env.HUB.getByName(m[1]!).fromPage(m[1]!, m[2]!, sent) : null;
     if (!r) return signInPage(401);
-    if (r.page) return new Response(doc("Hypha pipeline", r.page, false, PAGE), { status: 400, headers: HEADERS });
+    if (r.page) return new Response(doc("Hypha pipeline", r.page.body, 0, PAGE), { status: 400, headers: HEADERS });
     // Loading the page again must not do it again.
     return new Response(null, {
       status: 303,

@@ -150,9 +150,11 @@ interface Identity {
   nonce: unknown;
 }
 
+/** Slack's Web API, or what stands in for it when the hub is tried without Slack. */
+export const slackApi = (env: Env): string => (env.SLACK_API || "https://slack.com/api").replace(/\/+$/, "");
 /** Exchange Slack's code for who signed in. https://docs.slack.dev/authentication/sign-in-with-slack */
 export async function identity(env: Env, code: string, redirect: string): Promise<Identity | null> {
-  const res = await fetch("https://slack.com/api/openid.connect.token", {
+  const res = await fetch(`${slackApi(env)}/openid.connect.token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({

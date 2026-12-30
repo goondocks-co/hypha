@@ -75,6 +75,64 @@ const COMMON = new Set(
     " ",
   ),
 );
+/** What its person and it said to each other, for the hub's page. A key says who began: `said:web-` was written there. */
+export interface Line {
+  id: number;
+  at: number;
+  who: string;
+  words: string;
+  /** Written or answered on the hub's page, and so not in Slack. */
+  here: boolean;
+}
+export interface Talk {
+  lines: Line[];
+  /** There is something earlier, or later. */
+  earlier: boolean;
+  later: boolean;
+  waits: boolean;
+}
+const SHOWN = 40;
+const TALKED = "(key LIKE 'said:%' OR key LIKE 'answer:%')";
+const asLine = (r: Record<string, SqlStorageValue>): Line => ({
+  id: Number(r.id),
+  at: Number(r.at),
+  who: String(r.who),
+  words: String(r.words),
+  here: /^(answer:)?said:web-/.test(String(r.key)),
+});
+/** The last of it, or what came before an entry. */
+export function talk(sql: SqlStorage, before = Number.MAX_SAFE_INTEGER): Omit<Talk, "waits"> {
+  const rows = sql
+    .exec(
+      `SELECT id, key, at, who, substr(words, 1, ${PART}) AS words FROM history WHERE ${TALKED} AND id < ? ORDER BY id DESC LIMIT ?`,
+      before,
+      SHOWN + 1,
+    )
+    .toArray();
+  return {
+    lines: rows.slice(0, SHOWN).map(asLine).reverse(),
+    earlier: rows.length > SHOWN,
+    later: !!sql.exec(`SELECT 1 FROM history WHERE ${TALKED} AND id >= ? LIMIT 1`, before).toArray().length,
+  };
+}
+/** All that is kept with these words in it, the best first. */
+export function search(sql: SqlStorage, asked: string): Line[] {
+  const words = tell(asked);
+  return words.length
+    ? sql
+        .exec(
+          `SELECT h.id, h.key, h.at, h.who, snippet(history_words, 0, '', '', '…', 48) AS words
+           FROM history_words JOIN history h ON h.id = history_words.rowid
+           WHERE history_words MATCH ? ORDER BY bm25(history_words), h.id DESC LIMIT ?`,
+          words.map((w) => `"${w}"`).join(" "),
+          SHOWN,
+        )
+        .toArray()
+        .map(asLine)
+    : [];
+}
+const tell = (words: string) =>
+  (words.match(/[\p{L}\p{N}][\p{L}\p{N}._/-]*/gu) ?? []).filter((w) => !COMMON.has(w.toLowerCase()));
 const FOUND = 20;
 const READ = 40;
 export interface Look {
@@ -104,8 +162,7 @@ export function look(sql: SqlStorage, zone: string, a: Look): unknown {
   if ([a.from, a.to].some((d) => d && !day.test(d))) return "Give days as 2026-11-09.";
   const from = a.from ? begins(a.from, zone) : 0,
     to = a.to ? begins(a.to, zone, 1) : Number.MAX_SAFE_INTEGER;
-  const words = (a.words ?? "").match(/[\p{L}\p{N}][\p{L}\p{N}._/-]*/gu) ?? [];
-  const telling = words.filter((w) => !COMMON.has(w.toLowerCase()));
+  const telling = tell(a.words ?? "");
   const size = telling.length ? FOUND : READ,
     skip = Math.max(0, (a.page ?? 1) - 1) * size;
   const rows = telling.length
