@@ -7,6 +7,12 @@ release they lead to.
 
 ## Unreleased
 
+## v0.35.5 — 2026-12-30
+
+[Full notes](docs/releases/v0.35.5.md)
+
+- A pause of a routine can begin on a later day: "not next week" leaves the rest of this week as it is. Home and the hub show from when until when.
+
 ## v0.35.4 — 2026-12-30
 
 [Full notes](docs/releases/v0.35.4.md)

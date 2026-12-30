@@ -183,7 +183,8 @@ export interface Routine {
   days?: number[];
   minutes?: number;
   paused?: boolean;
-  /** Paused only until this day, as 2027-04-05: its next time is looked for from there. */
+  /** Paused only until the day `back`, as 2027-04-05, and from the day `from` when that is not at once. */
+  from?: string;
   back?: string;
   /** A few words to know it by. */
   title?: string;
@@ -226,18 +227,27 @@ export type RoutineInput = {
 export type RoutineChange =
   | { action: "change" | "add" | "edit"; id: string; routine: RoutineInput }
   | { action: "resume" | "remove"; id: string }
-  | { action: "pause"; id: string; back?: string }
+  | { action: "pause"; id: string; from?: string; back?: string }
   | { action: "run"; id: string; operation: string };
-/** As it is listed now: paused for good, or until a day that is still to come. */
-export function asOfNow<R extends Routine>({ back, ...r }: R, zone: string) {
-  const until = back && new Date().toLocaleDateString("sv-SE", { timeZone: zone }) < back ? back : undefined;
-  return { ...r, paused: !!r.paused || !!until, ...(until && { back: until }) };
+/** As it is listed now. Paused: for good, or on a day of its pause. A pause that is over is not named any more. */
+export function asOfNow<R extends Routine>({ from, back, ...r }: R, zone: string) {
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: zone });
+  if (!back || back <= today) return { ...r, paused: !!r.paused };
+  return from && from > today ? { ...r, paused: false, from, back } : { ...r, paused: true, back };
 }
-/** How one that is off is called where it is listed. */
-export const pause = (r: Routine, word: string): string =>
-  r.back
-    ? `${word} until ${new Date(`${r.back}T12:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" })}`
-    : word;
+/** Whether it is on, and when it is next. */
+export function status(r: Entry, off: "Off" | "Paused", when: (at: number) => string): string {
+  const day = (d: string) =>
+    new Date(`${d}T12:00Z`).toLocaleDateString("en-US", {
+      timeZone: "UTC",
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    });
+  const pause = `${off}${r.from ? ` from ${day(r.from)}` : ""}${r.back ? ` until ${day(r.back)}` : ""}`;
+  if (r.paused) return pause;
+  return `${r.due ? `Next ${when(r.due)}` : "Finding the next time"}${r.back ? ` · ${pause}` : ""}`;
+}
 export const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /** Empty optional arguments from a model mean omitted. A new kind of schedule replaces the old one. */

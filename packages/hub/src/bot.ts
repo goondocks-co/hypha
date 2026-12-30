@@ -90,12 +90,16 @@ const MIN_MS = 60_000;
  * The next time a routine comes round. It goes by its person's clock, once on each of its days: at a time that the clocks
  * skip when they go forward it comes right after, and at one that they repeat when they go back it comes the first time.
  */
-export function next(r: Routine, zone: string, now: number): number {
-  const from = r.back ? Math.max(now, memory.begins(r.back, zone) - 1) : now;
-  if (r.minutes) return from + r.minutes * MIN_MS;
+export function next({ from, back, ...r }: Routine, zone: string, now: number): number {
+  if (back) {
+    const due = next(r, zone, now),
+      ends = memory.begins(back, zone);
+    return due < ends && (!from || due >= memory.begins(from, zone)) ? next(r, zone, ends - 1) : due;
+  }
+  if (r.minutes) return now + r.minutes * MIN_MS;
   const [h = 0, m = 0] = r.at!.split(":").map(Number);
   const clock = (t: number) => new Date(t).toLocaleString("sv-SE", { timeZone: zone });
-  const today = clock(from).slice(0, 10);
+  const today = clock(now).slice(0, 10);
   for (let d = 0; d <= 7; d++) {
     const noon = new Date(Date.parse(`${today}T12:00:00Z`) + d * 86_400_000),
       day = noon.toISOString().slice(0, 10);
@@ -103,7 +107,7 @@ export function next(r: Routine, zone: string, now: number): number {
     // So long after midnight, unless the clocks changed in between: look from an hour before.
     let due = memory.begins(day, zone) + Math.max(0, h * 60 + m - 60) * MIN_MS;
     while (clock(due) < `${day} ${r.at}`) due += MIN_MS;
-    if (due > from) return due;
+    if (due > now) return due;
   }
   throw new Error("That time never comes.");
 }
@@ -548,9 +552,9 @@ export class Bot extends DurableObject<Env> {
       tool("routines", "Your person's routines, and when each is next.", obj({}), () => this.routines(), true),
       tool(
         "pause_routine",
-        "To pause a routine, give its id. back, when your person says how long: the first day it runs again, as 2026-11-09. It then starts again by itself, so add no other routine for that.",
-        obj({ id: str(), back: opt(nullable(str())) }),
-        ({ id, back }) => this.byPerson({ action: "pause", id, ...(back && { back }) }),
+        "To pause a routine, give its id. When your person says for how long, give back: the first day it runs again, as 2026-11-09. It then starts again by itself, so add no other routine for that. When the pause is not to begin now, give from too: the first day it does not run.",
+        obj({ id: str(), from: opt(nullable(str())), back: opt(nullable(str())) }),
+        ({ id, from, back }) => this.byPerson({ action: "pause", id, ...(from && { from }), ...(back && { back }) }),
       ),
       ...(["resume", "remove"] as const).map((action) =>
         tool(`${action}_routine`, `To ${action} a routine, give its id.`, obj({ id: str() }), ({ id }) =>
@@ -651,14 +655,19 @@ export class Bot extends DurableObject<Env> {
       this.sql.exec("DELETE FROM routines WHERE id = ?", id);
       this.sql.exec("DELETE FROM runs WHERE routine = ?", id);
     } else if (action === "pause" || action === "resume") {
-      const back = action === "pause" ? change.back : undefined;
+      const { from, back }: { from?: string; back?: string } = action === "pause" ? change : {};
       const paused = action === "pause" && !back;
-      if (!old || (!!old.paused === paused && old.back === back)) return "Already set.";
-      if (back && !(/^\d{4}-\d{2}-\d{2}$/.test(back) && memory.begins(back, await this.zone()) > Date.now()))
+      if (!old || (!!old.paused === paused && old.from === from && old.back === back)) return "Already set.";
+      const isDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(Date.parse(d));
+      if (back && !(isDay(back) && memory.begins(back, await this.zone()) > Date.now()))
         return "Give back as a day that is still to come, like 2026-11-09.";
+      if (from && !(back && isDay(from) && from < back))
+        return "Give from as a day before back, the day it runs again. A pause with no end begins now.";
       this.sql.exec(
-        "UPDATE routines SET routine = ?, due = NULL WHERE id = ?",
-        JSON.stringify({ ...old, paused, back }),
+        // A run that is set for before the pause stays as it is.
+        "UPDATE routines SET routine = ?, due = CASE WHEN due > 0 AND due < ? THEN due END WHERE id = ?",
+        JSON.stringify({ ...old, paused, from, back }),
+        from && !old.paused && !old.back ? memory.begins(from, await this.zone()) : 0,
         id,
       );
     } else if ("routine" in change) {
@@ -670,6 +679,7 @@ export class Bot extends DurableObject<Env> {
         ...(old?.title && { title: old.title }),
         ...input,
         paused: old?.paused ?? false,
+        from: old?.from,
         back: old?.back,
         ...(action === "add" ? { made: Date.now(), ...(yours && { yours }) } : { made: old?.made, yours: old?.yours }),
       });
