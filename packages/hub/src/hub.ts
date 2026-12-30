@@ -8,6 +8,7 @@ import { first, migrate, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as forms from "./forms";
 import { peers } from "./peers";
+import * as mine from "./mine";
 import * as own from "./own";
 import * as permissions from "./permissions";
 import * as people from "./people";
@@ -184,16 +185,25 @@ export class Hub extends DurableObject<Env> {
       this.telling = false;
     }
   }
-  async showOwn(person: string, routines: own.Entry[], notes: own.Note[], changes: own.Change[]): Promise<void> {
+  async showOwn(
+    person: string,
+    lists: { routines: own.Entry[]; notes: own.Note[]; changes: own.Change[]; zone: string },
+  ): Promise<void> {
     if (!this.setUp || !own.on(this.c, person)) return;
-    const saved = [JSON.stringify(routines), JSON.stringify(notes), JSON.stringify(changes)] as const;
+    const { zone } = lists,
+      saved = [lists.routines, lists.notes, lists.changes].map((x) => JSON.stringify(x));
+    // Someone can come by the hub's pages first, and never have opened Home.
+    this.c.sql.exec("INSERT OR IGNORE INTO slack_home (person) VALUES (?)", person);
     if (
       this.c.sql
         .exec(
-          "UPDATE slack_home SET routines = ?, notes = ?, changes = ? WHERE person = ? AND (routines IS NOT ? OR notes IS NOT ? OR changes IS NOT ?) RETURNING person",
+          `UPDATE slack_home SET routines = ?, notes = ?, changes = ?, zone = ? WHERE person = ?
+           AND (routines IS NOT ? OR notes IS NOT ? OR changes IS NOT ? OR zone IS NOT ?) RETURNING person`,
           ...saved,
+          zone,
           person,
           ...saved,
+          zone,
         )
         .toArray().length
     ) {
@@ -242,7 +252,7 @@ export class Hub extends DurableObject<Env> {
         return;
       }
       const zone = save.routine.at ? await this.zone(person) : undefined;
-      if (this.c.own && own.on(this.c, person)) await this.bot(person).changeRoutine(save, zone);
+      if (this.c.own && own.on(this.c, person)) await this.bot(person).changeRoutine(save, zone, true);
       return;
     }
     if ("event" in input) {
@@ -589,7 +599,37 @@ export class Hub extends DurableObject<Env> {
   /** The page for whoever this browser is, or null when it is not signed in. `workspace` is this object's own name. */
   async pipeline(workspace: string, secret: string, search: string): Promise<string | null> {
     const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
-    return person && pipeline.render(await this.board(person, workspace), new URLSearchParams(search));
+    return person && this.page(person, workspace, new URLSearchParams(search));
+  }
+  private async page(person: string, workspace: string, q: URLSearchParams, wrong?: mine.Wrong): Promise<string> {
+    const view = q.get("view") ?? "";
+    return pipeline.render(await this.board(person, workspace), q, {
+      counts: mine.counts(this.c, person),
+      body: mine.is(view) ? mine.render(this.c, person, view, Number(q.get("page")) || 1, wrong) : undefined,
+    });
+  }
+  /** Something pressed on that person's own pages. Done when this returns, so that the page can show it. */
+  async fromPage(workspace: string, secret: string, sent: mine.Sent): Promise<{ view?: string; page?: string } | null> {
+    const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
+    if (!person) return null;
+    const r = mine.pressed(this.c, person, sent);
+    if (!r) return { view: "routines" };
+    const again = async (wrong: mine.Wrong) => ({
+      page: await this.page(person, workspace, new URLSearchParams({ view: r.view }), wrong),
+    });
+    if (r.wrong) return again(r.wrong);
+    if (r.on && this.c.own) {
+      own.turn(this.c, person, "on");
+      slack.stale(this.c, person);
+    }
+    try {
+      if (r.does) await this.toOwn(r.does, `web:${crypto.randomUUID()}`);
+    } catch (e) {
+      console.error("own page", String(e));
+      return again({ words: "That did not go through. Try it again in a moment.", sent });
+    }
+    await this.finish(undefined);
+    return { view: r.view };
   }
   /** Whoever this browser is, and whether they run this hub: an operator it names, or an admin of the Slack workspace. */
   async runs(workspace: string, secret: string) {

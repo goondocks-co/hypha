@@ -516,6 +516,7 @@ await check(
     const now = slack.calls.length;
     await press("routine-run");
     await until("the immediate answer", () => heard(now).includes("Ran the check."), 15_000);
+    await until("what came of it on Home", () => /Last run [^"]*Ran the check\./.test(JSON.stringify(homeOf(A))));
     await say(`Pause ${edit.value}`, /^Asked/);
     await button("routine-resume");
     await say(`Move ${edit.value}`, /^Asked/);

@@ -915,19 +915,6 @@ function pageOf(count: number, asked: number, of: keyof typeof LISTS) {
   return { start, end, turning };
 }
 
-function repeats(r: own.Routine) {
-  if (r.minutes) return r.minutes === 1 ? "Every minute" : `Every ${r.minutes} minutes`;
-  const days = own.weekdays.filter((_, i) => r.days?.includes(i));
-  const on =
-    !days.length || days.length === 7
-      ? "Every day"
-      : days.join() === "Mon,Tue,Wed,Thu,Fri"
-        ? "Weekdays"
-        : days.join() === "Sun,Sat"
-          ? "Weekends"
-          : days.join(", ");
-  return `${on} at ${r.at?.replace(/^0(?=\d:)/, "")}`;
-}
 const listed = (lines: string[], none: string) =>
   lines.length
     ? `${lines.slice(0, HOME_LIST).join("\n")}${lines.length > HOME_LIST ? `\nand ${lines.length - HOME_LIST} more` : ""}`
@@ -1113,6 +1100,7 @@ export function homeView(
   }
   blocks.push({ type: "actions", elements: [press("Add a bot", "bot-add", "new"), ...shownBots.turning] });
 
+  const address = first(c, "SELECT v FROM meta WHERE k='address'")?.v;
   if (c.own) {
     const isOn = own.on(c, person);
     blocks.push(
@@ -1150,6 +1138,14 @@ export function homeView(
       },
     );
     if (isOn) {
+      if (address)
+        blocks.push(
+          page(
+            "Its routines, with what came of each run, and its memory are on the hub's own pages too.",
+            "Open in browser",
+            `${address}/pipeline?view=routines`,
+          ),
+        );
       const list = own.routines(c, person);
       const pages = first(c, "SELECT routine_page, note_page FROM slack_home WHERE person = ?", person);
       const { start, end, turning } = pageOf(list.length, Number(pages?.routine_page ?? 0), "routine");
@@ -1165,19 +1161,25 @@ export function homeView(
       for (const r of list.slice(start, end)) {
         const words = r.what.replace(/\s+/g, " ").trim();
         const preview = words.length > 140 ? words.slice(0, 139).replace(/[\uD800-\uDBFF]$/, "") + "…" : words;
+        const last = r.runs?.[0];
         const status = r.paused ? "Paused" : r.due ? `Next ${when(r.due)}` : "Finding the next time";
-        blocks.push(section(`${escape(preview)}\n${repeats(r)} · ${status}`), {
-          type: "actions",
-          elements: [
-            press("Change", "routine-edit", r.id),
-            r.paused ? press("Resume", "routine-resume", r.id) : press("Pause", "routine-pause", r.id),
-            ...(!r.paused ? [press("Run now", "routine-run", r.id)] : []),
-            {
-              ...press("Remove", "routine-remove", r.id),
-              ...sure("Remove this routine?", cut(escape(preview), 300), "Remove", "Keep it"),
-            },
-          ],
-        });
+        blocks.push(
+          section(
+            `${r.title ? `*${escape(r.title)}*\n` : ""}${escape(preview)}\n${own.repeats(r)} · ${status}${last ? `\nLast run ${when(last.at)}: ${cut(escape(last.did.replace(/\s+/g, " ")), 140)}` : ""}`,
+          ),
+          {
+            type: "actions",
+            elements: [
+              press("Change", "routine-edit", r.id),
+              r.paused ? press("Resume", "routine-resume", r.id) : press("Pause", "routine-pause", r.id),
+              ...(!r.paused ? [press("Run now", "routine-run", r.id)] : []),
+              {
+                ...press("Remove", "routine-remove", r.id),
+                ...sure("Remove this routine?", cut(escape(preview), 300), "Remove", "Keep it"),
+              },
+            ],
+          },
+        );
       }
       blocks.push({
         type: "actions",
@@ -1244,7 +1246,6 @@ export function homeView(
         }
       : section("_None. Start a sign-in on a host, then approve its code with `/hypha link <code>`._"),
   );
-  const address = first(c, "SELECT v FROM meta WHERE k='address'")?.v;
   if (address && (!operators.length || operators.includes(person)))
     blocks.push(
       { type: "divider" },

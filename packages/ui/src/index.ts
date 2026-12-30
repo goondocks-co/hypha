@@ -31,6 +31,7 @@ aside{border-right:1px solid var(--line);padding:25px 18px 0 0;min-height:calc(1
 nav{display:grid;gap:6px;margin-top:12px}
 nav a,.filters a,.filters span{display:flex;align-items:center;gap:9px;padding:10px 12px;border-radius:8px;font-size:14px;color:var(--muted);text-decoration:none}
 nav a b{margin-left:auto}
+nav a+.cap{margin-top:14px}
 nav a:hover,.filters a:hover,.choices a:hover{background:var(--well)}
 body a[aria-current=page],body a[aria-current=page]:hover{background:var(--go);color:var(--primary);font-weight:800;box-shadow:inset 0 -3px var(--mint)}
 nav svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7}
@@ -57,7 +58,7 @@ h1{font:bold 32px/1.3 Georgia,serif}
 .blank{padding:44px 16px;text-align:center;margin-top:22px}
 .blank p{margin:8px 0}
 @media(max-width:800px){
-.shell{grid-template-columns:1fr;gap:0}aside{border:0;padding:0;min-height:0}aside .cap{display:none}
+.shell{grid-template-columns:1fr;gap:0}aside{border:0;padding:0;min-height:0}aside .cap,nav a+.cap{display:none}
 nav{display:flex;flex-wrap:nowrap;overflow:auto;white-space:nowrap;border-bottom:1px solid var(--line);padding-bottom:10px}
 nav a{flex:none}
 body{padding:0 16px 24px}header{gap:12px}.context{padding-left:14px}header form.end{justify-content:space-between;width:100%}
@@ -119,15 +120,17 @@ export function header(label: string, title: string, right = ""): string {
 export interface MenuItem {
   label: string;
   href: string;
-  count?: number;
+  count?: number | undefined;
   current?: boolean;
   path?: string;
+  /** Words above it, where a new group begins. */
+  head?: string | undefined;
 }
 
 export function menu(items: MenuItem[], caption = ""): string {
-  const links = items.map(({ label, href, count, current, path }) => {
+  const links = items.map(({ label, href, count, current, path, head }) => {
     const icon = path ? `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${esc(path)}"/></svg>` : "";
-    return `<a href="${esc(href)}"${current ? ' aria-current="page"' : ""}>${icon}${esc(label)}${count === undefined ? "" : ` <b>${esc(String(count))}</b>`}</a>`;
+    return `${head ? `<span class="cap">${esc(head)}</span>` : ""}<a href="${esc(href)}"${current ? ' aria-current="page"' : ""}>${icon}${esc(label)}${count === undefined ? "" : ` <b>${esc(String(count))}</b>`}</a>`;
   });
   return `<aside>${caption ? `<span class="cap">${esc(caption)}</span>` : ""}<nav aria-label="Pages">${links.join("")}</nav></aside>`;
 }

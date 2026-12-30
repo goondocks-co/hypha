@@ -426,13 +426,19 @@ doing, your hosts, and your sign-ins. It never notifies. In a thread, Slack tell
 names them, so the hub names a person when a question is theirs to answer, when work they asked for has ended,
 and when a session answers them in their private thread. It names nobody for anything else.
 
-The **pipeline** (`/hypha pipeline` gives its address) has five read-only pages, each with a project
-picker. Board shows what needs a person, what is queued and what is working. Finished shows the last
+The **hub's own pages** (`/hypha pipeline` gives the address) come in two groups. *Your Hypha* is the person's own
+agent: Routines shows what each does, when it is next due and what its last five runs came to; Memory shows what the
+agent keeps in mind and what it changed lately (`mine.ts`). Both can be changed there. A press on a page becomes the
+same call as a press in Slack, so there is one way to do each thing. The pages have no script: every button is a form,
+accepted only from the hub's own address.
+
+*What is going on* has five read-only pages, each with a project picker. Board shows what needs a person, what is queued and what is working. Finished shows the last
 seven days, ten at a time. Both draw from the 500 tasks changed most recently among open and recently
 finished tasks. A task shows its cost, its parts, what holds it back, its thread and the first web address
 in its result. Leads shows each lead's work, workers, tasks and conversations you may see.
 Agreements shows the longest waits first. Hosts shows each machine, its release and the work you may see on it.
-A browser signs in with Slack for twelve hours. People act in the thread.
+A browser signs in with Slack for twelve hours, and that sign-in reaches these pages only. People act on a task in
+its thread.
 
 ## Whose host takes whose work
 

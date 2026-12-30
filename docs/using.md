@@ -43,8 +43,11 @@ for a daily check or pick an interval.
 
 On **Home**, under **Talk with Hypha**, press **Add routine** to fill one in: what to do, and
 **At a time of day** or **Every so often**. Each routine there has **Change**, **Pause**,
-**Run now** and **Remove**. A run you start does not move the next one, and a routine you
+**Run now** and **Remove**, and shows what its last run came to. A run you start does not move the next one, and a routine you
 resume does not catch up on what it missed.
+
+For more room, press **Open in browser** there. The hub's **Routines** page has a
+switch for each routine, the job in full, who made it, and its last five runs.
 
 Following just one task? Tell Hypha when to stop checking.
 
@@ -72,7 +75,8 @@ its memory still fits. Tell it on two different days that you only want to hear 
 failures, and it remembers that. It merges what says the same, and drops what is over
 ("I'm travelling until Friday"). An exception on one day changes nothing.
 
-Home shows what it changed lately and why, each with **Undo**. What you undo or write
+Home shows what it changed lately and why, each with **Undo**. So does the hub's
+**Memory** page, which also sets apart what is only for now. What you undo or write
 yourself stays until you say something new about it.
 
 You can also ask about the past.
