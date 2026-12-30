@@ -497,12 +497,20 @@ describe("a host", () => {
 
   it("passes what arrives for a running task to it, and leaves an offer that was taken elsewhere", async () => {
     const tasksDir = mkdtempSync(join(tmpdir(), "hypha-host-"));
-    const s = setup({ tasksDir }, {}, { "T-9": { state: "working" } });
+    const held = { ...mine(4), assignee: "mac" };
+    const s = setup({ tasksDir }, {}, { "T-9": { state: "working" }, "T-5": held, "T-6": { ...held, checkpoint: {} } });
     await s.h.take([offer("T-1")]);
     const answer: InboxItem = { id: 2, agent: "mac", kind: "answer", taskId: "T-1", body: { text: "yes" }, at: 0 };
     expect(await s.h.take([answer, { ...answer, id: 3, taskId: "T-404" }, offer("T-9", 4)])).toEqual([2, 3, 4]);
     expect(s.started[0]!.got).toEqual([answer]);
     expect(s.started).toHaveLength(1);
     expect(s.declined()).toEqual([]);
+    // For work that was cut off and is yet to go on, what was said is kept beside the answer to it. Work that was moved
+    // here leaves it unread: it goes back with the work.
+    for (const id of ["T-5", "T-6"]) cutOff(tasksDir, id);
+    const said = (id: number, taskId: string): InboxItem => ({ ...answerFor(taskId, id), kind: "message" });
+    const arrived = [said(5, "T-5"), answerFor("T-5", 6), said(7, "T-6"), answerFor("T-6", 8)];
+    expect(await s.h.take(arrived)).toEqual([5, 6, 8]);
+    expect(["T-5", "T-6"].map((id) => record.look(tasksDir, id)?.mail.map((x) => x.id))).toEqual([[5, 6], [8]]);
   });
 });
