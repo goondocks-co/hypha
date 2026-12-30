@@ -22,7 +22,7 @@ import * as people from "./people";
 import * as pools from "./pools";
 import { RELEASE, older, said } from "./release";
 import * as routing from "./routing";
-import { recordInUse } from "./setup";
+import { elsewhere, recordInUse } from "./setup";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
 
@@ -853,8 +853,14 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
   if (p === "/pipeline" && req.method === "GET") {
     const m = cookie(req, SESSION)?.match(OWN);
     const page = m ? await env.HUB.getByName(m[1]!).pipeline(m[1]!, m[2]!, url.href) : null;
-    return page
-      ? new Response(doc(tab(page), page.body, page.again, PAGE), { status: page.status ?? 200, headers: HEADERS })
+    if (page)
+      return new Response(doc(tab(page), page.body, page.again, PAGE), {
+        status: page.status ?? 200,
+        headers: HEADERS,
+      });
+    const location = await elsewhere(env, url);
+    return location
+      ? new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } })
       : signInPage(401);
   }
 

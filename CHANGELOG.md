@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+## v0.35.1 — 2026-12-30
+
+[Full notes](docs/releases/v0.35.1.md)
+
+- A browser that opens the hub at the address it had before its own domain is led to the domain, where you are signed in.
+- Settings no longer explains how to set up automatic updates when they are on.
+
 ## v0.35.0 — 2026-12-30
 
 [Full notes](docs/releases/v0.35.0.md)

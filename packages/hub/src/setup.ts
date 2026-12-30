@@ -15,7 +15,20 @@ export const hasSlack = (env: Env): boolean =>
   Boolean(env.SLACK_SIGNING_SECRET || (env.SLACK_CLIENT_ID && env.SLACK_CLIENT_SECRET));
 
 // Keep the receipt against the address Slack checked. One Worker can serve both its own and a custom domain.
-const verificationKey = (url: URL): string => `setup:slack-events:${url.host}`;
+const VERIFIED = "setup:slack-events:";
+const verificationKey = (url: URL): string => VERIFIED + url.host;
+/** Where Slack leads people: the address it checked last. A hub that got a domain of its own still answers at the one
+ * before, where a browser would have to sign in a second time. Null when it is this one, or none is known. */
+export async function elsewhere(env: Env, url: URL): Promise<string | null> {
+  try {
+    const { keys } = await env.OAUTH_KV.list({ prefix: VERIFIED });
+    const checked = await Promise.all(keys.map(async ({ name }) => ({ name, at: await env.OAUTH_KV.get(name) })));
+    const host = checked.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""))[0]?.name.slice(VERIFIED.length);
+    return !host || host === url.host ? null : `https://${host}${url.pathname}${url.search}`;
+  } catch {
+    return null;
+  }
+}
 
 /** Called only after checking the signature and challenge. Nothing from the request body needs to be kept. */
 export async function recordSlackVerification(env: Env, url: URL): Promise<void> {
@@ -91,8 +104,11 @@ export async function settings(
 <section class="card">
   <h2>Updates</h2>
   <p>${esc(message)}</p>
-  <p>${updateReadiness(env)}</p>
-  <details><summary>Set up automatic updates</summary>${UPDATES}</details>
+  ${
+    (env.AUTO_UPDATE ?? "on") === "on" && installation(env).automatic
+      ? "<p>It looks for a release each night and updates itself.</p>"
+      : `<p>${updateReadiness(env)}</p><details><summary>Set up automatic updates</summary>${UPDATES}</details>`
+  }
 </section>
 <section class="card">
   <h2>How it is set up</h2>
