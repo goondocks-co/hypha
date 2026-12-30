@@ -74,4 +74,9 @@ it("records only an accepted signed Events challenge, for the address Slack chec
   expect((await get("/setup", bindings)).status).toBe(200);
   expect((await post('{"type":"event_callback"}', signing)).status).toBe(200);
   expect((await get("/setup", bindings)).headers.get("location")).toBe("/pipeline?view=settings");
+  // Given a domain of its own, it is one hub still: a browser at the address before is led to the one Slack uses.
+  await env.OAUTH_KV.put("setup:slack-events:hub.nora.example", new Date(Date.now() + 1000).toISOString());
+  expect((await get("/pipeline?view=settings", bindings)).headers.get("location")).toBe(
+    "https://hub.nora.example/pipeline?view=settings",
+  );
 });

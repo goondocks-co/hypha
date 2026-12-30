@@ -15,7 +15,21 @@ export const hasSlack = (env: Env): boolean =>
   Boolean(env.SLACK_SIGNING_SECRET || (env.SLACK_CLIENT_ID && env.SLACK_CLIENT_SECRET));
 
 // Keep the receipt against the address Slack checked. One Worker can serve both its own and a custom domain.
-const verificationKey = (url: URL): string => `setup:slack-events:${url.host}`;
+const VERIFIED = "setup:slack-events:";
+const verificationKey = (url: URL): string => VERIFIED + url.host;
+/** Where Slack leads people: the address it checked last. A hub that got a domain of its own still answers at the one
+ * before, where a browser would have to sign in a second time. Null when it is this one, or none is known. */
+export async function elsewhere(env: Env, url: URL): Promise<string | null> {
+  try {
+    const at = async (name: string) => ({ name, at: (await env.OAUTH_KV.get(name)) ?? "" });
+    // This address by its own key: the list can lag behind for a minute, when Slack has just checked this one.
+    const [here, { keys }] = await Promise.all([at(verificationKey(url)), env.OAUTH_KV.list({ prefix: VERIFIED })]);
+    const last = (await Promise.all(keys.map((k) => at(k.name)))).reduce((a, b) => (b.at > a.at ? b : a), here);
+    return last.name === here.name ? null : `https://${last.name.slice(VERIFIED.length)}${url.pathname}${url.search}`;
+  } catch {
+    return null;
+  }
+}
 
 /** Called only after checking the signature and challenge. Nothing from the request body needs to be kept. */
 export async function recordSlackVerification(env: Env, url: URL): Promise<void> {
@@ -91,8 +105,11 @@ export async function settings(
 <section class="card">
   <h2>Updates</h2>
   <p>${esc(message)}</p>
-  <p>${updateReadiness(env)}</p>
-  <details><summary>Set up automatic updates</summary>${UPDATES}</details>
+  ${
+    (env.AUTO_UPDATE ?? "on") === "on" && installation(env).automatic
+      ? "<p>It looks for a release each night and updates itself.</p>"
+      : `<p>${updateReadiness(env)}</p><details><summary>Set up automatic updates</summary>${UPDATES}</details>`
+  }
 </section>
 <section class="card">
   <h2>How it is set up</h2>
