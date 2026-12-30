@@ -52,11 +52,20 @@ main h2{margin:0 0 9px}
 .day{text-align:center;font-size:13px;color:var(--muted)}
 .said{max-width:min(46rem,92%);display:grid;gap:4px;overflow-wrap:anywhere}
 .said small{color:var(--muted)}.said p,.said ul,.said ol{margin:0 0 .5em}.said>div>:last-child{margin-bottom:0}.said ul,.said ol{padding-left:1.3em}
-.said pre{overflow:auto;background:var(--well);border-radius:6px;padding:8px 10px;margin:0 0 .5em;font-size:13px}.said code{font-size:.92em}
+.said pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--well);border-radius:6px;padding:8px 10px;margin:0 0 .5em;font-size:13px}.said code{font-size:.92em}
 .said.you{justify-self:end}.said.you>div{background:var(--well);border-radius:12px;padding:9px 13px;white-space:pre-line}.said.you small{justify-self:end}
 .write{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin:12px 0 18px}
 .write textarea{font:inherit;width:100%;padding:.6rem .7rem;border:1px solid var(--edge);border-radius:8px;background:var(--well);color:inherit;resize:vertical}
 del{color:var(--muted)}
+.task{display:grid;gap:16px;max-width:60rem}
+.task>.card{padding:16px 18px}.task h2{margin:0 0 8px}
+.prose{overflow-wrap:anywhere}.prose>:first-child{margin-top:0}.prose>:last-child{margin-bottom:0}.prose pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--well);border-radius:6px;padding:8px 10px;font-size:13px}.prose ul,.prose ol{padding-left:1.3em}
+.task .asks{border-color:var(--amber)}
+.task .answers{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.task .answers form{margin:0}
+article .button{display:inline-block;margin:7px 0 3px}
+.task .write{margin:14px 0 0}
+.told{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;margin:0;font-size:14px}.told dt{color:var(--muted);white-space:nowrap}.told dd{margin:0}
+@media(max-width:600px){.told{grid-template-columns:minmax(0,1fr);gap:2px}.told dd{margin-bottom:10px}}
 `;
 
 const hidden = (f: Sent) =>

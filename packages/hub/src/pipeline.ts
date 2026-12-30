@@ -1,13 +1,12 @@
 // The pipeline shows what Hypha is doing, and a person's own pages what their Hypha agent does for them (mine.ts).
 //
 // Hypha keeps no backlog. Its pipeline starts when someone opens a task and ends when the task has a result.
-// In between a task waits for a person, waits for a host, or is being worked on. The page shows that, and
-// nothing can be done to a task from it: answering, approving and stopping happen in the task's thread, which
-// each card links to.
+// In between a task waits for a person, waits for a host, or is being worked on. The board shows that,
+// and leads to a page for each task, where it can be answered, approved and stopped as in its thread (task-page.ts).
 //
 // A person sees a task when it is theirs to see: they opened it, it runs on a host of theirs or a pool they
 // run, or it was opened in a channel that Slack says they are in. A browser gets to the page by signing in
-// with Slack; what that yields reads these pages and speaks only to that person's own agent.
+// with Slack; what that yields does here what that person can do in Slack.
 import { harnessProduct, ICON, isTerminal, type Actor, type Task, type TerminalState } from "@hypha/protocol";
 import { esc, frame, header, menu, notice, STYLE } from "@hypha/ui";
 import * as agreements from "./agreements";
@@ -378,12 +377,9 @@ const VIEWS = {
 };
 type View = keyof typeof VIEWS;
 
-const taskNumber = (t: Card) =>
-  t.thread
-    ? `<a class="id" href="${esc(t.thread)}" rel="noreferrer">${esc(t.id)}</a>`
-    : `<b class="id">${esc(t.id)}</b>`;
+const taskNumber = (t: Card) => `<a class="id" href="/pipeline?view=task&amp;id=${esc(t.id)}">${esc(t.id)}</a>`;
 const ask = (t: Card) => esc(t.ask.length > 180 ? `${t.ask.slice(0, 180)}…` : t.ask);
-const tag = (label: string, color = "") => `<span class="tag ${color}">${esc(label)}</span>`;
+export const tag = (label: string, color = "") => `<span class="tag ${color}">${esc(label)}</span>`;
 const result = (state: TerminalState) =>
   tag(MARK[state], state === "completed" ? "ok" : state === "failed" ? "bad" : "");
 const blank = (title: string, message = "") =>
@@ -424,7 +420,7 @@ function card(t: Card, at: number): string {
         ? tag(`Waits for ${tasks.listed(t.waits)}`, "warn")
         : "";
   const waiting = t.waitingFor
-    ? `<p class="warn">Waiting for <b>${esc(t.waitingFor)}</b>${t.gate ? ` to say whether this may run on ${esc(t.on ?? "their host")}` : t.approval ? " to say yes or no" : " to answer"}${t.question ? ` · ${esc(t.question)}` : ""}</p>`
+    ? `<p class="warn">Waiting for <b>${esc(t.waitingFor)}</b>${t.gate ? ` to say whether this may run on ${esc(t.on ?? "their host")}` : t.approval ? " to say yes or no" : " to answer"}${t.question ? ` · ${esc(t.question)}` : ""}</p><p><a class="button" href="/pipeline?view=task&amp;id=${esc(t.id)}">Read and decide</a></p>`
     : "";
   const status = [!waiting && (t.on || "No host yet"), t.last].filter(Boolean).join(" · ");
   return `<div class="row">${taskNumber(t)}${badge}<time>${ago(at, t.updated)}</time></div><h3>${ask(t)}</h3>${waiting}${status && t.stage !== "finished" ? `<p class="${t.stage === "working" ? "ok" : "dim"}">${esc(status)}</p>` : ""}${details(t, at)}`;
@@ -569,7 +565,11 @@ export interface Page {
 export function render(
   b: Board,
   q = new URLSearchParams(),
-  own?: { counts: Partial<Record<mine.View, number>> | undefined; body: string | undefined },
+  own?: {
+    counts: Partial<Record<mine.View, number>> | undefined;
+    body: string | undefined;
+    title?: string | undefined;
+  },
 ): string {
   const choice = (key: string, allowed: string[]) => {
     const value = q.get(key) ?? "";
@@ -650,7 +650,7 @@ export function render(
   const item = (to: View, count: number | undefined, path: string, head?: string) => ({
     label: VIEWS[to],
     href: address(to),
-    current: view === to,
+    current: view === to && !own?.title,
     count,
     path,
     head,
@@ -682,6 +682,7 @@ export function render(
       ? `<details class="picker"><summary aria-label="Project, ${selected}">${selected}</summary><div class="choices">${["", ...projects].map((p) => `<a href="${esc(address(view, filter, 1, p))}"${current(p === project)}>${esc(p || "All projects")}</a>`).join("")}</div></details>`
       : "";
   const page = (body: string) => frame(top, nav, `<div class="top"><h1>${VIEWS[view]}</h1>${picker}</div>${body}`);
+  if (own?.title) return frame(top, nav, `<div class="top"><h1>${esc(own.title)}</h1></div>${own.body}`);
   if (personal) return page(own?.body ?? "");
   if (view === "agreements") {
     const list = b.agreements.list(project, lead);
@@ -740,7 +741,7 @@ export function render(
     ? `${hosts.filter((h) => h.state === "taking").length} of ${hosts.length} host${hosts.length === 1 ? "" : "s"} taking work · ${hosts.filter((h) => h.state === "away").length} away`
     : "No hosts yet";
   return page(`<p><a href="${esc(address("hosts"))}">${summary} →</a></p>
-<p class="dim">Open a task number to answer, approve or stop in its thread. The live board refreshes every 30 seconds.</p>
+<p class="dim">Open a task number to read all of it, and to answer, approve or stop. The live board refreshes every 30 seconds.</p>
 <div class="grid">${column("needs", "Waiting for approval or an answer.")}${column("queued", "No host has taken these yet.")}${column("working", "A host holds each task.")}</div>
 ${open.length ? "" : blank("Nothing in flight", `<a href="${esc(address("finished"))}">See finished work</a>`)}`);
 }
@@ -836,7 +837,7 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     // Loading the page again must not do it again.
     return new Response(null, {
       status: 303,
-      headers: { location: `/pipeline?view=${r.view}`, "cache-control": "no-store" },
+      headers: { location: `/pipeline?view=${r.view ?? "board"}`, "cache-control": "no-store" },
     });
   }
 

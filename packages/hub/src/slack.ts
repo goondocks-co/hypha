@@ -85,7 +85,7 @@ const STATE_WORDS: Record<Task["state"], string> = {
 };
 
 /** What a task's state is called. One held back for other tasks says which: nobody has been offered it yet. */
-const stateWords = (c: Ctx, t: Task) =>
+export const stateWords = (c: Ctx, t: Task) =>
   t.stopBy !== null && !isTerminal(t.state)
     ? "stopping"
     : t.waiting && t.state === "submitted"
@@ -368,6 +368,28 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
     default:
       return null;
   }
+}
+
+const unescaped = (s: string) => s.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+/** What happened to a task, for its page on the hub: each line as in the thread, and apart from it what was said. */
+export function told(c: Ctx, t: Task): { at: number; lead: string; body: string }[] {
+  const marks = (s: string) => s.replace(/(^|\s)\*(T-\d+)\*/g, "$1**$2**");
+  return tasks.events(c, t.id).flatMap((e) => {
+    const d = e.data as Record<string, any>,
+      by = who(c, e.actor),
+      at = e.at;
+    if (e.type === "created") return [{ at, lead: `Opened by ${by}.`, body: "" }];
+    if (e.type === "answered") return [{ at, lead: `${by} answered:`, body: String(d.text) }];
+    if (e.type === "asked")
+      return [{ at, lead: `${by} ${d.approval ? "needs a yes or no" : "asks"}:`, body: String(d.question) }];
+    const shown = line(c, e, t);
+    if (!shown) return [];
+    // What an agent wrote stands in blocks of its own under a line that says who did. A result has its own place.
+    const lead = String((shown.blocks?.[0] as any)?.text?.text ?? shown.text),
+      rest = isTerminal(e.type as Task["state"]) ? "" : shown.text.slice(lead.length).trim(),
+      body = shown.blocks?.[1]?.type === "rich_text" ? unescaped(rest) : rest;
+    return [{ at, lead: marks(body || shown.blocks ? lead : shown.text), body }];
+  });
 }
 
 /** Where a new thread of work shows: the channel it was opened in, else a direct message to whoever it is for. */

@@ -17,6 +17,7 @@ import * as pipeline from "./pipeline";
 import * as retention from "./retention";
 import * as routing from "./routing";
 import * as slack from "./slack";
+import * as taskPage from "./task-page";
 import * as tasks from "./tasks";
 import * as wake from "./wake";
 
@@ -609,7 +610,17 @@ export class Hub extends DurableObject<Env> {
     wrong?: mine.Wrong,
   ): Promise<pipeline.Page> {
     const view = q.get("view") ?? "",
-      talk = view === "talk" && this.c.own && own.on(this.c, person) ? await this.talk(person, q) : undefined;
+      id = view === "task" ? (q.get("id") ?? "").toUpperCase() : undefined;
+    if (id !== undefined) {
+      await this.learnTask(person, id);
+      const { title, body, live } = taskPage.render(this.c, person, workspace, id, wrong);
+      const counts = mine.counts(this.c, person);
+      return {
+        body: pipeline.render(await this.board(person, workspace), q, { counts, title, body }),
+        again: live ? 30 : 0,
+      };
+    }
+    const talk = view === "talk" && this.c.own && own.on(this.c, person) ? await this.talk(person, q) : undefined;
     return {
       body: pipeline.render(await this.board(person, workspace), q, {
         counts: mine.counts(this.c, person),
@@ -618,6 +629,11 @@ export class Hub extends DurableObject<Env> {
       // What someone types is not loaded away.
       again: !mine.is(view) ? 30 : talk?.talk?.waits && !talk.before ? 3 : 0,
     };
+  }
+  /** Whether someone sees a task can depend on who is in its channel. */
+  private async learnTask(person: string, id: string) {
+    const task = tasks.get(this.c, id);
+    if (task) await pipeline.learnVisibility(this.c, this.read, person, task);
   }
   private async talk(person: string, q: URLSearchParams): Promise<mine.Said> {
     const words = (q.get("q") ?? "").trim().slice(0, 200),
@@ -641,6 +657,18 @@ export class Hub extends DurableObject<Env> {
   ): Promise<{ view?: string; page?: pipeline.Page } | null> {
     const person = this.setUp ? await pipeline.whoIs(this.c, secret) : null;
     if (!person) return null;
+    const task = taskPage.about(sent);
+    if (task !== null) {
+      await this.learnTask(person, task);
+      const words = this.ctx.storage.transactionSync(() => {
+        people.sawPerson(this.c, person);
+        return taskPage.act(this.c, person, sent);
+      });
+      await this.finish(undefined);
+      return words
+        ? { page: await this.page(person, workspace, new URLSearchParams({ view: "task", id: task }), { words, sent }) }
+        : { view: `task&id=${encodeURIComponent(task)}` };
+    }
     const r = mine.pressed(this.c, person, sent);
     if (!r) return { view: "routines" };
     const again = async (wrong: mine.Wrong) => ({
