@@ -154,6 +154,7 @@ export class Bot extends DurableObject<Env> {
       routine: (p: { id: string; due: number }) => this.due(p),
       deliver: ({ op }: { op: string }) => this.deliver(op),
       tidy: () => this.tidy(),
+      over: (_: { at: number }) => this.watch(),
     },
   });
   private lifecycle = Lifecycle.install(this).use(this.harness).use(this.scheduler);
@@ -176,6 +177,7 @@ export class Bot extends DurableObject<Env> {
     // What it still owes from before it stopped, and routines that have no next time yet.
     for (const r of this.sql.exec("SELECT op FROM owed").toArray()) ctx.waitUntil(this.deliver(String(r.op)));
     if (this.sql.exec("SELECT 1 FROM routines WHERE due IS NULL").toArray().length) ctx.waitUntil(this.arm());
+    if (memory.notes(this.sql).some((n) => n.until)) ctx.waitUntil(this.watch());
   }
 
   private tables() {
@@ -208,8 +210,6 @@ export class Bot extends DurableObject<Env> {
   private async tidy(): Promise<void> {
     const s = this.ctx.storage,
       zone = await this.zone();
-    const next = s.transactionSync(() => upkeep.expire(s, zone, Date.now()));
-    if (next) await this.scheduler.set(new Date(next), "tidy", {}, { idempotent: true });
     if (upkeep.waiting(s)) {
       const seen = upkeep.look(s, zone, Date.now());
       const r = await this.models.completeSimple(
@@ -226,6 +226,15 @@ export class Bot extends DurableObject<Env> {
       const no = s.transactionSync(() => upkeep.apply(s, seen, call?.arguments.changes, Date.now()));
       if (no.length) console.log("own agent's memory", no.join("; "));
     }
+    await this.publish();
+  }
+  /** Drop from the memory what is over, and look again when the next is. Its tables say when, not what was scheduled. */
+  private async watch(): Promise<void> {
+    await this.lifecycle.start();
+    const s = this.ctx.storage,
+      zone = await this.zone();
+    const at = s.transactionSync(() => upkeep.expire(s, zone, Date.now()));
+    if (at) await this.scheduler.set(new Date(at), "over", { at }, { idempotent: true });
     await this.publish();
   }
   private async setZone(zone?: string) {
@@ -516,22 +525,17 @@ export class Bot extends DurableObject<Env> {
     return this.changeRoutine(change);
   }
   /** Null takes it away. */
-  async changeNote(id: string, words: string | null, until?: string): Promise<string> {
+  async changeNote(id: string, words: string | null, until?: string, yours = false): Promise<string> {
     const s = this.ctx.storage;
-    const problem = s.transactionSync(() => upkeep.set(s, id, words, Date.now(), until));
+    const problem = s.transactionSync(() => upkeep.set(s, id, words, Date.now(), until, yours));
     if (problem) return problem;
-    // It works out when the next one is over.
-    if (until) {
-      await this.lifecycle.start();
-      await this.scheduler.set(new Date(Date.now() + 1000), "tidy", {}, { idempotent: true });
-    }
-    await this.publish();
+    await this.watch();
     return words === null ? "Gone." : `Kept as ${id}.`;
   }
   async undoChange(id: number): Promise<void> {
     const s = this.ctx.storage;
     s.transactionSync(() => upkeep.undo(s, id, Date.now()));
-    await this.publish();
+    await this.watch();
   }
   private entries(): Entry[] {
     return this.sql

@@ -74,12 +74,22 @@ it("changes memory only on what its person said on two days, and an undo or a li
     ).toHaveLength(3);
     expect(words(s).sort()).toEqual(back);
 
+    // Two that say the same are one again only with the words their person wrote.
+    const brief = "Answer in ten words.";
+    upkeep.set(s, "N-brief", brief, day(7), undefined, true);
+    upkeep.set(s, "N-short", "Keep answers short.", day(7));
+    const both = { do: "merge", memories: ["N-brief", "N-short"] };
+    says(7, "Thanks.");
+    expect(tidy(7, { ...both, words: "Keep answers short." })).toHaveLength(1);
+    says(7, "And now?");
+    expect(tidy(7, { ...both, words: brief })).toEqual([]);
+
     // Changed by its person while the model was thinking: theirs stays.
     says(8, "rack for atlas");
     says(9, "rack again");
     const seen = upkeep.look(s, "UTC", day(9));
     upkeep.set(s, "N-host", "Atlas goes where there is room.", day(9));
-    expect(upkeep.apply(s, seen, [{ ...rack, messages: [4, 5], why: "So." }], day(9))).toHaveLength(1);
+    expect(upkeep.apply(s, seen, [{ ...rack, messages: [6, 7], why: "So." }], day(9))).toHaveLength(1);
     expect(words(s)).toContain("Atlas goes where there is room.");
   });
 });

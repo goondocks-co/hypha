@@ -18,7 +18,7 @@ const SHOWN = 5;
 
 export const TABLES = `
   CREATE TABLE IF NOT EXISTS changes (
-    id INTEGER PRIMARY KEY, at INTEGER NOT NULL, was TEXT NOT NULL, now TEXT, why TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0
+    id INTEGER PRIMARY KEY, at INTEGER NOT NULL, was TEXT NOT NULL, now TEXT, why TEXT NOT NULL
   );
 `;
 
@@ -32,7 +32,7 @@ People seldom state how they want things. They show it in how they react. When t
 Look whether the memory still fits and call tidy once. Change as little as possible: leave alone what still holds, and never reword it.
 - replace: the person's messages on at least two days show that it is different now
 - add: they show it on at least two days, and no memory says it
-- merge: two memories say the same
+- merge: two memories say the same. A line in the person's own words is kept exactly as it is
 - end: a memory with an end, when the person's messages show that it has come`;
 
 const text = (description: string) => ({ type: "string", description });
@@ -99,7 +99,10 @@ export function look(s: Sql, zone: string, now: number): Look {
     .reverse()
     .map((r) => ({ at: Number(r.at), day: day(Number(r.at)), words: String(r.words), before: line(r.before) }));
   const notes = memory.notes(s.sql);
-  const list = notes.map((n) => `${n.id}: ${n.words} (since ${day(n.at)}${n.until ? `; ends: ${n.until}` : ""})`);
+  const list = notes.map(
+    (n) =>
+      `${n.id}: ${n.words} (since ${day(n.at)}${n.until ? `; ends: ${n.until}` : ""}${n.yours ? "; in the person's own words" : ""})`,
+  );
   return {
     notes,
     messages: said,
@@ -115,12 +118,13 @@ export function look(s: Sql, zone: string, now: number): Look {
 
 export const put = ({ sql }: Sql, n: Note) =>
   sql.exec(
-    `INSERT INTO notes (id, words, at, until) VALUES (?, ?, ?, ?)
-     ON CONFLICT (id) DO UPDATE SET words = excluded.words, at = excluded.at, until = excluded.until`,
+    `INSERT INTO notes (id, words, at, until, yours) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET words = excluded.words, at = excluded.at, until = excluded.until, yours = excluded.yours`,
     n.id,
     n.words,
     n.at,
     n.until ?? null,
+    Number(!!n.yours),
   );
 const drop = ({ sql }: Sql, id: string) => sql.exec("DELETE FROM notes WHERE id = ?", id);
 function change(s: Sql, at: number, was: Note[], now: Note | null, why: string) {
@@ -134,7 +138,7 @@ function change(s: Sql, at: number, was: Note[], now: Note | null, why: string) 
     why,
   );
 }
-const changes = (s: Sql): (Change & { undone: boolean })[] =>
+const changes = (s: Sql): Change[] =>
   s.sql
     .exec("SELECT * FROM changes ORDER BY id DESC")
     .toArray()
@@ -144,7 +148,6 @@ const changes = (s: Sql): (Change & { undone: boolean })[] =>
       was: JSON.parse(String(r.was)) as Note[],
       now: r.now ? (JSON.parse(String(r.now)) as Note) : null,
       why: String(r.why),
-      undone: !!r.undone,
     }));
 
 /** Do what the look found, as far as it is borne out. Returns why the rest was not done. */
@@ -152,7 +155,6 @@ export function apply(s: Sql, seen: Look, found: unknown, now: number): string[]
   // Another look was quicker.
   if ((s.kv.get<number>("looked") ?? 0) >= seen.upTo) return [];
   const no: string[] = [],
-    before = changes(s),
     held = s.kv.get<number>("held") ?? 0,
     done = new Set<string>();
   for (const c of (Array.isArray(found) ? found : []) as Record<string, unknown>[]) {
@@ -178,10 +180,9 @@ export function apply(s: Sql, seen: Look, found: unknown, now: number): string[]
       if (wrong) return wrong;
       if (c.do === "merge") {
         if (about.length < 2 || about.some((n) => n.until)) return "needs two memories without an end";
-        const undone = before.some(
-          (b) => b.undone && b.was.length > 1 && ids.every((id) => b.was.some((n) => n.id === id)),
-        );
-        return undone ? "was undone" : undefined;
+        // It needs no message, so it takes nothing from what its person wrote, and does not undo their undo.
+        const yours = about.filter((n) => n.yours);
+        return yours.length > 1 || yours.some((n) => n.words !== words) ? "would change a line of theirs" : undefined;
       }
       if (c.do === "replace" ? about.length !== 1 : c.do !== "add" || about.length) return "is no such change";
       return twoDays ? undefined : "is not shown on two days";
@@ -197,7 +198,13 @@ export function apply(s: Sql, seen: Look, found: unknown, now: number): string[]
       about,
       c.do === "end"
         ? null
-        : { id, words, at: c.do === "merge" ? since : now, ...(about[0]?.until && { until: about[0].until }) },
+        : {
+            id,
+            words,
+            at: c.do === "merge" ? since : now,
+            ...(about[0]?.until && { until: about[0].until }),
+            ...(c.do === "merge" && about.some((n) => n.yours) && { yours: true as const }),
+          },
       cut(line(c.why), 300),
     );
     for (const x of [id, ...ids]) done.add(x);
@@ -219,7 +226,14 @@ export function expire(s: Sql, zone: string, now: number): number | undefined {
 }
 
 /** Null takes it away. What its person says replaces what this did to it before, and that is not kept. */
-export function set(s: Sql, id: string, words: string | null, now: number, until?: string): string | undefined {
+export function set(
+  s: Sql,
+  id: string,
+  words: string | null,
+  now: number,
+  until?: string,
+  yours = false,
+): string | undefined {
   const list = memory.notes(s.sql),
     old = list.find((n) => n.id === id);
   if (words !== null) {
@@ -227,7 +241,7 @@ export function set(s: Sql, id: string, words: string | null, now: number, until
     if (problem) return problem;
     const end = until === undefined ? old?.until : line(until) || undefined;
     if (end && end.length > 100) return "Say when it ends in up to 100 characters.";
-    put(s, { id, words: line(words), at: now, ...(end && { until: end }) });
+    put(s, { id, words: line(words), at: now, ...(end && { until: end }), ...(yours && { yours }) });
   } else {
     drop(s, id);
     s.kv.put("held", now);
@@ -243,17 +257,16 @@ export function latest(s: Sql, now: number): Change[] {
     .filter((c) => {
       const is = (id: string) => list.find((n) => n.id === id);
       const same = c.now ? is(c.now.id)?.at === c.now.at && is(c.now.id)?.words === c.now.words : !is(c.was[0]!.id);
-      return same && !c.undone && c.at > now - SHOWN_MS;
+      return same && c.at > now - SHOWN_MS;
     })
-    .slice(0, SHOWN)
-    .map(({ undone: _, ...c }) => c);
+    .slice(0, SHOWN);
 }
 export function undo(s: Sql, id: number, now: number): void {
   const c = latest(s, now).find((c) => c.id === id);
   if (!c) return;
   if (c.now) drop(s, c.now.id);
   // One that had ended comes back to stay, or it would end again at once.
-  for (const { until, ...n } of c.was) put(s, { ...n, at: now, ...(c.now && until && { until }) });
-  s.sql.exec("UPDATE changes SET undone = 1 WHERE id = ?", id);
+  for (const { until, ...n } of c.was) put(s, { ...n, at: now, yours: true, ...(c.now && until && { until }) });
+  s.sql.exec("DELETE FROM changes WHERE id = ?", id);
   s.kv.put("held", now);
 }

@@ -1040,7 +1040,8 @@ forms and task threads independently.
   Notes are kept in order without asking the person (`upkeep.ts`). After five new messages a separate request shows
   the model the notes and the person's messages of three weeks, and it names single changes with the messages that
   show them. The program makes a change only when those messages are from two different days and later than the note
-  was last set. That is also why an undo or a line the person wrote stays. A note with a last day is dropped when
+  was last set. That is also why an undo or a
+  line the person wrote stays, and a merge of two lines must keep the person's own words. A note with a last day is dropped when
   that day is over. Each change is kept with what it replaced and its reason, for Home to show and undo.
   *History* holds each message and answer, and what the hub hands over: how the person's tasks ended and
   what their sessions said they were working on. It is stored as written, without a model, and searched by

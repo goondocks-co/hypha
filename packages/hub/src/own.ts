@@ -238,6 +238,8 @@ export type Note = {
   at: number;
   /** When it is over: a day, as 2026-11-09, or what has to happen. */
   until?: string;
+  /** Its person wrote it so on Home, or brought it back: only they, or something new they say, can change the words. */
+  yours?: true;
 };
 /** What its upkeep did to it (upkeep.ts). Without `now`, it ended. */
 export type Change = { id: number; at: number; was: Note[]; now: Note | null; why: string };

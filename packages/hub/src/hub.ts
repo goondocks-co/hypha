@@ -237,7 +237,8 @@ export class Hub extends DurableObject<Env> {
     if ("save" in input) {
       const { person, save } = input;
       if (save.action === "note") {
-        if (this.c.own && own.on(this.c, person)) await this.bot(person).changeNote(save.id, save.words);
+        if (this.c.own && own.on(this.c, person))
+          await this.bot(person).changeNote(save.id, save.words, undefined, true);
         return;
       }
       const zone = save.routine.at ? await this.zone(person) : undefined;

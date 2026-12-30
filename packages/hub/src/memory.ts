@@ -6,7 +6,7 @@
 import type { Note } from "./own";
 
 const TABLES = `
-  CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, words TEXT NOT NULL, at INTEGER NOT NULL, until TEXT);
+  CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, words TEXT NOT NULL, at INTEGER NOT NULL, until TEXT, yours INTEGER);
   CREATE TABLE IF NOT EXISTS history (
     id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, at INTEGER NOT NULL, who TEXT NOT NULL, words TEXT NOT NULL
   );
@@ -19,7 +19,7 @@ const TABLES = `
 export function open(sql: SqlStorage): void {
   sql.exec(TABLES);
   if (!sql.exec("SELECT 1 FROM pragma_table_info('notes') WHERE name = 'until'").toArray().length)
-    sql.exec("ALTER TABLE notes ADD COLUMN until TEXT");
+    sql.exec("ALTER TABLE notes ADD COLUMN until TEXT; ALTER TABLE notes ADD COLUMN yours INTEGER;");
 }
 
 /** The key says what it is, so that the same thing told twice is kept once. */
@@ -49,13 +49,14 @@ export function keep(sql: SqlStorage, said: Said[]): void {
 
 export const notes = (sql: SqlStorage): Note[] =>
   sql
-    .exec("SELECT id, words, at, until FROM notes ORDER BY at, rowid")
+    .exec("SELECT id, words, at, until, yours FROM notes ORDER BY at, rowid")
     .toArray()
     .map((r) => ({
       id: String(r.id),
       words: String(r.words),
       at: Number(r.at),
       ...(r.until && { until: String(r.until) }),
+      ...(r.yours && { yours: true as const }),
     }));
 
 /** When this day begins on a clock in this zone. */
