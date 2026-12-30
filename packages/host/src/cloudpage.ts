@@ -83,7 +83,7 @@ export function desk(t: Tools): Desk {
   /** What is asked and answered at once. */
   async function asked<T>(ask: (w: World, r: CloudRecord) => Promise<T>): Promise<T> {
     const r = readRecord(t.recordFile);
-    if (!r) throw new Stopped("No cloud machine is set up from this computer.");
+    if (!r) throw new Stopped("No cloud host is set up from this computer.");
     const w = t.world(() => {});
     try {
       return await ask(w, r);
@@ -192,7 +192,7 @@ export function desk(t: Tools): Desk {
       case "prepare":
         return run("prepare", async (w) => {
           const r = readRecord(t.recordFile);
-          if (!r) throw new Stopped("No cloud machine is set up from this computer.");
+          if (!r) throw new Stopped("No cloud host is set up from this computer.");
           await startPreparing(w, r);
           return "";
         });
@@ -212,7 +212,7 @@ export function desk(t: Tools): Desk {
           const given = await signIns(w, b);
           if (!given.claude && !given.github) throw new Stopped("Nothing was given. Nothing was done.");
           await changeSignIns(w, given);
-          return "Saved. It is used from the machine's next request on.";
+          return "Saved. It is used from the host's next request on.";
         });
       case "size":
         return run("size", async (w) => {
@@ -223,7 +223,7 @@ export function desk(t: Tools): Desk {
       case "remove":
         return run("remove", async (w) => {
           const r = await remove(w, text(b.name));
-          return `${r.machine} is deleted. End its sign-in in Slack too: open Hypha's Home, then your machines.`;
+          return `${r.machine} is deleted. End its sign-in in Slack too: open Hypha's Home, then your hosts.`;
         });
       default:
         return { ok: false, message: "That is not something this page can do." };

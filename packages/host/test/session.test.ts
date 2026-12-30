@@ -140,6 +140,11 @@ it("keeps unattended runs out until the project or the session opts in", async (
   }
   expect(routes()).toEqual([]);
   expect((await run(["status", SESSION], { harness: "codex" }))[1]).toContain("unattended run");
+  const background = { CLAUDE_CODE_SESSION_ATTENDED: "0", CLAUDE_JOB_DIR: top };
+  const alone = { env: { CLAUDE_CODE_SESSION_ATTENDED: "0" }, input: stdin({ session_id: "in-the-background" }) };
+  expect(await run(["declare"], alone)).toEqual([0, "", ""]);
+  const opened = { env: background, input: stdin({ session_id: "in-the-background" }) };
+  expect((await run(["declare"], opened))[1]).toStartWith("You are in");
   const env = { CLAUDE_CODE_SESSION_ATTENDED: "0" };
   expect((await run(["declare"], { env: { ...env, HYPHA_MODE: "reachable" } }))[1]).toStartWith("You are in");
   choose("listed");
@@ -187,7 +192,7 @@ it("tells a machine that is not signed in how to sign in, and lists the session 
   rmSync(join(home, "token"));
   const [, out] = await run(["declare"]);
   expect(out).toBe(
-    "This project takes part in Hypha, but this machine is not signed in. Tell the person to sign it in with /hypha:link.\n",
+    "This project takes part in Hypha, but this host is not signed in. Tell the person to sign it in with /hypha:link.\n",
   );
   expect(await run(["context"])).toEqual([0, "", ""]);
   expect(hub.calls).toEqual([]);

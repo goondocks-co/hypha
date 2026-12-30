@@ -342,7 +342,7 @@ const able = (c: Ctx, owner: string, project: string) =>
     .map((x) => x.host)
     .filter((a) => a.owner === owner);
 const choices = (c: Ctx, h: Handoff) => able(c, h.owner, h.project);
-const old = (host: string) => `${host} cannot start from a checkpoint. Run hypha-host update on that machine.`;
+const old = (host: string) => `${host} cannot start from a checkpoint. Run hypha-host update on that host.`;
 function changedProject(c: Ctx, h: Handoff) {
   if (h.moved || h.ended || directory.projectOf(h.lead).toLowerCase() === h.project.toLowerCase()) return false;
   const message = `${h.id} · ${h.name} now works on something else. Ask again with /hypha away.`;
@@ -601,7 +601,7 @@ function entry(c: Ctx, h: Handoff, when: When, thread: Thread) {
     times.push((earlier ? "Previous answer from " : "Prepared ") + when(h.prepared));
     if (earlier) lines.push("Waiting for a new answer.");
     if (!d.can_go) {
-      state = "stays on this machine";
+      state = "stays on this host";
       lines.push(["Why:", d.why!]);
     } else if (t && h.moved) {
       times.push(`Moved to ${t.id} on ${t.assignee} ${when(h.moved)}`);

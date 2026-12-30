@@ -41,7 +41,7 @@ function args(p: Paths, socketDir: string, bun: string): string[] {
   const a = [
     "--unshare-pid", // its own process numbering: the unit a stop ends
     "--unshare-net", // no network but its own loopback; the way out is the socket below
-    "--unshare-ipc", // no shared memory with the rest of the machine
+    "--unshare-ipc", // no shared memory with the rest of the computer
     "--die-with-parent", // the host gone means the task gone
     "--new-session", // it cannot type into the terminal the host was started from
     "--proc",
@@ -126,7 +126,7 @@ export function namespaceRemedy(limit = APPARMOR_LIMIT): string {
     // No such setting: not a system that has this limit.
   }
   return on
-    ? ' This system (Ubuntu 24.04 or later, or one set up like it) lets only programs AppArmor has a profile for make the namespaces a sandbox needs. To lift that limit, put the line `kernel.apparmor_restrict_unprivileged_userns=0` in a new file /etc/sysctl.d/60-apparmor-namespace.conf (as an administrator) and restart the machine. The setup guide (docs/setup.md, "On macOS and Linux") gives a narrower way.'
+    ? ' This system (Ubuntu 24.04 or later, or one set up like it) lets only programs AppArmor has a profile for make the namespaces a sandbox needs. To lift that limit, put the line `kernel.apparmor_restrict_unprivileged_userns=0` in a new file /etc/sysctl.d/60-apparmor-namespace.conf (as an administrator) and restart the computer. The setup guide (docs/setup.md, "On macOS and Linux") gives a narrower way.'
     : "";
 }
 
@@ -151,7 +151,7 @@ export function bubblewrap(_state: string): Sandbox {
       const r = await run([found, "--unshare-pid", "--unshare-net", "--ro-bind", "/", "/", "/bin/true"]);
       return r.code === 0
         ? null
-        : `bubblewrap is installed but may not make a sandbox on this machine: ${r.err.trim().slice(0, 300)}.${namespaceRemedy()}`;
+        : `bubblewrap is installed but may not make a sandbox on this computer: ${r.err.trim().slice(0, 300)}.${namespaceRemedy()}`;
     },
 
     // Nothing to do: a task here dies with the host process that started it.

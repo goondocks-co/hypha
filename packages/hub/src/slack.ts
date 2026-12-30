@@ -109,7 +109,7 @@ const page = (text: string, label: string, url: string) => ({
 });
 /** A host's settings are on its own page, which only that computer can open: Home leads there, and can't show them itself. */
 const SETTINGS = page(
-  "*Settings.* Each machine keeps its own: projects, harnesses, secrets, updates, and setting up a cloud machine. This opens the settings of the computer you are on.",
+  "*Settings.* Each host keeps its own: projects, harnesses, secrets, updates, and setting up a cloud host. This opens the settings of the computer you are on.",
   "Open settings",
   "http://127.0.0.1:7878",
 );
@@ -650,14 +650,14 @@ export async function answer(c: Ctx, send: Send, id: string, channel: string, th
 }
 
 /** Tell a person that Claude Code's sign-in on their cloud machine ends, or has. */
-export async function signInEnds(c: Ctx, send: Send, person: string, machine: string, day: string, left: number) {
+export async function signInEnds(c: Ctx, send: Send, person: string, host: string, day: string, left: number) {
   const on = new Date(day).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "long" });
   const text = `${
     left > 0
-      ? `Claude Code's sign-in on your cloud machine \`${machine}\` ends on ${on}, in ${left} day${left === 1 ? "" : "s"}.`
-      : `Claude Code's sign-in on your cloud machine \`${machine}\` has ended, and work there fails until it has a new one.`
-  } To give it one, open *Cloud machine* in the settings of the computer you set it up from, or run \`hypha-host cloud signin claude\` there.`;
-  await post(c, send, `ends:${machine}:${day}:${left}`, { channel: person, text }, { ends: machine });
+      ? `Claude Code's sign-in on your cloud host \`${host}\` ends on ${on}, in ${left} day${left === 1 ? "" : "s"}.`
+      : `Claude Code's sign-in on your cloud host \`${host}\` has ended, and work there fails until it has a new one.`
+  } To give it one, open *Cloud host* in the settings of the computer you set it up from, or run \`hypha-host cloud signin claude\` there.`;
+  await post(c, send, `ends:${host}:${day}:${left}`, { channel: person, text }, { ends: host });
 }
 
 function rememberDM(c: Ctx, person: string, channel: string): void {
@@ -1025,11 +1025,9 @@ export function homeView(
       a.workers && `${a.workers} worker${a.workers === 1 ? "" : "s"}`,
       a.work && a.said && `said ${when(a.said)}`,
       a.handoff?.text.startsWith("H-") && escape(a.handoff.text),
-    ].filter(Boolean);
+    ];
     blocks.push({
-      ...section(
-        `*${a.name}*${a.project ? ` · ${escape(a.project)}` : ""}\n${a.work ? escape(a.work) : "_Has not said what it is doing yet._"}\n${facts.join(" · ")}`,
-      ),
+      ...section(leads.inSlack(a, facts)),
       ...(agent &&
         conversations.reachable(agent) && {
           accessory: press("Message", "write", directory.address(c, agent.name)!),
@@ -1048,7 +1046,7 @@ export function homeView(
     machines = agents.filter((a) => !["session", "worker", "standing", "cloud"].includes(a.kind) && !part(a));
   blocks.push(
     { type: "divider" },
-    header("Your machines"),
+    header("Your hosts"),
     ...machines.slice(0, HOME_LIST).map((a) => {
       const answers = directory.answers(c, a);
       return {
@@ -1060,7 +1058,11 @@ export function homeView(
     }),
     ...(machines.length
       ? []
-      : [section("_None yet. A machine appears here once `hypha-host` runs on it with one of your sign-ins._")]),
+      : [
+          section(
+            "_None yet. A host is a computer or virtual machine that takes work for you. It appears here once `hypha-host` runs on it with one of your sign-ins._",
+          ),
+        ]),
     ...(machines.length > HOME_LIST ? [section(`and ${machines.length - HOME_LIST} more`)] : []),
     ...(machines.length ? [SETTINGS] : []),
   );
@@ -1117,7 +1119,7 @@ export function homeView(
       header("Talk with Hypha"),
       section(
         isOn
-          ? "*On.* Write to Hypha under *Messages*, in your own words. It tells you what is going on, has work started on your machines, and does things at the times you set."
+          ? "*On.* Write to Hypha under *Messages*, in your own words. It tells you what is going on, has work started on your hosts, and does things at the times you set."
           : `*Off.* Talk with Hypha needs Cloudflare’s Workers Paid plan. A message to Hypha opens a task. Turn this on, and it is answered: ask what is going on, have work started, or be told something every morning. A model on Cloudflare (\`${c.own.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said, and what became of your tasks, is kept until you clear it.`,
       ),
       {
@@ -1217,7 +1219,7 @@ export function homeView(
     const n = Number(JSON.parse(ended.data as string).count);
     blocks.push(
       section(
-        `:warning: <@${(ended.actor as string).replace(/^person:/, "")}>, an operator of this Hypha, took back ${n} sign-in${n === 1 ? "" : "s"} of yours ${when(ended.at as number)}. A machine that was signed in has to sign in again.`,
+        `:warning: <@${(ended.actor as string).replace(/^person:/, "")}>, an operator of this Hypha, took back ${n} sign-in${n === 1 ? "" : "s"} of yours ${when(ended.at as number)}. A host that was signed in has to sign in again.`,
       ),
     );
   }
@@ -1231,7 +1233,7 @@ export function homeView(
           ),
           accessory: press("Details", "signins", "home"),
         }
-      : section("_None. Start a sign-in on a machine, then approve its code with `/hypha link <code>`._"),
+      : section("_None. Start a sign-in on a host, then approve its code with `/hypha link <code>`._"),
   );
   const address = first(c, "SELECT v FROM meta WHERE k='address'")?.v;
   if (address && (!operators.length || operators.includes(person)))
@@ -1528,7 +1530,7 @@ export function onAction(c: Ctx, p: Press): boolean {
 }
 
 const HELP = [
-  "`/hypha` who is here · `/hypha link <code>` sign a machine in as you · `/hypha unlink <label>` take a sign-in back (with no label: every sign-in of yours) · `/hypha forget <agent>` take an agent of yours off the list · `/hypha cancel T-n` stop a task · `/hypha go T-n` or `/hypha go C-n` let a paused thread continue",
+  "`/hypha` who is here · `/hypha link <code>` sign a host in as you · `/hypha unlink <label>` take a sign-in back (with no label: every sign-in of yours) · `/hypha forget <agent>` take an agent of yours off the list · `/hypha cancel T-n` stop a task · `/hypha go T-n` or `/hypha go C-n` let a paused thread continue",
   "`/hypha away [owner/name]` prepare handoffs · `/hypha back H-n` ask to finish or take work back",
   "`/hypha pipeline` the page that shows what Hypha is doing · `/hypha pool` shared hosts · `/hypha usage` who used what · `/hypha price` the price list",
   "In a channel: `/hypha here` what is attached · `/hypha project add|remove owner/name` · `/hypha offer|withdraw <host>` let the people here ask your host · `/hypha pool attach|detach <name>` let the people here use a pool",
@@ -1645,7 +1647,7 @@ export function onCommand(
       return { text: `${now}\n${help(user, operators)}`, menu: now };
     }
     case "link":
-      return arg ? { text: "", link: arg } : { text: "Give the code the machine showed: `/hypha link ABCD-EFGH`" };
+      return arg ? { text: "", link: arg } : { text: "Give the code the host showed: `/hypha link ABCD-EFGH`" };
     case "unlink": {
       // Slack sends a member ID only when someone picks a person. A typed @name is not a sign-in label.
       if (arg.startsWith("@"))

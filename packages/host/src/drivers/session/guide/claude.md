@@ -63,7 +63,7 @@ In a harness with no hooks, nothing is shown or kept by itself:
 - A claim lasts half an hour from the last `renew` or `post`, and does not lapse while the task waits for a
   person or for a task opened under it: after `ask_human`, a run may end; the answer starts a new one.
 
-## Handing work to another agent or machine
+## Handing work to another agent or host
 
 1. Use `agents` to find a host here with your person as `owner`. Its card lists projects and harnesses.
    Use only listed names. Only a person can ask another owner's host or a pool, in a Slack channel
@@ -83,18 +83,18 @@ Use your own tools first: whatever they can do, do here. Only when they have no 
 person must be signed in to, say) look in `agents` for one of your person's with it under `capabilities`
 (`browser`: their own browser, signed in as they are):
 
-- Its machine has an `agent` on its card: `message` the machine by its name with the step, all it needs, and what you
+- Its host has an `agent` on its card: `message` the host by its name with the step, all it needs, and what you
   want back. It passes the step to a session there or starts a new lead, and tells you what came of it.
-- It has none: `create_task` with that machine as `assignee`, which starts a new lead there. If its card does not list
+- It has none: `create_task` with that host as `assignee`, which starts a new lead there. If its card does not list
   your project, name one it does list.
 
-Write to a machine the same way to learn what it can do or what is going on there.
+Write to a host the same way to learn what it can do or what is going on there.
 
 Asked whether you can take a step, say yes only if you can do it now with the tools you have.
 
 ## Leading several tasks
 
-When the work is several parts (for more than one machine, or stages that follow each other while nobody
+When the work is several parts (for more than one host, or stages that follow each other while nobody
 watches), lead them from one task, so that people see one thread and one result:
 
 1. Open the first task for this session itself: `create_task` with this session's own name as `assignee`
@@ -116,7 +116,7 @@ watches), lead them from one task, so that people see one thread and one result:
 5. When the last part has ended, `complete` the first task with what came of it all: where the work is, and
    anything that failed. If a person stops the first task, everything under it is stopped too.
 
-Lead only what was asked for. One part for one machine needs no first task.
+Lead only what was asked for. One part for one host needs no first task.
 
 A host too old for `from` refuses it. Its owner runs `hypha-host update` there.
 
@@ -135,7 +135,7 @@ ask whether to take it.
 ## When a person must decide
 
 Use `call_person` when you or a worker you started need something only your person at the computer can
-answer, such as whether to trust a folder. Name the machine and the question, and keep progress out of it.
+answer, such as whether to trust a folder. Name the host and the question, and keep progress out of it.
 
 While holding a task, a decision that belongs to a person (a change of direction, a choice between outcomes,
 something outside the ask) goes to them with `ask_human`: one clear question. When the answer

@@ -109,7 +109,7 @@ export async function alone<T>(w: World, work: (r: CloudRecord | null) => Promis
   const held = take(lockOf(w.recordFile));
   if (!held)
     throw new Stopped(
-      "Something else on this computer is changing the cloud machine now: its page, or hypha-host cloud in a terminal. Nothing was done.",
+      "Something else on this computer is changing the cloud host now: its page, or hypha-host cloud in a terminal. Nothing was done.",
     );
   try {
     return await work(readRecord(w.recordFile));
@@ -118,7 +118,7 @@ export async function alone<T>(w: World, work: (r: CloudRecord | null) => Promis
   }
 }
 const ready = (r: CloudRecord | null): CloudRecord => {
-  if (!r) throw new Stopped("No cloud machine is set up from this computer.");
+  if (!r) throw new Stopped("No cloud host is set up from this computer.");
   return r;
 };
 
@@ -200,7 +200,7 @@ export async function begin(
     going(w);
     if (there.code === 0)
       throw new Stopped(
-        `A Worker named ${name} is already in that Cloudflare account. Give this machine another name. Nothing was done.`,
+        `A Worker named ${name} is already in that Cloudflare account. Give this host another name. Nothing was done.`,
       );
     if (!NO_WORKER.test(all(there)))
       throw new Stopped("Cloudflare did not say whether that name is free. Nothing was done.", all(there));
@@ -268,7 +268,7 @@ async function steps(w: World, r: CloudRecord, signIns: SignIns): Promise<CloudR
       if (await called()) return;
       // The hub takes its address once it has heard from the machine, which may have gone off since.
       await w.call(r, "/start");
-      if (!(await called())) throw new Stopped("The hub has not taken the machine's address yet. Go on in a minute.");
+      if (!(await called())) throw new Stopped("The hub has not taken the host's address yet. Go on in a minute.");
     },
   };
   for (const step of STEPS.slice(STEPS.indexOf(at))) {
@@ -292,10 +292,10 @@ async function deploy(w: World, r: CloudRecord): Promise<CloudRecord> {
     url = at.url ?? r.url;
   if (out.code !== 0 || !at.version)
     throw new Stopped(
-      "Cloudflare did not take the machine. Is this account on the Workers Paid plan? Without it no machine can run there.",
+      "Cloudflare did not take the host. Is this account on the Workers Paid plan? Without it no host can run there.",
       all(out),
     );
-  if (!url) throw new Stopped("Cloudflare gave the machine no workers.dev address.", all(out));
+  if (!url) throw new Stopped("Cloudflare gave the host no workers.dev address.", all(out));
   const { behind: _, ...rest } = r;
   return keep(w, { ...rest, url, release: VERSION });
 }
@@ -403,7 +403,7 @@ export function wrongs(s: MachineState): { message: string; said: string }[] {
     return [
       {
         message:
-          "The machine could not be prepared. Try again; if it stops at the same point, the details say what to look at.",
+          "The host could not be prepared. Try again; if it stops at the same point, the details say what to look at.",
         said: s.trouble.slice(-1500),
       },
     ];
@@ -412,7 +412,7 @@ export function wrongs(s: MachineState): { message: string; said: string }[] {
       { message: "It could not be brought up to date, and goes on as it was.", said: s.prepared.log.slice(-1500) },
     ];
   return (s.prepared?.failed ?? []).map((project) => ({
-    message: `${project} could not be fetched. Is that its name, and can the machine's GitHub sign-in read it?`,
+    message: `${project} could not be fetched. Is that its name, and can the host's GitHub sign-in read it?`,
     said: "",
   }));
 }
@@ -450,7 +450,7 @@ export async function prepare(w: World, r: CloudRecord): Promise<MachineState> {
   if (!done) throw new Stopped("It is still being prepared, after 45 minutes. Look again a little later.");
   if (s.due) return s;
   if (off && !((s.prepared?.at ?? 0) > before) && !s.trouble)
-    throw new Stopped("The machine went off before it was prepared. Go on, and it starts again.");
+    throw new Stopped("The host went off before it was prepared. Go on, and it starts again.");
   if (s.trouble) throw new Stopped(wrongs(s)[0]!.message, wrongs(s)[0]!.said);
   return s;
 }
@@ -532,15 +532,15 @@ export function world(tell: Tell, signal?: AbortSignal): World & { close(): void
           signal: AbortSignal.timeout(110_000),
         });
       } catch (e) {
-        throw new Stopped("The cloud machine's Worker did not answer. Is this computer online?", (e as Error).message);
+        throw new Stopped("The cloud host's Worker did not answer. Is this computer online?", (e as Error).message);
       }
       // Nothing at all is what it answers to one it does not know.
       const said = ((await answer.json().catch(() => null)) ?? {}) as Record<string, any>;
       if (answer.ok) return said;
       throw new Stopped(
         answer.status === 404
-          ? `${r.url} does not know this computer. Was the machine changed or removed somewhere else?`
-          : "Something went wrong on the cloud machine's Worker.",
+          ? `${r.url} does not know this computer. Was the host changed or removed somewhere else?`
+          : "Something went wrong on the cloud host's Worker.",
         said.error ?? `${r.url} answered ${answer.status}`,
       );
     },

@@ -422,7 +422,7 @@ line, and asks with ordinary buttons.
 ### Where a person sees everything
 
 The **Home tab** shows what is waiting on you (with its buttons), your open work, your sessions and what each is
-doing, your machines, and your sign-ins. It never notifies. In a thread, Slack tells people of a post only when it
+doing, your hosts, and your sign-ins. It never notifies. In a thread, Slack tells people of a post only when it
 names them, so the hub names a person when a question is theirs to answer, when work they asked for has ended,
 and when a session answers them in their private thread. It names nobody for anything else.
 
@@ -504,10 +504,10 @@ A host serves its settings on the machine itself (`http://127.0.0.1:7878`). **Ov
 **General** controls messages, browser access, capacity and updates. Until the person turns on **Take work** in **General** or **Overview** the host is given nothing: the hub does not choose it, and refuses work
 that names it. It is listed either way. The settings and the sign-in stay on the machine.
 
-With **Messages to this machine** on, a personal host taking unsandboxed work runs an agent when
+With **Messages to this host** on, a personal host taking unsandboxed work runs an agent when
 a message arrives. It keeps the session on disk between turns. Its host card tells the owner's agents
 where to send a message. A separate [browser setting](setup.md#messages-and-browser-access) lets an
-agent on another machine find one that can handle a step requiring a signed-in browser.
+agent on another host find one that can handle a step requiring a signed-in browser.
 
 Every minute, and whenever how much it is running changes, the host declares itself to the hub: its projects
 (the checkouts it found, named `owner/name` from the last two parts of their `origin`), the harnesses it can
@@ -1025,7 +1025,7 @@ It keeps their conversation, routines and pending replies. The hub continues to 
 forms and task threads independently.
 
 - **Access.** The hub lists the agent as its owner's (`standing`). Its tools can look up work visible to
-  that person, start a task on their machines, write to machines and sessions, and manage routines.
+  that person, start a task on their hosts, write to hosts and sessions, and manage routines.
   It has no tool to approve, answer a task's question, stop work, merge or release.
 - **When it runs.** A direct message, a routine coming due or a delivery from the hub wakes the agent.
   A routine can repeat at an interval or at a local time on selected days in the person's Slack time zone.

@@ -153,7 +153,7 @@ export function remotes(w: Want): Remotes {
       was,
       is,
       (why) =>
-        `${name}: this machine could not push to its remote with nobody present, so a task's commits stay here: ${why}`,
+        `${name}: this host could not push to its remote with nobody present, so a task's commits stay here: ${why}`,
       `${name}: its remote takes a push again`,
     );
   const failed = (e: unknown) => short(String((e as Error)?.message ?? e));
@@ -185,7 +185,7 @@ export function remotes(w: Want): Remotes {
     say(
       before?.why,
       why,
-      (x) => `${p.name}: this machine could not read its remote with nobody present: ${x}`,
+      (x) => `${p.name}: this host could not read its remote with nobody present: ${x}`,
       `${p.name}: its remote can be read again`,
     );
     sayPush(p.name, before?.push, push);
@@ -216,7 +216,7 @@ export function remotes(w: Want): Remotes {
         say(
           before?.why,
           is.why,
-          (x) => `${q.name}: this machine could not read its remote with nobody present: ${x}`,
+          (x) => `${q.name}: this host could not read its remote with nobody present: ${x}`,
           `${q.name}: its remote can be read again`,
         );
         sayPush(q.name, before?.push, is.push);
@@ -246,8 +246,8 @@ export function remotes(w: Want): Remotes {
       say(
         before?.why,
         git!.why,
-        (why) => `this machine cannot run git, so it takes no work: ${why}`,
-        "git runs again: this machine takes work",
+        (why) => `this host cannot run git, so it takes no work: ${why}`,
+        "git runs again: this host takes work",
       );
       // Nothing below can be asked without it, and what was known is kept for when it is back.
       if (git!.why) return;

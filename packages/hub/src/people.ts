@@ -155,7 +155,7 @@ export function declare(
     return {
       ok: false,
       error: "not_yours",
-      message: `${a.name} is the name of a machine of your person's, not yours. Declare yourself under another name.`,
+      message: `${a.name} is the name of a host of your person's, not yours. Declare yourself under another name.`,
     };
   prune(c); // as one arrives, those long gone leave
   // A bot its person has set up (bots.ts) works in the projects they said, whatever it says of itself.

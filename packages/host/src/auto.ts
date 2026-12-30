@@ -407,7 +407,7 @@ export function mover(o: {
       gone || o.same()
         ? null
         : o.kept
-          ? "A newer hypha-host is on this machine. This host moves to it by itself once no task is running or waiting here."
-          : "A newer hypha-host is on this machine. This host was started by hand, so it stays as it is until it is stopped and started again.",
+          ? "A newer hypha-host is on this computer. This host moves to it by itself once no task is running or waiting here."
+          : "A newer hypha-host is on this computer. This host was started by hand, so it stays as it is until it is stopped and started again.",
   };
 }

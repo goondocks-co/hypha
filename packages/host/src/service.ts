@@ -207,7 +207,7 @@ WantedBy=default.target
         { run: ["systemctl", "--user", "disable", `${LABEL}.service`], absent },
         { run: ["systemctl", "--user", "daemon-reload"] },
       ],
-      note: "It runs while you are signed in to this machine. To keep it running when you are not: loginctl enable-linger",
+      note: "It runs while you are signed in to this computer. To keep it running when you are not: loginctl enable-linger",
     };
   }
 

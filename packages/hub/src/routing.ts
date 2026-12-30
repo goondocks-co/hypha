@@ -79,12 +79,12 @@ function terms(c: Ctx, host: people.Agent, who: Asker, approved: string[] = []):
   if (who.moved && host.card.checkpoint !== true)
     return fail(
       "no_host",
-      `\`${host.name}\` cannot take part of work that was moved: its program is older than that. Run \`hypha-host update\` on that machine.`,
+      `\`${host.name}\` cannot take part of work that was moved: its program is older than that. Run \`hypha-host update\` on that host.`,
     );
   if (who.changes && host.card.changes !== true)
     return fail(
       "no_host",
-      `\`${host.name}\` cannot go on with finished work: its program is older than that. Run \`hypha-host update\` on that machine.`,
+      `\`${host.name}\` cannot go on with finished work: its program is older than that. Run \`hypha-host update\` on that host.`,
     );
   const mine = !!who.person && host.owner === who.person,
     pool = pools.of(c, host.name);
@@ -318,7 +318,7 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
     if (a.from?.length && named.card.startsFrom !== true)
       return fail(
         "no_host",
-        `\`${named.name}\` cannot start a task from other tasks' branches: its program is older than that. Run \`hypha-host update\` on that machine and open the task again, or open it without \`from\`.`,
+        `\`${named.name}\` cannot start a task from other tasks' branches: its program is older than that. Run \`hypha-host update\` on that host and open the task again, or open it without \`from\`.`,
       );
     choice = { host: named, rank: t.rank, pool: t.pool, gate: t.gate };
   } else if (!a.assignee && !parent && byPerson) {

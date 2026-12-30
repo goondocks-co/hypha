@@ -290,8 +290,8 @@ export function fitness(w: Want): Fit {
         moved = true;
         w.log?.(
           why
-            ? `${d.name} cannot start inside this machine's sandbox, so it leads no sandboxed task: ${why}`
-            : `${d.name} starts inside this machine's sandbox again`,
+            ? `${d.name} cannot start inside this host's sandbox, so it leads no sandboxed task: ${why}`
+            : `${d.name} starts inside this host's sandbox again`,
         );
       }
     }

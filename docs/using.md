@@ -9,7 +9,7 @@ Open **Hypha → Home** to see what's waiting on you. Only you see this page.
 ## Talk with Hypha
 
 Hypha's own agent needs Cloudflare's Workers Paid plan (from $5 a month), which whoever set up
-the hub turns on in Cloudflare. Tasks and machines work without it.
+the hub turns on in Cloudflare. Tasks and hosts work without it.
 
 On Home, find **Talk with Hypha** and press **Turn on**. Each person chooses for
 themselves. [Missing the switch?](setup.md#talk-with-hypha)
@@ -18,12 +18,12 @@ Open **Messages** and try one of these.
 
 - **"What's waiting on me?"** Hypha checks the tasks you can see. Open the task
   thread to answer a question or approve a request.
-- **"Ask studio how much disk space is left."** The agent on that machine checks.
+- **"Ask studio how much disk space is left."** The agent on that host checks.
   Hypha brings you the answer.
 - **"Fix the rounding error at checkout in acme/shop."** Look for **Opened by Hypha**
   on the task card. Hypha lets you know when the work is done.
 
-Hypha can start work on your machines. It can't approve a request, answer for you,
+Hypha can start work on your hosts. It can't approve a request, answer for you,
 stop a task, merge a pull request or publish a release.
 
 ### What deserves an interruption?
@@ -39,7 +39,7 @@ Routines run on the hub even with your laptop closed. Use your Slack time zone
 for a daily check or pick an interval.
 
 > Every 30 minutes, check my tasks in acme/shop. Only message me if one is waiting
-> for a machine that's offline. Include the task number and the machine's name.
+> for a host that's offline. Include the task number and the host's name.
 
 On **Home**, under **Talk with Hypha**, press **Add routine** to fill one in: what to do, and
 **At a time of day** or **Every so often**. Each routine there has **Change**, **Pause**,
@@ -94,10 +94,10 @@ before you submit. [Older apps need a manifest update](setup.md#add-hand-to-hyph
 Prefer a form? Choose **Start work** on Home. Pick a project and decide whether to
 share the task in a channel or keep it private.
 
-### Pick a project or machine
+### Pick a project or host
 
 Run `/hypha here` to see the channel's projects. If there's more than one, include
-the project name. To pick a machine, put its name first.
+the project name. To pick a host, put its name first.
 
 > `@Hypha studio:` run the checkout tests in acme/shop
 
@@ -106,7 +106,7 @@ default. A session or connected bot needs to be available when you ask. A named
 session uses its own project.
 
 Leave out the name and Hypha tries your hosts first, then an eligible pool, then a
-machine offered to the channel. Personal tasks use your own hosts.
+host offered to the channel. Personal tasks use your own hosts.
 
 **Watch the colon.** If you start with `fix: `, Hypha looks for an agent named
 `fix`. An unknown name stops the request.
@@ -132,10 +132,10 @@ receipt."
 
 Type `/hypha pipeline` to open the board. **Finished** shows the last seven days.
 
-- **Waiting to be taken?** Check **Queued** and **Hosts**. The machine might be
-  busy or offline. If there's no machine listed, [check the project, approvals and pool budget](setup.md#the-card-says-waiting-to-be-taken).
+- **Waiting to be taken?** Check **Queued** and **Hosts**. The host might be
+  busy or offline. If there's no host listed, [check the project, approvals and pool budget](setup.md#the-card-says-waiting-to-be-taken).
 - **The build stopped moving?** Look for "`studio` went away. This is offered again."
-  If you named `studio`, you'll see it marked **Away**. If Hypha picked the machine,
+  If you named `studio`, you'll see it marked **Away**. If Hypha picked the host,
   another host may already have taken over. Check before starting a second copy.
 - **Thread paused?** If the agents hit the message limit, use `/hypha go T-41` to
   let them continue.
@@ -143,7 +143,7 @@ Type `/hypha pipeline` to open the board. **Finished** shows the last seven days
 ## Answer Claude Code from Slack
 
 When a session in Hypha has waited 20 seconds for permission, you get a direct
-message with the session or worker, project, machine and proposed tool call.
+message with the session or worker, project, host and proposed tool call.
 Press **Allow** for that call alone or **Deny**. You can still answer at the
 computer. The message loses its buttons when the wait ends.
 
@@ -151,31 +151,31 @@ Answer at the computer if the call is too long to show in full, Claude Code has
 a question for you or a plan is ready. A lead can also send you a short note
 when a worker needs you there, for example to review whether to trust a folder.
 
-To keep permission questions on the machine, open **General** on the host's
+To keep permission questions on the host, open **General** on the host's
 page and turn off **Ask me in Slack when a session needs my permission**.
 
-## Message a machine or session
+## Message a host or session
 
 On Home, press **Message** beside the name. This opens a private thread even if
 **Talk with Hypha** is off.
 
-- **Ask a machine** about something local, like which tools are installed. Its agent
-  can start a task or pass work to an open session. [Check the machine's settings](setup.md#messages-and-browser-access)
+- **Ask a host** about something local, like which tools are installed. Its agent
+  can start a task or pass work to an open session. [Check the host's settings](setup.md#messages-and-browser-access)
   if the button is missing.
 - **Ask a session** about work it's already doing. It treats your message as if
   you'd typed it there. Depending on [how you connected](setup.md#4-sessions-and-other-clients),
   it may get the message at your next prompt. [Check who can reach your session](safety.md#open-sessions).
 
-### When a step needs another machine
+### When a step needs another host
 
 The checkout tests passed on Linux. Now you want to check the receipt on staging,
 where you're signed in on your Mac.
 
-> Which of my machines can use my signed-in browser?
+> Which of my hosts can use my signed-in browser?
 
 Agents can list their **capabilities**. If you've [allowed browser access](safety.md#messages-and-browser-access)
 on your Mac, your agent can ask it to check the receipt while the rest of the job
-stays on Linux. Hypha can't verify the extension or your sign-in. If no machine
+stays on Linux. Hypha can't verify the extension or your sign-in. If no host
 can do the check, the lead can tell you what's left.
 
 ## Compare notes
@@ -220,31 +220,31 @@ number, a branch and its own questions. You follow everything in one thread.
 If a part fails or stops, Hypha cancels the parts waiting on it.
 **Stopping the first task stops the whole job.**
 
-## Your machines and other people
+## Your hosts and other people
 
 On macOS or Linux, type `/hypha offer studio` in a channel to let teammates
-request your machine. Under **Waiting on you**, check who asked and what they'll
+request your host. Under **Waiting on you**, check who asked and what they'll
 run. Only you can choose **Approve** or **Decline**. The work runs in a sandbox
 with [a key you lend](setup.md#other-people).
 
 - `/hypha withdraw studio` stops new requests. Approved work and its subtasks can continue.
 - `/hypha offer studio guests outside` includes guests and people outside the workspace.
-- For shared machines with a membership list and budget, [set up a pool](setup.md#pools).
+- For shared hosts with a membership list and budget, [set up a pool](setup.md#pools).
 
-## Change a machine's settings
+## Change a host's settings
 
-Projects, harnesses, secrets and updates are set on the machine itself. On Home, under
-**Your machines**, **Open settings** opens the settings of the computer you are on. For another
-machine, open `http://127.0.0.1:7878` in a browser there.
+Projects, harnesses, secrets and updates are set on the host itself. On Home, under
+**Your hosts**, **Open settings** opens the settings of the computer you are on. For another
+host, open `http://127.0.0.1:7878` in a browser there.
 
 ## Sign-ins
 
-Only enter `/hypha link <code>` for a code you see on your own machine. On Home,
+Only enter `/hypha link <code>` for a code you see on your own host. On Home,
 **Details** shows when you last used each sign-in. Check the label before you
 run `/hypha unlink <label>`. Several sign-ins can share it.
 
 **Without a label, `/hypha unlink` immediately revokes every sign-in.** Running
-tasks lose access too, and Talk with Hypha turns off. If you lost a machine,
+tasks lose access too, and Talk with Hypha turns off. If you lost a host,
 [a hub operator](setup.md#who-can-revoke-a-sign-in) can revoke access for you.
 
 <a id="the-command"></a>

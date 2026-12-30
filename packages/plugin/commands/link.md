@@ -1,5 +1,5 @@
 ---
-description: Sign this machine in to Hypha with a code you approve in Slack
+description: Sign this host in to Hypha with a code you approve in Slack
 argument-hint: "[--replace]"
 allowed-tools: Bash
 ---

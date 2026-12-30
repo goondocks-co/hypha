@@ -49,7 +49,7 @@ export class Links extends DurableObject<Env> {
       "INSERT INTO links (device_hash, code, label, expires) VALUES (?, ?, ?, ?)",
       await sha256(device),
       userCode,
-      label.trim().slice(0, 80) || "a machine",
+      label.trim().slice(0, 80) || "a host",
       expires,
     );
     return { device, code: userCode, expires };
@@ -63,7 +63,7 @@ export class Links extends DurableObject<Env> {
       return {
         ok: false,
         error: "not_found",
-        message: "That code is not waiting. Codes last ten minutes; start again on the machine.",
+        message: "That code is not waiting. Codes last ten minutes; start again on the host.",
       };
     if (r.person) return { ok: false, error: "wrong_state", message: "That code has already been approved." };
     this.sql.exec("UPDATE links SET workspace = ?, person = ? WHERE device_hash = ?", workspace, person, r.device_hash);

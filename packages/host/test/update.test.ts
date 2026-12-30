@@ -194,7 +194,7 @@ it("runs the downloaded program once and takes it only if it says it is that rel
         url.startsWith("https://api.github.com/") ? Response.json([{ tag_name: "v999.0.0" }]) : fetchFn(url),
     });
     expect(other).toMatchObject({ ok: false, updated: false, latest: "999.0.0" });
-    expect(other.note).toContain(`did not run on this machine when asked its version (it said "${Bun.version}")`);
+    expect(other.note).toContain(`did not run on this computer when asked its version (it said "${Bun.version}")`);
     expect(other.note).toContain("Nothing was changed.");
     expect(readFileSync(self).equals(readFileSync(join(dir, "kept")))).toBe(true);
   } finally {

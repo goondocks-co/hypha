@@ -60,7 +60,7 @@ const own = model((last, role, talk) => {
   if (role === "tool")
     return /^(Kept|Not kept)|^{"said":/.test(last)
       ? last
-      : last.includes('"machines"')
+      : last.includes('"hosts"')
         ? `Here: ${last.match(/"name":"([a-z-]+)"/)?.[1]}.`
         : "Asked.";
   // An agent asks for a note: whatever the model makes of it, the program refuses.
@@ -70,7 +70,7 @@ const own = model((last, role, talk) => {
   const work = last.match(/have (\S+) do: (.+)/);
   // Which project it is, it takes from what the hub says beside the words.
   const project = last.match(/start_work can have work done on (\S+):/)?.[1];
-  if (work) return ["start_work", { project, machine: work[1] === "anyone" ? null : work[1], brief: work[2] }];
+  if (work) return ["start_work", { project, host: work[1] === "anyone" ? null : work[1], brief: work[2] }];
   if (last.includes("Your routine")) return "Ran the check.";
   const move = last.match(/Move (R-\w+)/);
   if (move) return ["change_routine", { id: move[1], at: "", minutes: 45, days: null }];

@@ -4,7 +4,7 @@
 // The part is drawn in blocks, each again only when what it shows has changed, so a look at the host never takes
 // away what a person is typing or the keyboard's place.
 export const CLOUD = `<section id="cloud" hidden>
-<div><h1>Cloud machine</h1><p class="dim">Optional. For work that waits while your own computers are off.</p></div>
+<div><h1>Cloud host</h1><p class="dim">Optional. For work that waits while your own computers are off.</p></div>
 <p id="cloudSaid" role="status"></p>
 <div id="cloudView" class="box"></div>
 </section>`;
@@ -53,7 +53,7 @@ export const CLOUD_SCRIPT = String.raw`
 // ---- Cloud machine
 let cloud = null, // what the host knows by itself
   cloudTools = null, // Cloudflare's tool and sign-in here, once asked for
-  cloudSeen = null, // what the machine said of itself, once asked for
+  cloudSeen = null, // what the host said of itself, once asked for
   cloudLooked = 0,
   cloudLooking = false,
   cloudOpening = false,
@@ -73,7 +73,7 @@ const cloudTime = (when) => new Date(when).toLocaleTimeString(undefined, { hour:
 const cloudSize = (size) => cloud.sizes.find((s) => s.size === size);
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const cloudSteps = {
-  deploy: "Put the machine in your Cloudflare account",
+  deploy: "Put the host in your Cloudflare account",
   signins: "Give it its sign-ins",
   link: "Sign it in to Hypha as you",
   prepare: "Prepare it with its programs and projects",
@@ -224,7 +224,7 @@ function cloudShow() {
     said = "Step " + (n + 1) + " of " + cloud.steps.length + ": " + cloudSteps[cloud.steps[n]] + ".";
     if (job.type) said += " Type the command below in Slack.";
   } else if (job) said = cloudDoing[job.what];
-  else if (cloud.elsewhere) said = "A terminal on this computer is changing the cloud machine now.";
+  else if (cloud.elsewhere) said = "A terminal on this computer is changing the cloud host now.";
   else if (ended?.ok && cloudWatched && ended.what !== "login" && ended.what !== "install") said = ended.message;
   if ($("cloudSaid").textContent !== said) $("cloudSaid").textContent = said;
 }
@@ -264,7 +264,7 @@ function cloudWrong(w) {
 function cloudElsewhere() {
   return cloudCard(
     "It is being set up in a terminal",
-    el("p", "", "Go on there: hypha-host cloud is at work on it on this computer. This page shows the machine when that is done."),
+    el("p", "", "Go on there: hypha-host cloud is at work on it on this computer. This page shows the host when that is done."),
   );
 }
 function cloudIntro() {
@@ -277,11 +277,11 @@ function cloudIntro() {
   );
   for (const th of table.querySelectorAll("th")) th.scope = "col";
   const card = cloudCard(
-    "A machine that is on only when it is needed",
+    "A host that is on only when it is needed",
     el(
       "p",
       "",
-      "Hypha can turn on a machine in your own Cloudflare account when a task of yours waits and none of your computers is on. It does the work as your computers do, with sign-ins you give it, and turns itself off a few minutes after.",
+      "Hypha can turn on a host in your own Cloudflare account when a task of yours waits and none of your computers is on. It does the work as your computers do, with sign-ins you give it, and turns itself off a few minutes after.",
     ),
     el("p", "", "It needs Cloudflare's Workers Paid plan, from $5 a month. You pay Cloudflare for each hour it is on:"),
     table,
@@ -289,7 +289,7 @@ function cloudIntro() {
       "div",
       "row",
       cloudWorker(
-        "Set up a cloud machine",
+        "Set up a cloud host",
         () => {
           cloudForm = true;
           cloudOpen();
@@ -463,7 +463,7 @@ function cloudGive(which) {
     const show = () => (github.box.hidden = from !== "token");
     const options = [
       ...(gh ? [{ value: "gh", label: "Use the sign-in gh has on this computer", about: "It can do on GitHub what you can do with gh here." }] : []),
-      { value: "token", label: "Paste a token", about: "One you made for this machine." },
+      { value: "token", label: "Paste a token", about: "One you made for this host." },
       ...(which.length > 1 ? [{ value: "none", label: "None", about: "It can work on public projects only, and cannot push its branches." }] : []),
     ];
     box.append(
@@ -475,7 +475,7 @@ function cloudGive(which) {
     );
     show();
   }
-  box.append(el("p", "hint", "What you give here goes to Cloudflare as a secret of your own machine. It is not kept on this computer and is never shown again."));
+  box.append(el("p", "hint", "What you give here goes to Cloudflare as a secret of your own host. It is not kept on this computer and is never shown again."));
   return {
     box,
     read() {
@@ -592,7 +592,7 @@ function cloudNew() {
   const give = cloudGive(["claude", "github"]);
   const projects = cloudPicker(d.projects, () => {});
   const machine = cloudCard(
-    "The machine",
+    "The host",
     ...(account ? [account.box] : [el("p", "", "It goes in the Cloudflare account ", el("b", "", reach[0].name), ", which needs the Workers Paid plan.")]),
     el("div", "", other),
     name.box,
@@ -662,7 +662,7 @@ function cloudSetting(job) {
       : [el("p", "dim", "Waiting for its address to answer. This can take a minute.")],
   };
   const card = cloudCard(
-    "Setting up your cloud machine",
+    "Setting up your cloud host",
     cloudList(job.step ?? "deploy", "now", more),
     el("p", "dim", "You can close this page. It goes on while this computer is on, and this page shows where it is."),
     el("div", "row", cloudStop(job)),
@@ -671,7 +671,7 @@ function cloudSetting(job) {
   return card;
 }
 function cloudStopped(m) {
-  const card = cloudCard("Your cloud machine is not ready yet", el("p", "", "Setting it up stopped part-way. What is done stays done: go on from there, or take it away."), cloudList(m.pending.at, "stop"));
+  const card = cloudCard("Your cloud host is not ready yet", el("p", "", "Setting it up stopped part-way. What is done stays done: go on from there, or take it away."), cloudList(m.pending.at, "stop"));
   if (!m.pending.signIns) card.append(el("div", "row", cloudWorker("Go on", () => cloudWork("setup"), "go")));
   return card;
 }

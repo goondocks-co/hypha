@@ -108,7 +108,7 @@ export async function nodeFor(info: Needs): Promise<{ at: string } | { why: stri
   const has = asked?.code === 0 ? asked.out.trim() : "";
   if (at && has && nodeIsEnough(has, info.node)) return { at };
   return {
-    why: `Wrangler ${info.wrangler} needs Node ${info.node || "installed"}${has ? `; this machine has ${has}` : ", and none was found"}. Install Node from https://nodejs.org and run this again.`,
+    why: `Wrangler ${info.wrangler} needs Node ${info.node || "installed"}${has ? `; this computer has ${has}` : ", and none was found"}. Install Node from https://nodejs.org and run this again.`,
   };
 }
 

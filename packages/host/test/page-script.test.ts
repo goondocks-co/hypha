@@ -212,7 +212,7 @@ describe("the host's own page, as a browser runs it", () => {
     window.location.hash = "#cloud";
     await shows("$5 a month");
     expect(cloud.is.commands).toEqual([]);
-    await press("Set up a cloud machine");
+    await press("Set up a cloud host");
     await press("Sign in to Cloudflare");
     await until(() => !!$("cloudClaude"), "the form");
     type("cloudFind", "acme/shop");
@@ -247,7 +247,7 @@ describe("the host's own page, as a browser runs it", () => {
     await until(() => !!$("cloudTyped"), "its name asked for");
     type("cloudTyped", "cloud");
     await press("Remove cloud");
-    await shows("Set up a cloud machine");
+    await shows("Set up a cloud host");
     expect(cloud.is.there).toBe(false);
   });
 });
