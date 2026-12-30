@@ -14,6 +14,9 @@
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
+  "overrides": {
+    "ws": "^8.23.2"
+  },
   "devDependencies": {
     "@types/bun": "^1.4.0",
     "prettier": "3.10.2",
