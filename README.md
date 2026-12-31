@@ -172,8 +172,8 @@ run `bun run test`.
 After editing `packages/hub/wrangler.jsonc`, run `bun run types` in `packages/hub`
 and commit the generated `worker-configuration.d.ts`. The type check catches drift.
 
-To preview the site with the guides in your checkout, run the following and open `http://127.0.0.1:8000`.
-The public build reads guides from the latest stable release.
+[hypha.build](https://hypha.build) publishes the guides when changes merge into `main`.
+To preview your edits, run these commands and open `http://127.0.0.1:8000`.
 
     sh site/build.sh --preview
     python3 -m http.server 8000 --bind 127.0.0.1 --directory site/_site
