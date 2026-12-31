@@ -641,7 +641,8 @@ export function world(tell: Tell, signal?: AbortSignal): World & { close(): void
   mkdirSync(state(), { recursive: true, mode: 0o700 });
   const stage = mkdtempSync(join(state(), "cloud-deploy-"));
   empty(stage);
-  let run: Wrangler | undefined;
+  let run: Wrangler | undefined,
+    changed = -Infinity;
   return {
     async wrangler(args, o) {
       if (!run) {
@@ -652,7 +653,9 @@ export function world(tell: Tell, signal?: AbortSignal): World & { close(): void
         if (!entry) throw new Stopped("Cloudflare's tool, Wrangler, is not installed.");
         run = runner(node.at, entry, stage);
       }
-      return run(args, { ...(signal && { signal }), ...o });
+      const out = await run(args, { ...(signal && { signal }), ...o });
+      if (args[0] === "deploy" || args[0] === "secret") changed = performance.now();
+      return out;
     },
     tell,
     async call(r, path, body) {
@@ -670,6 +673,13 @@ export function world(tell: Tell, signal?: AbortSignal): World & { close(): void
       // Nothing at all is what it answers to one it does not know.
       const said = ((await answer.json().catch(() => null)) ?? {}) as Record<string, any>;
       if (answer.ok) return said;
+      // For some seconds after a change Cloudflare still has the version before it answer, which may not know the key or
+      // what is asked for, and then did nothing.
+      const before = answer.status === 404 || /does not implement/.test(String(said.error));
+      if (before && !signal?.aborted && performance.now() - changed < 45_000) {
+        await Bun.sleep(2000);
+        return this.call(r, path, body);
+      }
       throw new Stopped(
         answer.status === 404
           ? `${r.url} does not know this computer. Was the host changed or removed somewhere else?`
