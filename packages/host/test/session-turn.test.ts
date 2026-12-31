@@ -1,9 +1,10 @@
 // Run the shipped lines against a changing inbox. Unlike a single recorded exchange,
 // the next poll can see an old item and a new one together, before an ack arrives.
-import { afterEach, beforeEach, expect, it } from "bun:test";
+import { afterEach, beforeEach, expect, it, jest } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PEERS_SEEN, GIVEN_NAME, TO_ACK, HOOK, HOOK_EXCHANGES } from "@hypha/protocol";
+import { session as run } from "../src/session";
+import { BELL, PEERS_SEEN, GIVEN_NAME, TO_ACK, HOOK, HOOK_EXCHANGES } from "@hypha/protocol";
 import { machine, SHELLS } from "./standin";
 import claude from "../../plugin/hooks/hooks.json";
 import codex from "../../codex/hooks/hooks.json";
@@ -12,13 +13,22 @@ const session = "0a1b2c3d-1111-2222-3333-444455556666";
 let m: ReturnType<typeof machine>, inbox: ReturnType<typeof mailbox>;
 function mailbox() {
   const calls: Record<string, string>[] = [];
+  const permissions: Record<string, string>[] = [];
+  const box = { peers: 404, news: "", reply: (fields: Record<string, string>) => "deny", bell: false };
   const read: string[] = [];
   const pending = new Map<string, string>();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    async fetch(req) {
+    websocket: {
+      message() {},
+      open(ws) {
+        ws.subscribe("ring");
+      },
+    },
+    async fetch(req, s) {
       const path = new URL(req.url).pathname;
+      if (path === BELL.path && box.bell && s.upgrade(req)) return;
       if (path === HOOK.inbox.path) {
         if (!pending.size) return new Response(null, { status: 204 });
         return new Response([...pending.values()].join("\n\n"), {
@@ -26,6 +36,10 @@ function mailbox() {
         });
       }
       const fields = Object.fromEntries(new URLSearchParams(await req.text()));
+      if (path === HOOK.permission.path) {
+        permissions.push(fields);
+        return new Response(fields.end ? "ok" : fields.id + " " + box.reply(fields));
+      }
       if (path === HOOK.ack.path) {
         read.push(fields.ids!);
         for (const id of fields.ids!.split(",")) pending.delete(id);
@@ -41,8 +55,14 @@ function mailbox() {
     },
   });
   writeFileSync(join(m.top, "home", "url"), server.url.origin);
-  const box = { peers: 404, news: "" };
-  return Object.assign(box, { calls, read, pending, stop: () => server.stop(true) });
+  return Object.assign(box, {
+    calls,
+    permissions,
+    ring: () => server.publish("ring", BELL.ring),
+    read,
+    pending,
+    stop: () => server.stop(true),
+  });
 }
 beforeEach(() => {
   m = machine(session);
@@ -60,6 +80,76 @@ const rearm = claude.hooks.PreToolUse[0]!.hooks[0]!.command;
 const stop = "Stop work on T-1 now and report what you have with complete. The reason given:\n> Enough.";
 const message = (n: number) =>
   `bob wrote to you in T-1. Answer with the message tool (to: "bob", task_id: "T-1"):\n> Question ${n}`;
+
+it("gives Claude Code the choices and words its person sent back, only for a complete answer", async () => {
+  await m.run(shell, declare);
+  const tool_input = {
+    questions: [
+      { question: "Which fruit?", options: [{ label: "Pear" }, { label: "Apple" }] },
+      {
+        question: "Which colors?",
+        options: [{ label: "Red", description: "Choose Red" }, { label: "Green" }],
+        multiSelect: true,
+      },
+      { question: "What else?" },
+    ],
+  };
+  const before = { HYPHA_HOME: process.env.HYPHA_HOME, HYPHA_STATE: process.env.HYPHA_STATE };
+  process.env.HYPHA_HOME = join(m.top, "home");
+  process.env.HYPHA_STATE = join(m.top, "state");
+  const ask = async (reply: string) => {
+    let out = "";
+    inbox.reply = () => reply;
+    jest.useFakeTimers();
+    const result = run(["permission", "--harness", "claude"], {
+      cwd: m.app,
+      env: {},
+      out: (text) => (out += text),
+      stdin: async () =>
+        JSON.stringify({
+          session_id: session,
+          cwd: m.app,
+          hook_event_name: "PermissionRequest",
+          tool_name: "AskUserQuestion",
+          tool_input,
+        }),
+    });
+    // Let the hook read its input and start waiting before moving the clock.
+    await Promise.resolve();
+    await Promise.resolve();
+    jest.advanceTimersByTime(20_000);
+    jest.useRealTimers();
+    await result;
+    return out;
+  };
+  try {
+    inbox.bell = true;
+    const result = ask("wait again");
+    await m.until(() => inbox.permissions.length === 1, 3000);
+    inbox.reply = () => 'answers [[0],[0,1],"A note"]';
+    inbox.ring();
+    expect(JSON.parse(await result).hookSpecificOutput.decision).toEqual({
+      behavior: "allow",
+      updatedInput: {
+        ...tool_input,
+        answers: { "Which fruit?": "Pear", "Which colors?": "Red, Green", "What else?": "A note" },
+      },
+    });
+    const [first, again, end] = inbox.permissions;
+    expect(first!.wait).toBe("0");
+    expect(JSON.parse(first!.question!).questions[1]).toMatchObject({ choices: ["Red", "Green"], several: true });
+    expect(again!.question).toBe(first!.question);
+    expect(end).toMatchObject({ question: first!.question, end: "answers" });
+    inbox.bell = false;
+    expect(await ask('answers [[2],[1],"A note"]')).toBe("");
+    expect(inbox.permissions.at(-1)!.end).toBe("gone");
+  } finally {
+    jest.useRealTimers();
+    for (const [key, value] of Object.entries(before))
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+  }
+});
 
 it("keeps the parent after Claude installs its own baggage, through resume and opting out", async () => {
   const envFile = join(m.top, "exports");

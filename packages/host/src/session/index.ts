@@ -7,7 +7,7 @@
 //   wake      in the background while the session works or waits: show what arrives
 //   rearm     when showing the words ended the waiter, start another at the next tool call
 //   news      on a tool result, show work that changed during this turn
-//   permission    while Claude Code waits for a person at the terminal
+//   permission    while the harness waits for a person at the terminal
 //   keep      after the claim tool, in the background: keep the task while the session lives
 //   end       the session ends: say so
 //   skill     after the harness loaded a skill: when it is Hypha's, give the session what to do in Hypha
@@ -29,6 +29,7 @@ import { hostname } from "node:os";
 import {
   CORE_AGENT,
   MAX_WAIT_MS,
+  PERMISSION_KEPT_MS,
   GIVEN_NAME,
   PROTOCOL_VERSION,
   REFUSED,
@@ -40,7 +41,16 @@ import {
   type HookRoute,
   type ToolName,
 } from "@hypha/protocol";
-import { EVENTS, SESSION_DRIVERS, WOKE, type Event, type Input, type SessionDriver } from "../drivers/session";
+import { answers } from "../drivers/session/questions";
+import {
+  EVENTS,
+  SESSION_DRIVERS,
+  WOKE,
+  type Event,
+  type Input,
+  type Permission,
+  type SessionDriver,
+} from "../drivers/session";
 import { begin, take, standing as updates } from "../auto";
 import { lineFor } from "../claude-plugin";
 import { bell, type Bell } from "../bell";
@@ -1170,15 +1180,18 @@ async function whose(d: SessionDriver, io: Io, session = "", what?: Event): Prom
   return { ...io, ...place.trusted(io.env, shared), ...(task && shared === true && { aside: task }) };
 }
 
-/** A permission hook stays beside the terminal question. Only the original sign-in, session and
- * switch can receive the answer. A press is not reported as delivered until stdout accepted it. */
-async function permission(d: SessionDriver, input: Input, io: Io) {
-  const q = input.permission;
-  if (!q || load().askInSlack !== true) return;
+/** Beside a terminal question until someone answers it. A hook is signalled
+ * when the prompt closes. A waiter hears instead from the harness's server. */
+async function permission(
+  d: SessionDriver,
+  input: Input,
+  io: Io,
+  request: Permission,
+  pending?: { signal: AbortSignal; current: () => boolean },
+) {
   const { k, entry, at, holds } = listed(d, input, io);
-  if (!holds || !entry || entry.off || !at) return;
-  const start = performance.now(),
-    limit = q.automatic ? 115_000 : 590_000;
+  if (!holds || !entry || entry.off || !at || load().askInSlack !== true) return;
+  const until = performance.now() + (request.limit ?? Infinity);
   const parent = process.ppid;
   const current = () => {
     const now = listed(d, input, io);
@@ -1188,11 +1201,15 @@ async function permission(d: SessionDriver, input: Input, io: Io) {
       !now.entry.off &&
       now.entry.agent === entry.agent &&
       now.entry.as === entry.as &&
-      load().askInSlack === true &&
-      performance.now() - start < limit
+      load().askInSlack === true
     );
   };
+  const q = request.question;
+  const question = JSON.stringify({ ...q, project: entry.project, machine: load().name, lead: entry.lead });
   const stop = new AbortController();
+  const signal = pending ? AbortSignal.any([stop.signal, pending.signal]) : stop.signal;
+  const live = () =>
+    !signal.aborted && performance.now() < until && (pending ? pending.current() : exists(parent)) && current();
   // Saving the switch replaces host.json. Watch its folder, even if it was still using defaults.
   const changes = watchFiles(home(), (_event, file) => {
     if (file && file !== "host.json") return;
@@ -1206,44 +1223,56 @@ async function permission(d: SessionDriver, input: Input, io: Io) {
   changes.on("error", () => stop.abort());
   const cancel = () => stop.abort("computer");
   const signals = ["SIGTERM", "SIGINT", "SIGHUP", "SIGPIPE"] as const;
-  for (const sig of signals) process.on(sig, cancel);
+  if (!pending) for (const sig of signals) process.on(sig, cancel);
+  const timer = request.limit === undefined ? undefined : setTimeout(() => stop.abort(), request.limit);
   const id = crypto.randomUUID(),
-    fields = { agent: entry.agent, session: k, id };
+    fields = { agent: entry.agent, session: k, id },
+    line = bell(at.hub, at.token, entry.agent, PERMISSION_KEPT_MS / 2);
   let sent = false,
+    again = false,
     end = "gone";
   try {
-    await delay(20_000, undefined, { signal: stop.signal });
-    if (!current() || !exists(parent)) return;
-    const question = JSON.stringify({ ...q, project: entry.project, machine: load().name, lead: entry.lead });
-    let first = true;
-    while (!stop.signal.aborted && current()) {
-      sent = true;
+    const age = request.started ? Math.max(0, Date.now() - request.started) : 0;
+    if (age < 20_000) await delay(20_000 - age, undefined, { signal });
+    while (live()) {
+      const rings = await line.on();
+      if (!live()) return;
       const r = await ask(
         at,
         d.name,
         "permission",
-        { ...fields, ...(first && { question }) },
-        Math.min(MAX_WAIT_MS + 20_000, Math.floor(limit - (performance.now() - start))),
-        stop.signal,
+        { ...fields, ...((!sent || again) && { question }), ...(rings && { wait: "0" }) },
+        MAX_WAIT_MS + 20_000,
+        signal,
       );
-      first = false;
-      if (!r || r.status !== 200 || stop.signal.aborted || !current() || !exists(parent)) return;
-      if (r.text === id + " wait") continue;
-      if (q.tool === "AskUserQuestion" || q.tool === "ExitPlanMode") return;
-      const behavior = r.text === id + " allow" ? "allow" : r.text === id + " deny" ? "deny" : null;
-      if (!behavior) return;
-      const decision = behavior === "allow" ? { behavior } : { behavior, message: "Denied in Slack." };
-      io.out(JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }) + "\n");
-      end = behavior;
-      return;
+      sent = true;
+      if (!r || r.status !== 200 || !r.text.startsWith(id + " ")) return;
+      const value = r.text.slice(id.length + 1);
+      if (value === "wait again" && rings) again = true;
+      if (!live()) return;
+      if (value === "wait") continue;
+      if (value === "wait again" && rings) await line.rung(signal);
+      else {
+        const decision = q.questions
+          ? value.startsWith("answers ") && answers(value.slice(8), q.questions)
+          : (value === "allow" || value === "deny") && value;
+        if (decision && request.answer(decision, io.out)) end = typeof decision === "string" ? decision : "answers";
+        return;
+      }
     }
   } finally {
+    clearTimeout(timer);
     changes.close();
-    if (sent) {
-      if (stop.signal.reason === "computer" && end === "gone" && current()) end = "computer";
-      await ask(at, d.name, "permission", { ...fields, end }, 1500);
+    line.close();
+    try {
+      if (sent) {
+        const same = current();
+        if (signal.reason === "computer" && end === "gone" && performance.now() < until && same) end = "computer";
+        await ask(at, d.name, "permission", { ...fields, end, ...(again && same && { question }) }, 1500);
+      }
+    } finally {
+      if (!pending) for (const sig of signals) process.off(sig, cancel);
     }
-    for (const sig of signals) process.off(sig, cancel);
   }
 }
 
@@ -1293,7 +1322,10 @@ export async function session(argv: string[], io: Io): Promise<number> {
     io = await whose(d, io, input.session, what as Event);
     if (io.env.HYPHA_TASK_ID) return 0;
     if (what === "skill") return (skill(d, input, io), 0);
-    if (what === "permission" && input.session) return (await permission(d, input, io), 0);
+    if (what === "permission") {
+      if (input.session && input.permission) await permission(d, input, io, input.permission);
+      return 0;
+    }
     if (!input.session || input.helper) return 0;
     if (what === "declare") await declare(d, input, io);
     else if (what === "context") await context(d, input, io);

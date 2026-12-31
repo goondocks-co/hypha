@@ -3,8 +3,25 @@
 // A driver holds only what the harness itself decides: how a hook's input arrives, how text reaches the model,
 // how an idle session is woken, how its connection to the hub's tools signs in, and what its hooks file looks
 // like. A new harness is one file here and a hooks file made from it.
+import type { Question } from "@hypha/protocol";
+import type { Decision } from "./questions";
 import { claude } from "./claude";
 import { codex } from "./codex";
+
+/** One question that still stands in the terminal. Only the driver can give it an answer. */
+export interface Permission {
+  question: {
+    tool: string;
+    input: Record<string, unknown>;
+    reason?: string;
+    worker?: string;
+    automatic: boolean;
+    questions?: Question[];
+  };
+  limit?: number;
+  started?: number;
+  answer(value: Decision, out: (text: string) => void): boolean;
+}
 
 /** What a hook was given, as the core needs it. */
 export interface Input {
@@ -14,13 +31,7 @@ export interface Input {
   cwd: string;
   /** True for a helper inside a session (a subagent): the session has already said who it is. */
   helper: boolean;
-  permission?: {
-    tool: string;
-    input: Record<string, unknown>;
-    reason?: string;
-    worker?: string;
-    automatic: boolean;
-  };
+  permission?: Permission;
   /** A run with nobody at the terminal never inherits the machine default. */
   headless?: boolean | "unknown";
   /** The run ends with the turn it was started for: nobody is there to be woken after it. */
