@@ -109,14 +109,15 @@ export const choice = (id: string, question: number, n: number) =>
   [`wait-choose-${question}-${n}`, `${id} ${question} ${n}`] as const;
 
 const count = (n: number) => ["none", "one", "two", "three", "four"][n] ?? String(n);
+/** Every question has its buttons, and the form is only for other words. Else it is the way to answer. */
+const buttonsDo = (a: Asks) => a.questions.length > 0 && a.questions.every((q) => q.choices && !q.several);
+export const toForm = (a: Asks) => (buttonsDo(a) ? "Answer in words…" : "Answer…");
 /** What it asks, with the buttons to answer it, here or on Home. */
 export function asked(id: string | undefined, title: string, where: string, a: Asks): Block[] {
   const many = a.questions.length > 1,
     done = a.given.filter((g) => g != null).length;
   const shown = inside(a, id ? (label, q, n) => press(label, ...choice(id, q, n)) : undefined);
-  // Where every question has its buttons, the form is only for other words. Else it is the way to answer.
-  const pressed = a.questions.length > 0 && a.questions.every((q) => q.choices && !q.several),
-    words = pressed ? "Answer in words…" : "Answer…";
+  const pressed = buttonsDo(a);
   return [
     frame(title, where, [
       ...shown,
@@ -124,7 +125,7 @@ export function asked(id: string | undefined, title: string, where: string, a: A
         ? [
             {
               type: "actions",
-              elements: [press(words, "wait", id, pressed ? undefined : "primary")],
+              elements: [press(toForm(a), "wait", id, pressed ? undefined : "primary")],
             },
           ]
         : [note("Answer in the session.")]),

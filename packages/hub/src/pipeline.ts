@@ -839,7 +839,7 @@ export function render(
                 : `${asked}${q.choices && q.several ? `<p class="dim">${questions.ANY}</p>` : ""}${q.choices ? `<ul>${q.choices.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}`;
             })
             .join("")}`;
-      return `<article class="card"><div class="row"><strong>${esc(w.who)}</strong>${w.project ? `<span class="dim">${esc(w.project)}</span>` : ""}${Number.isFinite(w.at) ? `<time>${ago(b.at, w.at)}</time>` : ""}</div>${words}${to ? `<p><a href="${to}">${w.choices?.length || a?.questions.some((q) => q.choices) ? "Answer in words" : "Answer"}</a></p>` : ""}</article>`;
+      return `<article class="card"><div class="row"><strong>${esc(w.who)}</strong>${w.project ? `<span class="dim">${esc(w.project)}</span>` : ""}${Number.isFinite(w.at) ? `<time>${ago(b.at, w.at)}</time>` : ""}</div>${words}${to ? `<p><a class="button" href="${to}">${a ? questions.toForm(a) : w.choices?.length ? "Answer in words…" : "Answer…"}</a></p>` : ""}</article>`;
     })
     .join("");
   return page(`${yours ? `<section class="needs"><h2>Waiting on you <span class="count">${b.waiting.length}</span></h2>${yours}</section>` : ""}<p><a href="${esc(address("hosts"))}">${summary} →</a></p>

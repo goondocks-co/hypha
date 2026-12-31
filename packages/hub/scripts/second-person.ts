@@ -83,9 +83,7 @@ async function asked(who: string, ch: string): Promise<Card> {
   const k = await mention(who, ch, "add a line to the README");
   await until(
     `${k.id} to wait for the owner`,
-    () =>
-      shows(k).includes("waiting for approval") &&
-      lines(k).some((l) => l.params.blocks?.some((x: any) => x.type === "actions")),
+    () => shows(k).includes("waiting for approval") && lines(k).some((l) => buttons(l.params.blocks ?? []).length),
   );
   return k;
 }
@@ -100,9 +98,8 @@ await check(
       `the question reads: ${q.params.text}`,
     );
     expect(
-      q.params.blocks
-        .find((x: any) => x.type === "actions")
-        .elements.map((e: any) => e.action_id)
+      buttons(q.params.blocks)
+        .map((e) => e.action_id)
         .join() === "approve,decline",
       "no Approve and Decline",
     );
@@ -387,7 +384,10 @@ await check(
       lines(k).find((x) => String(x.params.text).startsWith(`<@${A}> \`${SESSION}\` asks: Rebase or merge?`)),
     );
     const names = (blocks: any[]) => buttons(blocks).map((x) => x.text.text);
-    expect(names(question.params.blocks).join() === "Rebase,Merge", `it shows ${names(question.params.blocks)}`);
+    expect(
+      names(question.params.blocks).join() === "Rebase,Merge,Answer in words…",
+      `it shows ${names(question.params.blocks)}`,
+    );
     const merge = await until("the same choice on Home", () =>
       buttons(homeOf(A)).find((x) => x.text.text === "Merge" && x.value.startsWith(`${k.id} `)),
     );

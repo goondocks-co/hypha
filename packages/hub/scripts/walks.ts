@@ -36,6 +36,7 @@ import {
   said,
   shows,
   slack,
+  sleep,
   stamp,
   task,
   tmp,
@@ -100,6 +101,12 @@ async function session(m: typeof desk, env: Record<string, string> = {}, cwd = m
     call,
     /** What it is shown as its person sends a prompt. */
     prompt: async () => (await hook("UserPromptSubmit", 0, { prompt: "Go on." })).out,
+    stop: async (last_assistant_message: string) => {
+      const p = start("Stop", 0, { last_assistant_message });
+      await sleep(1500);
+      p.kill();
+      await p.exited;
+    },
     /** Waits as an idle session does, and gives what woke it: Claude Code wakes on code 2, with what is on stderr. */
     woken: async () => {
       const { err, code } = await hook("SessionStart", 1);
@@ -121,6 +128,12 @@ await check("Permission in Slack: only my press on this message reaches this hoo
   await until("the wait on Home", onHome);
   await s.prompt();
   await until("the wait gone from Home", () => !onHome());
+  // A turn that ends with a question, and says so to nobody, waits just the same, until its person types there.
+  const last = () => JSON.stringify(homeOf(A)).includes("Shall I go on?");
+  await s.stop("That is done. Shall I go on?");
+  await until("the closing question on Home", last);
+  await s.prompt();
+  await until("the closing question gone", () => !last());
   const dm = `D${A.slice(1)}`;
   const containing = (words: string) =>
     posts().filter((p) => p.answer.channel === dm && JSON.stringify(p.params.blocks).includes(words));
@@ -130,7 +143,10 @@ await check("Permission in Slack: only my press on this message reaches this hoo
   const two = s.permission("Bash", { command: "touch local" }, { agent_id: "helper" });
   const long = s.permission("Bash", { command: "too-long" + "x".repeat(11_000) });
   const plan = worker.permission("ExitPlanMode", { plan: "ready-plan" });
-  const all = [one, two, long, plan];
+  // Its own question, with its choices: the answer goes back through the hook that brought it.
+  const questions = [{ question: "Which colour?", options: [{ label: "Red" }, { label: "Blue" }] }];
+  const choose = worker.permission("AskUserQuestion", { questions });
+  const all = [one, two, long, plan, choose];
   try {
     await until(
       "the four private questions",
@@ -183,6 +199,15 @@ await check("Permission in Slack: only my press on this message reaches this hoo
     const out = await new Response(one.stdout).text();
     expect(JSON.parse(out).hookSpecificOutput.decision.behavior === "allow", "the wrong decision reached the hook");
     await until("the decision", () => !buttons(now(first)).length);
+    const which = await until("its own question", () => containing("Which colour?")[0]);
+    await action(
+      A,
+      which,
+      buttons(now(which)).find((b) => b.text.text === "Blue"),
+    );
+    const { decision } = JSON.parse(await new Response(choose.stdout).text()).hookSpecificOutput;
+    expect(decision.updatedInput.answers["Which colour?"] === "Blue", `the answer that reached it: ${decision}`);
+    await until("it folded with its answer", () => now(which)[0]?.title.text.endsWith("· Blue"));
     await refused(A, first, deny);
     await worker.close();
     const ts = containing("ready-plan")[0]!.answer.ts;

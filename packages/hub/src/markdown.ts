@@ -145,13 +145,15 @@ export const slack = (text: string): Element[] =>
     });
   });
 /** Its words alone, for a notification or the label of a field. */
-export const text = (s: string): string =>
-  read(s)
+export const text = (s: string): string => {
+  const words = (spans: Span[]) => spans.map((x) => x.text).join("");
+  return read(s)
     .map((p) =>
       p.kind === "code"
         ? p.text
-        : (p.kind === "words" ? p.lines : p.items.map((x) => x.spans))
-            .map((l) => l.map((x) => x.text).join(""))
-            .join("\n"),
+        : p.kind === "words"
+          ? p.lines.map(words).join("\n")
+          : p.items.map((x, i) => `${p.kind === "ol" ? `${p.from + i}.` : "•"} ${words(x.spans)}`).join("\n"),
     )
     .join("\n");
+};
