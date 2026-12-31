@@ -450,7 +450,7 @@ export class Hub extends DurableObject<Env> {
     if (!this.setUp) return Hub.SIGNED_OUT;
     let who = await people.whoIs(this.c, token);
     if (!who) return Hub.SIGNED_OUT;
-    const a = (args ?? {}) as { wait_s?: number; agent?: string; task_id?: string };
+    const a = (args ?? {}) as { wait_s?: number; agent?: string; task_id?: string; ack?: number[] };
     const renamed = (person: string): Result<Record<string, unknown>> | null =>
       session && typeof a.agent === "string" && people.elsewhere(this.c, person, a.agent, session)
         ? {
@@ -461,6 +461,7 @@ export class Hub extends DurableObject<Env> {
         : null;
     const gone = renamed(who.person);
     if (gone) return gone;
+    const was = people.agent(this.c, String(a.agent).toLowerCase());
     // Only the receiving hook knows which of the two concurrent reads made it
     // to the model. Keep the inbox warning until it acknowledges that item.
     let r = await api.call(this.c, who, tool, args, version, this.read, true, async (person, agent, text) => {
@@ -483,8 +484,11 @@ export class Hub extends DurableObject<Env> {
       // routing.ts, which a host that stopped while its inbox waited would otherwise pass for a while).
       r = await api.call(this.c, who, tool, tool === "inbox" ? { ...a, ack: [] } : args, version, this.read, false);
     }
-    // Saying what an agent is, or naming a lead, changes the list on that person's Home.
-    if (r.ok && (tool === "declare" || tool === "task_token")) slack.stale(this.c, who.person);
+    if (r.ok && (tool === "declare" || tool === "task_token")) slack.heard(this.c, who.person);
+    // An empty inbox, read by one that was here and that nobody calls: nothing has changed, so nothing is due sooner.
+    // It is what an idle hub is asked all day.
+    if (tool === "inbox" && r.ok && !(r.items as unknown[]).length && !a.ack?.length && was?.here && !was.woken)
+      return r;
     return this.finish(r);
   }
 
@@ -545,7 +549,7 @@ export class Hub extends DurableObject<Env> {
     if (!who) return Hub.SIGNED_OUT;
     const r = api.enter(this.c, who, s, version);
     if (!r.ok) return this.finish(r);
-    slack.stale(this.c, who.person);
+    slack.heard(this.c, who.person);
     if (s.card?.ended === true) {
       permissions.close(this.c, who.person, s.session, "gone");
       this.ctx.waitUntil(permissions.settle(this.c, this.direct, this.questions));

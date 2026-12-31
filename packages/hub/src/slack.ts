@@ -2,6 +2,7 @@
 //  out: what happened to a task is shown in its thread, from the event log, in order, each event once;
 //  in:  what a person says to Hypha (a mention, a reply in a task's thread, a command, a button) becomes a
 //       call on the core. Agents never read Slack; they get inbox items.
+import { createHash } from "node:crypto";
 import { hex, isTerminal, nameOf, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
@@ -907,6 +908,18 @@ export const stale = (c: Ctx, person: string): void => {
   c.sql.exec("UPDATE slack_home SET stale = 1, generation = generation + 1 WHERE person = ?", person);
 };
 
+const roster = (c: Ctx, person: string): string =>
+  createHash("sha256").update(people.shown(c, person)).digest("base64url");
+
+/**
+ * An agent of this person's said that it is here. That alone changes nothing on their Home, and hosts say it every
+ * minute. What does is anything else in the list: what an agent says, one that went silent, one that left.
+ */
+export const heard = (c: Ctx, person: string): void => {
+  const home = first(c, "SELECT roster FROM slack_home WHERE person = ?", person);
+  if (home && home.roster !== roster(c, person)) stale(c, person);
+};
+
 const owner = (c: Ctx, a: string | null | undefined): string | null =>
   !a || a === "hub"
     ? null
@@ -1343,6 +1356,7 @@ async function homes(c: Ctx, send: Send, operators: string[], workspace: string)
       person,
     )!;
     let hold = 0;
+    const list = roster(c, person);
     try {
       await call(send, "views.publish", { user_id: person, view: homeView(c, person, operators, workspace) });
     } catch (err) {
@@ -1364,9 +1378,10 @@ async function homes(c: Ctx, send: Send, operators: string[], workspace: string)
     }
     c.sql.exec(
       `UPDATE slack_home SET stale = CASE WHEN generation = ? THEN 0 ELSE 1 END, attempts = 0,
-      retry_at = ?, failure_deadline = NULL, rate_limited_at = NULL WHERE person = ?`,
+      retry_at = ?, failure_deadline = NULL, rate_limited_at = NULL, roster = ? WHERE person = ?`,
       current.generation!,
       hold,
+      list,
       person,
     );
   }
