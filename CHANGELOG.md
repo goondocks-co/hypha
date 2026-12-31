@@ -7,6 +7,18 @@ release they lead to.
 
 ## Unreleased
 
+## v0.36.3 — 2026-12-31
+
+[Full notes](docs/releases/v0.36.3.md)
+
+- A session that can't go on without you says so in Hypha: under **Waiting on you** on Home and on the hub, and in a direct message after two minutes. You can answer from there.
+- Every kind of agent now starts with the same short briefing on who else is at work: sessions, a host's own task agents, and bots. Sessions also hear of your sessions in other projects.
+- Anyone can sign a host in with the **Sign a host in** button on Home or on the hub's `/link` page. Guests of a Slack workspace can't type commands, so they couldn't before.
+- Commands in Slack messages are shown as code, with colors, line numbers and a copy button. A permission question folds to one line once it is answered.
+- A host that has no key for other people's work says so when you offer it. Teammates hear it when they ask, and you aren't asked to approve what can't run.
+- A host whose computer name is taken by another person adds a number to it, and picks a free port for its page.
+- `hypha-host hub login --device` signs in to Cloudflare with a code, for a computer without a browser.
+
 ## v0.36.2 — 2026-12-30
 
 [Full notes](docs/releases/v0.36.2.md)
