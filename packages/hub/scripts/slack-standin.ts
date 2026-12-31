@@ -133,12 +133,16 @@ export function standin(port: number, world: World) {
         messages.set(`${at.channel}:${message.ts}`, message);
         return { ok: true, channel: at.channel, ts: message.ts, message };
       }
+      case "chat.postEphemeral":
+        return world.users[p.user] ? { ok: true, message_ts: ts() } : no("user_not_found");
       case "chat.update": {
         const m = messages.get(`${p.channel}:${p.ts}`);
         if (!m) return no("message_not_found");
         Object.assign(m, { text: p.text ?? m.text, ...(p.blocks && { blocks: p.blocks }) });
         return { ok: true, channel: p.channel, ts: p.ts, text: m.text, message: m };
       }
+      case "views.update":
+        return p.view_id ? { ok: true, view: { id: p.view_id, type: "modal", hash: ts() } } : no("not_found");
       case "views.open":
         return p.trigger_id ? { ok: true, view: { id: "V0", type: "modal" } } : no("invalid_trigger_id");
       case "views.publish":
@@ -171,8 +175,23 @@ export function standin(port: number, world: World) {
       }
       const method = url.pathname.match(/^\/api\/([\w.]+)$/)?.[1];
       if (!method || req.method !== "POST") return new Response("Not found", { status: 404 });
-      const body = await req.text(),
-        json = (req.headers.get("content-type") ?? "").includes("json");
+      const body = await req.text();
+      // Who signs in is what the code says, with the nonce their browser was sent with: `U123.<nonce>`.
+      if (method === "openid.connect.token") {
+        const [user, nonce] = (new URLSearchParams(body).get("code") ?? "").split("."),
+          part = (x: object) => Buffer.from(JSON.stringify(x)).toString("base64url");
+        const claims = {
+          iss: "https://slack.com",
+          aud: new URLSearchParams(body).get("client_id"),
+          exp: Math.floor(Date.now() / 1000) + 300,
+          nonce,
+          name: world.users[user!]?.name,
+          "https://slack.com/team_id": world.team,
+          "https://slack.com/user_id": user,
+        };
+        return Response.json({ ok: true, id_token: `${part({})}.${part(claims)}.standin` });
+      }
+      const json = (req.headers.get("content-type") ?? "").includes("json");
       let params: Record<string, any> = {};
       try {
         params = json ? JSON.parse(body) : Object.fromEntries(new URLSearchParams(body));

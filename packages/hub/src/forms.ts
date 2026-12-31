@@ -1,5 +1,6 @@
 // The forms Hypha opens in Slack. Slack gives an app three seconds from a press to open one, so a form is made
 // from what the hub already knows, and what is typed into it is checked when it comes back.
+import * as bots from "./bots";
 import * as changes from "./changes";
 import * as channels from "./channels";
 import * as conversations from "./conversations";
@@ -7,12 +8,14 @@ import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as handoffs from "./handoffs";
 import * as leads from "./leads";
+import * as own from "./own";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
 import { seen } from "./retention";
 import * as routing from "./routing";
 import { escape, typed as spoken, when } from "./slack-text";
 import * as tasks from "./tasks";
+import * as wake from "./wake";
 
 const plain = (text: string) => ({ type: "plain_text", text, emoji: false });
 const short = (text: string, most = 75) => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
@@ -27,12 +30,23 @@ const button = (label: string, action_id: string, value: string, primary = false
 });
 const option = (text: string, value: string) => ({ text: plain(short(text)), value });
 type Option = ReturnType<typeof option>;
-const select = (action_id: string, options: Option[], initial?: Option, placeholder = "Choose") => ({
+const select = (action_id: string, options: Option[], initial?: Option, placeholder = "Choose", first = 0) => ({
   type: "static_select",
   action_id,
   placeholder: plain(placeholder),
-  // Slack takes a hundred in one list, and a hundred groups of a hundred.
-  ...(options.length > 100 ? { option_groups: grouped(options) } : { options }),
+  // Slack takes a hundred in one list, and a hundred groups of a hundred. `first`: how many stand apart at the top.
+  ...(first && options.length > first
+    ? {
+        option_groups: [
+          { label: plain("Lately"), options: options.slice(0, first) },
+          ...(options.length - first > 100
+            ? grouped(options.slice(first)).slice(0, 99)
+            : [{ label: plain("All others"), options: options.slice(first) }]),
+        ],
+      }
+    : options.length > 100
+      ? { option_groups: grouped(options) }
+      : { options }),
   ...(initial && { initial_option: initial }),
 });
 /** Projects by their owner, or in plain hundreds when there are too many owners. The list can be typed into. */
@@ -64,7 +78,7 @@ const input = (block_id: string, label: string, element: object, hint = "", tell
 });
 /** The most that can be typed into a form. */
 const LONGEST = 3000;
-const writing = (label: string, text = "", hint = "") =>
+const writing = (label: string, text = "", hint = "", longest = LONGEST) =>
   input(
     FIELD,
     label,
@@ -72,7 +86,7 @@ const writing = (label: string, text = "", hint = "") =>
       type: "plain_text_input",
       action_id: FIELD,
       multiline: true,
-      max_length: LONGEST,
+      max_length: longest,
       ...(text && { initial_value: text }),
     },
     hint,
@@ -80,7 +94,12 @@ const writing = (label: string, text = "", hint = "") =>
 
 const FIELD = "text";
 type View = Record<string, unknown>;
-type Chosen = { value?: string | null; selected_option?: { value?: string } | null };
+type Chosen = {
+  selected_time?: string | null;
+  selected_options?: { value: string }[];
+  value?: string | null;
+  selected_option?: { value?: string } | null;
+};
 /** A form as Slack sends it back, when it is sent and when something in it is pressed. */
 export type Shown = {
   hash?: string;
@@ -177,6 +196,22 @@ const places = (c: Ctx, person: string, typed: string) =>
     .filter((ch) => bothIn(c, person, ch))
     .slice(0, 99);
 
+/** Of these, the ones this person had work or a session in most recently, the latest first. A host carries every folder
+ * it was given, so the few that are in use would be lost among them. */
+function lately(c: Ctx, person: string, all: Option[]): Option[] {
+  const worked = rows(
+    c,
+    "SELECT project, MAX(created_at) AS at FROM tasks WHERE created_by = ? AND project IS NOT NULL GROUP BY project COLLATE NOCASE",
+    `person:${person}`,
+  ).map((r) => ({ project: String(r.project), at: Number(r.at) }));
+  const open = people
+    .agentsOf(c, person)
+    .map((n) => people.agent(c, n))
+    .filter((a) => a?.kind === "session")
+    .map((a) => ({ project: directory.projectOf(a), at: a!.seenAt }));
+  const names = [...worked, ...open].sort((a, b) => b.at - a.at).map((x) => x.project.toLowerCase());
+  return [...new Set(names)].flatMap((p) => all.find((o) => o.value.toLowerCase() === p) ?? []).slice(0, 6);
+}
 /** Projects there is a machine or a session of theirs for, or that a channel of theirs brings. */
 function projects(c: Ctx, person: string, open: string[]): Option[] {
   // Someone else's machine is offered to the channel, not all it carries: `visible` leaves out what is not shared.
@@ -225,8 +260,9 @@ function startForm(c: Ctx, person: string, about: string, now: Record<string, st
   if (!all.length)
     return note(
       "Start work",
-      "There is no project to choose yet. A machine with a sign-in of yours brings its projects once `hypha-host` runs there. For everyone in a channel, `/hypha project add owner/name` typed there attaches one.",
+      "There is no project to choose yet. A host with a sign-in of yours brings its projects once `hypha-host` runs there. For everyone in a channel, `/hypha project add owner/name` typed there attaches one.",
     );
+  const recent = lately(c, person, all);
   const here = [option("Only to me", ONLY_ME), ...open.map((ch) => option(`#${channels.named(c, ch)!.name}`, ch))];
   const attached = channels.projects(c, typed);
   const project = all.find((o) => o.value === (now.project ?? (attached.length === 1 ? attached[0] : "")));
@@ -240,15 +276,19 @@ function startForm(c: Ctx, person: string, about: string, now: Record<string, st
     "Start work",
     [
       writing("What do you want done?", source && now.text, lost.join(" ")),
-      input("project", "Project", select("project", all, project, "Choose a project"), "", true),
+      input(
+        "project",
+        "Project",
+        select("project", [...new Set([...recent, ...all])], project, "Choose a project", recent.length),
+        "",
+        true,
+      ),
       // A new block for each project and place, so that a choice which no longer applies is not kept.
       input(
         `who ${project?.value ?? ""} ${place.value}`,
         "Who does it",
         select("who", who, who[0]),
-        project
-          ? "A session is offered the work and can say no."
-          : "Choose a project to see its machines and sessions.",
+        project ? "A session is offered the work and can say no." : "Choose a project to see its hosts and sessions.",
       ),
       input("place", "Where it shows", select("place", here, place), "", true),
     ],
@@ -291,7 +331,7 @@ function start(c: Ctx, person: string, view: Shown): Reply {
       source,
     );
   const stands = t.gate
-    ? `waits for a yes from <@${people.agent(c, t.gate)?.owner}>, whose machine \`${t.gate}\` is`
+    ? `waits for a yes from <@${people.agent(c, t.gate)?.owner}>, whose host \`${t.gate}\` is`
     : t.assignee
       ? `is offered to \`${t.assignee}\``
       : "waits to be taken";
@@ -386,7 +426,7 @@ function awayForm(c: Ctx, person: string): View {
   if (!can.length)
     return note(
       AWAY,
-      "None of your machines that is here can take over a session of yours. A machine can when it takes work and has the session’s project.",
+      "None of your hosts that is here can take over a session of yours. A host can when it takes work and has the session’s project.",
     );
   const none = all.filter((s) => !s.hosts.length).map((s) => `*${s.lead.name}*`);
   return modal(
@@ -395,7 +435,7 @@ function awayForm(c: Ctx, person: string): View {
       section("Each session pushes its work and says what comes next. Nothing moves until you press Move."),
       ...can.slice(0, MOST).map(({ lead, address, project, hosts }) => {
         const options = [
-          ...hosts.slice(0, 98).map((h) => option(h.same ? `${h.name} (the same machine)` : h.name, h.name)),
+          ...hosts.slice(0, 98).map((h) => option(h.same ? `${h.name} (the same host)` : h.name, h.name)),
           option("Leave it where it is", STAY),
         ];
         return input(
@@ -408,9 +448,7 @@ function awayForm(c: Ctx, person: string): View {
       ...(can.length > MOST
         ? [context(`and ${can.length - MOST} more. \`/hypha away owner/name\` asks all those in one project.`)]
         : []),
-      ...(none.length
-        ? [context(short(`No machine of yours that is here can take over ${none.join(", ")}.`, 2000))]
-        : []),
+      ...(none.length ? [context(short(`No host of yours that is here can take over ${none.join(", ")}.`, 2000))] : []),
     ],
     { callback_id: "away", submit: plain("Prepare") },
   );
@@ -427,7 +465,7 @@ function away(c: Ctx, person: string, view: Shown): Reply {
     return {
       response_action: "errors",
       errors: {
-        [Object.keys(view.state?.values ?? {})[0] ?? FIELD]: "Choose a machine for at least one session, or cancel.",
+        [Object.keys(view.state?.values ?? {})[0] ?? FIELD]: "Choose a host for at least one session, or cancel.",
       },
     };
   return { response_action: "update", view: note(AWAY, handoffs.ask(c, person, "", picked)) };
@@ -465,7 +503,11 @@ function team(c: Ctx, person: string, project = ""): View {
         .slice(0, TEAM_SHOWN)
         .map((a) =>
           section(
-            `*${a.name}* · ${a.whose === "yours" ? "yours" : `<@${owners.get(a.name)}>`} · ${escape(a.project)}${a.state === "here" ? "" : ` · away, last heard from ${when(a.heard)}`}\n${a.work ? escape(a.work) : "_Has not said what it is doing yet._"}`,
+            leads.inSlack(a, [
+              a.whose === "yours" ? "yours" : `<@${owners.get(a.name)}>`,
+              a.state !== "here" && `away, last heard from ${when(a.heard)}`,
+              a.said && a.work && `said ${when(a.said)}`,
+            ]),
           ),
         ),
       ...(list.length
@@ -476,7 +518,7 @@ function team(c: Ctx, person: string, project = ""): View {
             ),
           ]),
       ...(list.length > TEAM_SHOWN
-        ? [context(`and ${list.length - TEAM_SHOWN} more. Choose a project above, or open \`/hypha pipeline\`.`)]
+        ? [context(`and ${list.length - TEAM_SHOWN} more. Choose a project above, or open \`/hypha hub\`.`)]
         : []),
     ],
     { callback_id: "team" },
@@ -487,19 +529,20 @@ export const byName = (a: string, b: string) => a.localeCompare(b, "en", { numer
 
 // ---------- the menu, and a person's sign-ins ----------
 
-/** The three things to begin with, on Home and in the menu. `from` is the channel they were asked for in. */
-export const begin = (from = "") => ({
+/** What to begin with, on Home and in the menu. `from` is the channel it was asked for in, `hub` the hub's address. */
+export const begin = (from = "", hub = "") => ({
   type: "actions",
   elements: [
     button("Start work", "start", from || "home", true),
     button("I’m stepping away…", "away", "home"),
     button(TEAM, "team", "home"),
+    ...(hub ? [{ type: "button", text: plain("Open hub"), action_id: "open", url: `${hub}/pipeline` }] : []),
   ],
 });
 /** What `/hypha` alone opens. `now` is what the command has to say: trouble showing things, and who is here. */
-export const menu = (from: string, now: string): View =>
+export const menu = (from: string, now: string, hub = ""): View =>
   modal("Hypha", [
-    begin(from),
+    begin(from, hub),
     { type: "divider" },
     section(now.length > 2900 ? `${now.slice(0, now.lastIndexOf("\n", 2900))}\n…` : now),
     context("`/hypha help` lists every command."),
@@ -520,8 +563,24 @@ function signIns(c: Ctx, person: string): View {
 
 // ---------- opening, changing and taking a form ----------
 
-const OPENS = new Set(["write", "answer", "change", "start", "away", "team", "signins"]);
-const CHANGES = new Set(["project", "place", "team-project"]);
+const OPENS = new Set([
+  "routine-add",
+  "routine-edit",
+  "note-add",
+  "note-edit",
+  "bot-add",
+  "bot-edit",
+  "bot-paste",
+  "bot-address",
+  "write",
+  "answer",
+  "change",
+  "start",
+  "away",
+  "team",
+  "signins",
+]);
+const CHANGES = new Set(["project", "place", "team-project", "routine-when", "bot-maker"]);
 const CHANGE = "Ask for changes";
 /** Whether a press is one that a form answers. */
 export const isForm = (action: string) => OPENS.has(action) || CHANGES.has(action);
@@ -539,7 +598,11 @@ export async function learn(
   others: string[] = [],
 ): Promise<void> {
   if (action === "team" || action === "team-project") return directory.learn(c, read, undefined, READ_MS);
-  if (!["start", "project", "place"].includes(action) && !(action === "change" && chosen)) return;
+  if (
+    !["start", "project", "place", "bot-add", "bot-edit", "bot-maker"].includes(action) &&
+    !(action === "change" && chosen)
+  )
+    return;
   let reads = 0;
   const ask: channels.Read = async (method, params) => (reads++ < READS ? read(method, params) : { ok: false });
   const known = (p: string) => () => channels.learnPerson(c, ask, workspace, p);
@@ -576,8 +639,312 @@ export async function learn(
   );
 }
 
+// Slack keeps fields that stay in the view. Carry the other schedule through a switch as well.
+type Schedule = { id?: string; at?: string; days?: number[]; minutes?: string };
+function draft(view: Shown, switching = false): Schedule {
+  const metadata = view.private_metadata ?? "";
+  const prior: Schedule = metadata.startsWith("{") ? JSON.parse(metadata) : { id: metadata };
+  // Hidden values are only for switching back. Submit just the fields on screen.
+  const saved: Schedule = switching ? prior : { id: prior.id ?? "" };
+  const values = view.state?.values;
+  if (values?.at) {
+    saved.at = values.at.at?.selected_time ?? "";
+    saved.days = values.days?.days?.selected_options?.map((o) => Number(o.value)) ?? [];
+  }
+  if (values?.minutes) saved.minutes = values.minutes.minutes?.value ?? "";
+  return saved;
+}
+function routineForm(schedule: Schedule, words: string, interval: boolean): View {
+  const options = own.weekdays.map((d, i) => option(d, String(i)));
+  const choices = [option("At a time of day", "time"), option("Every so often", "interval")];
+  const { id, at = "09:00", days = [], minutes } = schedule;
+  const fields = interval
+    ? [
+        input("minutes", "Interval in minutes", {
+          type: "number_input",
+          action_id: "minutes",
+          is_decimal_allowed: false,
+          min_value: "1",
+          ...(minutes && { initial_value: minutes }),
+        }),
+      ]
+    : [
+        input(
+          "at",
+          "Time of day",
+          { type: "timepicker", action_id: "at", ...(at && { initial_time: at }) },
+          "In your Slack time zone.",
+        ),
+        {
+          ...input("days", "Days", {
+            type: "multi_static_select",
+            action_id: "days",
+            options,
+            placeholder: plain("Every day"),
+            ...(days.length && { initial_options: options.filter((_, i) => days.includes(i)) }),
+          }),
+          optional: true,
+        },
+      ];
+  return modal(
+    id ? "Change routine" : "Add routine",
+    [
+      writing(
+        "What should Hypha do?",
+        words.length <= LONGEST ? words : "",
+        words.length > LONGEST
+          ? "The old instructions are too long for this form. Write shorter ones to replace them."
+          : "",
+      ),
+      input("when", "When", select("routine-when", choices, choices[interval ? 1 : 0]), "", true),
+      ...fields,
+    ],
+    { callback_id: "routine", private_metadata: JSON.stringify(schedule), submit: plain(id ? "Save" : "Add") },
+  );
+}
+
+export function submittedRoutine(c: Ctx, person: string, view: Shown): own.SaveRoutine | Exclude<Reply, null> {
+  const { id, at, days, minutes } = draft(view);
+  if (!c.own || !own.on(c, person) || (id && !own.routines(c, person).some((r) => r.id === id)))
+    return { response_action: "update", view: note("Routines", "Open Home again to see your routines.") };
+  const fields = filled(view);
+  const interval = fields["routine-when"] === "interval";
+  const routine = own.routine({
+    what: fields.text ?? "",
+    ...(interval ? { minutes: Number(minutes ?? "") } : { at: at ?? "", days: days ?? [] }),
+  });
+  const error = own.problem(routine);
+  if (error)
+    return { response_action: "errors", errors: { [interval && error[0] === "at" ? "minutes" : error[0]]: error[1] } };
+  return { action: id ? "edit" : "add", id: id || own.routineId(), routine };
+}
+
+const oldNote = () => note("Memory", "Open Home again to see what Hypha remembers.");
+export function submittedNote(c: Ctx, person: string, view: Shown): own.SaveNote | Exclude<Reply, null> {
+  const id = view.private_metadata ?? "";
+  if (!c.own || !own.on(c, person)) return { response_action: "update", view: oldNote() };
+  const others = own.notes(c, person).filter((n) => n.id !== id).length;
+  const words = (filled(view)[FIELD] ?? "").replace(/\s+/g, " ").trim(),
+    error = own.noteProblem(words, others);
+  if (error) return { response_action: "errors", errors: { [FIELD]: error } };
+  return { action: "note", id: id || own.noteId(), words };
+}
+
+// ---------- a person's bots (bots.ts) ----------
+
+const goneBot = () => note("Your bots", "That bot is no longer on your list. Open Home again to see who is.");
+const line = (block_id: string, label: string, element: object, hint = "") =>
+  input(block_id, label, { type: "plain_text_input", action_id: block_id, ...element }, hint);
+
+type Draft = { name: string; maker: string; projects: string[]; every: string };
+const botDraft = (view: Shown): Draft => {
+  const v = view.state?.values ?? {};
+  return {
+    name: view.private_metadata || (v.name?.name?.value?.trim() ?? ""),
+    maker: v.maker?.["bot-maker"]?.selected_option?.value ?? "",
+    projects: v.projects?.projects?.selected_options?.map((o) => o.value) ?? [],
+    every: v.every?.every?.selected_option?.value ?? "",
+  };
+};
+
+/** `old`: the bot it changes. Its name stays, since that is what it was told. */
+function botForm(c: Ctx, person: string, old: string, now: Partial<Draft>): View {
+  const makers = Object.entries(bots.MAKERS).map(([k, v]) => option(v, k)),
+    often = bots.EVERY.map((n) => option(`Every ${n} minutes`, String(n)));
+  const of = (all: Option[], value?: string) => all.find((o) => o.value === value) ?? all[0]!;
+  const maker = of(makers, now.maker),
+    known = projects(c, person, places(c, person, "")),
+    others = [...bots.list(c, person).flatMap((b) => b.projects), ...(now.projects ?? [])],
+    all = [...known, ...[...new Set(others)].filter((p) => !known.some((o) => o.value === p)).map((p) => option(p, p))],
+    chosen = all.filter((o) => now.projects?.includes(o.value));
+  return modal(
+    old ? "Change bot" : "Add a bot",
+    [
+      ...(old ? [section(`*${old}*`)] : []),
+      input("maker", "Which bot?", select("bot-maker", makers, maker), "", true),
+      ...(old
+        ? []
+        : [
+            line(
+              "name",
+              "Its name in Hypha",
+              { max_length: 40, placeholder: plain("shop-keeper"), ...(now.name && { initial_value: now.name }) },
+              "Small letters, digits and hyphens. You ask it for work by this name.",
+            ),
+          ]),
+      ...(all.length
+        ? [
+            {
+              ...input(
+                "projects",
+                "Projects it works in",
+                {
+                  ...select("projects", all, undefined, "Any project"),
+                  type: "multi_static_select",
+                  max_selected_items: 10,
+                  ...(chosen.length && { initial_options: chosen }),
+                },
+                "It is told to decline other work. Choose none for any project.",
+              ),
+              optional: true,
+            },
+          ]
+        : [
+            context(
+              "Hypha knows no project of yours yet, so this bot may work in any. `/hypha project add owner/name`, typed in a channel, adds one. *Change* on Home then offers it.",
+            ),
+          ]),
+      ...(maker.value === "muse"
+        ? [
+            input(
+              "every",
+              "How often should it look in?",
+              select("every", often, of(often, now.every)),
+              "Hypha cannot call it. Each look counts as a run of it, even when nothing waits.",
+            ),
+          ]
+        : []),
+    ],
+    { callback_id: "bot", private_metadata: old, submit: plain("Next") },
+  );
+}
+
+function botMessage(c: Ctx, person: string, b: bots.Bot): View {
+  const hub = pipeline.hubAddress(c) || "https://<your hub>";
+  const muse = b.maker === "muse",
+    more = bots.needsAddress(b);
+  return modal(
+    more ? "Step 1 of 2: tell it" : "Tell the bot",
+    [
+      ...(bots.needsConnector(c, person, b)
+        ? [
+            section(
+              `*Your first Grok Bot?* In its desktop app choose *Connect apps → Add a custom connector → Remote HTTPS*, and give it the address \`${hub}/mcp\`. Sign in with Slack, and set Hypha's tools to *Always allow*.`,
+            ),
+          ]
+        : []),
+      section(
+        muse && !b.came
+          ? "Paste this into a *new chat* with Muse. When it offers to connect, approve that in your browser."
+          : `${muse || b.came ? "Paste" : "In Grok, press *+* beside *Bots* to make a new bot, or open one you have. Then paste"} this into the chat of *${b.agent.name}*.`,
+      ),
+      {
+        ...writing("Message", bots.message(b, hub), "Click into it, select all, and copy."),
+        optional: true,
+      },
+      ...(b.agent.woken
+        ? [{ type: "actions", elements: [button("New address and key", "bot-address", b.agent.name)] }]
+        : []),
+    ],
+    { callback_id: "bot-paste", private_metadata: b.agent.name, submit: plain(more ? "Next" : "I sent it") },
+  );
+}
+
+const botAddress = (b: bots.Bot): View =>
+  modal(
+    b.agent.woken ? "Address and key" : "Step 2 of 2: call it",
+    [
+      section(
+        `In the bot's desktop app, open the routine *Hypha* of *${b.agent.name}*. Its *Webhook* section shows both. The phone apps do not show them.`,
+      ),
+      line("url", "Address (“POST to”)", {}),
+      line("key", "Key", {}, "Only the hub keeps it. It is not shown again, and no agent can read it."),
+    ],
+    { callback_id: "bot-address", private_metadata: b.agent.name, submit: plain("Connect") },
+  );
+
+/** A step of setting up a bot was sent. Each can be sent again without harm, since one window goes through them all. */
+export function sentBot(c: Ctx, person: string, view: Shown): Reply {
+  const update = (view: View): Reply => ({ response_action: "update", view });
+  const errors = (errors: Record<string, string>): Reply => ({ response_action: "errors", errors });
+  const old = view.private_metadata ?? "";
+  if (view.callback_id === "bot") {
+    const d = botDraft(view),
+      name = d.name.toLowerCase();
+    if (!(d.maker in bots.MAKERS)) return errors({ maker: "Choose which bot it is." });
+    const wrong = bots.save(
+      c,
+      person,
+      { name, maker: d.maker as bots.Maker, projects: d.projects, every: Number(d.every) || null },
+      !old,
+    );
+    if (wrong) return old ? update(goneBot()) : errors({ [wrong.field]: bare(c, wrong.why) });
+    return update(botMessage(c, person, bots.get(c, person, name)!));
+  }
+  const b = bots.get(c, person, old);
+  if (!b) return update(goneBot());
+  if (view.callback_id === "bot-paste" && bots.needsAddress(b)) return update(botAddress(b));
+  if (view.callback_id === "bot-address") {
+    const { url = "", key = "" } = filled(view);
+    if (!key) return errors({ key: "Give the key as well." });
+    const set = wake.set(c, person, old, url, key);
+    if (!set.ok) return errors({ url: bare(c, set.message) });
+  }
+  // The last step. Each test is a run of the bot, so one window or page asks for one.
+  if (!view.id || !done(c, view.id)) bots.test(c, person, old);
+  if (view.id) seen(c, `form:${view.id}`);
+  return update(
+    note(
+      "Trying it now",
+      `Hypha has sent *${old}* a small test. ${b.every ? `It answers at its next look, within ${b.every} minutes.` : "That takes a minute or two."}\n\nYou can close this. The answer comes in your messages with Hypha, and Home shows if a step is missing.`,
+    ),
+  );
+}
+
 /** The form a press asks for, or the open form as it is after a choice in it. Nothing when the press is not about a form. */
 export function opens(c: Ctx, person: string, action: string, value: string, view?: Shown): View | undefined {
+  if (action === "routine-add" || action === "routine-edit" || action === "routine-when") {
+    if (!c.own || !own.on(c, person)) return;
+    if (action === "routine-add") return routineForm({}, "", false);
+    if (action === "routine-when") {
+      if (view?.callback_id !== "routine") return;
+      return routineForm(
+        draft(view, true),
+        view.state?.values?.text?.text?.value ?? "",
+        filled(view)["routine-when"] === "interval",
+      );
+    }
+    const r = own.routines(c, person).find((r) => r.id === value);
+    if (!r) return note("Routines", "Open Home again to see your routines.");
+    return routineForm(
+      { id: r.id, at: r.at ?? "09:00", days: r.days ?? [], minutes: r.minutes?.toString() ?? "" },
+      r.what,
+      !!r.minutes,
+    );
+  }
+  if (action === "note-add" || action === "note-edit") {
+    if (!c.own || !own.on(c, person)) return;
+    const n = own.notes(c, person).find((n) => n.id === value);
+    if (!n && action === "note-edit") return oldNote();
+    return modal(
+      n ? "Change memory" : "Add memory",
+      [
+        writing(
+          "What should Hypha keep in mind?",
+          n?.words,
+          "One line. It goes to the model with every message.",
+          own.NOTE_LENGTH,
+        ),
+      ],
+      { callback_id: "note", private_metadata: n?.id ?? "", submit: plain(n ? "Save" : "Add") },
+    );
+  }
+  if (action === "bot-add") return botForm(c, person, "", {});
+  if (action === "bot-maker") {
+    if (view?.callback_id !== "bot") return;
+    return botForm(c, person, view.private_metadata ?? "", botDraft(view));
+  }
+  if (action === "bot-edit" || action === "bot-paste" || action === "bot-address") {
+    const b = bots.get(c, person, value);
+    if (!b) return goneBot();
+    if (action === "bot-address") return botAddress(b);
+    if (action === "bot-paste" && b.maker) return botMessage(c, person, b);
+    return botForm(c, person, value, {
+      maker: b.maker ?? (b.agent.woken ? "grok" : "muse"),
+      projects: b.projects,
+      every: String(b.every ?? bots.EVERY[0]),
+    });
+  }
   if (action === "start") return startForm(c, person, channels.isChannel(value) ? value : "");
   if ((action === "project" || action === "place") && view)
     return startForm(c, person, view.private_metadata ?? "", filled(view));
@@ -603,13 +970,13 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
         "Message a session",
         "That session has ended, or no longer takes messages. Open Home again to see who is here.",
       );
-    const machine = a.kind === "standing" && String(a.card.host ?? a.name);
+    const host = a.kind === "standing" && String(a.card.host ?? a.name);
     return form(
       "write",
       value,
-      machine ? "Message a machine" : "Message a session",
-      machine
-        ? `To *${escape(machine)}*\nIts agent answers what you ask about it, and has work started there. The answer comes in your messages with Hypha.`
+      host ? "Message a host" : "Message a session",
+      host
+        ? `To *${escape(host)}*\nIts agent answers what you ask about it, and has work started there. The answer comes in your messages with Hypha.`
         : `To *${a.name}*${directory.projectOf(a) ? ` · ${escape(directory.projectOf(a))}` : ""}\nThis is a message, not a task. The answer comes in your messages with Hypha.`,
       "Message",
     );

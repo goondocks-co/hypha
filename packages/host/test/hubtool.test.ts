@@ -170,9 +170,14 @@ describe("hypha-host hub install", () => {
       there: V1,
       secrets: ["SLACK_SIGNING_SECRET", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "SLACK_BOT_TOKEN"],
     });
-    expect(await t.run("install", "--account", ONE, "--yes")).toBe(0);
+    expect(await t.run("install", "--account", ONE, "--domain", "hub.example.com", "--yes")).toBe(0);
     expect(t.said.join("\n")).toContain("A Worker named hypha-hub is already in Mine");
-    expect(readRecord(t.w.recordFile)).toMatchObject({ version: V2, previous: V1 });
+    expect(readRecord(t.w.recordFile)).toMatchObject({ version: V2, previous: V1, url: "https://hub.example.com" });
+    // A domain comes beside the address that machines are signed in at, and does not replace it.
+    expect(JSON.parse(readFileSync(join(t.w.stage, "wrangler.json"), "utf8"))).toMatchObject({
+      routes: [{ pattern: "hub.example.com", custom_domain: true }],
+      workers_dev: true,
+    });
     expect(t.said.join("\n")).not.toContain("hypha-host hub manifest"); // it has its Slack values
   });
 });

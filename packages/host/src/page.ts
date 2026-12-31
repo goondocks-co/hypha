@@ -3,6 +3,8 @@
 import { STYLE, header, menu, frame } from "@hypha/ui";
 import { ICON } from "@hypha/protocol";
 import { DEFAULT } from "./accounts";
+import { CLOUD, CLOUD_SCRIPT, CLOUD_STYLE } from "./cloudview";
+import type { Desk } from "./cloudpage";
 import { underHome, type Config } from "./config";
 import { driverFor, type harnessFacts } from "./drivers";
 import type { Folder } from "./git";
@@ -20,6 +22,8 @@ export interface PageDeps {
   save(c: Config): void;
   secretsDir: string;
   models: ReturnType<typeof models>;
+  /** The person's machine in their own Cloudflare account, and setting one up. */
+  cloud: Desk;
   /** What only the running host knows. */
   facts(): Promise<{
     displayName: string | null;
@@ -127,6 +131,7 @@ function changes(cfg: Config, b: Record<string, any>): Config {
     if ("on" in b.agent) next.agent.on = b.agent.on === true;
     if (typeof b.agent.model === "string") next.agent.model = b.agent.model.trim().slice(0, 100);
   }
+  if ("askInSlack" in b) next.askInSlack = b.askInSlack === true;
   if ("autoUpdate" in b) next.autoUpdate = b.autoUpdate === true;
   if (isChannel(b.channel)) next.channel = b.channel;
   if (b.limits && Object.hasOwn(b.limits, "tasks")) {
@@ -197,6 +202,7 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
             ),
             secrets: shown(d.secretsDir),
             presets: Object.keys(PRESETS),
+            cloud: d.cloud.now(),
           });
         } catch (e) {
           return json({ ok: false, message: String((e as Error)?.message ?? e).slice(0, 300) }, 500);
@@ -205,6 +211,8 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
 
       if (u.pathname === "/api/models" && req.method === "GET")
         return json(await d.models.forHarness(u.searchParams.get("harness") ?? ""));
+
+      if (u.pathname === "/api/cloud" && req.method === "GET") return json(d.cloud.now());
 
       const body = req.method === "GET" ? {} : ((await req.json().catch(() => null)) as Record<string, any> | null);
       if (!body) return json({ ok: false, message: "That was not readable." }, 400);
@@ -269,6 +277,11 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
         d.changed();
         return json({ ok: true });
       }
+      if (u.pathname === "/api/cloud" && req.method === "POST") {
+        // Cloudflare and the machine there may take longer to answer than a connection may otherwise be quiet.
+        server.timeout(req, 130);
+        return json(await d.cloud.act(body));
+      }
       if (u.pathname === "/api/secrets" && req.method === "POST") {
         const only = typeof body.only === "string" && PRESETS[body.only] ? PRESETS[body.only]! : list(body.only);
         const projects = list(body.projects);
@@ -303,6 +316,7 @@ const nav = menu(
     { label: "Harnesses", href: "#harnesses", path: "M3 4h18v16H3zM6 8l4 4-4 4M12 16h6", count: 0 },
     { label: "Projects", href: "#projects", path: "M2 5h8l2 3h10v12H2z", count: 0 },
     { label: "Sandbox", href: "#sandbox", path: "M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 5-6" },
+    { label: "Cloud host", href: "#cloud", path: "M6 18h11a4 4 0 0 0 1-7.9 6 6 0 0 0-11.6-1.6A4.8 4.8 0 0 0 6 18z" },
     { label: "General", href: "#general", path: "M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z" },
   ],
   "Settings",
@@ -320,19 +334,19 @@ const content = `
 <p class="bad" role="alert" id="warn"></p>
 <div id="settings" hidden>
 <section id="overview">
-<div><h1>Overview</h1><p class="dim">What this machine is doing now, and what needs you.</p></div>
+<div><h1>Overview</h1><p class="dim">What this host is doing now, and what needs you.</p></div>
 <div class="card box lift"><div class="facts" id="facts"></div><div id="begun"></div>
 ${toggle("overviewWork", "Take work", "You can also change this in General.")}</div>
 <div class="row" id="attention"><h2>Needs attention</h2><button class="end" id="again">Look again</button><small role="status" id="checking"></small></div><div id="issues"></div>
 </section>
 <section id="harnesses" hidden>
-<div><h1>Harnesses</h1><p class="dim">Choose which coding agents can lead tasks on this machine.</p></div>
+<div><h1>Harnesses</h1><p class="dim">Choose which coding agents can lead tasks on this host.</p></div>
 <div class="card box"><div class="field"><label for="lead">Default harness</label><select id="lead"></select>
 <span class="hint">Leads a task that names no harness. Choose another default before turning this one off.</span></div></div>
 <div id="panels"></div>
 </section>
 <section id="projects" hidden>
-<div><h1>Projects</h1><p class="dim">Where this machine finds your checkouts, and which of them it takes work on.</p></div>
+<div><h1>Projects</h1><p class="dim">Where this host finds your checkouts, and which of them it takes work on.</p></div>
 <div class="card box"><div class="row"><h2>Folders</h2><span class="end dim" id="found"></span></div>
 ${listField("folder", "Add a folder", "/Users/you/code")}
 <p class="hint">A project is a checkout with a remote, in the folder or one level down. Save changes to look again.</p></div>
@@ -357,7 +371,7 @@ ${listField("read", "Add a folder to read", "/Users/you/reference")}</div>
 <p class="hint">A task can already reach its harness's service, this hub and the domain of each secret it is lent.</p>
 ${listField("reach", "Add an allowed domain", "registry.npmjs.org or *.example.com")}</div>
 <div class="card box"><div class="row"><h2>Secrets</h2><small class="end">Saved as you add or remove them</small></div>
-<p class="hint">A sandboxed task holds a placeholder. This machine puts the value on requests to the one domain it is for. Other people's tasks run on keys you add here and are billed to those keys.</p>
+<p class="hint">A sandboxed task holds a placeholder. This host puts the value on requests to the one domain it is for. Other people's tasks run on keys you add here and are billed to those keys.</p>
 <div id="secrets" class="rows"></div>
 <details id="newSecret"><summary>Add a secret</summary>
 <div class="box">
@@ -371,24 +385,27 @@ ${listField("reach", "Add an allowed domain", "registry.npmjs.org or *.example.c
 <div><button class="go" id="add">Add secret</button></div></div></details>
 <span role="status" id="ssaid"></span></div>
 </section>
+${CLOUD}
 <section id="general" hidden>
-<div><h1>General</h1><p class="dim">Whether this machine takes work, how much, and how it keeps itself current.</p></div>
+<div><h1>General</h1><p class="dim">Whether this host takes work, how much, and how it keeps itself current.</p></div>
 <div class="card box"><h2>Work</h2>
-${toggle("available", "Take work", "Off, this machine stays listed and is given nothing.")}
+${toggle("available", "Take work", "Off, this host stays listed and is given nothing.")}
 <div class="two"><div class="field"><label for="tasks">Tasks at once</label><input type="number" id="tasks" min="1" max="16">
 <small>A task waiting for an answer gives up its place so another can run.</small></div>
 <div class="field"><label for="days">Days a failed task's branch is kept</label><input type="number" id="days" min="0" max="90">
 <small>A failed or stopped task's branch stays on the remote this long.</small></div></div></div>
+<div class="card box"><h2>Claude Code</h2>
+${toggle("askInSlack", "Ask me in Slack when a session needs my permission", "After 20 seconds, send the tool and its input to me in a direct message. Off, the question stays on this computer.")}</div>
 <div class="card box"><h2>Browser</h2>
-${toggle("browser", "Let agents here use your browser", "For your own work only, through the extension Claude Code or Codex has for Chrome, Brave and Edge, signed in as you are. Your agents on other machines see it and can pass a step here that they cannot do.")}</div>
-<div class="card box"><h2>Messages to this machine</h2>
-${toggle("agent", "Answer them", "One agent on your default harness answers you and your other agents: what this machine can do, what is going on here, and work you want started. It runs only when something arrives. Off when this machine takes no work, is a pool's, or sandboxes your own tasks.")}
+${toggle("browser", "Let agents here use your browser", "For your own work only, through the extension Claude Code or Codex has for Chrome, Brave and Edge, signed in as you are. Your agents on other hosts see it and can pass a step here that they cannot do.")}</div>
+<div class="card box"><h2>Messages to this host</h2>
+${toggle("agent", "Answer them", "One agent on your default harness answers you and your other agents: what this host can do, what is going on here, and work you want started. It runs only when something arrives. Off when this host takes no work, is a pool's, or sandboxes your own tasks.")}
 <div class="field"><label for="agentModel">Its model</label><input type="text" id="agentModel" placeholder="The one your default harness uses" autocomplete="off">
 <small>Its turns are short, so a smaller model does.</small></div></div>
 <div class="card box"><h2>Updates</h2>
 ${toggle("auto", "Keep hypha-host current by itself", "It looks at most once a day and updates when no task is running or waiting. Off, it changes only when you run hypha-host update.")}
 <div class="field"><label for="channel">Releases to follow</label><select id="channel"><option value="stable">Stable</option><option value="beta">Stable, betas and release candidates</option></select></div></div>
-<div class="card box"><h2>Shared machine</h2>
+<div class="card box"><h2>Shared host</h2>
 ${toggle("pool", "This is a pool's host", "Every task, yours included, runs in the sandbox on a key kept here. None uses your sign-in.")}</div>
 </section></div>
 <div id="savebar" class="card row" role="status" hidden><span><b id="said"></b> <span id="changed" class="dim"></span></span>
@@ -425,6 +442,7 @@ input[type=number]{max-width:7rem}
 .row code,.row .grow{flex:1 1 10rem}
 #savebar{position:fixed;z-index:1;bottom:1rem;left:50%;transform:translateX(-50%);padding:.8rem 1rem;width:max-content;max-width:95vw;box-shadow:0 8px 24px #140e1944;border-color:var(--amber);justify-content:center}
 @media(max-width:800px){.box,summary{padding:1rem}button{min-height:2.6rem}}
+${CLOUD_STYLE}
 </style>
 ${frame(top, nav, content)}
 <script>
@@ -442,6 +460,21 @@ function button(label, action, name = label) {
   b.setAttribute("aria-label", name);
   b.onclick = action;
   return b;
+}
+function copier(text, name) {
+  return button(
+    "Copy",
+    async (e) => {
+      const b = e.currentTarget;
+      try {
+        await navigator.clipboard.writeText(text);
+        b.textContent = "Copied";
+      } catch {
+        b.textContent = "Copy manually";
+      }
+    },
+    name,
+  );
 }
 function option(label, value) {
   const o = el("option", "", label);
@@ -498,6 +531,7 @@ function values() {
     pool: $("pool").checked,
     browser: $("browser").checked,
     agent: { on: $("agent").checked, model: $("agentModel").value.trim() },
+    askInSlack: $("askInSlack").checked,
     autoUpdate: $("auto").checked,
     channel: $("channel").value,
     limits: { tasks: $("tasks").value, keepDays: $("days").value },
@@ -547,7 +581,8 @@ const typing = () =>
 async function load(all = false) {
   // A later request wins even if this answer gets here first.
   const at = rev,
-    mine = ++asked;
+    mine = ++asked,
+    turn = ++cloudAsked;
   try {
     const r = await fetch("/api/state"),
       got = await r.json().catch(() => null);
@@ -557,6 +592,7 @@ async function load(all = false) {
     $("warn").textContent = "";
     overview();
     secrets();
+    cloudNow(got.cloud, turn);
     if (!loaded || (all && at === rev) || (!dirty && !typing() && !saving)) fill();
     loaded = true;
     $("settings").hidden = false;
@@ -569,6 +605,11 @@ async function load(all = false) {
 }
 function fact(label, value, detail = "") {
   return el("div", "", el("span", "cap", label), el("strong", "", value), el("small", "", detail));
+}
+function hubLink(address) {
+  const a = el("a", "", address.split("://").pop());
+  a.href = address;
+  return a;
 }
 // Saving an empty change asks the running host to repeat its checks without sending the draft.
 $("again").onclick = async () => {
@@ -589,7 +630,7 @@ function overview() {
   $("pill").className = "end " + (blocked ? "bad" : c.available ? "ok" : "dim");
   $("facts").replaceChildren(
     ...(state.displayName ? [fact("Signed in as", state.displayName)] : []),
-    fact(state.displayName ? "Hub" : "Signed in to the hub", c.hub, state.hub ? "Hypha " + state.hub : ""),
+    fact(state.displayName ? "Hub" : "Signed in to the hub", c.hub ? hubLink(c.hub) : "", state.hub ? "Hypha " + state.hub : ""),
     fact("This program", "hypha-host " + state.version, state.updates),
     ...(state.plugin
       ? [
@@ -631,19 +672,7 @@ function overview() {
           hand.append(
             el("code", "", t.byHand),
             " ",
-            button(
-              "Copy",
-              async (e) => {
-                const b = e.currentTarget;
-                try {
-                  await navigator.clipboard.writeText(t.byHand);
-                  b.textContent = "Copied";
-                } catch {
-                  b.textContent = "Copy manually";
-                }
-              },
-              "Copy command for " + id,
-            ),
+            copier(t.byHand, "Copy command for " + id),
           );
         info.append(hand);
       }
@@ -651,7 +680,7 @@ function overview() {
     }
   }
   if (!rows.length)
-    rows.push(el("p", "dim", c.available ? "Nothing is running." : "Turn on Take work when this machine is ready."));
+    rows.push(el("p", "dim", c.available ? "Nothing is running." : "Turn on Take work when this host is ready."));
   refresh("begun", rows);
   const issues = [];
   function issue(title, reason, hint = "", page) {
@@ -686,7 +715,7 @@ function overview() {
     );
   }
   issue(
-    "This machine cannot run git",
+    "This host cannot run git",
     state.noGit,
     "It takes no work. Install git or put it on the host's PATH. It checks every minute.",
   );
@@ -697,7 +726,7 @@ function overview() {
   issue("Claude Code plugin is ahead of this program", state.plugin?.state === "ahead" ? state.plugin.line : null);
   issue("A newer program is waiting", state.newer);
   issue(
-    "This machine cannot sandbox tasks",
+    "This host cannot sandbox tasks",
     state.cannotConfine,
     "Only your own tasks outside the sandbox can run here.",
     "Sandbox",
@@ -734,6 +763,20 @@ function overview() {
       .map((a) => ({ harness: a.harness, why: a.name + " is signed out. No task runs on it." })),
     "",
     "Harnesses",
+  );
+  const cloud = state.cloud.machine;
+  issue(
+    "The cloud host is not set up to the end",
+    cloud?.pending && !state.cloud.job && !state.cloud.elsewhere ? "It stopped part-way. Go on with it or take it away." : null,
+    "",
+    "Cloud",
+  );
+  issue("The cloud host could not be updated", cloud?.behind ? cloud.behind + " It goes on as it was." : null, "", "Cloud");
+  issue(
+    "The cloud host's sign-in is ending",
+    cloud?.claudeEnds && cloudDays(cloud.claudeEnds) <= 30 ? "Its Claude Code token is good until " + cloud.claudeEnds + "." : null,
+    "",
+    "Cloud",
   );
   $("attention").hidden = !issues.length;
   refresh("issues", issues);
@@ -789,6 +832,23 @@ function list(id, items, note = () => "") {
   };
   draw();
 }
+// The first few projects of this machine that a few letters find, one named exactly so first of all.
+function matching(text) {
+  const q = text.trim().toLowerCase();
+  const hits = q ? state.projects.filter((p) => p.toLowerCase().includes(q)) : [];
+  const exact = hits.findIndex((p) => p.toLowerCase() === q);
+  if (exact >= 8) hits.unshift(...hits.splice(exact, 1));
+  const more = hits.length - 8;
+  return {
+    hits: hits.slice(0, 8),
+    note:
+      more > 0
+        ? more.toLocaleString("en-US") + " more match. Keep typing to narrow it."
+        : q && !hits.length
+          ? "No project found."
+          : "",
+  };
+}
 function projects() {
   const names = new Set(picked.map((p) => p.toLowerCase()));
   const flags = new Map([
@@ -810,12 +870,9 @@ function projects() {
     : every
       ? "Includes new checkouts as they appear."
       : "Only projects you add below are taken.";
-  const q = $("find").value.trim().toLowerCase();
-  const hits = q ? state.projects.filter((p) => p.toLowerCase().includes(q)) : [];
-  const exact = hits.findIndex((p) => p.toLowerCase() === q);
-  if (exact >= 8) hits.unshift(...hits.splice(exact, 1));
+  const { hits, note } = matching($("find").value);
   $("matches").replaceChildren(
-    ...hits.slice(0, 8).map((p) =>
+    ...hits.map((p) =>
       row(
         p,
         every
@@ -835,12 +892,7 @@ function projects() {
       ),
     ),
   );
-  $("more").textContent =
-    hits.length > 8
-      ? (hits.length - 8).toLocaleString("en-US") + " more match. Keep typing to narrow it."
-      : q && !hits.length
-        ? "No project found."
-        : "";
+  $("more").textContent = note;
   $("total").textContent = picked.length + " picked";
   $("picked").replaceChildren(
     ...(every ? [] : expanded ? picked : picked.slice(0, 10)).map((p) =>
@@ -1192,15 +1244,16 @@ $("overviewWork").oninput = () => {
   $("available").checked = $("overviewWork").checked;
   edited();
 };
-for (const id of ["tasks", "days", "pool", "browser", "agent", "agentModel", "channel", "available", "auto", "confine"])
-  $(id).oninput = () => {
-    $("overviewWork").checked = $("available").checked;
-    pool();
-    edited();
-  };
+// Whatever stands under General is a setting, also one that is added later.
+$("general").oninput = $("confine").oninput = () => {
+  $("overviewWork").checked = $("available").checked;
+  pool();
+  edited();
+};
 function fill() {
   const c = state.config;
   $("overviewWork").checked = $("available").checked = c.available;
+  $("askInSlack").checked = c.askInSlack;
   $("auto").checked = c.autoUpdate;
   $("pool").checked = c.pool;
   $("browser").checked = c.browser;
@@ -1263,6 +1316,7 @@ $("discard").onclick = () => {
   fill();
   edited();
 };
+${CLOUD_SCRIPT}
 load();
 setInterval(() => load(), 15000);
 addEventListener("focus", () => load());

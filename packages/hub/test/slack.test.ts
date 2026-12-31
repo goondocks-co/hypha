@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Ctx } from "../src/db";
 import * as conversations from "../src/conversations";
 import * as forms from "../src/forms";
+import * as own from "../src/own";
 import * as people from "../src/people";
 import * as slack from "../src/slack";
 import * as tasks from "../src/tasks";
@@ -251,11 +252,11 @@ describe("controls", () => {
     private_metadata: about,
     state: { values: { text: { text: { value } } } },
   });
-  /** The buttons under what is listed. Home begins with three that are always there. */
+  /** The buttons under what is listed. Four are always on Home. */
   const buttons = (blocks: any[]) =>
     blocks
       .flatMap((b) => [...(b.type === "actions" ? b.elements : []), ...(b.accessory ? [b.accessory] : [])])
-      .filter((b) => !["start", "away", "team"].includes(b.action_id));
+      .filter((b) => !["start", "away", "team", "bot-add"].includes(b.action_id));
 
   it("shows each session on Home with what it does, and a message starts one private thread both can write in", () =>
     world(async ({ c, calls, send }) => {
@@ -304,13 +305,39 @@ describe("controls", () => {
       people.declare(c, "U1", mac);
       people.declare(c, "U1", { name: "mac-agent", kind: "standing", available: true, card: { host: "mac" } });
       const [first, ...rest] = buttons(slack.homeView(c, "U1").blocks);
-      expect([first!.value, rest.map((b) => b.action_id)]).toEqual([at, ["write"]]);
+      expect([first!.value, rest.map((b) => b.action_id)]).toEqual([at, ["write", "open"]]);
       const asked = await conversations.send(c, "U1", "web-lead", { agent: "web-lead", to: "mac", text: "Busy?" });
       expect(asked).toMatchObject({ ok: true, recipients: [{ name: "mac-agent" }] });
       expect(tasks.inbox(c, "mac-agent")).toHaveLength(1);
       expect(await conversations.send(c, "U2", "theirs", { agent: "theirs", to: "mac", text: "Hi" })).toMatchObject({
         ok: false,
       });
+
+      // Even with the same feature on, somebody else's Home and edit form cannot show these words.
+      c.own = "model";
+      for (const person of ["U1", "U2"]) {
+        slack.onEvent(c, opened(person, person));
+        own.turn(c, person, "on");
+      }
+      const routines = Array.from({ length: 30 }, (_, i) => ({
+        id: `R-${i}`,
+        what: `Private check ${i}.`,
+        minutes: 30,
+        due: c.now() + 1800000,
+      }));
+      c.sql.exec("UPDATE slack_home SET routines = ? WHERE person = 'U1'", JSON.stringify(routines));
+      const seen = new Set<string>();
+      for (let page = 0; page < routines.length; page++) {
+        const { blocks } = slack.homeView(c, "U1");
+        expect(blocks.length).toBeLessThanOrEqual(100);
+        for (const b of buttons(blocks)) if (b.action_id === "routine-edit") seen.add(b.value);
+        const next = buttons(blocks).find((b) => b.action_id === "routine-next");
+        if (!next) break;
+        slack.onAction(c, { user: { id: "U1" }, actions: [next] });
+      }
+      expect([...seen]).toEqual(routines.map((r) => r.id));
+      expect(JSON.stringify(slack.homeView(c, "U2"))).not.toContain("Private check");
+      expect(forms.opens(c, "U2", "routine-edit", "R-0")).not.toHaveProperty("callback_id");
     }));
 
   it("offers a question's choices as buttons in the thread and on Home, and takes them away once it is answered", () =>
@@ -624,7 +651,7 @@ describe("the Worker's Slack routes", () => {
     expect(token).toMatch(/^T0SLACK\.hyp_/);
     expect(await (await signIn()).json()).toEqual({
       response_type: "ephemeral",
-      text: "That code is not waiting. Codes last ten minutes; start again on the machine.",
+      text: "That code is not waiting. Codes last ten minutes; start again on the host.",
     });
     await expect
       .poll(() => env.HUB.getByName("T0SLACK").call(token.split(".")[1], "get_task", { task_id: "T-1" }))

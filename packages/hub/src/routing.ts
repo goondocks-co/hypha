@@ -79,12 +79,12 @@ function terms(c: Ctx, host: people.Agent, who: Asker, approved: string[] = []):
   if (who.moved && host.card.checkpoint !== true)
     return fail(
       "no_host",
-      `\`${host.name}\` cannot take part of work that was moved: its program is older than that. Run \`hypha-host update\` on that machine.`,
+      `\`${host.name}\` cannot take part of work that was moved: its program is older than that. Run \`hypha-host update\` on that host.`,
     );
   if (who.changes && host.card.changes !== true)
     return fail(
       "no_host",
-      `\`${host.name}\` cannot go on with finished work: its program is older than that. Run \`hypha-host update\` on that machine.`,
+      `\`${host.name}\` cannot go on with finished work: its program is older than that. Run \`hypha-host update\` on that host.`,
     );
   const mine = !!who.person && host.owner === who.person,
     pool = pools.of(c, host.name);
@@ -127,15 +127,16 @@ const load = (h: people.Agent) => {
   const t = (h.card.tasks ?? {}) as { limit?: number; running?: number; waiting?: number };
   return { free: Number(t.running ?? 0) < Number(t.limit ?? 1), waiting: Number(t.waiting ?? 0) };
 };
-const carries = (h: people.Agent, project: string | null) =>
+export const carries = (h: people.Agent, project: string | null) =>
   !project ||
   (Array.isArray(h.card.projects) && h.card.projects.some((p) => String(p).toLowerCase() === project.toLowerCase()));
 const eligible = (h: people.Agent, project: string | null) =>
-  h.kind === "host" && h.available && h.here && carries(h, project);
+  h.kind === "host" && h.available && (h.here || people.callable(h)) && carries(h, project);
 
 /**
- * The hosts that may take this work and are here, best first: the opener's own, then a pool, then another
- * person's offered host; within each, one with room before one that would queue it, then the shorter queue.
+ * The hosts that may take this work and are here, or are started by a call, best first: the opener's own, then a
+ * pool, then another person's offered host; within each, a machine that is on before one that is started for the
+ * work, then one with room before one that would queue it, then the shorter queue.
  */
 export function candidates(
   c: Ctx,
@@ -156,6 +157,7 @@ export function candidates(
     .sort(
       (a, b) =>
         a.rank - b.rank ||
+        Number(!!a.host.woken) - Number(!!b.host.woken) ||
         Number(load(b.host).free) - Number(load(a.host).free) ||
         load(a.host).waiting - load(b.host).waiting ||
         b.host.seenAt - a.host.seenAt ||
@@ -189,7 +191,13 @@ function sessionProject(agent: people.Agent | undefined): string | null {
   return agent?.kind === "session" && typeof project === "string" && PROJECT.test(project) ? project : null;
 }
 
-/** An explicit project comes first, then a named session's checkout, then the channel default. */
+/** The project of a bot that works in just one. */
+function botProject(agent: people.Agent | undefined): string | null {
+  const its = agent?.kind === "cloud" ? directory.projectsOf(agent) : [];
+  return its.length === 1 ? its[0]! : null;
+}
+
+/** An explicit project comes first, then a named session's checkout or a named bot's one project, then the channel default. */
 export function projectIn(
   c: Ctx,
   viewer: string,
@@ -197,11 +205,12 @@ export function projectIn(
   text: string,
   named?: people.Agent,
 ): string | null {
-  const checkout = sessionProject(named);
+  const checkout = sessionProject(named) ?? botProject(named);
   const here = channels.isChannel(channel) ? channels.projects(c, channel) : [];
   const hosts = text.includes("/") ? directory.visible(c, viewer).filter((a) => a.kind === "host") : [];
   const known = new Set([
     ...here,
+    ...(named?.kind === "cloud" ? directory.projectsOf(named) : []),
     ...hosts.flatMap((h) => (Array.isArray(h.card.projects) ? h.card.projects.map(String) : [])),
   ]);
   const words = new Set(text.split(/\s+/).map((w) => w.replace(/^[`(<"']+|[`)>"'.,;:!?]+$/g, "").toLowerCase()));
@@ -274,7 +283,10 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
         changes: !!a.follows,
       };
   const approved = parent ? approvals(c, parent) : [];
-  let project = a.project ?? parent?.project ?? null;
+  // The caller names the destination, even when opening a part on someone else's behalf.
+  const caller = personOf(c, a.createdBy);
+  const named = a.assignee && caller ? directory.visible(c, caller, undefined, a.assignee)[0] : undefined;
+  let project = a.project ?? parent?.project ?? (a.follows ? null : botProject(named));
   // Work opened in a channel with one project attached is for that project unless it says otherwise.
   // Changes to work that named none are for whatever that was, and not for one attached since.
   if (!project && !parent && !a.follows && who.channel) {
@@ -282,9 +294,6 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
     if (here.length === 1) project = here[0]!;
   }
 
-  // The caller names the destination, even when opening a part on someone else's behalf.
-  const caller = personOf(c, a.createdBy);
-  const named = a.assignee && caller ? directory.visible(c, caller, undefined, a.assignee)[0] : undefined;
   if (a.assignee && !named)
     return fail("not_found", `There is no agent named \`${a.assignee}\`. Check the name with \`/hypha\`.`);
   if (byPerson && named) {
@@ -309,7 +318,7 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
     if (a.from?.length && named.card.startsFrom !== true)
       return fail(
         "no_host",
-        `\`${named.name}\` cannot start a task from other tasks' branches: its program is older than that. Run \`hypha-host update\` on that machine and open the task again, or open it without \`from\`.`,
+        `\`${named.name}\` cannot start a task from other tasks' branches: its program is older than that. Run \`hypha-host update\` on that host and open the task again, or open it without \`from\`.`,
       );
     choice = { host: named, rank: t.rank, pool: t.pool, gate: t.gate };
   } else if (!a.assignee && !parent && byPerson) {
@@ -348,9 +357,9 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
  * that long at most), and every RENEW_EVERY_MS while it holds work. So one not heard from for a minute has
  * gone. `here` cannot say this when a lease runs out: it allows as long as a lease lasts, and a host says
  * other things after its last renewal, so at that moment a host that stopped is still "here" by a few
- * seconds, every time.
+ * seconds, every time. One that is started by a call answers whenever it is called.
  */
-const answering = (c: Ctx, h: people.Agent) => c.now() - h.seenAt < 2 * RENEW_EVERY_MS;
+const answering = (c: Ctx, h: people.Agent) => people.callable(h) || c.now() - h.seenAt < 2 * RENEW_EVERY_MS;
 
 /**
  * The next host for work the hub placed: never one that has said no to it, and no new owner to ask once one

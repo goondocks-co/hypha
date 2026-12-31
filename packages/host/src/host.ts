@@ -256,7 +256,7 @@ export function host(d: Deps): Host {
     const why = r.ok
       ? null
       : r.error === "not_yours"
-        ? `This machine is not listed in Hypha: the name ${cfg.name} is already someone else's agent there. Give it another name: set "name" in ${home()}/host.json, then start the host again (hypha-host install, or hypha-host run if you run it yourself).`
+        ? `This computer is not listed in Hypha: the name ${cfg.name} is already someone else's agent there. Give it another name: set "name" in ${home()}/host.json, then start the host again (hypha-host install, or hypha-host run if you run it yourself).`
         : `could not declare: ${r.message}`;
     if (why && why !== unlisted) d.log(why);
     unlisted = why;
@@ -797,18 +797,24 @@ export function host(d: Deps): Host {
                 // An answer to a task with no run here, as one that was cut off and is yet to go on, is written
                 // down for its next run. It is not left at the hub: while an answer is unread there, or the end
                 // of a task a lead opened, the hub offers the task to nobody. That end the lead asks for itself.
-                if (!r && item.kind === "answer") {
+                const keep = () => {
                   const kept = record.open(d.tasksDir, about, d.log),
                     { mail } = kept.now;
                   if (!mail.some((x) => x.id === item.id)) kept.must({ mail: [...mail, item] });
-                }
-                // An offer held for room, or a run yet to be recovered, can still read this mail.
+                };
+                if (!r && item.kind === "answer") keep();
+                // An offer held for room, or a run yet to be recovered, can still read this mail. A run that was cut
+                // off could end on an answer kept for it before this is read again, so what was said is kept as well.
+                // Not for work that was moved here: what is unread there goes back with it.
                 if (!r && item.kind === "message") {
                   const got = await d.hub.call<"get_task", { task: Task }>("get_task", { task_id: about });
                   if (
                     !got.ok ? got.error !== "not_found" : !isTerminal(got.task.state) && got.task.assignee === cfg.name
-                  )
-                    continue;
+                  ) {
+                    const cutOff = record.look(d.tasksDir, about)?.stands === "work";
+                    if (!got.ok || got.task.checkpoint || !cutOff || runs.has(about)) continue;
+                    keep();
+                  }
                 }
                 // One being taken up again is given nothing until the hub has said it is still this host's:
                 // an answer told to the hub as read must be one that is written down here.
@@ -864,12 +870,14 @@ export async function serve(
   })();
   const read = async (agent: string) => {
     let ack: number[] = [];
+    const bell = d.hub.bell?.(agent);
     while (!signal.aborted) {
       try {
+        const rings = await bell?.on();
         const r = await d.hub.call<"inbox", { items: InboxItem[] }>("inbox", {
           agent,
           ack,
-          wait_s: MAX_WAIT_MS / 1000,
+          wait_s: rings ? 0 : MAX_WAIT_MS / 1000,
         });
         if (!r.ok) {
           d.log(`inbox for ${agent}: ${r.message}`);
@@ -883,6 +891,7 @@ export async function serve(
         // comes straight back on every read. Reading again at once would ask the hub once a second for as long
         // as the task ahead of it runs; five seconds still hears a stop well inside its minute.
         if (ack.length < r.items.length) await sleep(5_000);
+        else if (rings && !r.items.length) await bell!.rung(signal);
       } catch (e) {
         // A host that is stopping closes its line under a read that was waiting: nothing to report.
         if (signal.aborted) break;
@@ -890,6 +899,7 @@ export async function serve(
         await sleep(10_000);
       }
     }
+    bell?.close();
   };
   await Promise.all([
     listed,

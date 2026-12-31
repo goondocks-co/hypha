@@ -34,7 +34,20 @@ const no = (error: ErrorCode, message: string) => ({ ok: false as const, error, 
  * call is the agent's own word, so the agent was heard from now. Not so when the hub reads again for a call
  * that has been waiting: whoever asked may have gone since.
  */
-function actAs(c: Ctx, who: people.Who, name: string, heard = true): Result<{ agent: string }> {
+/**
+ * Whose wish a task is, in words for the agent it is offered to. A part of other work is the wish of whoever opened
+ * the whole, and not of the lead that handed it on.
+ */
+function askedBy(c: Ctx, reader: string, t: Task): string {
+  const root = routing.rootOf(c, t),
+    person = tasks.events(c, root.id).find((e) => e.type === "created")?.data.person;
+  if (typeof person !== "string") return "not known"; // opened before this was kept
+  const agent = root.createdBy.startsWith("agent:") ? root.createdBy.slice(6) : null;
+  if (person === reader) return agent ? `${agent}, an agent of your person's` : "your person";
+  return agent ? `an agent of ${people.nameOf(c, person)}'s` : people.nameOf(c, person);
+}
+
+export function actAs(c: Ctx, who: people.Who, name: string, heard = true): Result<{ agent: string }> {
   name = name.toLowerCase();
   if (who.taskId)
     return who.agent === name ? { ok: true, agent: name } : no("not_yours", `This token acts only as ${who.agent}.`);
@@ -144,16 +157,18 @@ const old = (version: number) =>
 export async function call(
   c: Ctx,
   who: people.Who,
-  tool: string,
+  name: string,
   raw: unknown,
   version = PROTOCOL_VERSION,
   read?: Read,
   heard = true,
+  callPerson?: (person: string, agent: string, text: string) => Promise<boolean>,
 ): Promise<Result<Record<string, unknown>>> {
   if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
   if (version < PROTOCOL_VERSION) return no("old_protocol", old(version));
-  if (!Object.hasOwn(TOOLS, tool)) return no("not_found", `There is no tool ${tool}.`);
-  const parsed = TOOLS[tool as ToolName].input.safeParse(raw ?? {});
+  if (!Object.hasOwn(TOOLS, name)) return no("not_found", `There is no tool ${name}.`);
+  const tool = name as ToolName;
+  const parsed = TOOLS[tool].input.safeParse(raw ?? {});
   if (!parsed.success)
     return no("invalid", parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "));
   let a = parsed.data;
@@ -170,6 +185,17 @@ export async function call(
     a = { ...a, card, working_on: line.data } as ToolArgs<"declare">;
   }
 
+  if (tool === "call_person") {
+    const { agent, text } = a as ToolArgs<"call_person">;
+    if (!who.taskId && callPerson) {
+      try {
+        if (await callPerson(who.person, agent.toLowerCase(), text)) return { ok: true };
+      } catch {
+        return no("wrong_state", "Could not reach your person in Slack.");
+      }
+    }
+    return no("not_yours", "Use your own open session.");
+  }
   const exchange = tool === "conversation" || tool === "agreement";
   const talking = exchange || (tool === "message" && !("task_id" in a && a.task_id !== undefined));
   if (
@@ -213,7 +239,7 @@ export async function call(
     if (!seen && !usedByRun) return no("not_found", `There is no task ${a.task_id}.`);
   }
 
-  switch (tool as ToolName) {
+  switch (tool) {
     case "whoami":
       return {
         ok: true,
@@ -259,7 +285,12 @@ export async function call(
       return conversations.read(c, who.person, me, a as ToolArgs<"conversation">, read);
     case "inbox": {
       const d = a as ToolArgs<"inbox">;
-      return { ok: true, items: tasks.inbox(c, me, d.ack, who.taskId ?? undefined) };
+      // An offer says who asks, so that its reader can tell its own person's wish from a stranger's.
+      const items = tasks.inbox(c, me, d.ack, who.taskId ?? undefined).map((i) => {
+        const t = i.kind === "offer" && i.taskId ? tasks.get(c, i.taskId) : undefined;
+        return t ? { ...i, body: { ...i.body, askedBy: askedBy(c, who.person, t) } } : i;
+      });
+      return { ok: true, items };
     }
     case "create_task": {
       const d = a as ToolArgs<"create_task">;

@@ -4,7 +4,7 @@ import { identity, route } from "./oauth";
 import { sha256 } from "./people";
 import { web } from "./pipeline";
 import { RELEASE } from "./release";
-import { hasSlack, recordSlackVerification, setup } from "./setup";
+import { hasSlack, inUse, recordInUse, recordSlackVerification, setup } from "./setup";
 import { fromSlack, renamed } from "./slack";
 
 export { Bot } from "./bot";
@@ -17,16 +17,21 @@ export default {
   },
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
+    // For the build this hub asked for. What became of an update is said to those who run the hub, on its Settings page.
+    const build = req.headers.get("Hypha-Build");
     if (req.method === "GET" && url.pathname === "/updates") {
-      const status = await env.LINKS.getByName("updates").updateStatus(req.headers.get("Hypha-Build") ?? "");
+      const status = build ? await env.LINKS.getByName("updates").updateStatus(build) : { release: RELEASE };
       return Response.json(status, { status: status ? 200 : 409, headers: { "cache-control": "no-store" } });
     }
     // Its release too: what `hypha-host hub status` and `hub update` read to know what is deployed.
     if (url.pathname === "/health") return Response.json({ ok: true, release: RELEASE });
-    if (req.method === "GET" && url.pathname === "/setup") return setup(env, url);
-    if (req.method === "GET" && url.pathname === "/") {
-      if (!hasSlack(env)) return setup(env, url);
-      return new Response(null, { status: 302, headers: { location: "/pipeline", "cache-control": "no-store" } });
+    // The steps to connect Slack until someone uses the hub there. From then on the hub is one site, and its Settings
+    // page says how it is set up.
+    if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/setup")) {
+      const steps = url.pathname === "/" ? !hasSlack(env) : !(await inUse(env));
+      if (steps) return setup(env, url);
+      const location = url.pathname === "/" ? "/pipeline" : "/pipeline?view=settings";
+      return new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } });
     }
 
     const links = env.LINKS.getByName("links");
@@ -43,13 +48,22 @@ export default {
           ctx.waitUntil(recordSlackVerification(env, url));
           return new Response(e.challenge);
         }
+        ctx.waitUntil(recordInUse(env));
         if (e.type === "event_callback" && e.team_id) {
           const { event_id, event, api_app_id, team_id } = e;
           if (typeof event_id !== "string" || !event_id) return new Response("", { status: 400 });
-          await env.HUB.getByName(team_id).slackEvent({ event_id, event, api_app_id, team_id }, false);
+          // Bot DMs can contain private tool input, including in an edit's previous_message.
+          // No bot message or edit starts work. Keep them out of the durable Slack inbox.
+          if (
+            event?.type === "message" &&
+            (event.bot_id || event.subtype === "message_changed" || event.subtype === "message_deleted")
+          )
+            return new Response("");
+          await env.HUB.getByName(team_id).slackEvent({ event_id, event, api_app_id, team_id }, false, url.origin);
         }
         return new Response("");
       }
+      ctx.waitUntil(recordInUse(env));
       const form = new URLSearchParams(body);
       if (url.pathname === "/slack/interactive") {
         const p = JSON.parse(form.get("payload") ?? "{}");
@@ -74,7 +88,18 @@ export default {
             values = { ...p.view?.state?.values, ...state?.values },
             view = p.view?.type === "modal" ? { ...p.view, state: { values } } : undefined;
           await env.HUB.getByName(p.team.id).slackAction(
-            { user, actions, state, trigger_id, container: { type: container?.type }, ...(view && { view }) },
+            {
+              user,
+              actions,
+              state,
+              trigger_id,
+              container: {
+                type: container?.type,
+                channel_id: container?.channel_id,
+                message_ts: container?.message_ts,
+              },
+              ...(view && { view }),
+            },
             p.trigger_id || (await sha256(body)),
             p.team.id,
           );
@@ -91,9 +116,10 @@ export default {
           form.get("channel_id") ?? "",
           team,
           form.get("trigger_id") ?? undefined,
+          url.origin,
         );
         let text = r.pipeline
-          ? `<${url.origin}/pipeline|Open the pipeline>. It asks Slack who you are, shows the work you may see, and only reads.`
+          ? `<${url.origin}/pipeline|Open the hub>. It asks Slack who you are, and shows what you may see and do.`
           : r.text;
         if (r.link) {
           const a = await links.approve(r.link, team, user);

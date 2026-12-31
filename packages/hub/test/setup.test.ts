@@ -63,14 +63,20 @@ it("records only an accepted signed Events challenge, for the address Slack chec
   expect((await post(challenge, "wrong-secret")).status).toBe(401);
   expect((await post(challenge, signing, "1")).status).toBe(401);
   expect((await post('{"type":"url_verification"}', signing)).status).toBe(400);
-  expect((await post('{"type":"event_callback"}', signing)).status).toBe(200);
   expect(await (await get("/setup", bindings)).text()).toContain(pending);
 
   const accepted = await post(challenge, signing);
   expect(accepted.status).toBe(200);
   expect(await accepted.text()).toBe("synthetic-challenge");
-  const html = await (await get("/setup", bindings)).text();
-  expect(html).toContain("Last signed Slack Events challenge received for this address");
-  expect(html).not.toContain("synthetic-challenge");
-  expect(await (await get("/setup", bindings, "https://hub.workers.dev")).text()).toContain(pending);
+  const kept = await env.OAUTH_KV.list({ prefix: "setup:" });
+  expect(kept.keys.map((k) => k.name)).toEqual([`setup:slack-events:${new URL(hub).host}`]);
+  // The steps stay until someone uses the hub in Slack. Then it is for those who run it, who sign in there.
+  expect((await get("/setup", bindings)).status).toBe(200);
+  expect((await post('{"type":"event_callback"}', signing)).status).toBe(200);
+  expect((await get("/setup", bindings)).headers.get("location")).toBe("/pipeline?view=settings");
+  // Given a domain of its own, it is one hub still: a browser at the address before is led to the one Slack uses.
+  await env.OAUTH_KV.put("setup:slack-events:hub.nora.example", new Date(Date.now() + 1000).toISOString());
+  expect((await get("/pipeline?view=settings", bindings)).headers.get("location")).toBe(
+    "https://hub.nora.example/pipeline?view=settings",
+  );
 });

@@ -285,6 +285,37 @@ const MIGRATIONS: string[] = [
   CREATE INDEX tasks_following ON tasks (context_id) WHERE follows IS NOT NULL;
   ALTER TABLE slack_threads ADD COLUMN source TEXT;
   `,
+  `ALTER TABLE slack_home ADD COLUMN routines TEXT;
+   ALTER TABLE slack_home ADD COLUMN routine_page INTEGER NOT NULL DEFAULT 0;`,
+  // No command or other tool input. The Slack delivery receipt outlives the wait, for retries.
+  `CREATE TABLE permissions (
+    id TEXT PRIMARY KEY, person TEXT NOT NULL, agent TEXT NOT NULL, session TEXT NOT NULL,
+    buttons INTEGER NOT NULL, choice TEXT, outcome TEXT, due INTEGER NOT NULL
+  );
+  CREATE INDEX permission_due ON permissions(due);`,
+  // What Hypha's own agent keeps in mind, as Home shows it, and how far the hub has told it what ended (own.ts).
+  `ALTER TABLE slack_home ADD COLUMN notes TEXT;
+   ALTER TABLE slack_home ADD COLUMN note_page INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE slack_home ADD COLUMN told_event INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE slack_home ADD COLUMN told_at INTEGER NOT NULL DEFAULT 0;`,
+  // What a person said of a bot of theirs (bots.ts), and the last test it was sent. added_at: 0 when it was there before.
+  `CREATE TABLE bots (
+    name TEXT PRIMARY KEY, maker TEXT, projects TEXT, every INTEGER, added_at INTEGER NOT NULL DEFAULT 0, test TEXT
+  );
+  ALTER TABLE slack_home ADD COLUMN bot_page INTEGER NOT NULL DEFAULT 0;`,
+  // What the upkeep of that memory changed lately, as Home shows it (upkeep.ts).
+  `ALTER TABLE slack_home ADD COLUMN changes TEXT;`,
+  // The clock that agent goes by, for the pages of the hub (mine.ts).
+  `ALTER TABLE slack_home ADD COLUMN zone TEXT;`,
+  // Asked on every call: when a task is next due, whom to call, and what ended. Without these each went through all there ever was.
+  `CREATE INDEX tasks_stopping ON tasks (stop_by) WHERE stop_by IS NOT NULL;
+  CREATE INDEX tasks_held ON tasks (lease_expires) WHERE holder IS NOT NULL;
+  CREATE INDEX agents_called ON agents (name) WHERE wake_url IS NOT NULL;
+  CREATE INDEX events_ended ON events (id) WHERE type IN ('completed', 'failed', 'canceled', 'rejected');`,
+  // The tasks that are not over, in the words of OPEN_SQL (tasks.ts): of all that are kept, they are few.
+  // And a person's agents as their Home last showed them, to know when it no longer does.
+  `CREATE INDEX tasks_open ON tasks (updated_at) WHERE state NOT IN ('completed', 'failed', 'canceled', 'rejected');
+   ALTER TABLE slack_home ADD COLUMN roster TEXT;`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

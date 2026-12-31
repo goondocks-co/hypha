@@ -7,7 +7,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { TO_ACK, SAID_PROTOCOL, hookRoute, recorded, type HookRoute, type HookSituation } from "@hypha/protocol";
+import { BELL, TO_ACK, SAID_PROTOCOL, hookRoute, recorded, type HookRoute, type HookSituation } from "@hypha/protocol";
 import root from "../../../package.json";
 import { differs } from "./held";
 
@@ -67,6 +67,8 @@ export function standIn(): StandIn {
               },
             })
           : new Response("Not found", { status: 404 });
+      // A hub that has no bell, as those before 0.36.0: whoever asks waits in its calls instead.
+      if (url.pathname === BELL.path) return new Response("Not found", { status: 404 });
       const route = hookRoute(req.method, url.pathname);
       const fields = Object.fromEntries(
         req.method === "GET" ? url.searchParams : new URLSearchParams(await req.text()),

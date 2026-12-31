@@ -1,7 +1,8 @@
 // The routes a harness's hooks call: forms in, plain words out, and nothing a tool call could not do.
-import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { env, evictDurableObject, runInDurableObject, SELF } from "cloudflare:test";
 import { PROJECT, shareProject } from "./sharing";
 import {
+  BELL,
   CORE_AGENT,
   GIVEN_NAME,
   HOOK_EXCHANGES,
@@ -31,12 +32,14 @@ async function world() {
       SELF.fetch(`https://hub.example.test${path}`, { headers: { authorization: `Bearer ${bearer}`, ...said } }),
     call: (tool: string, args: unknown) => hub.call(bearer.split(".")[1]!, tool, args) as Promise<any>,
   });
-  const ann = await signIn("U1");
+  const ann = await signIn("U1"),
+    bob = await signIn("U2");
   return {
     share: () => runInDurableObject(hub, (_, state) => shareProject({ sql: state.storage.sql, now: Date.now })),
     ann: as(ann),
     annBearer: ann,
-    bob: as(await signIn("U2")),
+    bob: as(bob),
+    bobBearer: bob,
     as,
     ws,
     plugin: (said: Record<string, string>) => as(ann, said),
@@ -44,17 +47,24 @@ async function world() {
 }
 
 describe("what hooks call", () => {
-  it("gives what arrived as words, and again until the hook says it was read", async () => {
-    const { ann, bob, share } = await world();
+  it("rings when something arrives though the hub slept, gives it as words, and again until the hook says it was read", async () => {
+    const { ann, annBearer, bob, share, ws } = await world();
     await share();
     await ann.post("/hook/declare", { agent: "lead-app", kind: "session", project: PROJECT, available: "1" });
     expect((await ann.get("/hook/inbox?agent=lead-app")).status).toBe(204);
     await bob.call("declare", { agent: "bob-session", kind: "session" });
+    const { webSocket: bell } = await SELF.fetch(`https://hub.example.test${BELL.path}?agent=lead-app`, {
+      headers: { authorization: `Bearer ${annBearer}`, upgrade: "websocket" },
+    });
+    bell!.accept();
+    const rang = new Promise((done) => bell!.addEventListener("message", (e) => done(e.data)));
+    await evictDurableObject(env.HUB.getByName(ws));
     const made = await bob.call("create_task", {
       agent: "bob-session",
       ask: "Is the build green?\nSay which job fails.",
       assignee: "lead-app",
     });
+    expect(await rang).toBe(BELL.ring);
     const first = await ann.get("/hook/inbox?agent=lead-app"),
       words = await first.text();
     expect(words).toContain(`You are offered ${made.task.id}. Take it with claim`);
@@ -67,10 +77,20 @@ describe("what hooks call", () => {
   });
 
   it("is for the signed-in owner of the name only", async () => {
-    const { ann, bob } = await world();
+    const { ann, as, bob, bobBearer, ws } = await world();
     await ann.post("/hook/declare", { agent: "lead-app", kind: "session" });
     expect((await bob.get("/hook/inbox?agent=lead-app")).status).toBe(403);
     expect((await bob.post("/hook/declare", { agent: "lead-app" })).status).toBe(403);
+    expect((await as(bobBearer, { upgrade: "websocket" }).get(`${BELL.path}?agent=lead-app`)).status).toBe(403);
+    // Nor can another person have its owner told that a sign-in ends. Told again, it is still one message.
+    const ends = { agent: "lead-app", day: "2027-01-27", left: "30" };
+    expect((await bob.post("/hook/ends", ends)).status).toBe(403);
+    for (let i = 0; i < 2; i++) expect(await (await ann.post("/hook/ends", ends)).text()).toBe("told");
+    expect(
+      await runInDurableObject(env.HUB.getByName(ws), (_, state) =>
+        state.storage.sql.exec("SELECT id FROM slack_posts").toArray(),
+      ),
+    ).toEqual([{ id: "ends:lead-app:2027-01-27:30" }]);
     expect((await SELF.fetch("https://hub.example.test/hook/inbox?agent=lead-app")).status).toBe(401);
     expect(
       (
@@ -280,7 +300,14 @@ describe("a session's name", () => {
     expect(await named(ann, { ...first, session: "eeee5555eeee5555", agent: "notes-ann" })).toBe(
       "403 The name notes-ann is your host's. Ask for another for this session.",
     );
-    expect((await ann.call("agents", {})).agents.find((a: any) => a.name === "notes-ann").kind).toBe("host");
+    // Nor is it to be had by an agent that names itself.
+    const card = { project: "acme/notes" };
+    for (const as of [{ kind: "cloud", card }, { card }, { available: true }])
+      expect(await ann.call("declare", { agent: "notes-ann", ...as })).toMatchObject({ error: "not_yours" });
+    expect((await ann.call("agents", {})).agents.find((a: any) => a.name === "notes-ann")).toMatchObject({
+      kind: "host",
+      card: {},
+    });
     const long = await named(ann, { ...first, session: "ffff6666ffff6666", project: "acme/" + "x".repeat(60) });
     expect(long).toMatch(/^x{33}-ann$/);
     // What a project or a login may hold that a name may not.

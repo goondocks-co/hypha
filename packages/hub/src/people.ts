@@ -82,7 +82,8 @@ export async function whoIs(c: Ctx, token: string): Promise<Who | null> {
     epoch: r.lease_epoch as number | null,
   };
   if (!current(c, who)) return null;
-  c.sql.exec("UPDATE tokens SET used_at = ? WHERE hash = ?", c.now(), hash);
+  if (c.now() - Number(r.used_at ?? 0) >= 60_000)
+    c.sql.exec("UPDATE tokens SET used_at = ? WHERE hash = ?", c.now(), hash);
   return who;
 }
 
@@ -131,6 +132,9 @@ const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 
 const projectIn = (card: unknown) => String(JSON.parse(String(card)).project ?? "").toLowerCase();
 
+/** What a machine's own program declares: the machine, and the agent that answers for it. */
+const MACHINE = ["host", "standing"];
+
 /** Say what an agent is, or say it again to stay listed. The first person to use a name keeps it. */
 export function declare(
   c: Ctx,
@@ -146,7 +150,21 @@ export function declare(
   const was = first(c, "SELECT * FROM agents WHERE name = ?", a.name);
   if (was && was.owner !== person)
     return { ok: false, error: "not_yours", message: `The name ${a.name} belongs to someone else's agent.` };
+  // An agent that names itself may hit on what a machine of the same person's is called ("cloud"). The machine and its
+  // projects would be gone from the list, and no work would find it.
+  if (was && MACHINE.includes(String(was.kind)) && a.kind !== was.kind)
+    return {
+      ok: false,
+      error: "not_yours",
+      message: `${a.name} is the name of a host of your person's, not yours. Declare yourself under another name.`,
+    };
   prune(c); // as one arrives, those long gone leave
+  // A bot its person has set up (bots.ts) works in the projects they said, whatever it says of itself.
+  const bot = first(c, "SELECT projects FROM bots WHERE name = ? AND maker IS NOT NULL", a.name);
+  if (bot) {
+    const { project: _, ...card } = a.card ?? (was ? JSON.parse(was.card as string) : {});
+    a = { ...a, kind: "cloud", card: { ...card, projects: JSON.parse(String(bot.projects)) } };
+  }
   c.sql.exec(
     `INSERT INTO agents (name, owner, kind, card, available, seen_at) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, card = excluded.card, available = excluded.available, ${heard("excluded.seen_at")}`,
@@ -296,6 +314,20 @@ const away = (c: Ctx, r: Row): boolean =>
   Number(r.seen_at) < Number(r.woken_at) &&
   c.now() - Number(r.woken_at) >= WAKE_AGAIN_MS;
 
+/** Not running, and started when something arrives for it: its address has not refused, and it came when it was called. */
+export const callable = (a: Agent): boolean => {
+  const s = a.woken?.status ?? 200;
+  return !!a.woken && !a.woken.away && (s < 400 || s === 429 || s >= 500);
+};
+
+/** All that a list shows of this person's agents. The same as before: they only said that they are still here. */
+export const shown = (c: Ctx, person: string): string =>
+  JSON.stringify(
+    rows(c, "SELECT * FROM agents WHERE owner = ? ORDER BY name", person)
+      .map((r) => listed(c, r))
+      .map((a) => ({ ...a, seenAt: 0, quiet: c.now() - a.seenAt >= QUIET_MS })),
+  );
+
 export const agents = (c: Ctx): Agent[] => rows(c, "SELECT * FROM agents ORDER BY name").map((r) => listed(c, r));
 
 /** May a caller with this sign-in act as this agent? */
@@ -303,6 +335,15 @@ export function mayActAs(c: Ctx, who: Who, name: string): boolean {
   if (who.taskId) return who.agent === name;
   return agent(c, name)?.owner === who.person;
 }
+
+/** May a line opened with this sign-in, kept by its hash, hear that something arrived for `agent:<name>`? */
+export const mayHear = (c: Ctx, hash: string, key: string): boolean =>
+  !!first(
+    c,
+    "SELECT 1 FROM tokens t JOIN agents a ON a.owner = t.person WHERE t.hash = ? AND a.name = ?",
+    hash,
+    key.slice("agent:".length),
+  );
 
 /** An agent that makes a call is here. */
 export function touch(c: Ctx, name: string): void {
@@ -366,6 +407,7 @@ function drop(c: Ctx, name: string): void {
   remember(c, name);
   c.sql.exec("DELETE FROM agents WHERE name = ?", name);
   c.sql.exec("DELETE FROM inbox WHERE agent = ?", name);
+  c.sql.exec("DELETE FROM bots WHERE name = ?", name);
   c.sql.exec("DELETE FROM channel_hosts WHERE host = ?", name);
   c.sql.exec("DELETE FROM pool_hosts WHERE host = ?", name);
 }

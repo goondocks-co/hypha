@@ -46,8 +46,12 @@ export const HOOK = {
    * without turn, including a request to say what you are doing: at the start and the first call after it, then at most every half
    * hour, or every four hours when what you said has only grown old. */
   peers: { method: "GET", path: "/hook/peers", fields: ["agent", "session", "seen", "turn"] },
+  /** A private question. First call brings the words, subsequent waits only the id. End after writing or on cancellation. */
+  permission: { method: "POST", path: "/hook/permission", fields: ["agent", "session", "id", "question", "end"] },
   /** Where to call an agent that runs only when called. No address takes the calling away. */
   wake: { method: "POST", path: "/hook/wake", fields: ["agent", "url", "key"] },
+  /** The day (2027-01-27) a sign-in on this machine ends. The hub tells its person, once for each `left`: the days until then. */
+  ends: { method: "POST", path: "/hook/ends", fields: ["agent", "day", "left"] },
 } as const satisfies Record<string, { method: "GET" | "POST"; path: string; fields: readonly string[] }>;
 
 export type HookRoute = keyof typeof HOOK;
@@ -62,6 +66,24 @@ export const TO_ACK = "x-hypha-ack";
 
 /** The opaque mark to give back on the next call of peers. */
 export const PEERS_SEEN = "x-hypha-seen";
+
+/**
+ * The bell: a WebSocket that says `ring` when something arrives for an agent (`?agent=`), and nothing else. What
+ * arrived is read with `inbox`. The hub can sleep while one is open, which it cannot under a call that waits: a
+ * hub kept awake is paid for by the hour. A hub before 0.36.0 has none, and is asked with calls that wait.
+ */
+export const BELL = {
+  path: "/hook/bell",
+  ring: "ring",
+  /** Asked to hear whether the line still stands. The answer comes without waking the hub. */
+  ask: "ping",
+  answer: "pong",
+  /**
+   * Whoever has a bell reads the inbox this often unasked, as often as one whose call waits: the hub takes a host it
+   * has not heard from for a minute as gone, and what a broken line did not say is found by it.
+   */
+  readMs: 50_000,
+} as const;
 
 /** The status of a refusal, by what was refused. Its body is one line a person can be shown as it is. */
 export const REFUSED = { signed_out: 401, not_yours: 403, renamed: 409, old_protocol: 426, other: 400 } as const;

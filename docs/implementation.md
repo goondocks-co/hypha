@@ -200,6 +200,12 @@ within 50 seconds at the latest, because a client such as Claude Code gives up o
 nothing for a minute.
 The caller simply calls again.
 
+A host, and the listener of an open session, wait without a call. Each keeps a WebSocket to the hub, a bell:
+it says `ring` when something arrives for that agent, and nothing of what it is. The inbox is then read with
+an ordinary call, and also every 50 seconds unasked. The hub can sleep while a bell is open, which it cannot
+under a waiting call, and Cloudflare bills the time a hub is awake. When the line does not hold, or the hub is older
+than 0.36.0, they go back to calls that wait and try the bell again every five minutes.
+
 Talk between people in a task's thread stays there. A reply in a conversation goes to its reachable agents.
 
 ### Leads and conversations
@@ -268,7 +274,7 @@ a checkpoint prepared within the last day can still go.
 ### The event log
 
 Every change to a task is a row in an append-only log, never changed afterwards, beside the task's current
-state. Slack's threads are drawn from the log; the Home tab and the pipeline page read the current state and
+state. Slack's threads are drawn from the log; the Home tab and the hub's pages read the current state and
 some of the log. Each task carries W3C Trace Context from the moment it is opened, a task opened under another
 continues its trace, and a host passes a child span to the lead it starts, so what the lead records under it
 can be joined to the task.
@@ -311,7 +317,7 @@ ways to get one:
 
 Every sign-in is listed on the person's Home tab and taken back with `/hypha unlink <label>` (every sign-in
 with that label); with no label, `/hypha unlink` takes back all of them and signs the person's browsers out
-of the pipeline page.
+of the hub's pages.
 
 Nobody takes back another person's sign-ins, with one exception. The deployment's `OPERATORS` setting names
 Slack member IDs; one of them typing `/hypha unlink @person` takes back all of that person's sign-ins (with
@@ -422,17 +428,31 @@ line, and asks with ordinary buttons.
 ### Where a person sees everything
 
 The **Home tab** shows what is waiting on you (with its buttons), your open work, your sessions and what each is
-doing, your machines, and your sign-ins. It never notifies. In a thread, Slack tells people of a post only when it
+doing, your hosts, and your sign-ins. It never notifies. In a thread, Slack tells people of a post only when it
 names them, so the hub names a person when a question is theirs to answer, when work they asked for has ended,
 and when a session answers them in their private thread. It names nobody for anything else.
 
-The **pipeline** (`/hypha pipeline` gives its address) has five read-only pages, each with a project
-picker. Board shows what needs a person, what is queued and what is working. Finished shows the last
+The **hub's own pages** (`/hypha hub` gives the address) are one site with one menu.
+`/` leads there, and so does **Open hub** in Slack. *Your Hypha* is the person's own
+agent: Talk shows the conversation and searches its history, and takes a message as Slack does, with the answer kept
+there instead of sent (`bot.ts`); Routines shows what each does, when it is next due and what its last five runs came to; Memory shows what the
+agent keeps in mind and what it changed lately (`mine.ts`). Each can be changed there. A press on a page becomes the
+same call as a press in Slack, so there is one way to do each thing. The pages have no script: every button is a form,
+accepted only from the hub's own address.
+
+*What is going on* has five pages to look at, each with a project picker, and one for each task (`task-page.ts`): all
+of what was asked, what it waits for in full, its result and what happened. There a person answers, approves, declines,
+stops or asks for changes. That goes through the functions that take it from their Home in Slack, with the same rules on who
+may do what and on a question being answered once. The forms to start work, write to a lead, step away and set up a bot
+are the ones Slack gets from `forms.ts`: `form-page.ts` draws them as HTML and puts what a browser sends as Slack would. Board shows what needs a person, what is queued and what is working. Finished shows the last
 seven days, ten at a time. Both draw from the 500 tasks changed most recently among open and recently
 finished tasks. A task shows its cost, its parts, what holds it back, its thread and the first web address
 in its result. Leads shows each lead's work, workers, tasks and conversations you may see.
 Agreements shows the longest waits first. Hosts shows each machine, its release and the work you may see on it.
-A browser signs in with Slack for twelve hours. People act in the thread.
+*This hub* is Settings (`setup.ts`), in the menu of those who run the hub. Slack is asked who is an admin when the page
+is opened, and at most once an hour for the menu. A host's settings are on its own page, which only that computer can
+open, so Hosts and Home link to it.
+A browser signs in with Slack for twelve hours, and that sign-in reaches these pages only.
 
 ## Whose host takes whose work
 
@@ -487,7 +507,7 @@ one and says so in the thread. If a person named the host, the task ends there a
 an owner has said yes, the work moves only to the asker's own hosts, a pool, or the host already approved,
 never to a third person's.
 
-**Who sees a task.** One rule decides who may see a task, and the pipeline page, `get_task`, `/hypha cancel`,
+**Who sees a task.** One rule decides who may see a task, and the hub's pages, `get_task`, `/hypha cancel`,
 `/hypha go` and a stop in the thread all use it: the person whose work it is, the owners of the agents it or
 work under it is now offered to, held by or waiting on for a yes, the people who run a pool it ran on, and
 the people in the channel it was opened in. Personal work has no channel, so only the first three see it.
@@ -504,10 +524,10 @@ A host serves its settings on the machine itself (`http://127.0.0.1:7878`). **Ov
 **General** controls messages, browser access, capacity and updates. Until the person turns on **Take work** in **General** or **Overview** the host is given nothing: the hub does not choose it, and refuses work
 that names it. It is listed either way. The settings and the sign-in stay on the machine.
 
-With **Messages to this machine** on, a personal host taking unsandboxed work runs an agent when
+With **Messages to this host** on, a personal host taking unsandboxed work runs an agent when
 a message arrives. It keeps the session on disk between turns. Its host card tells the owner's agents
 where to send a message. A separate [browser setting](setup.md#messages-and-browser-access) lets an
-agent on another machine find one that can handle a step requiring a signed-in browser.
+agent on another host find one that can handle a step requiring a signed-in browser.
 
 Every minute, and whenever how much it is running changes, the host declares itself to the hub: its projects
 (the checkouts it found, named `owner/name` from the last two parts of their `origin`), the harnesses it can
@@ -526,7 +546,7 @@ harnesses it leads with and what each one's own program says its version is (`ha
 whether it sandboxes its own tasks, and what it cannot do now (`cannotPush`). The hub keeps a card whole and gives it back
 whole in `agents`: a field it does not know is neither refused nor dropped, so a host says something new
 without a release of the hub. The hub reads the few fields it routes by, and shows a host's release beside
-its name in Slack and on the pipeline's Hosts page, marked "older than the hub" or "newer than the hub" when it
+its name in Slack and on the hub's Hosts page, marked "older than the hub" or "newer than the hub" when it
 is. A host newer than the hub is how a hub learns that a release is out without asking anything outside
 itself: the Home of that host's owner, and of each operator, then says so in one line, with the two commands
 that update a hub.
@@ -698,11 +718,9 @@ A branch another machine moved on, or one of the same name from somewhere else, 
 
 ### People in the loop
 
-A person is brought in for decisions, not for tool calls. The harness's own permission prompts are off, and
+For tasks run by a host, the harness's own permission prompts are off, and
 the sandbox bounds what a lead can reach: its network, the secrets it was lent, its files. That is where
-control belongs; a lead outside the sandbox has none but its own judgement. The lead answers for the outcome. The
-design once carried a harness's own permission prompt to Slack as an approval; version 1 leaves that out,
-because the sandbox does that job.
+control belongs; a lead outside the sandbox has none but its own judgement. The lead answers for the outcome.
 
 What reaches a person is a decision: a choice that belongs to them, a change of scope, something that cannot
 be undone. The lead ends its turn with `VERDICT: blocked` and one `QUESTION:` line; the host asks it in the
@@ -890,7 +908,7 @@ The distinction matters when a laptop sleeps or a network connection drops.
 
 A host checks in at least every 50 seconds, or every 30 seconds while it holds work.
 For reassignment the hub looks for a call in the last minute. Only a call from the host counts.
-A second inbox read at the end of a long poll doesn't establish that the host is still there.
+A second inbox read at the end of a waiting call doesn't establish that the host is still there, nor does an open bell.
 
 After a two-minute lease expires, the hub can offer the task again. It prefers the original host
 if that host is responsive and still eligible. Otherwise it looks for another eligible host.
@@ -1003,15 +1021,22 @@ Hypha does not run a cloud agent. It is its own lead, on its own vendor's machin
 proxy and counting do not apply, and what it spends is in Hypha's figures only if it reports it itself.
 
 A message written by a bot does not start a cloud agent, so it is woken by its vendor's own trigger: for Grok
-Bot, a routine with a webhook. Its person tells the hub the routine's address and key once, with
-`hypha-host wake <agent>` on a machine signed in as them, so the key never passes through a model; the hub keeps
-it and no call returns it. When something arrives for the agent, the hub calls that address, at most once a
+Bot, a routine with a webhook. Its person gives the hub the routine's address and key once, in a form on Home or
+with `hypha-host wake <agent>` on a machine signed in as them, so the key never passes through a model; the hub
+keeps it and no call returns it. When something arrives for the agent, the hub calls that address, at most once a
 minute, saying only that something waits (the agent's name, the kind of item, the task's id): nothing a person
 wrote travels in a third party's webhook, and the agent reads its inbox itself. A call that does not get
 through, or is turned away for now, is made again each minute until two hours after the item arrived. A call the
 routine takes without the agent turning up within five minutes is made again, three times in all, and then the
 Home tab says it was called and did not come. So the agent needs no second routine on a schedule: the hub is its
-own fallback.
+own fallback. An agent whose vendor offers no such trigger, like Meta Muse, looks in on a schedule instead.
+
+**Add a bot** on Home sets one up (`bots.ts`). The hub keeps what the person said of it: its maker, its projects and
+how often it looks in. It lists the bot before the bot has ever come, so Home can tell which step is missing: it has
+not been heard from under its name, its address refuses, or it was called and did not come. What the bot is to know
+is one message its person pastes, since no vendor lets another program write into a bot's memory. One sign-in can
+serve several bots of a person; the name each declares tells them apart, and the hub keeps the projects its
+person chose whatever the bot declares. They are shown and told to the bot, not enforced. The test is an ordinary task.
 
 ## Hypha's own agent
 
@@ -1020,7 +1045,7 @@ It keeps their conversation, routines and pending replies. The hub continues to 
 forms and task threads independently.
 
 - **Access.** The hub lists the agent as its owner's (`standing`). Its tools can look up work visible to
-  that person, start a task on their machines, write to machines and sessions, and manage routines.
+  that person, start a task on their hosts, write to hosts and sessions, and manage routines.
   It has no tool to approve, answer a task's question, stop work, merge or release.
 - **When it runs.** A direct message, a routine coming due or a delivery from the hub wakes the agent.
   A routine can repeat at an interval or at a local time on selected days in the person's Slack time zone.
@@ -1028,7 +1053,21 @@ forms and task threads independently.
   An alarm lets it resume after an interruption. A model request that exceeds 90 seconds ends with
   a failure notice.
 - **Memory.** The agent sends the conversation with each request, summarizing older turns.
-  Clearing it leaves routines in place. Turning the agent off clears both. See
+  Two things outlast the summary (`memory.ts`). *Notes*, which people know as its memory, are single lines sent
+  with every request, up to 40. Only a turn that the person's own message began can write one. The program checks
+  this, whatever the model decides, so a message or a result from an agent cannot put words into later
+  conversations. The same check keeps an agent's report from making or changing a routine.
+  Notes are kept in order without asking the person (`upkeep.ts`). After five new messages a separate request shows
+  the model the notes and the person's messages of three weeks, and it names single changes with the messages that
+  show them. The program makes a change only when those messages are from two different days and later than the note
+  was last set. That is also why an undo or a
+  line the person wrote stays, and a merge of two lines must keep the person's own words. A note with a last day is dropped when
+  that day is over. Each change is kept with what it replaced and its reason, for Home to show and undo.
+  *History* holds each message and answer, and what the hub hands over: how the person's tasks ended and
+  what their sessions said they were working on. It is stored as written, without a model, and searched by
+  words and days in SQLite's full-text index. How machines and tasks stand now is never remembered. It is
+  read from the hub each time.
+  Clearing the conversation empties the history and the list of changes, and leaves notes and routines. Turning the agent off clears all. See
   [what the model receives](safety.md#what-you-trust-and-what-is-not-protected).
 
 It uses Cloudflare's Agents SDK and the Pi harness inside it, whose interface is still marked experimental. Both are
@@ -1159,6 +1198,22 @@ whatever happened, says once when the program is missing or too old, and only th
 session" is turned into the code that wakes Claude Code. A background hook ends with its session by watching
 the first process above it that is not a shell, since the shell that ran its line may stay between the two.
 
+### Claude Code permission questions
+
+For a listed or reachable session, `PermissionRequest` waits 20 seconds before
+posting to `/hook/permission`. The machine setting `askInSlack` defaults to true.
+Each invocation has a fresh random id. Subsequent waits carry only that id and
+the session identity. A wait lasts up to 50 seconds. Without renewal the
+workspace alarm closes the question after 85 seconds.
+
+The hub sends the signed-in person a DM outside the task and conversation
+streams. It matches the first press against the person, DM channel, message
+timestamp and question id. The hook checks participation and the switch again
+before writing a decision, then reports the outcome. A signal can end the
+wait without a decision. An older hub or host leaves the terminal in charge.
+Sessions can also use `call_person` with `agent` and a short `text` for
+questions only someone at the computer can answer. That DM has no buttons.
+
 ## Standards
 
 | Concern | Adopted | Hypha's own |
@@ -1175,11 +1230,7 @@ the first process above it that is not a shell, since the shell that ran its lin
 
 ## Considered, and not in version 1
 
-**Cloud fallback is a prototype.** A machine that starts on demand when none of yours is available
-has been tried separately. Released hubs do not start such a machine. A connected [cloud agent](#cloud-agents)
-like Grok Bot is a separate destination you can already address by name.
-
-Other ideas outside this version include the following.
+Ideas outside this version include the following.
 
 - An A2A endpoint, CloudEvents as the log format, MCP events for push, a public agent registry.
 - A second human surface, such as Linear or a board with actions.

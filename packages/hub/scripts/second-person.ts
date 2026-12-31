@@ -144,7 +144,7 @@ await check(
       why.includes("other people's work only on a key its owner has lent") && why.includes(PROJECT),
       `the reason reads: ${short(why)}`,
     );
-    expect(said(k).includes("other people's work only on a key"), "the reason is not in the thread");
+    await until("the reason in the thread", () => said(k).includes("other people's work only on a key"));
     return `shown: ${short(why)}`;
   },
 );
@@ -232,7 +232,7 @@ await check(
         why.includes(`<@${who}> is a guest in this workspace, and \`${HOST}\` is not offered to guests`),
         `the reason reads: ${short(why)}`,
       );
-      expect(said(k).includes("is a guest in this workspace"), "the reason is not in the thread");
+      await until("the reason in the thread", () => said(k).includes("is a guest in this workspace"));
     }
     await cmd(A, ch, `offer ${HOST} guests`);
     const k = await asked(GUEST, ch);
@@ -378,7 +378,7 @@ await check(
     await event({ type: "app_home_opened", user: A, tab: "home", channel: `D${A.slice(1)}` });
     await sessionHere();
     const row = await until("the session on A's Home", () =>
-      homeOf(A).find((x) => String(x.text?.text).includes(`*${SESSION}* · ${PROJECT}\nThe sign-in page`)),
+      homeOf(A).find((x) => String(x.text?.text).startsWith(`*The sign-in page*\n${PROJECT}\n\`${SESSION}\``)),
     );
     const answer = await fill(A, row.accessory, "Is it <done>?");
     expect(answer?.response_action === "update", `the form was answered ${JSON.stringify(answer)}`);

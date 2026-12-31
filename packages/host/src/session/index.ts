@@ -7,11 +7,12 @@
 //   wake      in the background while the session works or waits: show what arrives
 //   rearm     when showing the words ended the waiter, start another at the next tool call
 //   news      on a tool result, show work that changed during this turn
+//   permission    while Claude Code waits for a person at the terminal
 //   keep      after the claim tool, in the background: keep the task while the session lives
 //   end       the session ends: say so
 //   skill     after the harness loaded a skill: when it is Hypha's, give the session what to do in Hypha
 // and a person, or a command the plugin gives them, calls:
-//   join [--every] [reachable|listed|off]  choose for this project or set the machine default
+//   join [--every] [reachable|listed|off]  choose for this project or set the host default
 //   status [session id] [hub address]   say why a session here is or is not in Hypha
 //   guide [tools]                       print what a session is told of Hypha, which the plugin's skill asks for
 //   headers [project folder]            the sign-in for the harness's connection to the hub's tools
@@ -21,10 +22,13 @@
 // Nothing here may stop or fail a session: a hook that cannot do its work says so in one line or says
 // nothing, and ends with 0. (The one other code is the waiter's, when it has woken an idle session: see WOKE.)
 // And it does nothing at all inside a task a host is running: there the host speaks for the session.
+import { watch as watchFiles } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { resolve } from "node:path";
 import { hostname } from "node:os";
 import {
   CORE_AGENT,
+  MAX_WAIT_MS,
   GIVEN_NAME,
   PROTOCOL_VERSION,
   REFUSED,
@@ -38,12 +42,13 @@ import {
 import { EVENTS, SESSION_DRIVERS, WOKE, type Event, type Input, type SessionDriver } from "../drivers/session";
 import { begin, take, standing as updates } from "../auto";
 import { lineFor } from "../claude-plugin";
+import { bell, type Bell } from "../bell";
 import { behind, releaseOf } from "../hub";
 import { clearOld } from "../update";
 import { BUILT, VERSION } from "../version";
 import { exists, program, sessionProcess, session as alive } from "./alive";
 import * as place from "./place";
-import { load } from "../config";
+import { home, load } from "../config";
 
 /** What the command is run with. A test gives its own. */
 export interface Io {
@@ -120,7 +125,7 @@ function refused(a: Answer, what: string, d: SessionDriver): string {
   const words = a.text.replace(/\s+/g, " ").trim().slice(0, 400) || `HTTP ${a.status}`;
   const advice =
     a.status === 401
-      ? ` The person signs this machine in again with ${d.words.link}.`
+      ? ` The person signs this host in again with ${d.words.link}.`
       : a.status === 403
         ? " Another name can be set with HYPHA_AGENT."
         : "";
@@ -157,6 +162,10 @@ function standing(
     : s;
 }
 
+/** What the session says of itself now goes before what was noted of it: a run can be opened by a person later. */
+const nobody = (input: Pick<Input, "headless">, before: place.Entry | null) =>
+  typeof input.headless === "boolean" ? input.headless : !!before?.headless;
+
 function chosen(
   project: string,
   input: Pick<Input, "session" | "headless">,
@@ -169,8 +178,7 @@ function chosen(
   if (env.HYPHA_MODE)
     return { project, lead, mode: place.isMode(env.HYPHA_MODE) ? env.HYPHA_MODE : "off", source: "HYPHA_MODE" };
   if (!choice && mode !== "off") {
-    if (input.headless === true || before?.headless)
-      return { project, lead, mode: "off", source: "unattended run without a project choice" };
+    if (nobody(input, before)) return { project, lead, mode: "off", source: "unattended run without a project choice" };
     // A detached waiter has no rollout. Only a positive identification in a
     // previous hook can stand in for it. An explicit opt-in proves nothing.
     if (
@@ -187,7 +195,7 @@ function chosen(
   }
   if (mode !== "off" && lead !== null)
     return { project, lead, mode: "listed", source: lead ? `launched by ${lead}` : "worker whose launcher is unknown" };
-  return { project, lead, mode, source: choice ? "project choice" : "machine default", fromDefault: !choice };
+  return { project, lead, mode, source: choice ? "project choice" : "host default", fromDefault: !choice };
 }
 
 /**
@@ -230,7 +238,7 @@ async function enter(
   if (isRefusal(a)) return { say: refused(a, "list this session", d) };
   if (!a.given)
     return {
-      say: "Hypha did not say what this session is called, so it is not listed: the hub is older than the hypha-host on this machine. Tell the person once to update the hub.",
+      say: "Hypha did not say what this session is called, so it is not listed: the hub is older than the hypha-host on this computer. Tell the person once to update the hub.",
     };
   const as = place.listedAs(at, s.project, s.mode);
   const entry = {
@@ -475,7 +483,7 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
       // What is not settled yet is worked out again: only an origin that was known before is kept.
       ...(lead !== null && { lead }),
       ...(s.provisional && { provisional: true as const }),
-      ...((input.headless === true || before?.headless) && { headless: true as const }),
+      ...(nobody(input, before) && { headless: true as const }),
     };
     place.record(k, off);
     return off;
@@ -485,7 +493,7 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
     // No record: the hook of the next prompt looks again, and lists the session once the machine is signed in.
     if (!quiet)
       say(
-        `This project takes part in Hypha, but this machine is not signed in. Tell the person to sign it in with ${d.words.link}.`,
+        `This project takes part in Hypha, but this host is not signed in. Tell the person to sign it in with ${d.words.link}.`,
       );
     return null;
   }
@@ -507,7 +515,7 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
         ? `\nTell your person once in one line: Sessions here now take part in Hypha. Your agents can see them. Others can see them only if the project is attached to a Slack channel they belong to. Use hypha-host session join off for this project or hypha-host session join --every off for all projects without a choice.`
         : "") +
       (differs && differs !== at.hub
-        ? ` Tell the person once: the plugin's Hub address is ${differs}, but this machine is signed in to ${at.hub}, so Hypha's tools are not signed in here. Set the plugin's Hub address to ${at.hub}, or sign in to the other hub with ${d.words.link}.`
+        ? ` Tell the person once: the plugin's Hub address is ${differs}, but this host is signed in to ${at.hub}, so Hypha's tools are not signed in here. Set the plugin's Hub address to ${at.hub}, or sign in to the other hub with ${d.words.link}.`
         : "") +
       (news ? "\n\n" + news.text : ""),
   );
@@ -759,11 +767,19 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
     if (nudged) next = Date.now() + 120_000;
   };
   const look = setInterval(() => void check().catch(() => {}), 2000);
+  let line: Bell | undefined, of: string | undefined;
   try {
     for (let s = now(); s && Date.now() < end && mine.mine() && there(); s = now()) {
       asked = s.agent;
       stop = new AbortController();
-      const a = await ask(s.at, d.name, "inbox", { agent: asked, session: k, wait: "25" }, 35_000, stop.signal);
+      // One for each name and sign-in, which can both change while this waits.
+      if (of !== (of = JSON.stringify([s.at.hub, s.at.token, asked]))) {
+        line?.close();
+        line = bell(s.at.hub, s.at.token, asked);
+      }
+      const rings = await line!.on(),
+        wait = rings ? "0" : "25";
+      const a = await ask(s.at, d.name, "inbox", { agent: asked, session: k, wait }, 35_000, stop.signal);
       if (!mine.mine() || !there()) return 0;
       // The session has gone, another waiter is its waiter now, or it goes by another name: what arrived is
       // left unread, for whoever is there.
@@ -774,11 +790,13 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
       // Refused: asking again changes nothing, and the next prompt says why.
       if (isRefusal(a)) return 0;
       if (batch(a) && Date.now() < end && (await deliver(d, input, io, k, s.at, asked, a, current))) return WOKE;
-      await Bun.sleep(2000);
+      if (rings && a?.status === 204) await line!.rung(stop.signal);
+      else await Bun.sleep(2000);
     }
     return 0;
   } finally {
     clearInterval(look);
+    line?.close();
     mine.leave();
   }
 }
@@ -866,16 +884,14 @@ function join(d: SessionDriver | undefined, args: string[], io: Io): number {
     }
     place.choose(every ? null : p.name, want);
     io.out(
-      `Hypha for ${every ? "projects without a choice on this machine" : p.name}: ${want}. Applies to sessions started from now on, in every harness.\n`,
+      `Hypha for ${every ? "projects without a choice on this host" : p.name}: ${want}. Applies to sessions started from now on, in every harness.\n`,
     );
   } else {
-    io.out(
-      `Hypha for ${p.name}: ${place.chosen(p.name) ?? "machine default"}\nMachine default: ${place.defaultMode()}\n`,
-    );
+    io.out(`Hypha for ${p.name}: ${place.chosen(p.name) ?? "host default"}\nHost default: ${place.defaultMode()}\n`);
   }
   if (!place.signIn())
     io.out(
-      `This machine is not signed in to Hypha yet: sign it in with ${d?.words.link ?? "hypha-host link <hub address>"}.\n`,
+      `This host is not signed in to Hypha yet: sign it in with ${d?.words.link ?? "hypha-host link <hub address>"}.\n`,
     );
   return 0;
 }
@@ -909,8 +925,8 @@ async function status(d: SessionDriver, args: string[], io: Io): Promise<number>
       signal: AbortSignal.timeout(6000),
     }).catch(() => null);
   if (!at) {
-    say(`Hub: none, because this machine is not signed in. Sign it in with ${d.words.link}.`);
-    say("Sign-in: none on this machine.");
+    say(`Hub: none, because this host is not signed in. Sign it in with ${d.words.link}.`);
+    say("Sign-in: none on this host.");
   } else {
     const health = await get("/health");
     if (!health) say(`Hub: ${at.hub} (does not answer: check the address and the network)`);
@@ -939,8 +955,8 @@ async function status(d: SessionDriver, args: string[], io: Io): Promise<number>
       !setting
         ? "Connector: the plugin's Hub address was not given here, so it could not be compared with the sign-in's."
         : at && setting !== at.hub
-          ? `Connector: the plugin's Hub address is ${setting}, which is not the hub this machine is signed in to, so Hypha's tools are not given the sign-in. Set the plugin's Hub address to ${at.hub}, or sign in to the other hub.`
-          : `Connector: the plugin's Hub address is ${setting}${at ? ", the hub this machine is signed in to" : ""}`,
+          ? `Connector: the plugin's Hub address is ${setting}, which is not the hub this host is signed in to, so Hypha's tools are not given the sign-in. Set the plugin's Hub address to ${at.hub}, or sign in to the other hub.`
+          : `Connector: the plugin's Hub address is ${setting}${at ? ", the hub this host is signed in to" : ""}`,
     );
   else
     say(
@@ -1057,7 +1073,7 @@ function guideChanged(d: SessionDriver, input: Input): { text: string; told: () 
 
 const USAGE = `hypha-host session <what> --harness <${Object.keys(SESSION_DRIVERS).join("|")}>
 
-  join [--every] [reachable|listed|off]  choose for this project or set the machine default in Hypha
+  join [--every] [reachable|listed|off]  choose for this project or set the host default in Hypha
   status [session id] [hub address]   say why a session here is or is not in Hypha
   guide [tools]                       print what a session is told of Hypha, which the plugin's skill asks for
   hooks                               print the harness's hooks file, as its plugin ships it
@@ -1083,6 +1099,83 @@ async function whose(d: SessionDriver, io: Io, session = "", what?: Event): Prom
     asks = !what || what === "declare" || what === "context" || what === "skill";
   const shared = known || (asks ? await d.shared(7000) : "unknown");
   return { ...io, ...place.trusted(io.env, shared), ...(task && shared === true && { aside: task }) };
+}
+
+/** A permission hook stays beside the terminal question. Only the original sign-in, session and
+ * switch can receive the answer. A press is not reported as delivered until stdout accepted it. */
+async function permission(d: SessionDriver, input: Input, io: Io) {
+  const q = input.permission;
+  if (!q || load().askInSlack !== true) return;
+  const { k, entry, at, holds } = listed(d, input, io);
+  if (!holds || !entry || entry.off || !at) return;
+  const start = performance.now(),
+    limit = q.automatic ? 115_000 : 590_000;
+  const parent = process.ppid;
+  const current = () => {
+    const now = listed(d, input, io);
+    return (
+      now.holds &&
+      now.entry &&
+      !now.entry.off &&
+      now.entry.agent === entry.agent &&
+      now.entry.as === entry.as &&
+      load().askInSlack === true &&
+      performance.now() - start < limit
+    );
+  };
+  const stop = new AbortController();
+  // Saving the switch replaces host.json. Watch its folder, even if it was still using defaults.
+  const changes = watchFiles(home(), (_event, file) => {
+    if (file && file !== "host.json") return;
+    try {
+      if (load().askInSlack === true) return;
+    } catch {
+      /* an unreadable setting cannot permit a decision */
+    }
+    stop.abort();
+  });
+  changes.on("error", () => stop.abort());
+  const cancel = () => stop.abort("computer");
+  const signals = ["SIGTERM", "SIGINT", "SIGHUP", "SIGPIPE"] as const;
+  for (const sig of signals) process.on(sig, cancel);
+  const id = crypto.randomUUID(),
+    fields = { agent: entry.agent, session: k, id };
+  let sent = false,
+    end = "gone";
+  try {
+    await delay(20_000, undefined, { signal: stop.signal });
+    if (!current() || !exists(parent)) return;
+    const question = JSON.stringify({ ...q, project: entry.project, machine: load().name, lead: entry.lead });
+    let first = true;
+    while (!stop.signal.aborted && current()) {
+      sent = true;
+      const r = await ask(
+        at,
+        d.name,
+        "permission",
+        { ...fields, ...(first && { question }) },
+        Math.min(MAX_WAIT_MS + 20_000, Math.floor(limit - (performance.now() - start))),
+        stop.signal,
+      );
+      first = false;
+      if (!r || r.status !== 200 || stop.signal.aborted || !current() || !exists(parent)) return;
+      if (r.text === id + " wait") continue;
+      if (q.tool === "AskUserQuestion" || q.tool === "ExitPlanMode") return;
+      const behavior = r.text === id + " allow" ? "allow" : r.text === id + " deny" ? "deny" : null;
+      if (!behavior) return;
+      const decision = behavior === "allow" ? { behavior } : { behavior, message: "Denied in Slack." };
+      io.out(JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }) + "\n");
+      end = behavior;
+      return;
+    }
+  } finally {
+    changes.close();
+    if (sent) {
+      if (stop.signal.reason === "computer" && end === "gone" && current()) end = "computer";
+      await ask(at, d.name, "permission", { ...fields, end }, 1500);
+    }
+    for (const sig of signals) process.off(sig, cancel);
+  }
 }
 
 /** Run it. Returns the code to end with. */
@@ -1130,6 +1223,7 @@ export async function session(argv: string[], io: Io): Promise<number> {
     io = await whose(d, io, input.session, what as Event);
     if (io.env.HYPHA_TASK_ID) return 0;
     if (what === "skill") return (skill(d, input, io), 0);
+    if (what === "permission" && input.session) return (await permission(d, input, io), 0);
     if (!input.session || input.helper) return 0;
     if (what === "declare") await declare(d, input, io);
     else if (what === "context") await context(d, input, io);

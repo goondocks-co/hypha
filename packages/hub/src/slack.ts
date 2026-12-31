@@ -2,10 +2,12 @@
 //  out: what happened to a task is shown in its thread, from the event log, in order, each event once;
 //  in:  what a person says to Hypha (a mention, a reply in a task's thread, a command, a button) becomes a
 //       call on the core. Agents never read Slack; they get inbox items.
+import { createHash } from "node:crypto";
 import { hex, isTerminal, nameOf, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
 import { cut, richText, escape, typed, when } from "./slack-text";
+import * as bots from "./bots";
 import * as changes from "./changes";
 import { asking, begin, byName } from "./forms";
 import * as handoffs from "./handoffs";
@@ -84,7 +86,7 @@ const STATE_WORDS: Record<Task["state"], string> = {
 };
 
 /** What a task's state is called. One held back for other tasks says which: nobody has been offered it yet. */
-const stateWords = (c: Ctx, t: Task) =>
+export const stateWords = (c: Ctx, t: Task) =>
   t.stopBy !== null && !isTerminal(t.state)
     ? "stopping"
     : t.waiting && t.state === "submitted"
@@ -100,7 +102,19 @@ const runs = (a: people.Agent): string => {
 
 const preview = (c: Ctx, t: Task, length: number) => escape(handoffs.about(c, t).slice(0, length));
 
-const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
+/** Something said on Home, with a page in the browser beside it. */
+const page = (text: string, label: string, url: string) => ({
+  type: "section",
+  text: { type: "mrkdwn", text },
+  accessory: { type: "button", text: { type: "plain_text", text: label }, action_id: "open", url },
+});
+/** A host's settings are on its own page, which only that computer can open: Home leads there, and can't show them itself. */
+const SETTINGS = page(
+  "*Settings.* Each host keeps its own: projects, harnesses, secrets, updates, and setting up a cloud host. This opens the settings of the computer you are on.",
+  "Open settings",
+  pipeline.HOST_PAGE,
+);
+export const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
   type: "button",
   text: { type: "plain_text", text: label },
   action_id,
@@ -357,6 +371,40 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
   }
 }
 
+/** `exact`: words that someone decides on or decided with, to be shown to the letter. */
+type Told = { at: number; lead: string; body: string; exact?: true };
+/** What happened to a task, for its page on the hub: each line as in the thread, and apart from it what was said. */
+export function told(c: Ctx, t: Task): Told[] {
+  const marks = (s: string) => s.replace(/(^|\s)\*(T-\d+)\*/g, "$1**$2**");
+  return tasks.events(c, t.id).flatMap((e) => {
+    const d = e.data as Record<string, any>,
+      by = who(c, e.actor),
+      at = e.at;
+    if (e.type === "created") return [{ at, lead: `Opened by ${by}.`, body: "" }];
+    if (e.type === "answered") return [{ at, lead: `${by} answered:`, body: String(d.text), exact: true }];
+    if (e.type === "asked")
+      return [
+        { at, lead: `${by} ${d.approval ? "needs a yes or no" : "asks"}:`, body: String(d.question), exact: true },
+      ];
+    const shown = line(c, e, t);
+    if (!shown) return [];
+    // What an agent wrote stands in blocks of its own under a line that says who did. A result has its own place.
+    // A message in Slack holds only so much of it, so the words come from what was recorded.
+    const lead = String((shown.blocks?.[0] as any)?.text?.text ?? shown.text),
+      body = e.type === "post" || e.type === "message" ? String(d.text) : "";
+    const ended = isTerminal(e.type as Task["state"]);
+    return [
+      {
+        at,
+        lead: marks(
+          ended ? lead.replace(/^<@\w+>\s*/, "").replace(/:$/, ".") : body || shown.blocks ? lead : shown.text,
+        ),
+        body,
+      },
+    ];
+  });
+}
+
 /** Where a new thread of work shows: the channel it was opened in, else a direct message to whoever it is for. */
 function home(c: Ctx, root: Task): string | null {
   if (root.createdBy.startsWith("person:")) return root.createdBy.slice(7);
@@ -572,7 +620,20 @@ async function findPost(
   }
 }
 
-async function post(
+/** Where a direct message that was sent stands, also when Slack's answer to it was lost. Null: it is not there, or Hypha
+ * cannot look. Throws when Slack does not answer now. */
+export async function whereSent(c: Ctx, send: Send, id: string, person: string) {
+  const row = first(c, "SELECT * FROM slack_posts WHERE id = ?", id);
+  if (!row) return null;
+  if (row.ts) return { ts: row.ts as string, channel: row.channel as string };
+  const channel = first(c, "SELECT channel FROM slack_dms WHERE person = ?", person)?.channel as string | undefined;
+  const ts = channel && (await findPost(send, channel, undefined, row.delivery as string, row.at as number));
+  if (!channel || !ts) return null;
+  c.sql.exec("UPDATE slack_posts SET ts = ?, channel = ? WHERE id = ?", ts, channel, id);
+  return { ts, channel };
+}
+
+export async function post(
   c: Ctx,
   send: Send,
   id: string,
@@ -621,6 +682,17 @@ export async function answer(c: Ctx, send: Send, id: string, channel: string, th
     if (!GONE.test(String(e))) throw e;
     console.error("own agent", String(e)); // the person or their messages are not there any more
   });
+}
+
+/** Tell a person that Claude Code's sign-in on their cloud machine ends, or has. */
+export async function signInEnds(c: Ctx, send: Send, person: string, host: string, day: string, left: number) {
+  const on = new Date(day).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "long" });
+  const text = `${
+    left > 0
+      ? `Claude Code's sign-in on your cloud host \`${host}\` ends on ${on}, in ${left} day${left === 1 ? "" : "s"}.`
+      : `Claude Code's sign-in on your cloud host \`${host}\` has ended, and work there fails until it has a new one.`
+  } To give it one, open *Cloud host* in the settings of the computer you set it up from, or run \`hypha-host cloud signin claude\` there.`;
+  await post(c, send, `ends:${host}:${day}:${left}`, { channel: person, text }, { ends: host });
 }
 
 function rememberDM(c: Ctx, person: string, channel: string): void {
@@ -836,6 +908,18 @@ export const stale = (c: Ctx, person: string): void => {
   c.sql.exec("UPDATE slack_home SET stale = 1, generation = generation + 1 WHERE person = ?", person);
 };
 
+const roster = (c: Ctx, person: string): string =>
+  createHash("sha256").update(people.shown(c, person)).digest("base64url");
+
+/**
+ * An agent of this person's said that it is here. That alone changes nothing on their Home, and hosts say it every
+ * minute. What does is anything else in the list: what an agent says, one that went silent, one that left.
+ */
+export const heard = (c: Ctx, person: string): void => {
+  const home = first(c, "SELECT roster FROM slack_home WHERE person = ?", person);
+  if (home && home.roster !== roster(c, person)) stale(c, person);
+};
+
 const owner = (c: Ctx, a: string | null | undefined): string | null =>
   !a || a === "hub"
     ? null
@@ -859,7 +943,25 @@ const partOf = (names: Set<string>) => (a: people.Agent) => {
   return a.kind === "lead" && !!host && names.has(host);
 };
 
+/** Where Slack reaches this hub, which is where a browser does: kept so that Home can lead to the hub's own page. */
+export function reachedAt(c: Ctx, address: string): void {
+  if (first(c, "SELECT v FROM meta WHERE k='address'")?.v !== address)
+    c.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES('address',?)", address);
+}
 const HOME_LIST = 15;
+const PER_PAGE = 3;
+const LISTS = { routine: "routines", note: "memories", bot: "bots" };
+/** Which of a list a Home shows, and the buttons to the rest. */
+function pageOf(count: number, asked: number, of: keyof typeof LISTS) {
+  const start = Math.min(asked, Math.max(0, Math.ceil(count / PER_PAGE) - 1)) * PER_PAGE,
+    end = Math.min(start + PER_PAGE, count);
+  const turning = [
+    ...(start ? [press(`Previous ${LISTS[of]}`, `${of}-back`, String(start / PER_PAGE - 1))] : []),
+    ...(end < count ? [press(`Next ${LISTS[of]}`, `${of}-next`, String(end / PER_PAGE))] : []),
+  ];
+  return { start, end, turning };
+}
+
 const listed = (lines: string[], none: string) =>
   lines.length
     ? `${lines.slice(0, HOME_LIST).join("\n")}${lines.length > HOME_LIST ? `\nand ${lines.length - HOME_LIST} more` : ""}`
@@ -907,37 +1009,10 @@ export function homeView(
         pipeline.sees(c, person, t),
     )
     .sort((a, b) => asking(c, a.id).id - asking(c, b.id).id);
-  const blocks: Record<string, any>[] = [begin(), header("Waiting on you")];
+  const address = pipeline.hubAddress(c);
+  const blocks: Record<string, any>[] = [begin("", address), header("Waiting on you")];
   if (!waiting.length) blocks.push(section("_Nothing is waiting on you._"));
-  for (const t of waiting.slice(0, HOME_LIST)) {
-    if (t.checkpoint)
-      blocks.push(...richText([`${t.id} · ${STATE_WORDS[t.state]}`, (t.question ?? "").slice(0, 1500)]));
-    else
-      blocks.push(
-        section(`*${t.id}* · ${STATE_WORDS[t.state]}\n>${(t.question ?? "").slice(0, 1500).replace(/\n/g, "\n>")}`),
-      );
-    const { id, choices } = asking(c, t.id),
-      about = `${t.id} ${id}`;
-    blocks.push(
-      t.state === "auth-required"
-        ? {
-            type: "actions",
-            elements: [press("Approve", "approve", about, "primary"), press("Decline", "decline", about, "danger")],
-          }
-        : {
-            type: "actions",
-            elements: [
-              ...choose(about, choices).elements,
-              press(choices.length ? "Answer in words" : "Answer", "answer", about),
-            ],
-          },
-    );
-    blocks.push({
-      type: "context",
-      elements: [{ type: "mrkdwn", text: [opens(t), where(t)].filter(Boolean).join(" · ") }],
-    });
-  }
-  if (waiting.length > HOME_LIST) blocks.push(section(`and ${waiting.length - HOME_LIST} more`));
+  let afterWaiting = blocks.length;
 
   const work = open.filter(
     (t) =>
@@ -967,9 +1042,10 @@ export function homeView(
     if (release && older(newest, release)) newest = release;
   }
   if (newest !== RELEASE) {
+    afterWaiting++;
     blocks.unshift(
       section(
-        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${newest}\`. Check the hub’s /updates page. For a manual update, run \`hypha-host update\`, then \`hypha-host hub update\`.`,
+        `This hub runs Hypha \`${RELEASE}\`, and a host runs \`${newest}\`. Settings on the hub says why. For a manual update, run \`hypha-host update\`, then \`hypha-host hub update\`.`,
       ),
     );
   }
@@ -985,11 +1061,9 @@ export function homeView(
       a.workers && `${a.workers} worker${a.workers === 1 ? "" : "s"}`,
       a.work && a.said && `said ${when(a.said)}`,
       a.handoff?.text.startsWith("H-") && escape(a.handoff.text),
-    ].filter(Boolean);
+    ];
     blocks.push({
-      ...section(
-        `*${a.name}*${a.project ? ` · ${escape(a.project)}` : ""}\n${a.work ? escape(a.work) : "_Has not said what it is doing yet._"}\n${facts.join(" · ")}`,
-      ),
+      ...section(leads.inSlack(a, facts)),
       ...(agent &&
         conversations.reachable(agent) && {
           accessory: press("Message", "write", directory.address(c, agent.name)!),
@@ -1005,10 +1079,10 @@ export function homeView(
   if (more.length) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: `and ${more.join(", ")}` }] });
 
   const part = partOf(names),
-    machines = agents.filter((a) => !["session", "worker", "standing"].includes(a.kind) && !part(a));
+    machines = agents.filter((a) => !["session", "worker", "standing", "cloud"].includes(a.kind) && !part(a));
   blocks.push(
     { type: "divider" },
-    header("Your machines"),
+    header("Your hosts"),
     ...machines.slice(0, HOME_LIST).map((a) => {
       const answers = directory.answers(c, a);
       return {
@@ -1020,9 +1094,59 @@ export function homeView(
     }),
     ...(machines.length
       ? []
-      : [section("_None yet. A machine appears here once `hypha-host` runs on it with one of your sign-ins._")]),
+      : [
+          section(
+            "_None yet. A host is a computer or virtual machine that takes work for you. It appears here once `hypha-host` runs on it with one of your sign-ins._",
+          ),
+        ]),
     ...(machines.length > HOME_LIST ? [section(`and ${machines.length - HOME_LIST} more`)] : []),
+    ...(machines.length ? [SETTINGS] : []),
   );
+
+  const theirs = bots.list(c, person),
+    turned = Number(first(c, "SELECT bot_page FROM slack_home WHERE person = ?", person)?.bot_page ?? 0),
+    shownBots = pageOf(theirs.length, turned, "bot");
+  blocks.push(
+    { type: "divider" },
+    header("Your bots"),
+    section(
+      theirs.length
+        ? "Ask one for work with `@Hypha its-name: …`, or let a session hand it some."
+        : "_None yet._ A bot runs at its maker's, like Grok Bot or Meta Muse, and takes work from Hypha.",
+    ),
+  );
+  for (const b of theirs.slice(shownBots.start, shownBots.end)) {
+    const { ok, text, next } = bots.standing(c, b),
+      busy = bots.work(c, b),
+      { name } = b.agent;
+    blocks.push(
+      section(
+        `${bots.title(b)}\n${text}${busy.length ? `\nHas ${busy.slice(0, 5).join(", ")}${busy.length > 5 ? ` and ${busy.length - 5} more` : ""}` : ""}`,
+      ),
+      {
+        type: "actions",
+        elements: [
+          ...(next ? [press(next[0], next[1], name, "primary")] : []),
+          ...(b.agent.available && (ok || !next || next[0] !== "Continue") ? [press("Test", "bot-test", name)] : []),
+          press("Change", "bot-edit", name),
+          ...(busy.length
+            ? []
+            : [
+                {
+                  ...press("Remove", "bot-remove", name),
+                  ...sure(
+                    "Remove this bot?",
+                    `Hypha takes ${name} off the list and no longer calls it. In its own app, delete its Hypha routine, or it comes back.`,
+                    "Remove",
+                    "Keep it",
+                  ),
+                },
+              ]),
+        ],
+      },
+    );
+  }
+  blocks.push({ type: "actions", elements: [press("Add a bot", "bot-add", "new"), ...shownBots.turning] });
 
   if (c.own) {
     const isOn = own.on(c, person);
@@ -1031,8 +1155,8 @@ export function homeView(
       header("Talk with Hypha"),
       section(
         isOn
-          ? "*On.* Write to Hypha under *Messages*, in your own words. It tells you what is going on, has work started on your machines, and does things at the times you set."
-          : `*Off.* A message to Hypha opens a task. Turn this on, and it is answered: ask what is going on, have work started, or be told something every morning. A model on Cloudflare (\`${c.own.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said is kept until you clear it.`,
+          ? "*On.* Write to Hypha under *Messages*, in your own words. It tells you what is going on, has work started on your hosts, and does things at the times you set."
+          : `*Off.* Talk with Hypha needs Cloudflare’s Workers Paid plan. A message to Hypha opens a task. Turn this on, and it is answered: ask what is going on, have work started, or be told something every morning. A model on Cloudflare (\`${c.own.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said, and what became of your tasks, is kept until you clear it.`,
       ),
       {
         type: "actions",
@@ -1042,7 +1166,7 @@ export function homeView(
                 ...press("Clear what was said", "own-clear", "own"),
                 ...sure(
                   "Clear what was said?",
-                  "Hypha forgets your conversation. Your routines stay, and so do the messages in Slack.",
+                  "Hypha forgets your conversation and what it knows of past work. Its memory of how you want things and your routines stay, and so do the messages in Slack.",
                   "Clear it",
                   "Keep it",
                 ),
@@ -1051,7 +1175,7 @@ export function homeView(
                 ...press("Turn off", "own-off", "own"),
                 ...sure(
                   "Turn it off?",
-                  "Hypha forgets your conversation and your routines. Work that is under way goes on.",
+                  "Hypha forgets your conversation, its memory and your routines. Work that is under way goes on.",
                   "Turn it off",
                   "Leave it on",
                 ),
@@ -1060,6 +1184,85 @@ export function homeView(
           : [press("Turn on", "own-on", "own", "primary")],
       },
     );
+    if (isOn) {
+      if (address)
+        blocks.push(
+          page(
+            "The hub has all of this too: the whole talk with a search, what came of each run, and its memory.",
+            "Open in the hub",
+            `${address}/pipeline?view=talk`,
+          ),
+        );
+      const list = own.routines(c, person);
+      const pages = first(c, "SELECT routine_page, note_page FROM slack_home WHERE person = ?", person);
+      const { start, end, turning } = pageOf(list.length, Number(pages?.routine_page ?? 0), "routine");
+      blocks.push(
+        section(
+          !list.length
+            ? "A routine tells Hypha what to do and when, like checking your tasks every morning."
+            : list.length > PER_PAGE
+              ? `*Your routines* · ${start + 1}–${end} of ${list.length}`
+              : "*Your routines*",
+        ),
+      );
+      for (const r of list.slice(start, end)) {
+        const words = r.what.replace(/\s+/g, " ").trim();
+        const preview = words.length > 140 ? words.slice(0, 139).replace(/[\uD800-\uDBFF]$/, "") + "…" : words;
+        const last = r.runs?.[0];
+        blocks.push(
+          section(
+            `${r.title ? `*${escape(r.title)}*\n` : ""}${escape(preview)}\n${own.repeats(r)} · ${own.status(r, "Paused", when)}${last ? `\nLast run ${when(last.at)}: ${cut(escape(last.did.replace(/\s+/g, " ")), 140)}` : ""}`,
+          ),
+          {
+            type: "actions",
+            elements: [
+              press("Change", "routine-edit", r.id),
+              r.paused ? press("Resume", "routine-resume", r.id) : press("Pause", "routine-pause", r.id),
+              ...(!r.paused ? [press("Run now", "routine-run", r.id)] : []),
+              {
+                ...press("Remove", "routine-remove", r.id),
+                ...sure("Remove this routine?", cut(escape(preview), 300), "Remove", "Keep it"),
+              },
+            ],
+          },
+        );
+      }
+      blocks.push({
+        type: "actions",
+        elements: [press("Add routine", "routine-add", "new"), ...turning],
+      });
+      const notes = own.notes(c, person),
+        at = pageOf(notes.length, Number(pages?.note_page ?? 0), "note");
+      blocks.push(
+        section(
+          !notes.length
+            ? "*Memory* is what Hypha always keeps in mind for you, like how you want things done. It adds to it and keeps it up to date from what you write. You can tell it to remember something, or add it here."
+            : `*Memory*${notes.length > PER_PAGE ? ` · ${at.start + 1}–${at.end} of ${notes.length}` : ""}\nHypha keeps this up to date from what you write.`,
+        ),
+      );
+      for (const n of notes.slice(at.start, at.end))
+        blocks.push(section(`${escape(n.words)}\nSince ${when(n.at)}${n.until ? ` · Until ${escape(n.until)}` : ""}`), {
+          type: "actions",
+          elements: [
+            press("Change", "note-edit", n.id),
+            {
+              ...press("Remove", "note-remove", n.id),
+              ...sure("Remove this memory?", cut(escape(n.words), 300), "Remove", "Keep it"),
+            },
+          ],
+        });
+      blocks.push({ type: "actions", elements: [press("Add memory", "note-add", "new"), ...at.turning] });
+      const changes = own.changes(c, person);
+      if (changes.length) blocks.push(section("*Changed by Hypha lately*"));
+      for (const x of changes) {
+        const was = x.was.map((n) => `~${escape(n.words)}~`),
+          now = x.now ? [`${was.length ? "Now" : "New"}: ${escape(x.now.words)}`] : [];
+        blocks.push({
+          ...section([...was, ...now, `${escape(x.why)} · ${when(x.at)}`].join("\n")),
+          accessory: press("Undo", "note-undo", String(x.id)),
+        });
+      }
+    }
   }
 
   const ended = first(
@@ -1073,7 +1276,7 @@ export function homeView(
     const n = Number(JSON.parse(ended.data as string).count);
     blocks.push(
       section(
-        `:warning: <@${(ended.actor as string).replace(/^person:/, "")}>, an operator of this Hypha, took back ${n} sign-in${n === 1 ? "" : "s"} of yours ${when(ended.at as number)}. A machine that was signed in has to sign in again.`,
+        `:warning: <@${(ended.actor as string).replace(/^person:/, "")}>, an operator of this Hypha, took back ${n} sign-in${n === 1 ? "" : "s"} of yours ${when(ended.at as number)}. A host that was signed in has to sign in again.`,
       ),
     );
   }
@@ -1087,12 +1290,59 @@ export function homeView(
           ),
           accessory: press("Details", "signins", "home"),
         }
-      : section("_None. Start a sign-in on a machine, then approve its code with `/hypha link <code>`._"),
+      : section("_None. Start a sign-in on a host, then approve its code with `/hypha link <code>`._"),
   );
+  if (address && (!operators.length || operators.includes(person)))
+    blocks.push(
+      { type: "divider" },
+      header("This hub"),
+      page(
+        `It runs Hypha \`${RELEASE}\`. Settings there shows its updates, how it is set up and the Slack app's manifest, to those who run it.`,
+        "Hub settings",
+        `${address}/pipeline?view=settings`,
+      ),
+    );
   blocks.push({
     type: "context",
     elements: [{ type: "mrkdwn", text: `As of ${when(c.now())}. Opening this tab again brings it up to date.` }],
   });
+  const questions: Record<string, unknown>[] = [];
+  let shown = 0;
+  for (const t of waiting.slice(0, HOME_LIST)) {
+    const question: Record<string, unknown>[] = [];
+    if (t.checkpoint)
+      question.push(...richText([`${t.id} · ${STATE_WORDS[t.state]}`, (t.question ?? "").slice(0, 1500)]));
+    else
+      question.push(
+        section(`*${t.id}* · ${STATE_WORDS[t.state]}\n>${(t.question ?? "").slice(0, 1500).replace(/\n/g, "\n>")}`),
+      );
+    const { id, choices } = asking(c, t.id),
+      about = `${t.id} ${id}`;
+    question.push(
+      t.state === "auth-required"
+        ? {
+            type: "actions",
+            elements: [press("Approve", "approve", about, "primary"), press("Decline", "decline", about, "danger")],
+          }
+        : {
+            type: "actions",
+            elements: [
+              ...choose(about, choices).elements,
+              press(choices.length ? "Answer in words" : "Answer", "answer", about),
+            ],
+          },
+    );
+    question.push({
+      type: "context",
+      elements: [{ type: "mrkdwn", text: [opens(t), where(t)].filter(Boolean).join(" · ") }],
+    });
+    // Leave room for the number left out. Keep a question, its buttons and its context together.
+    if (blocks.length + questions.length + question.length + Number(shown + 1 < waiting.length) > 100) break;
+    questions.push(...question);
+    shown++;
+  }
+  if (shown < waiting.length) questions.push(section(`and ${waiting.length - shown} more`));
+  blocks.splice(afterWaiting, 0, ...questions);
   return { type: "home", blocks };
 }
 
@@ -1106,6 +1356,7 @@ async function homes(c: Ctx, send: Send, operators: string[], workspace: string)
       person,
     )!;
     let hold = 0;
+    const list = roster(c, person);
     try {
       await call(send, "views.publish", { user_id: person, view: homeView(c, person, operators, workspace) });
     } catch (err) {
@@ -1127,9 +1378,10 @@ async function homes(c: Ctx, send: Send, operators: string[], workspace: string)
     }
     c.sql.exec(
       `UPDATE slack_home SET stale = CASE WHEN generation = ? THEN 0 ELSE 1 END, attempts = 0,
-      retry_at = ?, failure_deadline = NULL, rate_limited_at = NULL WHERE person = ?`,
+      retry_at = ?, failure_deadline = NULL, rate_limited_at = NULL, roster = ? WHERE person = ?`,
       current.generation!,
       hold,
+      list,
       person,
     );
   }
@@ -1287,7 +1539,7 @@ type Press = {
   user?: { id?: string };
   actions?: { action_id?: string; value?: string }[];
   /** Where the button stands: a `message`, or a `view`, which is a person's Home. */
-  container?: { type?: string };
+  container?: { type?: string; channel_id?: string; message_ts?: string };
 };
 /** Whether someone may stop a task can depend on who is in its channel. */
 export async function beforeAction(c: Ctx, read: channels.Read, p: Press): Promise<void> {
@@ -1302,6 +1554,18 @@ export function onAction(c: Ctx, p: Press): boolean {
     user = p.user?.id;
   if (!user || !a?.value || !a.action_id) return false;
   handoffs.press(c, user, a.action_id, a.value, p.state);
+  const list = /^(routine|note|bot)-(?:back|next)$/.exec(a.action_id)?.[1];
+  if (list && (list === "bot" || own.on(c, user))) {
+    if (/^\d{1,8}$/.test(a.value))
+      c.sql.exec(`UPDATE slack_home SET ${list}_page = ? WHERE person = ?`, Number(a.value), user);
+    stale(c, user);
+    return false;
+  }
+  if (a.action_id === "bot-test" || a.action_id === "bot-remove") {
+    (a.action_id === "bot-test" ? bots.test : bots.remove)(c, user, a.value);
+    stale(c, user);
+    return false;
+  }
   if (a.action_id === "own-on" || a.action_id === "own-off") {
     if (c.own) own.turn(c, user, a.action_id === "own-on" ? "on" : "off");
     stale(c, user);
@@ -1324,9 +1588,9 @@ export function onAction(c: Ctx, p: Press): boolean {
 }
 
 const HELP = [
-  "`/hypha` who is here · `/hypha link <code>` sign a machine in as you · `/hypha unlink <label>` take a sign-in back (with no label: every sign-in of yours) · `/hypha forget <agent>` take an agent of yours off the list · `/hypha cancel T-n` stop a task · `/hypha go T-n` or `/hypha go C-n` let a paused thread continue",
+  "`/hypha` who is here · `/hypha link <code>` sign a host in as you · `/hypha unlink <label>` take a sign-in back (with no label: every sign-in of yours) · `/hypha forget <agent>` take an agent of yours off the list · `/hypha cancel T-n` stop a task · `/hypha go T-n` or `/hypha go C-n` let a paused thread continue",
   "`/hypha away [owner/name]` prepare handoffs · `/hypha back H-n` ask to finish or take work back",
-  "`/hypha pipeline` the page that shows what Hypha is doing · `/hypha pool` shared hosts · `/hypha usage` who used what · `/hypha price` the price list",
+  "`/hypha hub` the hub in your browser · `/hypha pool` shared hosts · `/hypha usage` who used what · `/hypha price` the price list",
   "In a channel: `/hypha here` what is attached · `/hypha project add|remove owner/name` · `/hypha offer|withdraw <host>` let the people here ask your host · `/hypha pool attach|detach <name>` let the people here use a pool",
 ].join("\n");
 
@@ -1441,7 +1705,7 @@ export function onCommand(
       return { text: `${now}\n${help(user, operators)}`, menu: now };
     }
     case "link":
-      return arg ? { text: "", link: arg } : { text: "Give the code the machine showed: `/hypha link ABCD-EFGH`" };
+      return arg ? { text: "", link: arg } : { text: "Give the code the host showed: `/hypha link ABCD-EFGH`" };
     case "unlink": {
       // Slack sends a member ID only when someone picks a person. A typed @name is not a sign-in label.
       if (arg.startsWith("@"))
@@ -1515,6 +1779,7 @@ export function onCommand(
       return { text: usage.report(c, user, channels.isChannel(channel) ? channel : null) };
     case "price":
       return { text: usage.priceCommand(c, user, rest, pools.mayPrice(c, user)) };
+    case "hub":
     case "pipeline":
       return { text: "", pipeline: true }; // the Worker knows the page's address
     default:

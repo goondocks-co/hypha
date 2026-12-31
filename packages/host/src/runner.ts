@@ -479,8 +479,8 @@ async function go(
     if (!!why === unpushedSaid || over || finished) return;
     unpushedSaid = !!why;
     const text = why
-      ? `This machine cannot push to ${s.project.name}'s remote with nobody present (git said: ${plain(why).slice(0, 240)}). The task runs all the same; what it commits stays on \`${s.host}\` until its owner puts that right, and until then no other machine can start from it.`
-      : `This machine could push after all: the task's branch is on ${s.project.name}'s remote now.`;
+      ? `This host cannot push to ${s.project.name}'s remote with nobody present (git said: ${plain(why).slice(0, 240)}). The task runs all the same; what it commits stays on \`${s.host}\` until its owner puts that right, and until then no other host can start from it.`
+      : `This host could push after all: the task's branch is on ${s.project.name}'s remote now.`;
     s.hub.call("post", { ...held, kind: "note", text }).then(
       (r) => r.ok || log(`could not say in the thread how the push stands: ${r.message}`),
       (e) => log(`could not say in the thread how the push stands: ${String(e).slice(0, 160)}`),
@@ -554,7 +554,7 @@ async function go(
       if (over || finished || away) return;
       away = true;
       log(
-        `the hub cannot be reached (${String(e).slice(0, 120)}): the work goes on here, and nothing leaves this machine once the lease can no longer be confirmed`,
+        `the hub cannot be reached (${String(e).slice(0, 120)}): the work goes on here, and nothing leaves this host once the lease can no longer be confirmed`,
       );
     } finally {
       renewing = false;
@@ -1436,7 +1436,7 @@ async function setUpLead(
   // for it there before opening one), or the owner has no sign-in here for the project's forge.
   const unpushable = s.cannotPush?.() ?? null,
     noPr = unpushable
-      ? `this machine cannot put your branch on the project's remote now (git said: ${plain(unpushable).slice(0, 200)})`
+      ? `this host cannot put your branch on the project's remote now (git said: ${plain(unpushable).slice(0, 200)})`
       : s.sandbox
         ? null
         : (s.noPullRequest?.() ?? null),

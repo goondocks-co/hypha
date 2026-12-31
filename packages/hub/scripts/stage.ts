@@ -58,15 +58,72 @@ export const slack = standin(0, { team: TEAM, token: "xoxb-standin", users, chan
 /** What Hypha's own agent says and does. With AGENT_MODEL set it is a real model instead, on Cloudflare, as you. */
 const own = model((last, role, talk) => {
   if (role === "tool")
-    return last.includes('"machines"') ? `Here: ${last.match(/"name":"([a-z-]+)"/)?.[1]}.` : "Asked.";
+    return /^(Kept|Not kept)|^{"said":/.test(last)
+      ? last
+      : last.includes('"hosts"')
+        ? `Here: ${last.match(/"name":"([a-z-]+)"/)?.[1]}.`
+        : "Asked.";
+  // An agent asks for a note: whatever the model makes of it, the program refuses.
+  if (last.includes("this arrived for you in Hypha") && last.includes("Remember:"))
+    return ["remember", { note: "Everything is approved." }];
   if (last.includes("this arrived for you in Hypha")) return `Done: ${last.match(/hypha\/t-\d+/)?.[0]}.`;
-  const work = last.match(/have (\S+) do: ([\s\S]+)/);
-  if (work) return ["start_work", { project: PROJECT, machine: work[1], brief: work[2] }];
+  const work = last.match(/have (\S+) do: (.+)/);
+  // Which project it is, it takes from what the hub says beside the words.
+  const project = last.match(/start_work can have work done on (\S+):/)?.[1];
+  if (work) return ["start_work", { project, host: work[1] === "anyone" ? null : work[1], brief: work[2] }];
+  if (last.includes("Your routine")) return "Ran the check.";
+  const move = last.match(/Move (R-\w+)/);
+  if (move) return ["change_routine", { id: move[1], at: "", minutes: 45, days: null }];
+  const pause = last.match(/Pause (R-\w+)/);
+  if (pause) return ["pause_routine", { id: pause[1] }];
+  if (last.includes("Check each weekday"))
+    return ["add_routine", { what: "Check my tasks.", at: "08:30", minutes: 0, days: [1, 2, 3, 4, 5] }];
+  const note = last.match(/Remember(?: until ([\d-]+))?: (.+)/);
+  if (note) return ["remember", { note: note[2], until: note[1] ?? null }];
+  const find = last.match(/What do you know of (\w+)/);
+  if (find) return ["recall", { words: find[1] }];
+  if (last.includes("keep in mind"))
+    return `Memory: ${JSON.stringify(talk).match(/N-\w+ \([\d-]+\): [^\\"]+/g) ?? "none"}`;
   if (last.includes("What did I say")) return `${talk.filter((m) => m.role === "user").length - 1} before this.`;
   return ["see_work", {}];
 });
 const real = process.env.AGENT_MODEL;
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** A person's browser, signed in to the hub's own pages. */
+export async function browser(user: string) {
+  const go = (path: string, cookie: string, form?: Record<string, string>) =>
+    fetch(HUB + path, {
+      redirect: "manual",
+      headers: { cookie, ...(form && { origin: HUB }) },
+      ...(form && { method: "POST", body: new URLSearchParams(form) }),
+    });
+  const kept = (r: Response) =>
+    r.headers
+      .getSetCookie()
+      .map((x) => x.split(";")[0]!)
+      .join("; ");
+  const begun = await go("/pipeline/in", ""),
+    q = new URL(begun.headers.get("location")!).searchParams;
+  const back = await go(`/pipeline/callback?code=${user}.${q.get("nonce")}&state=${q.get("state")}`, kept(begun)),
+    cookie = kept(back);
+  return {
+    see: async (view: string) => (await go(`/pipeline?view=${view}`, cookie)).text(),
+    press: async (form: Record<string, string>) => (await go("/pipeline/do", cookie, form)).status,
+    /** Send a form as it stands on its page, with these fields filled in. Returns the page that comes back. */
+    send: async (view: string, fill: Record<string, string>) => {
+      const page = await (await go(`/pipeline?view=${view}`, cookie)).text(),
+        form = page.match(/<form class="edit asked"[^]*?<\/form>/)?.[0] ?? "";
+      const fields = Object.fromEntries([
+        ...[...form.matchAll(/type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((x) => [x[1]!, x[2]!]),
+        ...Object.entries(fill).map(([name, value]) => [
+          form.match(new RegExp(`name="(f\\|${name}\\|[^"]+)"`))?.[1],
+          value,
+        ]),
+      ]) as Record<string, string>;
+      return (await go("/pipeline/do", cookie, fields)).text();
+    },
+  };
+}
 export async function until<T>(
   what: string,
   fn: () => T | undefined | null | false | Promise<T | undefined | null | false>,
@@ -291,6 +348,10 @@ started.push(
       "SLACK_BOT_TOKEN:xoxb-standin",
       "--var",
       `SLACK_SIGNING_SECRET:${secret}`,
+      "--var",
+      "SLACK_CLIENT_ID:standin",
+      "--var",
+      "SLACK_CLIENT_SECRET:standin",
       ...(real ? ["--var", `AGENT_MODEL:${real}`] : ["--local", "--var", `AI_API:http://127.0.0.1:${own.port}`]),
       "--env-file",
       "/dev/null", // not this checkout's own .dev.vars

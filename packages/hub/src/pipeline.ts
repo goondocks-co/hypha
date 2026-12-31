@@ -1,13 +1,12 @@
-// The pipeline shows what Hypha is doing on read-only pages.
+// The pipeline shows what Hypha is doing, and a person's own pages what their Hypha agent does for them (mine.ts).
 //
 // Hypha keeps no backlog. Its pipeline starts when someone opens a task and ends when the task has a result.
-// In between a task waits for a person, waits for a host, or is being worked on. The page shows that, and
-// nothing can be done from it: answering, approving and stopping happen in the task's thread, which each
-// card links to.
+// In between a task waits for a person, waits for a host, or is being worked on. The board shows that,
+// and leads to a page for each task, where it can be answered, approved and stopped as in its thread (task-page.ts).
 //
 // A person sees a task when it is theirs to see: they opened it, it runs on a host of theirs or a pool they
 // run, or it was opened in a channel that Slack says they are in. A browser gets to the page by signing in
-// with Slack; what that yields reads this page and does nothing else.
+// with Slack; what that yields does here what that person can do in Slack.
 import { harnessProduct, ICON, isTerminal, type Actor, type Task, type TerminalState } from "@hypha/protocol";
 import { esc, frame, header, menu, notice, STYLE } from "@hypha/ui";
 import * as agreements from "./agreements";
@@ -16,11 +15,14 @@ import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as handoffs from "./handoffs";
 import * as leads from "./leads";
+import * as mine from "./mine";
 import * as own from "./own";
+import * as parts from "./page-parts";
 import * as people from "./people";
 import * as pools from "./pools";
 import { RELEASE, older, said } from "./release";
 import * as routing from "./routing";
+import { elsewhere, recordInUse } from "./setup";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
 
@@ -171,6 +173,8 @@ export interface Board {
     projects: string[];
     harnesses: string[];
     browser: boolean;
+    /** Where its owner writes to the agent that answers for it. */
+    write?: string;
   }[];
 }
 
@@ -198,6 +202,10 @@ export const threadLink = (workspace: string) => (channel: string, ts: string) =
 export function board(c: Ctx, viewer: string, workspace: string): Board {
   const agents = directory.visible(c, viewer);
   const thread = threadLink(workspace);
+  const answering = (h: people.Agent) => {
+    const by = directory.answers(c, h);
+    return by?.available ? { write: directory.address(c, by.name)! } : {};
+  };
   const all = inView(c),
     byId = new Map(all.map((t) => [t.id, t]));
   const used = usage.sum(usage.used(c), (u) => u.taskId);
@@ -289,10 +297,11 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
     hosts: agents
       .filter((a) => a.kind === "host")
       .map((h) => ({
+        ...(h.owner === viewer && answering(h)),
         name: h.name,
         whose: pools.of(c, h.name) ? `pool ${pools.of(c, h.name)}` : people.nameOf(c, h.owner),
         release: said(h.card),
-        state: !h.here ? "away" : h.available ? "taking" : "paused",
+        state: !h.here ? (h.available && people.callable(h) ? "asleep" : "away") : h.available ? "taking" : "paused",
         projects: strings(h.card.projects),
         harnesses: strings(h.card.harnesses),
         browser: directory.browser(h),
@@ -302,7 +311,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
 
 // ---------- the page ----------
 
-const PAGE = `${STYLE}
+export const PAGE = `${STYLE}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:21px}
 .needs .count{background:#efc58a;color:#2a2233;border-color:transparent}
 article{margin:10px 0;padding:12px 14px;font-size:14px}
@@ -313,11 +322,10 @@ article p{font-size:13.5px;line-height:1.4}
 article summary,.log summary{color:var(--muted);font-size:13px;margin-top:6px}
 footer,.extra{border-top:1px solid var(--line);padding-top:9px;margin-top:9px}
 .more{display:block;text-align:center;padding:6px;font-size:14px}
-.leads .entry{grid-template-columns:1.25fr .85fr 1fr 1.8fr .7fr 1.15fr}
+.leads .entry{grid-template-columns:2.2fr .75fr 1.15fr .95fr .55fr 1fr}
 .agreements .entry{grid-template-columns:95px 1fr 1.2fr 2fr 1.7fr}
 .agreements .terms{white-space:pre-wrap}
 .agreements .party+.party,.agreements .terms+.terms{margin-top:8px}
-.leads .count{margin:3px 0 0}
 .host .entry{grid-template-columns:1.1fr 1fr 1.3fr 1fr 1.5fr}
 .history .entry{grid-template-columns:85px 95px 1fr 140px 55px}
 .pages{justify-content:space-between;margin-top:14px}
@@ -330,10 +338,10 @@ footer,.extra{border-top:1px solid var(--line);padding-top:9px;margin-top:9px}
 .filters{gap:2px}.filters a,.filters span{padding:9px 8px}
 }
 .pages{margin-bottom:12px}
+${mine.STYLE}
 @media(max-width:480px){
 nav{display:grid;grid-template-columns:1fr 1fr;overflow:visible}
 .leads .entry>div:nth-child(2){text-align:right}
-.leads .entry .unsaid{display:inline}
 .filters{display:grid;grid-template-columns:1fr 1fr}.filters b{margin-left:auto;white-space:nowrap}
 }
 `;
@@ -349,16 +357,26 @@ const HEADERS = {
   "content-security-policy":
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
+/** A page left open is loaded again as often as it asks for LIVE_S. Then only every REST_S: nobody may be looking, and each load wakes the hub. */
+const LIVE_S = 600,
+  REST_S = 300;
+/** When a browser loads this address again, and at which: it carries how long it has been left open. */
+function reload(url: URL, left: number, again: number): string {
+  if (!again) return "";
+  const s = left < LIVE_S ? again : Math.max(again, REST_S),
+    to = new URLSearchParams(url.searchParams);
+  to.set("left", String(left + s));
+  return `${s};url=${url.pathname}?${to}`;
+}
 /** A whole document around a page's body. */
-export const doc = (title: string, body: string, refresh = false): string =>
-  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="30">' : ""}<title>${esc(title)}</title>${ICON}<style>${refresh ? PAGE : STYLE}</style>${body}`;
-const html = (title: string, body: string, status = 200, more: [string, string][] = [], refresh = false): Response => {
+export const doc = (title: string, body: string, again = "", style = STYLE): string =>
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${again ? `<meta http-equiv="refresh" content="${esc(again)}">` : ""}<title>${esc(title)}</title>${ICON}<style>${style}</style>${body}`;
+const tab = (page: Page) => `${page.title ?? "Board"} · Hypha`;
+const html = (title: string, body: string, status = 200, more: [string, string][] = []): Response => {
   const headers = new Headers(HEADERS);
   for (const [k, v] of more) headers.append(k, v);
-  const content = refresh
-    ? body
-    : notice(header("Hub", "Sign-in"), title, body, status === 401 ? "" : "Sign-in failed");
-  return new Response(doc(title, content, refresh), { status, headers });
+  const content = notice(header("Hub", "Sign-in"), title, body, status === 401 ? "" : "Sign-in failed");
+  return new Response(doc(title, content), { status, headers });
 };
 
 const MARK: Record<TerminalState, string> = {
@@ -368,16 +386,25 @@ const MARK: Record<TerminalState, string> = {
   rejected: "Not taken",
 };
 const STAGES = { needs: "Needs a person", queued: "Queued", working: "Working", finished: "Finished" };
-const STATES = { taking: "Taking work", away: "Away", paused: "Not taking work" };
-const VIEWS = { board: "Board", leads: "Leads", agreements: "Agreements", finished: "Finished", hosts: "Hosts" };
+const STATES = { taking: "Taking work", asleep: "Starts when needed", away: "Away", paused: "Not taking work" };
+const VIEWS = {
+  board: "Board",
+  leads: "Leads",
+  agreements: "Agreements",
+  finished: "Finished",
+  hosts: "Hosts",
+  ...mine.VIEWS,
+  settings: "Settings",
+};
+/** A host's settings are on its own page, which only that computer can open. The hub leads there, and can't show them itself. */
+export const HOST_PAGE = "http://127.0.0.1:7878";
+/** Where Slack reaches this hub, once it has. */
+export const hubAddress = (c: Ctx) => String(first(c, "SELECT v FROM meta WHERE k = 'address'")?.v ?? "");
 type View = keyof typeof VIEWS;
 
-const taskNumber = (t: Card) =>
-  t.thread
-    ? `<a class="id" href="${esc(t.thread)}" rel="noreferrer">${esc(t.id)}</a>`
-    : `<b class="id">${esc(t.id)}</b>`;
+const taskNumber = (t: Card) => `<a class="id" href="/pipeline?view=task&amp;id=${esc(t.id)}">${esc(t.id)}</a>`;
 const ask = (t: Card) => esc(t.ask.length > 180 ? `${t.ask.slice(0, 180)}…` : t.ask);
-const tag = (label: string, color = "") => `<span class="tag ${color}">${esc(label)}</span>`;
+export const tag = (label: string, color = "") => `<span class="tag ${color}">${esc(label)}</span>`;
 const result = (state: TerminalState) =>
   tag(MARK[state], state === "completed" ? "ok" : state === "failed" ? "bad" : "");
 const blank = (title: string, message = "") =>
@@ -418,7 +445,7 @@ function card(t: Card, at: number): string {
         ? tag(`Waits for ${tasks.listed(t.waits)}`, "warn")
         : "";
   const waiting = t.waitingFor
-    ? `<p class="warn">Waiting for <b>${esc(t.waitingFor)}</b>${t.gate ? ` to say whether this may run on ${esc(t.on ?? "their host")}` : t.approval ? " to say yes or no" : " to answer"}${t.question ? ` · ${esc(t.question)}` : ""}</p>`
+    ? `<p class="warn">Waiting for <b>${esc(t.waitingFor)}</b>${t.gate ? ` to say whether this may run on ${esc(t.on ?? "their host")}` : t.approval ? " to say yes or no" : " to answer"}${t.question ? ` · ${esc(t.question)}` : ""}</p><p><a class="button" href="/pipeline?view=task&amp;id=${esc(t.id)}">Read and decide</a></p>`
     : "";
   const status = [!waiting && (t.on || "No host yet"), t.last].filter(Boolean).join(" · ");
   return `<div class="row">${taskNumber(t)}${badge}<time>${ago(at, t.updated)}</time></div><h3>${ask(t)}</h3>${waiting}${status && t.stage !== "finished" ? `<p class="${t.stage === "working" ? "ok" : "dim"}">${esc(status)}</p>` : ""}${details(t, at)}`;
@@ -526,8 +553,9 @@ function history(
 
 function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: string, link: (state: string) => string) {
   if (!hosts.length) return blank("No hosts yet", "Hosts will appear here when they first report to the hub.");
+  const settings = `<p class="dim">Each host keeps its own settings. <a href="${HOST_PAGE}" rel="noreferrer">Open those of the computer you are on</a></p>`;
   const behind = hosts.filter((h) => h.release && older(h.release)).length;
-  const top = `<p class="dim">Hub ${esc(RELEASE)}${behind ? ` · <strong class="warn">${behind} older than the hub</strong>` : ""} · Only work you can see is shown.</p>${filters(
+  const top = `<p class="dim">Hub ${esc(RELEASE)}${behind ? ` · <strong class="warn">${behind} older than the hub</strong>` : ""} · Only work you can see is shown.</p>${settings}${filters(
     STATES,
     hosts.map((h) => h.state),
     filter,
@@ -542,7 +570,7 @@ function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: stri
         .get(h.name)
         ?.map((t) => `${taskNumber(t)} ${ask(t)}`)
         .join("<br>");
-      return `<div class="entry"><div><strong>${esc(h.name)}</strong><small>${esc(h.whose)}</small></div><div>${tag(STATES[h.state], h.state === "taking" ? "ok" : h.state === "away" ? "bad" : "warn")}</div>
+      return `<div class="entry"><div><strong>${esc(h.name)}</strong><small>${esc(h.whose)}</small>${h.write ? `<small><a href="${parts.href("write", h.write)}">Message</a></small>` : ""}</div><div>${tag(STATES[h.state], h.state === "taking" ? "ok" : h.state === "away" ? "bad" : "warn")}</div>
 <div data-label="Release">${esc(h.release ?? "Not reported")}${note ? `<small class="warn">${note}</small>` : ""}</div>
 <div data-label="Leads with">${esc(h.harnesses.map(harnessProduct).join(", ") || "—")}${h.browser ? "<small>Can use its owner’s browser</small>" : ""}</div><div data-label="Working on">${work || "<small>None visible</small>"}</div></div>`;
     });
@@ -554,13 +582,34 @@ function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: stri
   );
 }
 
+/** One of these pages, and after how many seconds a browser loads it again. */
+export interface Page {
+  body: string;
+  again: number;
+  /** What a browser's tab says. */
+  title?: string;
+  status?: number;
+}
+/** What the pages are called. */
+export const titleOf = (view: string) => (Object.hasOwn(VIEWS, view) ? VIEWS[view as View] : VIEWS.board);
 /** All counts start with this person's board. A host's own totals may include someone else's work. */
-export function render(b: Board, q = new URLSearchParams()): string {
+export function render(
+  b: Board,
+  q = new URLSearchParams(),
+  own?: {
+    counts: Partial<Record<mine.View, number>> | undefined;
+    body: string | undefined;
+    title?: string | undefined;
+    /** This person runs the hub, so how it is set up is theirs to see. */
+    runs?: boolean;
+  },
+): string {
   const choice = (key: string, allowed: string[]) => {
     const value = q.get(key) ?? "";
     return allowed.includes(value) ? value : "";
   };
-  const view = (choice("view", Object.keys(VIEWS)) as View | "") || "board";
+  const view = (choice("view", Object.keys(VIEWS)) as View | "") || "board",
+    personal = mine.is(view) || view === "settings";
   const visible: Card[] = [];
   function visit(t: Card) {
     visible.push(t);
@@ -628,19 +677,28 @@ export function render(b: Board, q = new URLSearchParams()): string {
   const recent = roster.filter((a) => a.state !== "quiet");
   const top = header(
     "Hub",
-    "Pipeline",
+    view === "settings" ? "This hub" : personal ? "Your Hypha" : "What is going on",
     `<form class="end" method="post" action="/pipeline/out"><span class="dim">Signed in as <strong>${esc(b.viewer)}</strong></span><button>Sign out</button></form>`,
   );
-  const item = (to: View, count: number, path: string) => ({
+  const item = (to: View, count: number | undefined, path: string, head?: string) => ({
     label: VIEWS[to],
     href: address(to),
-    current: view === to,
+    current: view === to && !own?.title,
     count,
     path,
+    head,
   });
   const nav = menu(
     [
-      item("board", open.length, "M3 4h18v16H3z M9 4v16M15 4v16"),
+      ...(own
+        ? [
+            item("talk", undefined, "M4 5h16v11H9l-5 4z", "Your Hypha"),
+            item("routines", own.counts?.routines, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2"),
+            item("memory", own.counts?.memory, "M6 3h12v18l-6-4-6 4z"),
+            item("bots", own.counts?.bots, "M5 8h14v11H5z M12 8V4 M9 13v1 M15 13v1"),
+          ]
+        : []),
+      item("board", open.length, "M3 4h18v16H3z M9 4v16M15 4v16", own && "What is going on"),
       item(
         "leads",
         recent.length,
@@ -649,14 +707,42 @@ export function render(b: Board, q = new URLSearchParams()): string {
       item("agreements", openCount, "M5 3h14v18H5z M8 8h8 M8 12h8 M8 16l2 2 5-4"),
       item("finished", finished.length, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12l3 3 5-6"),
       item("hosts", hosts.length, "M3 4h18v6H3zM3 14h18v6H3zM6 7h3M6 17h3"),
+      ...(own?.runs
+        ? [
+            item(
+              "settings",
+              undefined,
+              "M4 7h9M17 7h3M4 17h3M11 17h9 M17 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M11 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+              "This hub",
+            ),
+          ]
+        : []),
     ],
-    "Pipeline",
+    own ? "" : "What is going on",
   );
   const selected = esc(project || "All projects");
-  const picker = projects.length
-    ? `<details class="picker"><summary aria-label="Project, ${selected}">${selected}</summary><div class="choices">${["", ...projects].map((p) => `<a href="${esc(address(view, filter, 1, p))}"${current(p === project)}>${esc(p || "All projects")}</a>`).join("")}</div></details>`
-    : "";
-  const page = (body: string) => frame(top, nav, `<div class="top"><h1>${VIEWS[view]}</h1>${picker}</div>${body}`);
+  const picker =
+    projects.length && !personal
+      ? `<details class="picker"><summary aria-label="Project, ${selected}">${selected}</summary><div class="choices">${["", ...projects].map((p) => `<a href="${esc(address(view, filter, 1, p))}"${current(p === project)}>${esc(p || "All projects")}</a>`).join("")}</div></details>`
+      : "";
+  // What Slack's Home has a button for, where it belongs.
+  const does = !own
+    ? ""
+    : view === "board"
+      ? `<a class="button go" href="${parts.href("start")}">Start work</a>`
+      : view === "leads"
+        ? `<a class="button" href="${parts.href("away")}">I’m stepping away</a>`
+        : view === "bots"
+          ? `<a class="button go" href="${parts.href("bot-add")}">Add a bot</a>`
+          : "";
+  const page = (body: string) =>
+    frame(
+      top,
+      nav,
+      `<div class="top"><h1>${VIEWS[view]}</h1>${does || picker ? `<div class="row">${does}${picker}</div>` : ""}</div>${body}`,
+    );
+  if (own?.title) return frame(top, nav, `<div class="top"><h1>${esc(own.title)}</h1></div>${own.body}`);
+  if (personal) return page(own?.body ?? "");
   if (view === "agreements") {
     const list = b.agreements.list(project, lead);
     const heading = lead
@@ -714,7 +800,7 @@ export function render(b: Board, q = new URLSearchParams()): string {
     ? `${hosts.filter((h) => h.state === "taking").length} of ${hosts.length} host${hosts.length === 1 ? "" : "s"} taking work · ${hosts.filter((h) => h.state === "away").length} away`
     : "No hosts yet";
   return page(`<p><a href="${esc(address("hosts"))}">${summary} →</a></p>
-<p class="dim">Read-only · Open a task number to answer, approve or stop in its thread. The live board refreshes every 30 seconds.</p>
+<p class="dim">Open a task number to read all of it, and to answer, approve or stop. The live board refreshes every 30 seconds.</p>
 <div class="grid">${column("needs", "Waiting for approval or an answer.")}${column("queued", "No host has taken these yet.")}${column("working", "A host holds each task.")}</div>
 ${open.length ? "" : blank("Nothing in flight", `<a href="${esc(address("finished"))}">See finished work</a>`)}`);
 }
@@ -758,21 +844,55 @@ export type Identify = (
   redirect: string,
 ) => Promise<{ workspace: string; person: string; name?: string; nonce: unknown } | null>;
 
-/** `/pipeline` and what signs a browser in to it. Null when the address is not one of these. */
+/** The hub's pages, under `/pipeline`, and what signs a browser in to them. Null when the address is not one of these. */
 export async function web(req: Request, env: Env, url: URL, identify: Identify): Promise<Response | null> {
   const p = url.pathname;
   if (p !== "/pipeline" && !p.startsWith("/pipeline/")) return null;
+  // A sign-in comes back to the page it was asked for on.
+  const [state, nonce, to] = p === CALLBACK ? (cookie(req, STARTED) ?? "").split(".") : [];
+  const asked = to || (url.searchParams.get(p === "/pipeline" ? "view" : "to") ?? ""),
+    settings = asked === "settings",
+    // Only a page of the hub's own can be come back to.
+    back = Object.hasOwn(VIEWS, asked) ? asked : "";
   const signInPage = (status: number, note = "") =>
     html(
-      "Hypha pipeline",
-      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>What Hypha is doing, for the work you may see.</p><p class="actions"><a class="button go" href="/pipeline/in">Sign in with Slack</a></p>`,
+      settings ? "This hub’s settings" : "Hypha’s hub",
+      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>${settings ? "For those who run this hub." : "Your Hypha, and the work you may see."}</p><p class="actions"><a class="button go" href="/pipeline/in${back && `?to=${back}`}">Sign in with Slack</a></p>`,
       status,
     );
 
   if (p === "/pipeline" && req.method === "GET") {
-    const m = cookie(req, SESSION)?.match(OWN);
-    const body = m ? await env.HUB.getByName(m[1]!).pipeline(m[1]!, m[2]!, url.search) : null;
-    return body ? html("Hypha pipeline", body, 200, [], true) : signInPage(401);
+    const m = cookie(req, SESSION)?.match(OWN),
+      left = Math.max(0, Number(url.searchParams.get("left")) || 0);
+    // Only the browser's own loading carries it. Links on the page do not, so a click makes the page live again.
+    url.searchParams.delete("left");
+    const page = m ? await env.HUB.getByName(m[1]!).pipeline(m[1]!, m[2]!, url.href) : null;
+    if (page)
+      return new Response(doc(tab(page), page.body, reload(url, left, page.again), PAGE), {
+        status: page.status ?? 200,
+        headers: HEADERS,
+      });
+    const location = await elsewhere(env, url);
+    return location
+      ? new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } })
+      : signInPage(401);
+  }
+
+  if (p === "/pipeline/do" && req.method === "POST") {
+    if (req.headers.get("origin") !== url.origin) return new Response("Not allowed", { status: 403 });
+    const m = cookie(req, SESSION)?.match(OWN),
+      sent: mine.Sent = {};
+    for (const [k, v] of await req.formData())
+      if (typeof v === "string") sent[k] = Object.hasOwn(sent, k) ? `${sent[k]},${v}` : v;
+    const r = m ? await env.HUB.getByName(m[1]!).fromPage(m[1]!, m[2]!, sent) : null;
+    if (!r) return signInPage(401);
+    if (r.page)
+      return new Response(doc(tab(r.page), r.page.body, "", PAGE), { status: r.ok ? 200 : 400, headers: HEADERS });
+    // Loading the page again must not do it again.
+    return new Response(null, {
+      status: 303,
+      headers: { location: `/pipeline?view=${r.view ?? "board"}`, "cache-control": "no-store" },
+    });
   }
 
   if (p === "/pipeline/in" && req.method === "GET") {
@@ -786,14 +906,13 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
       headers: new Headers([
         ["location", slackAuthorize(env.SLACK_CLIENT_ID, state, nonce, `${url.origin}${CALLBACK}`)],
         ["cache-control", "no-store"],
-        set(STARTED, `${state}.${nonce}`, 600),
+        set(STARTED, `${state}.${nonce}${back && `.${back}`}`, 600),
       ]),
     });
   }
 
   if (p === CALLBACK && req.method === "GET") {
-    const [state, nonce] = (cookie(req, STARTED) ?? "").split("."),
-      code = url.searchParams.get("code"),
+    const code = url.searchParams.get("code"),
       done = set(STARTED, "", 0);
     if (!state || !nonce || url.searchParams.get("state") !== state || url.searchParams.get("error") || !code)
       return signInPage(400, "That sign-in did not finish. Start again.");
@@ -811,10 +930,11 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
         403,
         [done],
       );
+    await recordInUse(env);
     return new Response(null, {
       status: 302,
       headers: new Headers([
-        ["location", "/pipeline"],
+        ["location", back ? `/pipeline?view=${back}` : "/pipeline"],
         ["cache-control", "no-store"],
         done,
         set(SESSION, `${who.workspace}.${secret}`, SESSION_MS / 1000),

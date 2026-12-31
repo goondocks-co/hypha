@@ -2,6 +2,7 @@
 // written once, in packages/protocol/src/hook.ts, with the exchanges this file is tested to give. Each route
 // uses the same calls as the tools, with naming and peer news for sessions alone.
 import {
+  BELL,
   branchOf,
   CORE_AGENT,
   GIVEN_NAME,
@@ -9,6 +10,7 @@ import {
   messageWords,
   quote,
   MAX_WAIT_MS,
+  PROJECT,
   PEERS_SEEN,
   PROTOCOL_VERSION,
   REFUSED,
@@ -45,7 +47,7 @@ export function words(i: InboxItem): string {
       const changes = b.changes
         ? ` It asks for changes to ${b.changes}, which is finished: read that with get_task, and go on with the same work.`
         : "";
-      return `You are offered ${i.taskId}${b.resume ? ", which someone began and could not finish" : ""}.${changes || builds} Take it with claim, or say no with decline and the reason:\n${quoted(b.ask)}`;
+      return `You are offered ${i.taskId}${b.resume ? ", which someone began and could not finish" : ""}.${PROJECT.test(String(b.project)) ? ` It is work on ${b.project}.` : ""}${changes || builds} Take it with claim, or say no with decline and the reason:\n${quoted(b.ask)}`;
     }
     case "answer":
       return `${b.name ?? b.by} answered your question in ${i.taskId}:\n${quoted(b.text)}`;
@@ -79,7 +81,7 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
   if (!url.pathname.startsWith("/hook/")) return null;
   const auth = req.headers.get("authorization");
   const m = auth?.startsWith("Bearer ") && OWN.exec(auth.slice("Bearer ".length));
-  if (!m) return text("Sign this machine in to Hypha first.", 401);
+  if (!m) return text("Sign this host in to Hypha first.", 401);
   // A plugin says which protocol it speaks, as a host does (mcp.ts), so an old one is told to update. One that
   // says nothing is taken as current: the first plugins said nothing.
   const said = Number(req.headers.get(SAID_PROTOCOL) ?? PROTOCOL_VERSION),
@@ -97,6 +99,14 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
             ? REFUSED[r.error]
             : REFUSED.other,
         );
+  if (url.pathname === BELL.path) {
+    if (req.headers.get("upgrade") !== "websocket" || !url.searchParams.get("agent"))
+      return text("A bell is a WebSocket for one agent.", REFUSED.other);
+    // The object is told the sign-in without the workspace, as in every call.
+    const headers = new Headers(req.headers);
+    headers.set("authorization", m[2]!);
+    return hub.fetch(new Request(req, { headers }));
+  }
   const route = hookRoute(req.method, url.pathname);
   if (!route) return text("Not found", 404);
   const form =
@@ -104,6 +114,13 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
     f = (k: string) => form.get(k)?.trim() || undefined;
   const agent = f("agent") ?? "";
 
+  if (route === "permission") {
+    const id = f("id"),
+      session = f("session");
+    if (!agent || !session || !id || !/^[a-f0-9-]{36}$/.test(id) || version < PROTOCOL_VERSION) return text("", 400);
+    const result = await hub.permission(m[2]!, agent, session, id, f("question"), f("end"));
+    return result ? text(id + " " + result) : new Response(null, { status: 204 });
+  }
   if (route === "whoami") {
     // What a status asks: is this sign-in good, and is this caller current. It lists nothing.
     const r = await call("whoami", {});
@@ -117,7 +134,7 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
       ["description", "project", "lead", "harness"].flatMap((k) => (f(k) ? [[k, cut(f(k), 300)]] : [])),
     );
     if (f("capabilities")) card.capabilities = cut(f("capabilities"), 300)!.split(",").filter(Boolean);
-    if (kind === "session" && f("ended") === "1" && available === "0") card.ended = true;
+    if ((kind === "session" || kind === "worker") && f("ended") === "1" && available === "0") card.ended = true;
     const what = {
       ...(Object.keys(card).length && { card }),
       ...(available !== undefined && { available: available === "1" }),
@@ -179,6 +196,10 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
     // Where to call an agent that runs only when called. No address takes the calling away.
     const r = await hub.setWake(m[2]!, agent, f("url") ?? null, f("key") ?? null);
     return r.ok ? text(r.woken ? "on" : "off") : refused(r);
+  }
+  if (route === "ends") {
+    const r = await hub.signInEnds(m[2]!, agent, f("day") ?? "", Number(f("left")));
+    return r.ok ? text("told") : refused(r);
   }
   if (route === "renew") {
     // Keeps a task a session holds while the session works: its hook calls this, as a host's own loop calls renew.

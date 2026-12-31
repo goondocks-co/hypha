@@ -304,7 +304,7 @@ async function move(w: Want, seen: (releases: unknown) => void): Promise<Outcome
     const said = (w.runs ?? says)(next);
     if (said !== found)
       throw new Error(
-        `${name} of release ${found} did not run on this machine when asked its version (it said ${said ? JSON.stringify(said.slice(0, 60)) : "nothing"})`,
+        `${name} of release ${found} did not run on this computer when asked its version (it said ${said ? JSON.stringify(said.slice(0, 60)) : "nothing"})`,
       );
     // A download can take longer than its lock is held for: only the run that still holds it goes on.
     if (w.owned && !w.owned()) throw new Error("Another update took over while this one was downloading");
@@ -357,6 +357,6 @@ async function move(w: Want, seen: (releases: unknown) => void): Promise<Outcome
     ok: true,
     updated: true,
     latest: found,
-    note: `${w.self} is now ${found} (it was ${w.current}).\nA host kept running on this machine moves to it by itself once no task is running or waiting on it${platform === "win32" ? " (on Windows, at the next fifth minute of the clock after that)" : ""}. hypha-host install moves it now, and interrupts a task running at that moment.\nSessions open in a harness go on as they are; what waits in the background for them is the new program from their next turn.`,
+    note: `${w.self} is now ${found} (it was ${w.current}).\nA host kept running on this computer moves to it by itself once no task is running or waiting on it${platform === "win32" ? " (on Windows, at the next fifth minute of the clock after that)" : ""}. hypha-host install moves it now, and interrupts a task running at that moment.\nSessions open in a harness go on as they are; what waits in the background for them is the new program from their next turn.`,
   };
 }

@@ -1,6 +1,7 @@
 // The pipeline page: who sees what, what a card says, and how a browser gets in.
-import { env, SELF } from "cloudflare:test";
+import { createExecutionContext, env, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import worker from "../src/index";
 import * as pipeline from "../src/pipeline";
 import * as tasks from "../src/tasks";
 import { version as RELEASE } from "../../../package.json";
@@ -149,8 +150,9 @@ describe("a browser", () => {
   async function signIn(
     who: { workspace: string; person: string; name?: string } | null,
     tamper: { state?: string; nonce?: string } = {},
+    page = "/pipeline/in",
   ) {
-    const started = await get("/pipeline/in"),
+    const started = await get(page),
       cookie = jar(started),
       toSlack = new URL(started.headers.get("location")!);
     slackSays(
@@ -185,11 +187,35 @@ describe("a browser", () => {
     expect(html).toContain("Signed in as <strong>Pat");
     expect(html).toContain("paint the shed");
     expect((await get("/pipeline?view=constructor&project=%FF&state=%&page=--", s.cookie)).status).toBe(200);
+    // Left open, it is loaded again often at first and seldom after a while.
+    const next = async (left: string) =>
+      (await (await get(`/pipeline?view=leads${left}`, s.cookie)).text()).match(/refresh" content="(\d+)/)?.[1];
+    expect([await next(""), await next("&left=600")]).toEqual(["30", "300"]);
 
     // What the cookie carries reads this page and is no sign-in for anything else.
     const headers = { authorization: `Bearer ${s.cookie.match(/__Host-hy_s=([^;]+)/)![1]!}` };
     expect((await SELF.fetch(`${HUB}/mcp`, { method: "POST", headers, body: "{}" })).status).toBe(401);
     expect((await SELF.fetch(`${HUB}/hook/inbox?agent=x`, { headers })).status).toBe(401);
+
+    // How the hub is set up is shown to nobody else once Slack is connected: not to a stranger, not to a member. For
+    // those who run it, it is one of the pages, with the same menu.
+    const bindings = { ...env, SLACK_BOT_TOKEN: "made-up-bot-token" };
+    const setup = async (cookie = "") => {
+      const ask = (to: string) =>
+        worker.fetch(new Request(`${HUB}${to}`, { headers: { cookie } }), bindings, createExecutionContext());
+      let r = await ask("/setup");
+      if (r.status === 302) r = await ask(r.headers.get("location")!);
+      const html = await r.text();
+      return [r.status, html.includes("request_url"), /view=board.*view=settings/s.test(html)];
+    };
+    expect(await setup()).toEqual([200, true, false]); // nobody could sign in yet
+    await env.OAUTH_KV.put("setup:in-use", "yes");
+    expect(await setup()).toEqual([401, false, false]);
+    const member = await signIn({ workspace: "TPIPE", person: "UOTHER" }, {}, "/pipeline/in?to=settings");
+    expect(member.back.headers.get("location")).toBe("/pipeline?view=settings");
+    expect(await setup(member.cookie)).toEqual([403, false, false]);
+    expect(await setup(s.cookie)).toEqual([200, true, true]);
+    await env.OAUTH_KV.delete("setup:in-use");
 
     // Only the page's own form signs out.
     const out = (origin: string) =>
@@ -198,6 +224,106 @@ describe("a browser", () => {
     expect((await get("/pipeline", s.cookie)).status).toBe(200);
     expect((await out(HUB)).status).toBe(303);
     expect((await get("/pipeline", s.cookie)).status).toBe(401);
+  });
+
+  it("lets a person arrange the routines and memory of their own agent, from the hub's own page only", async () => {
+    await env.HUB.getByName("TMINE").slackCommand("UPAT", "");
+    // The page that was asked for is the one they come back to, and never one elsewhere.
+    expect(await (await get("/pipeline?view=memory")).text()).toContain("/pipeline/in?to=memory");
+    const asked = await signIn({ workspace: "TMINE", person: "UPAT" }, {}, "/pipeline/in?to=memory"),
+      other = await signIn({ workspace: "TMINE", person: "UPAT" }, {}, "/pipeline/in?to=//elsewhere.example");
+    expect([asked, other].map((s) => s.back.headers.get("location"))).toEqual(["/pipeline?view=memory", "/pipeline"]);
+    const pat = asked.cookie,
+      lee = (await signIn({ workspace: "TMINE", person: "ULEE" })).cookie;
+    const press = (cookie: string, fields: [string, string][], origin = HUB) =>
+      SELF.fetch(`${HUB}/pipeline/do`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { cookie, origin },
+        body: new URLSearchParams(fields),
+      });
+    const see = async (cookie: string, view: string) => (await get(`/pipeline?view=${view}`, cookie)).text();
+    const act = (act: string, id: string): [string, string][] => [
+      ["do", act],
+      ["id", id],
+    ];
+    const routine: [string, string][] = [
+      ...act("routine-add", "R-one"),
+      ["title", "Morning <b>"],
+      ["what", "Say what waits on me."],
+    ];
+    expect(await see(pat, "routines")).toContain("Talk with Hypha is off");
+    for (const cookie of [pat, lee]) expect((await press(cookie, act("own-on", "own"))).status).toBe(303);
+
+    // Another site, and nobody.
+    const at: [string, string][] = [
+      ["when", "minutes"],
+      ["at", "09:00"],
+      ["minutes", "30"],
+    ];
+    expect((await press(pat, [...routine, ...at], "https://elsewhere.example")).status).toBe(403);
+    expect((await press("", [...routine, ...at])).status).toBe(401);
+    // What does not fit comes back as it was typed, and what is sent twice is there once.
+    const wrong = await press(pat, [...routine, ["at", ""], ["minutes", ""]]);
+    expect([wrong.status, (await wrong.text()).includes("Say what waits on me.</textarea>")]).toEqual([400, true]);
+    // A time of day needs their clock, and Slack does not say it here.
+    const unknown = await press(pat, [...routine, ["at", "08:30"], ["days", "1"], ["days", "2"]]);
+    expect(await unknown.text()).toMatch(
+      /did not go through[^]*Say what waits on me\.<\/textarea>[^]*value="2" checked/,
+    );
+    for (let i = 0; i < 2; i++) expect((await press(pat, [...routine, ...at])).status).toBe(303);
+    const added = await see(pat, "routines");
+    expect(added.match(/routine-pause/g)).toHaveLength(1);
+    expect(added).toContain("Morning &#60;b&#62;");
+    expect(added).toMatch(/Every 30 minutes[^]*Next [^]*Made by you/);
+
+    // What was typed is kept, on its own page of the list and also when its routine is gone. A new one is another one.
+    for (let i = 0; i < 20; i++) await press(pat, [...act("routine-add", `R-n${i}`), ["what", `Look ${i}`], ...at]);
+    const last = await (await press(pat, [...act("routine-edit", "R-n19"), ["what", "Kept"], ["when", "at"]])).text(),
+      lost = await (await press(pat, [...act("routine-edit", "R-gone"), ["what", "Kept"], ...at])).text();
+    expect(last).toMatch(/Give either a time[^]*>Kept<\/textarea>/);
+    expect(last.match(/value="R-n19"/g)?.length).toBeGreaterThan(1);
+    expect(lost).toMatch(/was removed in the meantime[^]*>Kept<\/textarea>/);
+    expect(lost).not.toContain('value="R-gone"');
+    for (let i = 0; i < 20; i++) await press(pat, act("routine-remove", `R-n${i}`));
+
+    await press(pat, act("routine-pause", "R-one"));
+    expect(await see(pat, "routines")).toContain('aria-checked="false"');
+    await press(pat, [...act("note-add", "N-one"), ["words", "Only failing checks are news."]]);
+    expect(await see(pat, "memory")).toMatch(/Only failing checks are news\.[^]*In your own words/);
+
+    // A bot, with the form that Slack has: what it offers is all that can be chosen, and the next step comes after it.
+    const bot = (more: [string, string][]): [string, string][] => [
+      ["do", "form"],
+      ["open", "bot-add"],
+      ["form", "bot"],
+      ["f|maker|bot-maker|s", "muse"],
+      ["f|name|name|t", "shop-keeper"],
+      ...more,
+    ];
+    const refused = await press(pat, bot([["f|every|every|s", "7"]]));
+    expect([refused.status, (await refused.text()).includes("no longer there")]).toEqual([400, true]);
+    const next = await press(pat, bot([["f|every|every|s", "30"]]));
+    expect([next.status, await next.text()]).toEqual([
+      200,
+      expect.stringMatching(/Tell the bot[^]*your name is shop-keeper[^]*every 30 minutes/),
+    ]);
+    expect(await see(pat, "bots")).toMatch(/shop-keeper[^]*Meta Muse[^]*Continue/);
+    await press(lee, act("bot-remove", "shop-keeper"));
+    expect(await see(lee, "form&open=bot-edit&about=shop-keeper")).toContain("no longer on your list");
+    expect(await see(pat, "bots")).toContain("shop-keeper");
+
+    // Somebody else neither sees nor reaches them.
+    for (const [what, id] of [
+      ["routine-remove", "R-one"],
+      ["note-remove", "N-one"],
+    ] as const)
+      await press(lee, act(what, id));
+    expect((await see(lee, "routines")) + (await see(lee, "memory"))).not.toMatch(/Morning|failing checks/);
+    expect(await see(pat, "memory")).toContain("Only failing checks are news.");
+    await press(pat, act("note-remove", "N-one"));
+    await press(pat, act("routine-remove", "R-one"));
+    expect((await see(pat, "memory")) + (await see(pat, "routines"))).not.toMatch(/failing checks|Morning/);
   });
 
   it("is not signed in by an answer that is not its own, by another workspace's cookie, or once every sign-in is taken back", async () => {

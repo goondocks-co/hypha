@@ -7,6 +7,184 @@ release they lead to.
 
 ## Unreleased
 
+## v0.36.2 — 2026-12-30
+
+[Full notes](docs/releases/v0.36.2.md)
+
+- A page of the hub that is left open loads itself every five minutes after the first ten, no longer every 30 seconds for as long as the tab is there.
+
+## v0.36.1 — 2026-12-30
+
+[Full notes](docs/releases/v0.36.1.md)
+
+- The hub redraws a person's Home in Slack when something on it changed, no longer each time a host or session says it is still here. That was most of what it read.
+
+## v0.36.0 — 2026-12-30
+
+[Full notes](docs/releases/v0.36.0.md)
+
+- The hub sleeps when there is nothing to do. Before, one connected host kept it awake day and night, which Cloudflare bills for on the paid plan and nearly used up the free plan's day.
+- The hub reads far fewer rows of its database, also when it has kept thousands of events. On the free plan, a hub in daily use went over the limit for a day.
+
+## v0.35.5 — 2026-12-30
+
+[Full notes](docs/releases/v0.35.5.md)
+
+- A pause of a routine can begin on a later day: "not next week" leaves the rest of this week as it is. Home and the hub show from when until when.
+
+## v0.35.4 — 2026-12-30
+
+[Full notes](docs/releases/v0.35.4.md)
+
+- In a long talk, Hypha keeps what was said word for word for longer, and no longer makes a new summary of the older part at every message.
+
+## v0.35.3 — 2026-12-30
+
+[Full notes](docs/releases/v0.35.3.md)
+
+- A routine comes once on each of its days, also when the clocks change. Before, a time in the skipped hour was left out that day and one in the repeated hour came twice.
+- Tell Hypha "no summary next week" and the routine pauses until a day, then starts again by itself. Home and the hub show until when.
+- When a routine cannot be done, the message names it and says what to do.
+- Adding a Grok Bot says how to make a new one in Grok.
+
+## v0.35.2 — 2026-12-30
+
+[Full notes](docs/releases/v0.35.2.md)
+
+- A message to a task whose run was cut off is kept with the answer beside it, so the next run cannot end without it.
+
+## v0.35.1 — 2026-12-30
+
+[Full notes](docs/releases/v0.35.1.md)
+
+- A browser that opens the hub at the address it had before its own domain is led to the domain, where you are signed in.
+- Settings no longer explains how to set up automatic updates when they are on.
+
+## v0.35.0 — 2026-12-30
+
+[Full notes](docs/releases/v0.35.0.md)
+
+- The hub is one site: **Open hub** in Slack leads to it, and what was the setup page is **Settings** in its menu.
+- Start work lists the projects you worked in lately first.
+
+## v0.34.0 — 2026-12-30
+
+[Full notes](docs/releases/v0.34.0.md)
+
+- Start work, write to one of your sessions or hosts, and prepare to step away from the hub's pages, with the forms Slack has.
+- The hub has a **Bots** page: which step of each bot's setup is missing, a test, and adding, changing or removing one.
+- A routine that Hypha makes says its job in your words.
+
+## v0.33.0 — 2026-12-30
+
+[Full notes](docs/releases/v0.33.0.md)
+
+- The hub has pages for your own Hypha. **Talk** is the conversation you have in Slack: read all of it, search it, and write there.
+- **Routines**, with a switch, the job, who made it and what its last runs came to, and
+  **Memory**, with what changed lately and an Undo, can be changed on the hub as in Slack.
+- Each task has a page on the hub, with its whole question, result and history. Answer, approve, stop, or ask for changes there.
+- A routine has a name, and Home shows what its last run came to.
+
+## v0.32.0 — 2026-12-30
+
+[Full notes](docs/releases/v0.32.0.md)
+
+- Hypha keeps its memory up to date by itself, from what you write to it. Home shows each change with its reason and an Undo.
+- What it remembers can have an end, like a trip or a hold on a release, and goes when that has come.
+- What an agent writes to Hypha can no longer make, change or remove one of your routines.
+
+## v0.31.0 — 2026-12-30
+
+[Full notes](docs/releases/v0.31.0.md)
+
+- Leads are shown by what they are doing, then the harness and host they run on. Their short name comes last. On Home, in "Who's working on what" and on the Leads page.
+- A Claude Code session that runs in the background is listed like any other. It was taken for a run with nobody at it.
+- Hypha says "host" everywhere: in Slack, on the hub, on the host's own page, in the terminal and in the guides.
+
+## v0.30.2 — 2026-12-29
+
+[Full notes](docs/releases/v0.30.2.md)
+
+- A hub given a domain of its own goes on answering at its workers.dev address, so nothing signed in there is cut off.
+- An offer of work says who asks for it: the reader's own person, one of that person's agents, or someone else.
+- The test that Hypha sends a bot is worded as facts, not orders. Meta Muse checks what it reads for orders that aren't its person's.
+- Home says when a bot has come and not taken its test, right from its look.
+
+## v0.30.1 — 2026-12-29
+
+[Full notes](docs/releases/v0.30.1.md)
+
+- An offer of work says which project it is for. A bot told to work in some projects only could not tell, and left such work lying.
+- Work you ask a bot for by name is in its project when it has just one and you name no other.
+- Home says when a bot came and left its test lying, or declined it.
+
+## v0.30.0 — 2026-12-29
+
+[Full notes](docs/releases/v0.30.0.md)
+
+- **Add a bot** on Hypha's Home sets up a Grok Bot or Meta Muse step by step: a message to paste, a form for the address and key,
+  and a test. Home shows which step is missing or wrong.
+- **Your bots** on Home lists them apart from your machines, with **Test**, **Change** and **Remove**.
+
+## v0.29.0 — 2026-12-28
+
+[Full notes](docs/releases/v0.29.0.md)
+
+- Hypha's own agent has a lasting memory. It keeps notes of what you tell it to remember, which you see, change and remove on
+  Home, and it can look up what was said and what became of every task, also from months ago.
+- **Clear what was said** keeps your notes and routines. **Turn off** clears everything.
+
+## v0.28.3 — 2026-12-28
+
+[Full notes](docs/releases/v0.28.3.md)
+
+- A machine keeps its name. Another agent of yours that called itself the same, such as `cloud`, took the machine's place in the
+  list, and no work found the machine until it was started again.
+
+## v0.28.2 — 2026-12-28
+
+[Full notes](docs/releases/v0.28.2.md)
+
+- Hypha's own agent no longer goes by what it said before about where work can be done. Name a project, and the hub tells it
+  which of your machines has it now.
+
+## v0.28.1 — 2026-12-28
+
+[Full notes](docs/releases/v0.28.1.md)
+
+- Setting up a cloud machine no longer stops at signing it in to Hypha. It had kept the hub's address as the machine's.
+- A cloud machine is set up with at least one project, since without one it is given no work.
+- Hypha's own agent leaves the choice of a machine to the hub, which knows what each one has. With many projects it could
+  miss the machine that has the one you ask about.
+- Removing a cloud machine also deletes its container application in Cloudflare, which was left behind.
+
+## v0.28.0 — 2026-12-28
+
+[Full notes](docs/releases/v0.28.0.md)
+
+- **A cloud machine of your own**, turned on when a task of yours waits and none of your computers is on. It runs in your
+  Cloudflare account and turns itself off when its work is done. Set it up from the host's page, under **Cloud machine**, or
+  with `hypha-host cloud install`. It needs Cloudflare's Workers Paid plan.
+
+## v0.27.0 — 2026-12-28
+
+[Full notes](docs/releases/v0.27.0.md)
+
+- When a Claude Code session stops on a permission question and nobody answers at the computer, its person gets it in Slack, with
+  Allow and Deny. A session can also call its person to the computer. Off under General on a machine's settings page.
+
+## v0.26.0 — 2026-12-28
+
+[Full notes](docs/releases/v0.26.0.md)
+
+- **The hub's `/setup` page is no longer open to everybody.** Once the hub is used from Slack it asks for a Slack sign-in, and opens for
+  the hub's operators and the workspace's admins. It showed no secrets and no work, but how the hub is set up. `/updates` now
+  tells others the hub's release and nothing more.
+- Routines on Hypha's Home, under Talk with Hypha: add one with a form, change, pause, resume and remove it, or run it now. When
+  Cloudflare's plan is why Hypha cannot answer, it says so.
+- Home leads to the settings: **Open settings**, under Your machines, opens those of the computer you are on. Operators find
+  **Open hub setup** there too. `hypha-host settings` opens a machine's settings from a terminal.
+
 ## v0.25.2 — 2026-12-28
 
 [Full notes](docs/releases/v0.25.2.md)

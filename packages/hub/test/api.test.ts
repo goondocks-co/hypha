@@ -98,7 +98,9 @@ describe("who may do what", () => {
       await bob("declare", { agent: "claude-bob", available: true, card: { project: PROJECT } });
       const asked = { agent: "claude-ann", ask: "Fix the build", assignee: "claude-bob" };
       expect(await ann("create_task", asked)).toMatchObject({ ok: true, task: { createdBy: "agent:claude-ann" } });
-      expect((await bob("inbox", { agent: "claude-bob" })).items).toMatchObject([{ kind: "offer", taskId: "T-1" }]);
+      expect((await bob("inbox", { agent: "claude-bob" })).items).toMatchObject([
+        { kind: "offer", taskId: "T-1", body: { askedBy: expect.stringMatching(/^an agent of /) } },
+      ]);
       expect(await ann("claim", { agent: "claude-ann", task_id: "T-1" })).toMatchObject({ error: "not_yours" });
       const { epoch } = await bob("claim", { agent: "claude-bob", task_id: "T-1" });
       const held = { agent: "claude-bob", task_id: "T-1", epoch };

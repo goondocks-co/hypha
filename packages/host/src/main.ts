@@ -14,6 +14,8 @@ import { connect, hubSaid, releaseOf } from "./hub";
 import { ghSignedIn, remotes } from "./remotes";
 import { run } from "./runner";
 import { serve as servePage } from "./page";
+import { cloudFile } from "./cloud";
+import { desk, tools } from "./cloudpage";
 import { pick } from "./sandbox";
 import { shown as keptSecrets } from "./secrets";
 import { relay } from "./sandbox/relay";
@@ -27,7 +29,7 @@ import { leave, session } from "./session";
 import { program } from "./session/alive";
 import { holder, other, ours } from "./single";
 import { lineFor, resultFor } from "./claude-plugin";
-import { background, begin, end, files, holder as updating, locked, mover, standing, wish } from "./auto";
+import { apart, background, begin, end, files, holder as updating, locked, mover, standing, wish } from "./auto";
 import { clearOld, isChannel, update } from "./update";
 import { BUILT, VERSION } from "./version";
 import { versions } from "./harness-version";
@@ -73,7 +75,7 @@ if (cmd === "tether") {
 // harness in place of the harness itself. Not a command for a person. It ends with the turn.
 if (cmd === "acp-turn") process.exit(await acpTurn(rest));
 // What a harness's hooks call, for a session that takes part (session/index.ts). Before anything else: a
-// session uses none of the host's settings, and must not be held up or failed by them.
+// session must not be held up or failed by the host's settings. Hooks read the settings they need.
 if (cmd === "session")
   process.exit(
     await session(rest, {
@@ -85,8 +87,9 @@ if (cmd === "session")
   );
 const usage = `hypha-host <command>
 
-  link [hub address] [--replace]   sign this machine in as you; the address may be left out once it is signed in
-  install                          keep the host running, now and whenever you sign in to this machine
+  link [hub address] [--replace]   sign this host in as you; the address may be left out once it is signed in
+  install                          keep the host running, now and whenever you sign in to this computer
+  settings                         open this host's settings in the browser
   uninstall                        stop it and remove its start-up file; settings and the sign-in stay
   run                              run the host here, in the foreground (what install starts)
   update [--check] [--channel stable|beta] [--force]
@@ -94,6 +97,7 @@ const usage = `hypha-host <command>
   update --auto on|off             whether the program moves to a newer release by itself, once a day (it does unless turned off)
   wake <agent> [--off]             give Hypha the address that starts a cloud agent of yours, or take it away
   hub install|update|status|…      put a hub in your own Cloudflare account and keep it on this release (hypha-host hub --help)
+  cloud install|status|projects|…  a host in your own Cloudflare account, for when none of yours is on (hypha-host cloud --help)
   session <what> --harness <name>  what a harness's plugin calls for a session of yours: join, status, its hooks
   --version                        which Hypha this is`;
 if (!cmd || cmd === "-h" || cmd === "--help") {
@@ -104,14 +108,21 @@ if (cmd === "--version" || cmd === "-v") {
   console.log(VERSION);
   process.exit(0);
 }
+/** Have the program that is in place now, which may be newer than this one, bring its person's cloud machine to its release. */
+function updateCloud(): void {
+  if (BUILT && existsSync(cloudFile())) apart([process.execPath, "cloud", "update"], state());
+}
 // A hub of one's own, in one's own Cloudflare account (hubtool.ts). It needs no settings of this host's.
 if (cmd === "hub") process.exit(await (await import("./hubtool")).main(rest));
+// A machine of one's own there, which Hypha turns on when it is needed (cloudtool.ts).
+if (cmd === "cloud") process.exit(await (await import("./cloudtool")).main(rest));
 // What a command started to keep the program current (auto.ts). Before the settings are loaded: it reads the
 // two it needs by itself, and a settings file this program cannot use must not stop the program being kept
 // current, which may be what mends it. Nobody reads what it says: what it did is written down, and shown by
 // `update --check`, the host's page and a session's status.
 if (cmd === "update" && rest.length === 1 && rest[0] === "--background") {
-  await background({ current: VERSION, self: process.execPath, built: BUILT, claude: { env: process.env } });
+  if (await background({ current: VERSION, self: process.execPath, built: BUILT, claude: { env: process.env } }))
+    updateCloud();
   process.exit(0);
 }
 try {
@@ -138,7 +149,7 @@ if (cmd === "link") {
   const other = signedInAt();
   if (other && (URL.parse(other)?.href.replace(/\/+$/, "") ?? other) !== hub && !rest.includes("--replace")) {
     console.error(
-      `${home()} holds this machine's sign-in for ${other}.\nTo be signed in to both, keep the new one elsewhere: HYPHA_HOME=<another folder> hypha-host link ${hub}\nTo replace it: hypha-host link ${hub} --replace`,
+      `${home()} holds this host's sign-in for ${other}.\nTo be signed in to both, keep the new one elsewhere: HYPHA_HOME=<another folder> hypha-host link ${hub}\nTo replace it: hypha-host link ${hub} --replace`,
     );
     process.exit(1);
   }
@@ -175,7 +186,7 @@ if (cmd === "link") {
   )
     linkError(start.endpoint, `HTTP ${start.status}, unexpected link response`);
   console.log(
-    `To sign this machine in as you, type this in Slack:\n\n    ${typeof started.say === "string" ? started.say : `/hypha link ${started.code}`}\n\nWaiting…`,
+    `To sign this host in as you, type this in Slack:\n\n    ${typeof started.say === "string" ? started.say : `/hypha link ${started.code}`}\n\nWaiting…`,
   );
   for (const until = started.expires; Date.now() < until; await Bun.sleep(3_000)) {
     const poll = await post("/link/poll", { device: started.device });
@@ -213,7 +224,7 @@ if (cmd === "install" || cmd === "uninstall") {
     process.exit(1);
   }
   if (cmd === "install" && (!load().hub || !token())) {
-    console.error("Sign this machine in first: hypha-host link <hub address>");
+    console.error("Sign this host in first: hypha-host link <hub address>");
     process.exit(1);
   }
   if (cmd === "install") {
@@ -271,7 +282,7 @@ if (cmd === "install" || cmd === "uninstall") {
     console.log(
       `The host is stopped and will not start again by itself. Its settings and sign-in are kept.${
         left.sessions
-          ? `\n${one ? "One session" : `${left.sessions} sessions`} on this machine ${one ? "was" : "were"} listed in Hypha. What waited in the background for ${one ? "it" : "them"} ends within seconds${
+          ? `\n${one ? "One session" : `${left.sessions} sessions`} on this host ${one ? "was" : "were"} listed in Hypha. What waited in the background for ${one ? "it" : "them"} ends within seconds${
               left.told === left.sessions
                 ? `, and the hub is told ${one ? "it has" : "they have"} gone`
                 : ", but the hub could not be told just now"
@@ -282,8 +293,23 @@ if (cmd === "install" || cmd === "uninstall") {
     process.exit(0);
   }
   console.log(
-    `The host is running, and starts whenever you sign in to this machine.\nIts lines go to ${join(state(), "host.log")}. Its settings: http://127.0.0.1:${load().port}${u.note ? `\n${u.note}` : ""}`,
+    `The host is running, and starts whenever you sign in to this computer.\nIts lines go to ${join(state(), "host.log")}. Its settings: http://127.0.0.1:${load().port}${u.note ? `\n${u.note}` : ""}`,
   );
+  process.exit(0);
+}
+
+if (cmd === "settings") {
+  const url = `http://127.0.0.1:${load().port}`;
+  if (!(await fetch(url).catch(() => null))) {
+    console.error(`The host is not running, and it is what shows its settings. Start it: hypha-host install`);
+    process.exit(1);
+  }
+  console.log(`This host's settings: ${url}`);
+  // Where there is no browser to open, over SSH say, the address is what helps.
+  const opener = { darwin: ["open"], win32: ["rundll32", "url.dll,FileProtocolHandler"] }[process.platform as string];
+  try {
+    Bun.spawn([...(opener ?? ["xdg-open"]), url], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  } catch {}
   process.exit(0);
 }
 
@@ -319,11 +345,12 @@ if (cmd === "update") {
     check || !BUILT ? await update({ ...want, check }) : await locked({ ...want, claude: { env: process.env } });
   if (!r) {
     console.error(
-      `Another update is at work on this machine (process ${updating(files().lock) ?? "unknown"}). Nothing was done; try again in a few minutes.`,
+      `Another update is at work on this host (process ${updating(files().lock) ?? "unknown"}). Nothing was done; try again in a few minutes.`,
     );
     process.exit(1);
   }
   (r.ok ? console.log : console.error)(r.note);
+  if (!check) updateCloud();
   const told = resultFor(r.plugin, process.env);
   if (told) console.log(told);
   // And what the program does by itself here, and how its last try went.
@@ -350,7 +377,7 @@ if (cmd === "wake") {
     process.exit(2);
   }
   if (!cfg.hub || !mine) {
-    console.error("Sign this machine in first: hypha-host link <hub address>");
+    console.error("Sign this host in first: hypha-host link <hub address>");
     process.exit(1);
   }
   const lines = console[Symbol.asyncIterator](),
@@ -421,7 +448,7 @@ if (cmd === "run") {
   };
   const cfg = load(),
     signedIn = token();
-  if (!cfg.hub || !signedIn) await giveUp("This machine is not signed in. Run: hypha-host link <hub address>");
+  if (!cfg.hub || !signedIn) await giveUp("This host is not signed in. Run: hypha-host link <hub address>");
   mkdirSync(state(), { recursive: true, mode: 0o700 });
   // What an update on Windows moved aside (see update.ts): it stays while the old host is still running.
   // And a request to stop that was never taken back, which would end this host as it started.
@@ -458,8 +485,8 @@ if (cmd === "run") {
     ? who
     : await giveUp(
         who.error === "signed_out"
-          ? "This machine's sign-in is no longer good. Run: hypha-host link"
-          : `The hub refused this machine: ${who.message}`,
+          ? "This host's sign-in is no longer good. Run: hypha-host link"
+          : `The hub refused this host: ${who.message}`,
       );
   let tasksDir: string;
   try {
@@ -469,10 +496,10 @@ if (cmd === "run") {
   }
   const at = { tasksDir, secretsDir: join(home(), "secrets") };
   for (const dir of leftElsewhere(state(), tasksDir))
-    log(`unfinished tasks of a hub this machine was linked to before are kept in ${dir}, for when it is linked back`);
+    log(`unfinished tasks of a hub this host was linked to before are kept in ${dir}, for when it is linked back`);
   const sandbox = pick(state()),
     cannotConfine = await sandbox.missing();
-  if (cannotConfine) log(`This machine cannot sandbox tasks: ${cannotConfine}`);
+  if (cannotConfine) log(`This host cannot sandbox tasks: ${cannotConfine}`);
   else {
     const left = await sandbox.reap().catch(() => 0);
     if (left) log(`ended ${left} left running by a host that stopped without warning`);
@@ -606,12 +633,14 @@ if (cmd === "run") {
     log("stopping");
     stop.abort();
   };
+  // What its person has done to their cloud machine from the page runs here, and is let come to its end.
+  const cloudDesk = desk(tools());
   // A new program put in place changes nothing for this process: it moves to it by stopping when nothing
   // is in hand here, for what keeps it running to start it again (auto.ts). From a checkout there is no
   // file of its own to watch.
   const move = mover({
     same: BUILT ? program(process.execPath) : () => true,
-    idle: () => h.quiet(),
+    idle: () => h.quiet() && !cloudDesk.busy(),
     updating: () => updating(files().lock) !== null,
     kept: !!process.env.HYPHA_SERVICE,
     ...(windows && { when: startsSoon }),
@@ -634,6 +663,7 @@ if (cmd === "run") {
         save,
         secretsDir: at.secretsDir,
         models: models(leadEnv),
+        cloud: cloudDesk,
         changed: () => {
           h.changed();
           // A save is also how the owner says "look again".

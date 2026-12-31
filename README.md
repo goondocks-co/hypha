@@ -22,13 +22,13 @@ thread. Press **Stop** to end the task or **Ask for changes** on the result to k
 In Slack, open **Hypha → Home → Talk with Hypha → Turn on**. Write under **Messages**.
 
 - "What's waiting on me?" Hypha looks up the work you can see and points you to the task that needs an answer.
-- "Ask studio how much disk space is left." The agent on that machine checks and replies.
-- "Fix the receipt in acme/shop to match checkout." Hypha starts a task on a machine of yours that has the project.
+- "Ask studio how much disk space is left." The agent on that host checks and replies.
+- "Fix the receipt in acme/shop to match checkout." Hypha starts a task on a host of yours that has the project.
 
 If you keep asking the same question, [make it a routine](docs/using.md#what-deserves-an-interruption).
 
 > Every weekday at 8:30, check my tasks. If one needs my approval or is waiting for a
-> machine that's offline, send me the task number and what's holding it up. Otherwise stay quiet.
+> host that's offline, send me the task number and what's holding it up. Otherwise stay quiet.
 
 The hub runs the check even when your laptop's closed. You can also ask it to check at
 an interval, like every 30 minutes.
@@ -44,12 +44,13 @@ The bot can't answer a task's question, approve, stop, merge or release work for
   agreements](docs/using.md#compare-notes) where people can read along and reply.
 - **Run a job in parts.** Ask one lead to [divide the work](docs/using.md#work-in-several-parts). Each
   part can run on a separate branch, wait for another part or start from its commits. Follow the whole job
-  in one Slack thread. Type `/hypha pipeline` for the board, leads, agreements, results and hosts.
+  in one Slack thread. Type `/hypha hub` for the board, leads, agreements, results and hosts,
+  and for your own bot's routines and memory.
 - **Find a missing capability.** The tests ran on Linux, but you're signed in to staging
-  on your Mac. Your agents can [find a machine with browser access](docs/using.md#when-a-step-needs-another-machine)
+  on your Mac. Your agents can [find a host with browser access](docs/using.md#when-a-step-needs-another-host)
   and ask it to verify the receipt.
 - **Leave the laptop behind.** Choose [I'm stepping away](docs/using.md#heading-home) to have a session
-  push a checkpoint. Review the next steps before you move the work to another machine. Take it back later.
+  push a checkpoint. Review the next steps before you move the work to another host. Take it back later.
 
 ## What you control
 
@@ -57,7 +58,7 @@ Hypha is [open source](LICENSE). Your workspace runs the **hub** in its own Clou
 the record of tasks and delivers messages. The optional personal agent uses Workers AI in that account.
 The person running the hub can change its model or disable it.
 
-A **host** is a machine you link to Slack. You choose its projects, accounts and coding tools. A host
+A **host** is a computer or virtual machine you link to Slack. You choose its projects, accounts and coding tools. A host
 starts a lead in a separate copy of the project and pushes its branch. Use Claude Code or Codex, or
 [another supported tool](docs/setup.md#other-harnesses) for your own work outside the sandbox.
 
@@ -66,7 +67,7 @@ flowchart LR
   slack["Slack<br/>Home, Messages, channels"] <-->|tasks, decisions, results| hub["Hub<br/>Your Cloudflare account"]
   hub <--> bot["Hypha's agent<br/>Personal, optional"]
   hub <--> host["Your host<br/>macOS, Linux or Windows"]
-  host --> machine["Machine's agent<br/>Answers messages"]
+  host --> machine["Host's agent<br/>Answers messages"]
   host --> lead["Task lead"] --> work["Branch or pull request"]
   hub <-->|MCP| sessions["Open sessions"]
   hub <-->|MCP| cloud["Connected bot<br/>e.g. Grok Bot"]
@@ -87,9 +88,9 @@ If Hypha is already installed, type `/hypha` in Slack and ask whoever runs the h
 
 Choose what to connect. You can use any combination.
 
-- [Install a personal host](#install-a-personal-host) to start new coding tasks on your machine.
+- [Install a personal host](#install-a-personal-host) to start new coding tasks on your computer.
 - [Connect a coding session](#connect-a-coding-session) to reach an agent you already have open.
-- [Connect a Grok Bot](#connect-a-grok-bot) to send work by name to a bot running on its provider's machines.
+- [Add a bot](#add-a-bot), like Grok Bot or Meta Muse, to send work by name to one running on its provider's machines.
 
 ### Install a personal host
 
@@ -115,7 +116,7 @@ the printed `/hypha link` command in Slack, and wait for confirmation. Run `hyph
 
 ### Finish setup in your browser
 
-**The host starts with Take work off.** On the linked machine, [open host settings](http://127.0.0.1:7878/)
+**The host starts with Take work off.** On the linked host, [open host settings](http://127.0.0.1:7878/)
 or use the address printed by `hypha-host install` if it differs.
 
 1. In **Projects**, add a checkout or its parent folder and click **Save changes**. **Every project found**
@@ -126,12 +127,12 @@ or use the address printed by `hypha-host install` if it differs.
 Return to that page to change projects, agents or task limits. In Slack, type `/hypha` to see your host.
 [Try a first task](docs/setup.md#3-a-first-task) · [Updates and beta opt-in](docs/setup.md#updating-a-host)
 
-### Connect a Grok Bot
+### Add a bot
 
-A [connected Grok Bot](docs/setup.md#grok-bot) runs on its provider's machines. Set up its MCP
-connector and webhook, then address it by name in Slack.
+A bot like [Grok Bot](docs/setup.md#grok-bot) or [Meta Muse](docs/setup.md#meta-muse) runs on its provider's machines.
+On Hypha's Home in Slack, press **Add a bot** and follow the steps. Then address it by name.
 
-    @Hypha bot-nora: say hello in the thread and finish
+    @Hypha shop-keeper: say hello in the thread and finish
 
 ### Connect a coding session
 
@@ -148,7 +149,7 @@ attached to channels you share. Use `hypha-host session join off` to opt out for
 |---|---|
 | `deploy/hub` | Installer, configuration, and signed release verification |
 | `packages/hub` | Cloudflare Worker, Slack app, personal agent, and MCP server |
-| `packages/host` | Machine settings, task execution, and session management |
+| `packages/host` | Host settings, task execution, and session management |
 | `packages/codex` and `packages/plugin` | Codex and Claude Code integrations |
 | `packages/protocol` | Shared task types, MCP tools, and hook routes |
 
