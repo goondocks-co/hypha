@@ -40,6 +40,7 @@ export const claude: SessionDriver = {
       cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
       stop: j.hook_event_name === "Stop",
       compacted: j.source === "compact",
+      typed: typeof j.prompt === "string" && !/^\s*(<task-notification>|\[SYSTEM NOTIFICATION)/.test(j.prompt),
       headless: this.current(env).headless === true,
       // `claude -p`. A program that uses the SDK can keep a session open between turns, and calls itself otherwise.
       once: env.CLAUDE_CODE_ENTRYPOINT === "sdk-cli",

@@ -9,7 +9,7 @@ import { harnessFacts, installed } from "./drivers";
 import { fitness } from "./fit";
 import { accounts as findAccounts, keyOf, shown as folderShown, ticked } from "./accounts";
 import { found, projects, pushable, runs, sweep } from "./git";
-import { host, serve } from "./host";
+import { freeName, host, serve } from "./host";
 import { connect, hubSaid, releaseOf } from "./hub";
 import { ghSignedIn, remotes } from "./remotes";
 import { run } from "./runner";
@@ -24,7 +24,7 @@ import { leftElsewhere, tasksDirOf } from "./tasks-dir";
 import { machineAgent } from "./standing";
 import { endTethered, tether, TETHER } from "./tether";
 import { program as findProgram, STORED_PATHS, storedFolders, withFolders } from "./tree";
-import { STOP, kept, startsSoon, stepFailure, unit } from "./service";
+import { STOP, kept, lingers, openPort, startsSoon, stepFailure, unit } from "./service";
 import { leave, session } from "./session";
 import { program } from "./session/alive";
 import { holder, other, ours } from "./single";
@@ -186,7 +186,7 @@ if (cmd === "link") {
   )
     linkError(start.endpoint, `HTTP ${start.status}, unexpected link response`);
   console.log(
-    `To sign this host in as you, type this in Slack:\n\n    ${typeof started.say === "string" ? started.say : `/hypha link ${started.code}`}\n\nWaiting…`,
+    `To sign this host in as you, type this in Slack:\n\n    ${typeof started.say === "string" ? started.say : `/hypha link ${started.code}`}\n${typeof started.page === "string" ? `\nOr open ${started.page} in a browser and type the code ${started.code} there.\n` : ""}\nWaiting…`,
   );
   for (const until = started.expires; Date.now() < until; await Bun.sleep(3_000)) {
     const poll = await post("/link/poll", { device: started.device });
@@ -201,7 +201,7 @@ if (cmd === "link") {
       process.exit(0);
     }
   }
-  console.error("The code ran out before it was typed in Slack. Run this again for a new one.");
+  console.error("The code ran out before it was typed. Run this again for a new one.");
   process.exit(1);
 }
 
@@ -228,6 +228,12 @@ if (cmd === "install" || cmd === "uninstall") {
     process.exit(1);
   }
   if (cmd === "install") {
+    // Someone else's host on this computer has its page there already: this one gets a page of its own.
+    const cfg = load();
+    if (!holder(state())) {
+      const port = await openPort(cfg.port);
+      if (port !== cfg.port) save({ ...cfg, port });
+    }
     mkdirSync(dirname(u.path), { recursive: true });
     // The owner's alone to read: a proxy's address is kept in it, and one may carry a password.
     const write = (path: string, data: string | Buffer) => {
@@ -293,7 +299,7 @@ if (cmd === "install" || cmd === "uninstall") {
     process.exit(0);
   }
   console.log(
-    `The host is running, and starts whenever you sign in to this computer.\nIts lines go to ${join(state(), "host.log")}. Its settings: http://127.0.0.1:${load().port}${u.note ? `\n${u.note}` : ""}`,
+    `The host is running, and starts whenever you sign in to this computer.\nIts lines go to ${join(state(), "host.log")}. Its settings: http://127.0.0.1:${load().port}${u.note && !lingers(userInfo().username) ? `\n${u.note}` : ""}`,
   );
   process.exit(0);
 }
@@ -488,6 +494,12 @@ if (cmd === "run") {
           ? "This host's sign-in is no longer good. Run: hypha-host link"
           : `The hub refused this host: ${who.message}`,
       );
+  const free = await freeName(hub, cfg.name).catch(() => cfg.name);
+  if (free !== cfg.name) {
+    log(`the name ${cfg.name} is another person's host in Hypha: this one is ${free}. Settings can change it.`);
+    cfg.name = free;
+    save({ ...load(), name: free });
+  }
   let tasksDir: string;
   try {
     tasksDir = tasksDirOf(state(), { hub: cfg.hub!, workspace: signedIn!.workspace });

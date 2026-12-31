@@ -5,7 +5,7 @@ import { esc } from "@hypha/ui";
 import * as channels from "./channels";
 import type { Ctx } from "./db";
 import * as forms from "./forms";
-import type { Sent } from "./mine";
+import { sure, type Sent } from "./mine";
 import { href, marks, OPEN, opens } from "./page-parts";
 
 /** What makes a form anew from what stands in it. */
@@ -74,7 +74,13 @@ export function render(
   const page = OPEN[name];
   if (!view || !page) return NONE;
   const blocks = (view.blocks as Block[]).map((b) => {
-    if (b.type === "section") return `<p>${marks(c, person, b.text.text)}</p>`;
+    if (b.type === "section") {
+      const words = `<p>${marks(c, person, b.text.text)}</p>`,
+        drop = b.accessory?.action_id === "signin-drop" && b.accessory;
+      return drop
+        ? `<div>${words}<div class="does">${sure(drop.text.text, forms.TAKEN_BACK, drop.action_id, drop.value)}</div></div>`
+        : words;
+    }
     if (b.type === "context")
       return b.elements.map((e: Block) => `<p class="hint">${marks(c, person, e.text)}</p>`).join("");
     if (b.type === "actions")
@@ -113,7 +119,7 @@ export function render(
 /** What a browser sent, as Slack sends a form. Null when it is not one of these. */
 export function read(sent: Sent): { name: string; pick?: string; at: forms.Shown } | null {
   const { do: act, open: name = "", form = "", about = "", once = "", pick } = sent;
-  if (act !== "form" || !opens(name) || !/^(start|write|away|bot|bot-paste|bot-address)$/.test(form)) return null;
+  if (act !== "form" || !opens(name) || !/^(start|write|away|bot|bot-paste|bot-address|link)$/.test(form)) return null;
   // What a browser calls its fields is its own: nothing is looked up by it until it is a plain entry.
   type Field = NonNullable<NonNullable<forms.Shown["state"]>["values"]>[string][string];
   const blocks = new Map<string, Map<string, Field>>();

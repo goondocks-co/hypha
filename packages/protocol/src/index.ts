@@ -406,10 +406,20 @@ export const TOOLS = {
     }),
   },
   call_person: {
-    title: "Call Your Person",
+    title: "Say You Wait for Your Person",
     description:
-      "Send your own person a direct message when you or a worker you started need them at the computer. Never for progress.",
-    input: z.strictObject({ agent, text: z.string().trim().min(1).max(300) }),
+      "Say that you, or a worker you started, can go no further until your own person does something: decide, approve, be at the computer. Call it before you end such a turn. It goes on their list of what waits on them, and reaches them in Slack when they do not write to you within two minutes. It is over once they write to you. Never for progress.",
+    input: z.strictObject({
+      agent,
+      text: z
+        .string()
+        .trim()
+        .min(1)
+        .max(300)
+        .optional()
+        .describe("What you need from them, so that it can be acted on without reading your session"),
+      done: z.boolean().optional().describe("True when you no longer wait and they have not written to you"),
+    }),
   },
   inbox: {
     title: "Read and Acknowledge Inbox",

@@ -133,6 +133,12 @@ export const carries = (h: people.Agent, project: string | null) =>
 const eligible = (h: people.Agent, project: string | null) =>
   h.kind === "host" && h.available && (h.here || people.callable(h)) && carries(h, project);
 
+/** Why a host that may take this work could not run it: other people's work, and a pool's, runs only on a key lent to its project. */
+const keyless = (h: people.Agent, x: { rank: number; pool: string | null }, project: string | null): string | null =>
+  project && (x.pool || x.rank) && people.lacksKey(h, project)
+    ? `\`${h.name}\` has no key for other people's work on ${project}, so it cannot run this. <@${h.owner}> can add one under Sandbox → Secrets on that host's page.`
+    : null;
+
 /**
  * The hosts that may take this work and are here, or are started by a call, best first: the opener's own, then a
  * pool, then another person's offered host; within each, a machine that is on before one that is started for the
@@ -144,6 +150,8 @@ export function candidates(
   project: string | null,
   approved: string[],
   except: string[] = [],
+  /** Told why each host that may take it was left out all the same. */
+  tell?: (why: string) => void,
 ): Choice[] {
   return people
     .agents(c)
@@ -152,7 +160,10 @@ export function candidates(
       const t = terms(c, h, who, approved);
       // That someone else's machine carries this project is theirs to know, unless both are in a channel it is attached to.
       if (t.ok && t.gate && project && !directory.knows(c, who.person ?? "", h.owner, project)) return [];
-      return t.ok ? [{ host: h, rank: t.rank, pool: t.pool, gate: t.gate }] : [];
+      if (!t.ok) return [];
+      const no = keyless(h, t, project);
+      if (no) tell?.(no);
+      return no ? [] : [{ host: h, rank: t.rank, pool: t.pool, gate: t.gate }];
     })
     .sort(
       (a, b) =>
@@ -314,6 +325,8 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
       return fail("no_host", `\`${named.name}\` is not taking work: its owner has "Take work" unticked on its page.`);
     const t = terms(c, named, who, approved);
     if (!t.ok) return t;
+    const no = keyless(named, t, project);
+    if (no) return fail("no_host", no);
     // Starting from other tasks' branches is the host's work to do, and a host says in its card that it can.
     if (a.from?.length && named.card.startsFrom !== true)
       return fail(
@@ -322,16 +335,20 @@ export function open(c: Ctx, a: tasks.NewTask): Result<{ task: Task }> {
       );
     choice = { host: named, rank: t.rank, pool: t.pool, gate: t.gate };
   } else if (!a.assignee && !parent && byPerson) {
-    choice = candidates(c, who, project, approved)[0];
+    const left: string[] = [];
+    choice = candidates(c, who, project, approved, [], (no) => left.push(no))[0];
     chose = !!choice;
     if (!choice) {
       const r = reasons(c, who);
+      r.messages.push(...left);
       if (r.messages.length) return fail(r.error, `No host can take this. ${r.messages.join(" ")}`);
       // A project says where the work is done: with nowhere to do it, say so now. With none named, it waits to be taken.
       if (project)
         return fail(
           "no_host",
-          `No host that may take ${who.person ? `<@${who.person}>'s` : "this"} work on ${project} is here right now: they have none here, and none is offered ${who.channel ? "in this channel" : "outside a channel"}.`,
+          who.person && who.channel
+            ? `No host here can take work on ${project} for <@${who.person}> right now: <@${who.person}> has none running with it, and none is offered in this channel. The owner of one can offer it here with \`/hypha offer <host>\`.`
+            : `No host that may take this work on ${project} is here right now. Work opened outside a channel runs only on the opener's own hosts.`,
         );
     }
   }

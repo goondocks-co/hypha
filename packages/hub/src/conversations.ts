@@ -7,6 +7,7 @@ import * as directory from "./directory";
 import { tripped } from "./messages";
 import * as own from "./own";
 import * as people from "./people";
+import * as waiting from "./waiting";
 import { deliver, get, leaseCurrent, record, refreshFor } from "./tasks";
 
 // Agent names are lower case. Only the hub can supply an upper-case task id here.
@@ -25,7 +26,6 @@ export function moved(c: Ctx, address: string, conversation: string) {
 const audience = (c: Ctx, id: string) =>
   first(c, "SELECT channel FROM slack_threads WHERE context_id=?", id)?.channel as string | undefined;
 
-export const takesTasksOnly = (a: people.Agent) => a.kind === "host" || a.kind === "lead";
 export const useTask = "Write to a session or use create_task to send work to a host.";
 
 export function participants(c: Ctx, id: string) {
@@ -42,7 +42,7 @@ export function participants(c: Ctx, id: string) {
     // place belongs to an ended task until the person gives it back.
     const isTask = address.startsWith("T-");
     const task = isTask ? get(c, address) : undefined;
-    const tasksOnly = !!a && takesTasksOnly(a);
+    const tasksOnly = !!a && people.takesTasksOnly(a);
     const seen = a?.seenAt ?? r.last_seen;
     return {
       member: Number(r.member),
@@ -276,7 +276,7 @@ export async function send(
   if (!me.startsWith("T-") && (!from || from.owner !== person || self !== identity(c, me)))
     return { ok: false, error: "not_yours", message: "Your agent changed. Check whoami." };
   // The answers to a host or a task's lead would have nowhere to go.
-  if (from && takesTasksOnly(from))
+  if (from && people.takesTasksOnly(from))
     return { ok: false, error: "invalid", message: "A host or a task's lead writes in its task. Give task_id and to." };
   const members = id ? participants(c, id) : [];
   const left = self && id && moved(c, self, id);
@@ -302,7 +302,7 @@ export async function send(
     const successor = id && moved(c, intended, id);
     if (successor) return { ok: false, error: "wrong_state", message: successor };
     if (members.some((p) => p.original === to && p.address.startsWith("T-"))) return missing(id!);
-    if (takesTasksOnly(a)) return { ok: false, error: "invalid", message: useTask };
+    if (people.takesTasksOnly(a)) return { ok: false, error: "invalid", message: useTask };
     const previous = members.find((p) => p.address === intended);
     if (id && a.kind === "standing" && !previous)
       return {
@@ -423,8 +423,6 @@ function introduction(c: Ctx, id: string, agents: people.Agent[]) {
   );
 }
 
-export const reachable = (a: people.Agent) => a.available && !takesTasksOnly(a);
-
 /** A person writes to one session of theirs from a form. The two keep one thread, in the person's own messages. */
 export function write(c: Ctx, person: string, to: people.Agent, text: string): string {
   const address = directory.address(c, to.name)!;
@@ -461,7 +459,8 @@ export function reply(
   record(c, null, "breaker_reset", `person:${person}`, {}, id);
   record(c, null, "message", `person:${person}`, { text, ...from }, id);
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
-  for (const p of participants(c, id))
+  for (const p of participants(c, id)) {
+    if (p.info.owner === person) waiting.answered(c, person, p.address);
     if (!p.info.ended && keepsMail(p))
       deliver(
         c,
@@ -471,4 +470,5 @@ export function reply(
         { from: people.whose(c, p.info.owner, person), own: person === p.info.owner, text, conversation: id },
         { address: p.address, conversation: id },
       );
+  }
 }

@@ -30,6 +30,8 @@ export interface Input {
   stop?: boolean;
   /** The session starts again only because its context was compacted, perhaps in the middle of a turn. */
   compacted?: boolean;
+  /** A person typed this prompt. The harness has prompts of its own too, as when work in the background ends. */
+  typed?: boolean;
   /** The prompt came from the waiter steering an existing turn. */
   steering?: boolean;
   /** After the claim tool: who claimed what, and the hub's answer as the text it sent. Absent when the call failed. */

@@ -6,7 +6,7 @@ import * as conversations from "./conversations";
 import { first, rows, type Ctx, type Row } from "./db";
 import * as directory from "./directory";
 import { tripped } from "./messages";
-import { whose } from "./people";
+import * as people from "./people";
 import { deliver, record, refreshFor } from "./tasks";
 
 type Input = ToolArgs<"agreement">;
@@ -331,8 +331,7 @@ function propose(
   if (
     parties.some((p) => p.tasksOnly) ||
     wanted?.some(
-      (name) =>
-        !names.includes(name) && directory.visible(c, viewer, undefined, name).some(conversations.takesTasksOnly),
+      (name) => !names.includes(name) && directory.visible(c, viewer, undefined, name).some(people.takesTasksOnly),
     )
   )
     return invalid(conversations.useTask);
@@ -581,7 +580,7 @@ function write(
     // Waiting lines can name a third party. Compose them for the recipient, too.
     const recipient = p.info.owner === viewer ? agreement : describe(c, p.info.owner, id, conversation, parties, log);
     const speaker = recipient.parties[s.party]!.name;
-    const from = `${speaker} (${whose(c, p.info.owner, viewer)})`;
+    const from = `${speaker} (${people.whose(c, p.info.owner, viewer)})`;
     const body =
       `${from} ${action} in ${conversation}. Terms from ${proposal.speaker}:\n${quote(proposal.terms!)}` +
       (s.note ? "\nNote:\n" + quote(s.note) : "");

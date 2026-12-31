@@ -22,6 +22,8 @@ import * as routing from "./routing";
 import * as slack from "./slack";
 import * as taskPage from "./task-page";
 import * as tasks from "./tasks";
+import * as waiting from "./waiting";
+import * as waitingMessage from "./waiting-message";
 import * as wake from "./wake";
 
 type SlackEvent = Parameters<typeof slack.onEvent>[1] & { team_id?: string };
@@ -150,6 +152,7 @@ export class Hub extends DurableObject<Env> {
       output !== null && (this.showing || projectionFailed) && output <= this.c.now() ? this.c.now() + 30_000 : output;
     const at = Math.min(
       permissions.nextDue(this.c) ?? Infinity,
+      (this.env.SLACK_BOT_TOKEN && waitingMessage.nextDue(this.c)) || Infinity,
       task ?? Infinity,
       call ?? Infinity,
       input ?? Infinity,
@@ -177,7 +180,7 @@ export class Hub extends DurableObject<Env> {
         const { status } = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal });
         // Refused: its person sees on Home that the address or the key is not right.
         const bot = people.agent(this.c, (body as wake.Call).hypha.agent);
-        if (bot && status >= 400) slack.stale(this.c, bot.owner);
+        if (bot && status >= 400) people.stale(this.c, bot.owner);
         return status;
       });
     } catch (e) {
@@ -231,7 +234,7 @@ export class Hub extends DurableObject<Env> {
         )
         .toArray().length
     ) {
-      slack.stale(this.c, person);
+      people.stale(this.c, person);
       await this.finish(undefined);
     }
   }
@@ -415,6 +418,7 @@ export class Hub extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => retention.sweep(this.c, this.retainMs, this.projectingThread));
     this.ctx.waitUntil(this.drainSlack());
     this.ctx.waitUntil(permissions.settle(this.c, this.direct, this.questions));
+    if (this.env.SLACK_BOT_TOKEN) this.ctx.waitUntil(waitingMessage.settle(this.c, this.direct));
     await this.finish(undefined);
   }
 
@@ -464,10 +468,7 @@ export class Hub extends DurableObject<Env> {
     const was = people.agent(this.c, String(a.agent).toLowerCase());
     // Only the receiving hook knows which of the two concurrent reads made it
     // to the model. Keep the inbox warning until it acknowledges that item.
-    let r = await api.call(this.c, who, tool, args, version, this.read, true, async (person, agent, text) => {
-      if (!this.env.SLACK_BOT_TOKEN) throw new Error("Slack is not connected");
-      return permissions.callPerson(this.c, this.direct, person, agent, text);
-    });
+    let r = await api.call(this.c, who, tool, args, version, this.read);
     // The two tools that wait: for something in an inbox, or for a task to end or need a person.
     const ms = Math.min(MAX_WAIT_MS, Math.max(0, (a.wait_s ?? 0) * 1000));
     if (
@@ -537,6 +538,12 @@ export class Hub extends DurableObject<Env> {
     return result ? String(result.choice ?? "wait") : null;
   }
 
+  /** A person typed something in a session of theirs: whatever it waited for them with, they are there now. */
+  async wrote(token: string, session: string): Promise<void> {
+    const who = this.setUp ? await people.whoIs(this.c, token) : null;
+    if (who && !who.taskId && waiting.end(this.c, who.person, session, "Answered.")) await this.finish(undefined);
+  }
+
   async peers(token: string, agent: string, session: string, seen: string | undefined, version: number, turn: boolean) {
     const who = this.setUp ? await people.whoIs(this.c, token) : null;
     if (!who) return Hub.SIGNED_OUT;
@@ -551,6 +558,7 @@ export class Hub extends DurableObject<Env> {
     if (!r.ok) return this.finish(r);
     slack.heard(this.c, who.person);
     if (s.card?.ended === true) {
+      waiting.end(this.c, who.person, s.session, "The session has ended.");
       permissions.close(this.c, who.person, s.session, "gone");
       this.ctx.waitUntil(permissions.settle(this.c, this.direct, this.questions));
     }
@@ -595,7 +603,7 @@ export class Hub extends DurableObject<Env> {
   async issue(person: string, label: string) {
     await this.begin();
     const token = await people.issue(this.c, person, label);
-    slack.stale(this.c, person);
+    people.stale(this.c, person);
     return this.finish(token);
   }
   /** No route of the Worker calls this: a person is seen where Slack speaks of them (slack.ts, channels.ts). */
@@ -617,13 +625,13 @@ export class Hub extends DurableObject<Env> {
     if (!this.setUp) return null;
     people.sawPerson(this.c, person, name);
     const token = await people.issue(this.c, person, label, undefined, true);
-    slack.stale(this.c, person);
+    people.stale(this.c, person);
     return this.finish(token);
   }
   keepBrowser(person: string, hashes: string[]) {
     if (!this.setUp) return 0;
     const n = people.keepBrowser(this.c, person, hashes);
-    if (n) slack.stale(this.c, person);
+    if (n) people.stale(this.c, person);
     return this.finish(n);
   }
   // No route of the Worker calls these two: Slack's commands list and take back sign-ins (slack.ts).
@@ -633,7 +641,7 @@ export class Hub extends DurableObject<Env> {
   revoke(person: string, label?: string) {
     if (!this.setUp) return 0;
     const n = people.revoke(this.c, person, label);
-    slack.stale(this.c, person);
+    people.stale(this.c, person);
     return this.finish(n);
   }
 
@@ -700,8 +708,8 @@ export class Hub extends DurableObject<Env> {
     q: URLSearchParams,
     wrong?: mine.Wrong,
   ): Promise<pipeline.Page> {
-    if (q.get("view") === "form") {
-      const name = q.get("open") ?? "",
+    if (q.get("view") === "form" || q.get("view") === pipeline.LINK) {
+      const name = q.get("view") === pipeline.LINK ? pipeline.LINK : (q.get("open") ?? ""),
         about = name === "start" ? "" : (q.get("about") ?? "");
       if (parts.opens(name)) await this.learnForm(workspace, person, name, about);
       return this.formOf(
@@ -818,7 +826,7 @@ export class Hub extends DurableObject<Env> {
       if (r.say) await this.bot(person).write(r.say.id, r.say.words, await this.zone(person).catch(() => undefined));
       if (r.turn && this.c.own) {
         own.turn(this.c, person, r.turn);
-        slack.stale(this.c, person);
+        people.stale(this.c, person);
       }
     } catch (e) {
       console.error("own page", String(e));
@@ -962,7 +970,12 @@ export class Hub extends DurableObject<Env> {
       return;
     }
     await this.acceptSlack(`action:${delivery}`, { action: payload });
-    this.ctx.waitUntil(this.drainSlack());
+    const list = action === "signin-drop" ? payload.view?.id : undefined;
+    this.ctx.waitUntil(
+      this.drainSlack().then(async () => {
+        if (user && list) await this.showForm(forms.opens(this.c, user, "signins", "")!, { view_id: list });
+      }),
+    );
   }
 
   /** "Hand to Hypha" in a message's own menu: the form to start work opens with what the message says. */
@@ -986,12 +999,20 @@ export class Hub extends DurableObject<Env> {
       this.ctx.waitUntil(this.drainSlack());
       return null;
     }
+    if (view.callback_id === "link") {
+      const r = await this.env.LINKS.getByName("links").approve(forms.codeOf(view), workspace, user);
+      this.ctx.storage.transactionSync(() => {
+        people.sawPerson(this.c, user);
+        people.stale(this.c, user);
+      });
+      return this.finish(forms.linked(r));
+    }
     if (view.callback_id === "bot" || view.callback_id?.startsWith("bot-")) {
       const reply = this.ctx.storage.transactionSync(() => {
         people.sawPerson(this.c, user);
         return forms.sentBot(this.c, user, view);
       });
-      slack.stale(this.c, user);
+      people.stale(this.c, user);
       return this.finish(JSON.parse(slack.renamed(JSON.stringify(reply), this.env.SLASH_COMMAND)) as forms.Reply);
     }
     await this.learnForm(workspace, user, view.callback_id ?? "", view.private_metadata, view);
@@ -1010,7 +1031,7 @@ export class Hub extends DurableObject<Env> {
     if (address && !pipeline.hubAddress(this.c)) slack.reachedAt(this.c, address);
     // Commands return a result in the original response. Leave time for the trip back to Slack.
     const signal = AbortSignal.timeout(1250);
-    await slack.beforeCommand(this.c, (method, params) => this.readSlack(method, params, signal), user, text);
+    await slack.beforeCommand(this.c, (method, params) => this.readSlack(method, params, signal), user, text, channel);
     const operators = people.operators(this.env.OPERATORS, workspace);
     const had = own.all(this.c);
     const result = this.ctx.storage.transactionSync(() =>

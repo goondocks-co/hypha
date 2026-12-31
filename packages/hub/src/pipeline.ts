@@ -25,6 +25,7 @@ import * as routing from "./routing";
 import { elsewhere, recordInUse } from "./setup";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
+import * as waiting from "./waiting";
 
 // ---------- a browser's sign-in ----------
 
@@ -155,6 +156,8 @@ export interface Card {
 export interface Board {
   at: number;
   viewer: string;
+  /** What waits on who reads this (waiting.ts), tasks and sessions alike. */
+  waiting: Omit<waiting.Wait, "task">[];
   cards: Card[];
   leads: leads.Lead[];
   agreements: {
@@ -165,6 +168,8 @@ export interface Board {
       lead: string,
     ): { counts: Map<string, number>; page(filter: string, start: number, size: number): AgreementRow[] };
   };
+  /** Where the reader's own hosts have their settings. */
+  settings: ReturnType<typeof people.settingsOf>;
   hosts: {
     name: string;
     whose: string;
@@ -268,6 +273,9 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
   return {
     at: c.now(),
     viewer: people.nameOf(c, viewer),
+    waiting: waiting
+      .list(c, viewer, sees)
+      .map(({ task, ...w }) => ({ ...w, words: task ? plain(c, w.words) : w.words })),
     cards: roots.filter((r) => sees(c, viewer, r)).map(card),
     agreements: {
       ...catalog,
@@ -294,6 +302,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
       },
     },
     leads: roster,
+    settings: people.settingsOf(agents.filter((a) => a.kind === "host" && a.owner === viewer)),
     hosts: agents
       .filter((a) => a.kind === "host")
       .map((h) => ({
@@ -396,11 +405,11 @@ const VIEWS = {
   ...mine.VIEWS,
   settings: "Settings",
 };
-/** A host's settings are on its own page, which only that computer can open. The hub leads there, and can't show them itself. */
-export const HOST_PAGE = "http://127.0.0.1:7878";
 /** Where Slack reaches this hub, once it has. */
 export const hubAddress = (c: Ctx) => String(first(c, "SELECT v FROM meta WHERE k = 'address'")?.v ?? "");
 type View = keyof typeof VIEWS;
+/** The form to sign a host in. It has an address of its own, `/link`, which a host shows beside its code. */
+export const LINK = "link";
 
 const taskNumber = (t: Card) => `<a class="id" href="/pipeline?view=task&amp;id=${esc(t.id)}">${esc(t.id)}</a>`;
 const ask = (t: Card) => esc(t.ask.length > 180 ? `${t.ask.slice(0, 180)}…` : t.ask);
@@ -551,9 +560,14 @@ function history(
   return `${top}${pages}<div class="card log history"><div class="entry cap"><div>Task</div><div>Result</div><div>Request / Outcome</div><div>Project / From</div><div>Updated</div></div>${rows.join("")}</div>${pages}`;
 }
 
-function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: string, link: (state: string) => string) {
+function machines(
+  { hosts, settings: at }: Board,
+  held: Map<string, Card[]>,
+  filter: string,
+  link: (state: string) => string,
+) {
   if (!hosts.length) return blank("No hosts yet", "Hosts will appear here when they first report to the hub.");
-  const settings = `<p class="dim">Each host keeps its own settings. <a href="${HOST_PAGE}" rel="noreferrer">Open those of the computer you are on</a></p>`;
+  const settings = `<p class="dim">Each host keeps its own settings. <a href="${esc(at.url)}" rel="noreferrer">Open those of the computer you are on</a>${at.others.map((o) => ` · <a href="${esc(o.url)}" rel="noreferrer">on ${esc(o.name)}</a>`).join("")}</p>`;
   const behind = hosts.filter((h) => h.release && older(h.release)).length;
   const top = `<p class="dim">Hub ${esc(RELEASE)}${behind ? ` · <strong class="warn">${behind} older than the hub</strong>` : ""} · Only work you can see is shown.</p>${settings}${filters(
     STATES,
@@ -734,7 +748,9 @@ export function render(
         ? `<a class="button" href="${parts.href("away")}">I’m stepping away</a>`
         : view === "bots"
           ? `<a class="button go" href="${parts.href("bot-add")}">Add a bot</a>`
-          : "";
+          : view === "hosts"
+            ? `<a class="button" href="${parts.href("signins")}">Your sign-ins</a><a class="button go" href="${parts.href(LINK)}">Sign a host in</a>`
+            : "";
   const page = (body: string) =>
     frame(
       top,
@@ -786,7 +802,7 @@ export function render(
     return page(top + pages + table + pages);
   }
   if (view === "finished") return page(history(finished, b.at, filter, q.get("page") ?? "", link));
-  if (view === "hosts") return page(machines(hosts, held, filter, link));
+  if (view === "hosts") return page(machines(b, held, filter, link));
   const column = (stage: Stage, hint: string) => {
     const list = open.filter((t) => t.stage === stage);
     const full = filter === stage;
@@ -799,7 +815,14 @@ export function render(
   const summary = hosts.length
     ? `${hosts.filter((h) => h.state === "taking").length} of ${hosts.length} host${hosts.length === 1 ? "" : "s"} taking work · ${hosts.filter((h) => h.state === "away").length} away`
     : "No hosts yet";
-  return page(`<p><a href="${esc(address("hosts"))}">${summary} →</a></p>
+  const yours = b.waiting
+    .map((w) => {
+      const task = `/pipeline?view=task&id=${encodeURIComponent(w.who)}`,
+        to = w.permission ? "" : w.write ? parts.href("write", w.write) : /^T-\d+$/.test(w.who) ? esc(task) : "";
+      return `<article class="card"><div class="row"><strong>${esc(w.who)}</strong>${w.project ? `<span class="dim">${esc(w.project)}</span>` : ""}${Number.isFinite(w.at) ? `<time>${ago(b.at, w.at)}</time>` : ""}</div><h3>${esc(w.words.slice(0, 300))}</h3>${to ? `<p><a href="${to}">Answer</a></p>` : ""}</article>`;
+    })
+    .join("");
+  return page(`${yours ? `<section class="needs"><h2>Waiting on you <span class="count">${b.waiting.length}</span></h2>${yours}</section>` : ""}<p><a href="${esc(address("hosts"))}">${summary} →</a></p>
 <p class="dim">Open a task number to read all of it, and to answer, approve or stop. The live board refreshes every 30 seconds.</p>
 <div class="grid">${column("needs", "Waiting for approval or an answer.")}${column("queued", "No host has taken these yet.")}${column("working", "A host holds each task.")}</div>
 ${open.length ? "" : blank("Nothing in flight", `<a href="${esc(address("finished"))}">See finished work</a>`)}`);
@@ -847,17 +870,19 @@ export type Identify = (
 /** The hub's pages, under `/pipeline`, and what signs a browser in to them. Null when the address is not one of these. */
 export async function web(req: Request, env: Env, url: URL, identify: Identify): Promise<Response | null> {
   const p = url.pathname;
+  if (p === "/link" && req.method === "GET")
+    return new Response(null, { status: 302, headers: { location: `/pipeline?view=${LINK}` } });
   if (p !== "/pipeline" && !p.startsWith("/pipeline/")) return null;
   // A sign-in comes back to the page it was asked for on.
   const [state, nonce, to] = p === CALLBACK ? (cookie(req, STARTED) ?? "").split(".") : [];
   const asked = to || (url.searchParams.get(p === "/pipeline" ? "view" : "to") ?? ""),
     settings = asked === "settings",
     // Only a page of the hub's own can be come back to.
-    back = Object.hasOwn(VIEWS, asked) ? asked : "";
+    back = Object.hasOwn(VIEWS, asked) || asked === LINK ? asked : "";
   const signInPage = (status: number, note = "") =>
     html(
       settings ? "This hub’s settings" : "Hypha’s hub",
-      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>${settings ? "For those who run this hub." : "Your Hypha, and the work you may see."}</p><p class="actions"><a class="button go" href="/pipeline/in${back && `?to=${back}`}">Sign in with Slack</a></p>`,
+      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>${settings ? "For those who run this hub." : asked === LINK ? "Say who you are first. Then type the code your host shows." : "Your Hypha, and the work you may see."}</p><p class="actions"><a class="button go" href="/pipeline/in${back && `?to=${back}`}">Sign in with Slack</a></p>`,
       status,
     );
 

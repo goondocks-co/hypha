@@ -24,6 +24,7 @@ import { older, RELEASE, said as releaseSaid, shown } from "./release";
 import * as routing from "./routing";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
+import * as waits from "./waiting";
 import * as wake from "./wake";
 
 export { renamed } from "@hypha/protocol/slack-manifest";
@@ -109,11 +110,17 @@ const page = (text: string, label: string, url: string) => ({
   accessory: { type: "button", text: { type: "plain_text", text: label }, action_id: "open", url },
 });
 /** A host's settings are on its own page, which only that computer can open: Home leads there, and can't show them itself. */
-const SETTINGS = page(
-  "*Settings.* Each host keeps its own: projects, harnesses, secrets, updates, and setting up a cloud host. This opens the settings of the computer you are on.",
-  "Open settings",
-  pipeline.HOST_PAGE,
-);
+const settings = (hosts: people.Agent[]) => {
+  const { url, others } = people.settingsOf(hosts);
+  return page(
+    `*Settings.* Each host keeps its own: projects, harnesses, secrets, updates, and setting up a cloud host. This opens the settings of the computer you are on.${others
+      .slice(0, HOME_LIST)
+      .map((o) => ` On \`${o.name}\` they are at ${o.url}.`)
+      .join("")}`,
+    "Open settings",
+    url,
+  );
+};
 export const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
   type: "button",
   text: { type: "plain_text", text: label },
@@ -501,7 +508,7 @@ export async function project(
     )) {
       const t = tasks.get(c, row.task_id as string),
         root = t && tasks.get(c, t.contextId);
-      if (t) for (const person of about(c, t, root ?? t)) stale(c, person);
+      if (t) for (const person of about(c, t, root ?? t)) people.stale(c, person);
     }
     c.sql.exec(
       "INSERT INTO meta (k, v) VALUES ('slack_cursor', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
@@ -631,6 +638,29 @@ export async function whereSent(c: Ctx, send: Send, id: string, person: string) 
   if (!channel || !ts) return null;
   c.sql.exec("UPDATE slack_posts SET ts = ?, channel = ? WHERE id = ?", ts, channel, id);
   return { ts, channel };
+}
+
+/** Change a message that was sent, however its sending went. False: not yet, so ask again. */
+export async function revise(
+  c: Ctx,
+  send: Send,
+  id: string,
+  person: string,
+  body: { text: string; blocks: Record<string, unknown>[] },
+  /** When what it says came to be, where that can be long after it was sent: it is tried for an hour from then. */
+  since?: number,
+): Promise<boolean> {
+  const kept = first(c, "SELECT ts, at FROM slack_posts WHERE id=?", id),
+    age = c.now() - Number(kept?.at ?? 0);
+  if (kept && !kept.ts && age < 30_000) return false; // it may still be on its way
+  const done = await whereSent(c, send, id, person)
+    .then(async (sent) => {
+      if (!sent) return true;
+      const r = await send("chat.update", { ...sent, ...body });
+      return r.ok || r.error === "message_not_found";
+    })
+    .catch(() => false);
+  return done || c.now() - (since ?? Number(kept?.at ?? 0)) >= 3_600_000;
 }
 
 export async function post(
@@ -823,6 +853,14 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
           : {
               channel: String(th.channel),
               text: escape(String(e.data.introduction ?? context)),
+              blocks: richText(
+                String(e.data.introduction ?? context)
+                  .split("\n")
+                  .map((l) => {
+                    const at = l.indexOf(" — "); // after a name, what that lead is doing
+                    return at < 0 ? l : [l.slice(0, at), l.slice(at + 1)];
+                  }),
+              ),
             }),
       meta,
     );
@@ -903,11 +941,6 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
 
 // ---------- out: a person's Home tab ----------
 
-/** This person's Home no longer shows what is true. Only people who have opened it have one. */
-export const stale = (c: Ctx, person: string): void => {
-  c.sql.exec("UPDATE slack_home SET stale = 1, generation = generation + 1 WHERE person = ?", person);
-};
-
 const roster = (c: Ctx, person: string): string =>
   createHash("sha256").update(people.shown(c, person)).digest("base64url");
 
@@ -917,7 +950,7 @@ const roster = (c: Ctx, person: string): string =>
  */
 export const heard = (c: Ctx, person: string): void => {
   const home = first(c, "SELECT roster FROM slack_home WHERE person = ?", person);
-  if (home && home.roster !== roster(c, person)) stale(c, person);
+  if (home && home.roster !== roster(c, person)) people.stale(c, person);
 };
 
 const owner = (c: Ctx, a: string | null | undefined): string | null =>
@@ -997,18 +1030,7 @@ export function homeView(
     return th?.thread_ts ? `<${link(String(th.channel), String(th.thread_ts))}|Open its thread>` : "";
   };
 
-  // A question is for whoever the work is for: the person who opened the task or its thread. Whether work
-  // may run on a host is a question for that host's owner.
-  // Each list keeps its order while things happen, so that a button does not move from under the pointer. The
-  // question that has waited longest is first, and a new one goes below it.
-  const waiting = open
-    .filter(
-      (t) =>
-        (t.state === "input-required" || t.state === "auth-required") &&
-        (t.gate ? mine(t.gate) : mine(t.createdBy) || mine(thread(t)?.createdBy)) &&
-        pipeline.sees(c, person, t),
-    )
-    .sort((a, b) => asking(c, a.id).id - asking(c, b.id).id);
+  const waiting = waits.list(c, person, pipeline.sees);
   const address = pipeline.hubAddress(c);
   const blocks: Record<string, any>[] = [begin("", address), header("Waiting on you")];
   if (!waiting.length) blocks.push(section("_Nothing is waiting on you._"));
@@ -1065,7 +1087,7 @@ export function homeView(
     blocks.push({
       ...section(leads.inSlack(a, facts)),
       ...(agent &&
-        conversations.reachable(agent) && {
+        people.reachable(agent) && {
           accessory: press("Message", "write", directory.address(c, agent.name)!),
         }),
     });
@@ -1100,7 +1122,8 @@ export function homeView(
           ),
         ]),
     ...(machines.length > HOME_LIST ? [section(`and ${machines.length - HOME_LIST} more`)] : []),
-    ...(machines.length ? [SETTINGS] : []),
+    ...(machines.length ? [settings(machines)] : []),
+    { type: "actions", elements: [press("Sign a host in", "link", "home")] },
   );
 
   const theirs = bots.list(c, person),
@@ -1290,7 +1313,7 @@ export function homeView(
           ),
           accessory: press("Details", "signins", "home"),
         }
-      : section("_None. Start a sign-in on a host, then approve its code with `/hypha link <code>`._"),
+      : section("_None. A host shows a code when you sign it in. Press *Sign a host in* above and type it there._"),
   );
   if (address && (!operators.length || operators.includes(person)))
     blocks.push(
@@ -1306,36 +1329,37 @@ export function homeView(
     type: "context",
     elements: [{ type: "mrkdwn", text: `As of ${when(c.now())}. Opening this tab again brings it up to date.` }],
   });
+  const asksIn = (t: Task): Record<string, unknown>[] => {
+    const { id, choices } = asking(c, t.id),
+      about = `${t.id} ${id}`,
+      // Who may say yes to a run on their host reads what would run, beside the buttons.
+      asked = `${t.gate ? `${preview(c, t, 600)}\n` : ""}${(t.question ?? "").slice(0, 1500)}`;
+    return [
+      ...(t.checkpoint
+        ? richText([`${t.id} · ${STATE_WORDS[t.state]}`, asked])
+        : [section(`*${t.id}* · ${STATE_WORDS[t.state]}\n>${asked.replace(/\n/g, "\n>")}`)]),
+      {
+        type: "actions",
+        elements:
+          t.state === "auth-required"
+            ? [press("Approve", "approve", about, "primary"), press("Decline", "decline", about, "danger")]
+            : [
+                ...choose(about, choices).elements,
+                press(choices.length ? "Answer in words" : "Answer", "answer", about),
+              ],
+      },
+      { type: "context", elements: [{ type: "mrkdwn", text: [opens(t), where(t)].filter(Boolean).join(" · ") }] },
+    ];
+  };
   const questions: Record<string, unknown>[] = [];
   let shown = 0;
-  for (const t of waiting.slice(0, HOME_LIST)) {
-    const question: Record<string, unknown>[] = [];
-    if (t.checkpoint)
-      question.push(...richText([`${t.id} · ${STATE_WORDS[t.state]}`, (t.question ?? "").slice(0, 1500)]));
-    else
-      question.push(
-        section(`*${t.id}* · ${STATE_WORDS[t.state]}\n>${(t.question ?? "").slice(0, 1500).replace(/\n/g, "\n>")}`),
-      );
-    const { id, choices } = asking(c, t.id),
-      about = `${t.id} ${id}`;
-    question.push(
-      t.state === "auth-required"
-        ? {
-            type: "actions",
-            elements: [press("Approve", "approve", about, "primary"), press("Decline", "decline", about, "danger")],
-          }
-        : {
-            type: "actions",
-            elements: [
-              ...choose(about, choices).elements,
-              press(choices.length ? "Answer in words" : "Answer", "answer", about),
-            ],
-          },
-    );
-    question.push({
-      type: "context",
-      elements: [{ type: "mrkdwn", text: [opens(t), where(t)].filter(Boolean).join(" · ") }],
-    });
+  for (const w of waiting.slice(0, HOME_LIST)) {
+    const question = w.task
+      ? asksIn(w.task)
+      : [
+          ...richText([[w.who, w.project && `· ${w.project}`], w.words]),
+          ...(w.write ? [{ type: "actions", elements: [press("Answer", "write", w.write)] }] : []),
+        ];
     // Leave room for the number left out. Keep a question, its buttons and its context together.
     if (blocks.length + questions.length + question.length + Number(shown + 1 < waiting.length) > 100) break;
     questions.push(...question);
@@ -1558,17 +1582,22 @@ export function onAction(c: Ctx, p: Press): boolean {
   if (list && (list === "bot" || own.on(c, user))) {
     if (/^\d{1,8}$/.test(a.value))
       c.sql.exec(`UPDATE slack_home SET ${list}_page = ? WHERE person = ?`, Number(a.value), user);
-    stale(c, user);
+    people.stale(c, user);
     return false;
   }
   if (a.action_id === "bot-test" || a.action_id === "bot-remove") {
     (a.action_id === "bot-test" ? bots.test : bots.remove)(c, user, a.value);
-    stale(c, user);
+    people.stale(c, user);
+    return false;
+  }
+  if (a.action_id === "signin-drop") {
+    people.revoke(c, user, a.value);
+    people.stale(c, user);
     return false;
   }
   if (a.action_id === "own-on" || a.action_id === "own-off") {
     if (c.own) own.turn(c, user, a.action_id === "own-on" ? "on" : "off");
-    stale(c, user);
+    people.stale(c, user);
     return false;
   }
   if (a.action_id === "stop") return stopTask(c, user, tasks.get(c, a.value), `Stopped by <@${user}>.`).ok;
@@ -1623,7 +1652,7 @@ function unlinkOther(c: Ctx, by: string, person: string, label: string | undefin
       : `<@${person}> has no sign-ins to take back.`;
   }
   tasks.record(c, null, "signins_ended", `person:${by}`, { person, count: n, ...(label && { label }) });
-  stale(c, person);
+  people.stale(c, person);
   return `Took back ${n} sign-in${n === 1 ? "" : "s"} of <@${person}>'s. Their Home tab says that you did. They can sign in again for as long as they are in this workspace.`;
 }
 
@@ -1640,8 +1669,15 @@ function stopTask(c: Ctx, user: string, task: Task | undefined, why: string) {
   return tasks.stop(c, task.id, `person:${user}`, why);
 }
 
-export async function beforeCommand(c: Ctx, read: channels.Read, user: string, typed: string): Promise<void> {
+export async function beforeCommand(
+  c: Ctx,
+  read: channels.Read,
+  user: string,
+  typed: string,
+  channel: string,
+): Promise<void> {
   const [verb = "", arg = ""] = plain(typed).trim().split(/\s+/, 2);
+  if (verb.toLowerCase() === "project" && channels.isChannel(channel)) return channels.learnName(c, read, channel);
   if (!verb || verb.toLowerCase() === "forget") return directory.learn(c, read);
   if (verb.toLowerCase() !== "cancel" && verb.toLowerCase() !== "go") return;
   const task = tasks.get(c, arg.toUpperCase());
@@ -1687,7 +1723,7 @@ export function onCommand(
   delivery?: string,
 ): { text: string; menu?: string; link?: string; pipeline?: boolean } {
   people.sawPerson(c, user);
-  stale(c, user); // a command may change what their Home shows (a sign-in taken back)
+  people.stale(c, user); // a command may change what their Home shows (a sign-in taken back)
   const text = plain(typed).trim(),
     [verb = "", arg = ""] = text.split(/\s+/, 2);
   let rest = text.slice(verb.length).trim();

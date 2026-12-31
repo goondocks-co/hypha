@@ -335,7 +335,7 @@ const ended = (k: string, entry: place.Entry & { off?: never }, harness: string,
 });
 
 const coordinate =
-  "When you begin a piece of work and when it changes, use declare with working_on. Write one line, nothing private, and leave it there while you pause or wait for your person. Read what other leads say. If their work could touch what you are about to change or decide, write to them with message before you build it and settle who does what. No introduction from your person is needed. If nothing overlaps, say nothing to them. Use conversation to read an exchange again, including after compaction.";
+  "When you begin a piece of work and when it changes, use declare with working_on. Write one line, nothing private, and leave it there while you pause or wait for your person. Read what other leads say. If their work could touch what you are about to change or decide, write to them with message before you build it and settle who does what. No introduction from your person is needed. If nothing overlaps, say nothing to them. Use conversation to read an exchange again, including after compaction. When you end a turn that only your person can move on (a decision, an approval, something at the computer), first use call_person with what you need: they may not be looking at this session.";
 
 const welcome = (e: { agent: string; mode: string }) =>
   e.mode === "reachable"
@@ -579,7 +579,13 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
       entry = await declare(d, input, io, pending);
       at = connection(io);
     }
-    if (!entry || entry.off || !at || entry.mode !== "reachable") break;
+    if (!entry || entry.off || !at) break;
+    const typed = !tool && input.typed && { typed: "1" };
+    if (entry.mode !== "reachable") {
+      // It is given nothing that arrives. That its person wrote to it ends what it waited for all the same.
+      if (typed) await ask(at, d.name, "inbox", { agent: entry.agent, session: k, wait: "0", ...typed }, 4000);
+      break;
+    }
     if (tool && !due(entry)) return;
     const initial = !entry.seen;
     const me = { agent: entry.agent, session: k };
@@ -587,7 +593,7 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
     // whatever news is ready in the same round of I/O. Leave the rest for later.
     const stop = new AbortController();
     const reading = peers(k, entry, at, during, stop.signal);
-    const a = await ask(at, d.name, "inbox", { ...me, wait: "0" }, tool ? 1000 : holds ? 6000 : 4000);
+    const a = await ask(at, d.name, "inbox", { ...me, wait: "0", ...typed }, tool ? 1000 : holds ? 6000 : 4000);
     if (during && batch(a)) setTimeout(() => stop.abort(), 1).unref();
     const news = await reading;
     if (isRenamed(a)) {

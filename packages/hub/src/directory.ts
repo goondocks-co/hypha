@@ -107,8 +107,11 @@ export function visible(c: Ctx, person: string, project?: string, name?: string)
         if (!parent || parent.owner !== a.owner || !known(projectOf(parent))) delete card.lead;
       }
     }
-    const hidden = [projectOf(a), ...list(card.projects), ...list(card.cannotPush)].filter((p) => p && !known(p));
-    for (const key of ["projects", "cannotPush"]) if (key in card) card[key] = list(card[key]).filter(known);
+    const hidden = [projectOf(a), ...list(card.projects), ...list(card.cannotPush), ...list(card.forOthers)].filter(
+      (p) => p && !known(p),
+    );
+    for (const key of ["projects", "cannotPush", "forOthers"])
+      if (key in card) card[key] = list(card[key]).filter(known);
     const result = { ...a, card };
     if (!live) {
       delete card.project;

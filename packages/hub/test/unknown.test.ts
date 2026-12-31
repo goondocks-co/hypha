@@ -169,6 +169,7 @@ describe("a workspace that is in use", () => {
     // As a release before the last seventeen changes to the tables left it: without that change, and with no alarm.
     await runInDurableObject(env.HUB.getByName(team), async (_obj, state) => {
       state.storage.sql.exec(`
+        DROP TABLE waits;
         DROP INDEX tasks_open;
         ALTER TABLE slack_home DROP COLUMN roster;
         DROP INDEX tasks_stopping;
@@ -209,10 +210,10 @@ describe("a workspace that is in use", () => {
         ALTER TABLE agents DROP COLUMN said_at;
         ALTER TABLE tasks DROP COLUMN session;
       `);
-      state.storage.sql.exec("DELETE FROM _migrations WHERE version >= ?", now.done - 16);
+      state.storage.sql.exec("DELETE FROM _migrations WHERE version >= ?", now.done - 17);
       await state.storage.deleteAlarm();
     });
-    expect(await columns()).toEqual({ checkpoint: 0, agreements: 0, session: 0, work: 0, done: now.done - 17 });
+    expect(await columns()).toEqual({ checkpoint: 0, agreements: 0, session: 0, work: 0, done: now.done - 18 });
     await expect(
       runInDurableObject(env.HUB.getByName(team), (_obj, state) => state.abort("a new release")),
     ).rejects.toThrow();
@@ -245,6 +246,7 @@ describe("words kept from before they were kept as typed", () => {
         const body = JSON.stringify({ ask: encoded, resume: false });
         s.exec("INSERT INTO inbox (agent, kind, task_id, body, at) VALUES ('x', 'offer', ?, ?, 1)", id, body);
       }
+      s.exec("DROP TABLE waits");
       s.exec("ALTER TABLE slack_home DROP COLUMN roster");
       s.exec("ALTER TABLE slack_home DROP COLUMN zone");
       s.exec("ALTER TABLE slack_home DROP COLUMN changes");
@@ -262,7 +264,7 @@ describe("words kept from before they were kept as typed", () => {
       s.exec("ALTER TABLE tasks DROP COLUMN claimed_by");
       s.exec("ALTER TABLE slack_threads DROP COLUMN source");
       s.exec("ALTER TABLE handoffs DROP COLUMN host");
-      s.exec("DELETE FROM _migrations WHERE version >= (SELECT MAX(version) - 9 FROM _migrations)");
+      s.exec("DELETE FROM _migrations WHERE version >= (SELECT MAX(version) - 10 FROM _migrations)");
     });
     await expect(
       runInDurableObject(env.HUB.getByName(team), (_obj, state) => state.abort("a new release")),

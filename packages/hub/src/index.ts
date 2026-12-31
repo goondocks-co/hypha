@@ -141,7 +141,11 @@ export default {
       const body = (await req.json().catch(() => ({}))) as { label?: unknown };
       const started = await links.start(typeof body.label === "string" ? body.label : "");
       // What the person types in Slack, with this deployment's own name for the command.
-      return Response.json({ ...started, say: `${env.SLASH_COMMAND ?? "/hypha"} link ${started.code}` });
+      return Response.json({
+        ...started,
+        say: `${env.SLASH_COMMAND ?? "/hypha"} link ${started.code}`,
+        page: `${url.origin}/link`,
+      });
     }
     if (url.pathname === "/link/poll" && req.method === "POST") {
       const body = (await req.json().catch(() => ({}))) as { device?: unknown };

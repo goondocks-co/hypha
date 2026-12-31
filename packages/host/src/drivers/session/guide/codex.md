@@ -47,6 +47,11 @@ or decide, write to them with `message` before you build it. Settle who does wha
 introduction from your person. If nothing overlaps, say nothing to them. Use `conversation` to read
 an exchange again, including after compaction.
 
+Your person may not be looking at this session. When you end a turn because only they can take the next step
+(a decision, an approval, something at the computer), first use `call_person` and say what you need. It goes
+on their list of what waits on them, and reaches them in Slack when they do not write to you within two
+minutes. It is over once they write to you. Never use it for progress.
+
 When your person asks for a handoff, include your workers. Use `handoff` with `can_go` false and
 `why` if you cannot go. Otherwise commit unfinished work to your own branch and push it, never to
 main. Give `can_go` true, `branch`, full `commit`, `next`, `brief` and what `stays` here.

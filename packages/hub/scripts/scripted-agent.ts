@@ -15,7 +15,8 @@ if (!args.includes("stream-json")) {
   process.exit(0);
 }
 
-const prompt = after("-p")!,
+// Its ask alone. What the hub tells of the rest stands after it, and is not for a script to act on.
+const prompt = after("-p")!.split("\n\nWhat else was going on")[0]!,
   session = after("--resume") ?? crypto.randomUUID(),
   say = (event: object) => console.log(JSON.stringify({ session_id: session, ...event }));
 say({ type: "system", subtype: "init", mcp_servers: [{ name: "hypha", status: "connected" }] });

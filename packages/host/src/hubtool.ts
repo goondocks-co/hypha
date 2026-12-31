@@ -289,7 +289,9 @@ const bare = (rest: string[], names: string[]): string | undefined =>
 
 const USAGE = `hypha-host hub <what>
 
-  login          sign Wrangler in to Cloudflare, in a browser; logout signs it out
+  login [--device]
+                 sign Wrangler in to Cloudflare, in a browser on this computer, or with --device by a code
+                 you approve in a browser anywhere; logout signs it out
   install [--account <id>] [--name <worker>] [--domain <host>] [--yes]
                  put a hub in your Cloudflare account, or take over one that is already there
   manifest [--first]
@@ -809,7 +811,9 @@ async function run(rest: string[], recordFile: string, stage: string, say: World
   // What is Wrangler's own, with the terminal handed to it: its sign-in, and the hub's log.
   if (rest[0] === "login" || rest[0] === "logout" || rest[0] === "log") {
     const had = readRecord(recordFile);
-    const p = Bun.spawn([nodeAt, entry, ...(had && rest[0] === "log" ? ["tail", had.name] : [rest[0]])], {
+    const words = had && rest[0] === "log" ? ["tail", had.name] : [rest[0]];
+    if (rest[0] === "login" && rest.includes("--device")) words.push("--device");
+    const p = Bun.spawn([nodeAt, entry, ...words], {
       cwd: stage,
       stdin: "inherit",
       stdout: "inherit",

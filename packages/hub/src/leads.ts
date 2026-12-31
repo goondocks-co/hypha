@@ -2,7 +2,7 @@
 // when the viewer can see both agents, and the channel for a project can change after it was opened.
 import { harnessProduct } from "@hypha/protocol";
 import { esc } from "@hypha/ui";
-import { access, reachable } from "./conversations";
+import { access } from "./conversations";
 import { rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import { href } from "./page-parts";
@@ -57,7 +57,7 @@ export function roster(
     said: a.said_at ?? null,
     workers: workers.get(a.name) ?? 0,
     talking: [],
-    ...(a.owner === viewer && reachable(a) && { write: directory.address(c, a.name)! }),
+    ...(a.owner === viewer && people.reachable(a) && { write: directory.address(c, a.name)! }),
   }));
   // A browser can read the card's status. Only a press in the owner's Slack DM moves work.
   const outstanding = rows(

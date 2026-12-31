@@ -172,6 +172,8 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
     return r.body ? text(r.body, 200, { [PEERS_SEEN]: r.mark }) : new Response(null, { status: 204 });
   }
   if (route === "inbox") {
+    const typed = f("typed") === "1" && f("session");
+    if (typed) await hub.wrote(m[2]!, typed);
     const r = await call(
       "inbox",
       { agent, wait_s: Math.min(MAX_WAIT_MS / 1000, Math.max(0, Number(f("wait")) || 0)) },

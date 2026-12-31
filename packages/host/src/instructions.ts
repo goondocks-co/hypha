@@ -119,6 +119,12 @@ ${before.decisions.length ? `Decisions recorded:\n${before.decisions.map(quote).
 Read the branch, then continue from there.`;
 }
 
+/** What else is going on, as the hub tells it with the claim (its briefing.ts). It is not part of the ask. */
+export const briefed = (prompt: string, briefing: string | undefined): string =>
+  briefing
+    ? `${prompt}\n\nWhat else was going on when you started, as Hypha sees it. You cannot write to these leads from a task. Where their work touches yours, keep clear of it and say so in your summary.\n${briefing}`
+    : prompt;
+
 export interface Finished {
   task: string;
   base: string;

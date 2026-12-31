@@ -3,12 +3,15 @@ import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare
 import { used } from "./used";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Ctx } from "../src/db";
+import * as directory from "../src/directory";
 import * as conversations from "../src/conversations";
 import * as forms from "../src/forms";
 import * as own from "../src/own";
 import * as people from "../src/people";
 import * as slack from "../src/slack";
 import * as tasks from "../src/tasks";
+import * as waiting from "../src/waiting";
+import { settle } from "../src/waiting-message";
 
 let n = 0;
 type Call = { method: string; body: any };
@@ -252,11 +255,11 @@ describe("controls", () => {
     private_metadata: about,
     state: { values: { text: { text: { value } } } },
   });
-  /** The buttons under what is listed. Four are always on Home. */
+  /** The buttons under what is listed. Five are always on Home. */
   const buttons = (blocks: any[]) =>
     blocks
       .flatMap((b) => [...(b.type === "actions" ? b.elements : []), ...(b.accessory ? [b.accessory] : [])])
-      .filter((b) => !["start", "away", "team", "bot-add"].includes(b.action_id));
+      .filter((b) => !["start", "away", "team", "bot-add", "link"].includes(b.action_id));
 
   it("shows each session on Home with what it does, and a message starts one private thread both can write in", () =>
     world(async ({ c, calls, send }) => {
@@ -300,12 +303,32 @@ describe("controls", () => {
       expect(calls).toHaveLength(before);
       expect(tasks.inbox(c, "web-lead").at(-1)).toMatchObject({ body: { text: "And now?", conversation: "C-1" } });
 
+      // A session that can go no further without its person is on their list at once, and in their messages if they
+      // have not written to it for a while. Writing to it ends that, and the message says so.
+      c.sql.exec("UPDATE agents SET session = 's1' WHERE name = 'web-lead'");
+      const now = directory.address(c, "web-lead")!;
+      const waits = () => JSON.stringify(slack.homeView(c, "U1").blocks).includes("Approve the <prompt>");
+      expect(waiting.begin(c, "U2", "web-lead", "Not theirs")).toBe(false);
+      expect(waiting.begin(c, "U1", "web-lead", "Approve the <prompt>")).toBe(true);
+      expect(waits()).toBe(true);
+      await settle(c, send);
+      expect(calls).toHaveLength(before);
+      await settle(later(c, waiting.QUIET_MS), send);
+      expect(calls.at(-1)).toMatchObject({ method: "chat.postMessage", body: { channel: "U1" } });
+      expect(buttons(calls.at(-1)!.body.blocks)).toMatchObject([{ action_id: "write", value: now }]);
+      forms.sent(c, "U1", typed(now, "write", "Go."));
+      expect(waits()).toBe(false);
+      await settle(later(c, waiting.QUIET_MS), send);
+      expect(calls.at(-1)).toMatchObject({ method: "chat.update" });
+      expect(buttons(calls.at(-1)!.body.blocks)).toEqual([]);
+      expect(JSON.stringify(calls.at(-1)!.body.blocks)).toContain("Answered.");
+
       // What is written to a machine reaches the agent that answers for it, and only from its own person's side.
       const mac = { name: "mac", kind: "host" as const, available: true, card: { agent: "mac-agent" } };
       people.declare(c, "U1", mac);
       people.declare(c, "U1", { name: "mac-agent", kind: "standing", available: true, card: { host: "mac" } });
       const [first, ...rest] = buttons(slack.homeView(c, "U1").blocks);
-      expect([first!.value, rest.map((b) => b.action_id)]).toEqual([at, ["write", "open"]]);
+      expect([first!.value, rest.map((b) => b.action_id)]).toEqual([now, ["write", "open"]]);
       const asked = await conversations.send(c, "U1", "web-lead", { agent: "web-lead", to: "mac", text: "Busy?" });
       expect(asked).toMatchObject({ ok: true, recipients: [{ name: "mac-agent" }] });
       expect(tasks.inbox(c, "mac-agent")).toHaveLength(1);
@@ -614,7 +637,7 @@ describe("the Worker's Slack routes", () => {
     expect(await hub.signedIn(laptop)).toBe(false);
   });
 
-  it("opens a task from a mention, and signs a machine in from /hypha link", async () => {
+  it("opens a task from a mention, and signs a host in from /hypha link and from the form", async () => {
     const res = await signed(
       "/slack/events",
       JSON.stringify({
@@ -628,9 +651,11 @@ describe("the Worker's Slack routes", () => {
     );
     expect(res.status).toBe(200);
 
-    const link = (await (
-      await SELF.fetch("https://hub.test/link/start", { method: "POST", body: JSON.stringify({ label: "vm" }) })
-    ).json()) as any;
+    const start = async () =>
+      (await (
+        await SELF.fetch("https://hub.test/link/start", { method: "POST", body: JSON.stringify({ label: "vm" }) })
+      ).json()) as any;
+    const link = await start();
     const signIn = () =>
       signed(
         "/slack/commands",
@@ -653,6 +678,25 @@ describe("the Worker's Slack routes", () => {
       response_type: "ephemeral",
       text: "That code is not waiting. Codes last ten minutes; start again on the host.",
     });
+    // A guest cannot type a command. The form takes the code alone or the whole line, and says when it is wrong.
+    const other = await start();
+    const type = async (value: string) =>
+      (await (
+        await signed(
+          "/slack/interactive",
+          new URLSearchParams({
+            payload: JSON.stringify({
+              type: "view_submission",
+              team: { id: "T0SLACK" },
+              user: { id: "U2" },
+              view: { callback_id: "link", state: { values: { code: { code: { value } } } } },
+            }),
+          }).toString(),
+          "application/x-www-form-urlencoded",
+        )
+      ).json()) as any;
+    expect((await type("WRONG-CODE")).errors.code).toContain("not waiting");
+    expect(JSON.stringify(await type(other.say))).toContain("is signed in as you");
     await expect
       .poll(() => env.HUB.getByName("T0SLACK").call(token.split(".")[1], "get_task", { task_id: "T-1" }))
       .toMatchObject({ task: { ask: "fix the build" } });

@@ -297,11 +297,14 @@ export function serve(d: PageDeps, port: number): ReturnType<typeof Bun.serve> {
         const why = problem(s);
         if (why) return json({ ok: false, message: why }, 400);
         put(d.secretsDir, s);
+        d.changed();
         return json({ ok: true });
       }
       if (u.pathname === "/api/secrets" && req.method === "DELETE") {
         const projects = list(body.projects);
-        return json({ ok: remove(d.secretsDir, String(body.name ?? ""), projects.length ? projects : null) });
+        const ok = remove(d.secretsDir, String(body.name ?? ""), projects.length ? projects : null);
+        d.changed();
+        return json({ ok });
       }
       return new Response("Not found", { status: 404 });
     },

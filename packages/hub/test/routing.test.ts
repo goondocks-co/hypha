@@ -79,7 +79,7 @@ describe("a personal host", () => {
         project: PROJECT,
         assignee: null,
         result:
-          "No host that may take <@U2>'s work on acme/app is here right now: they have none here, and none is offered in this channel.",
+          "No host here can take work on acme/app for <@U2> right now: <@U2> has none running with it, and none is offered in this channel. The owner of one can offer it here with `/hypha offer <host>`.",
       });
       expect(await w.shown()).toEqual([`${t.id}: fix the build`, `declined: ${t.result}`]);
       t = await say("U2", "C1", "host-a: fix the build"); // naming it changes nothing
@@ -95,7 +95,16 @@ describe("a personal host", () => {
       expect(offers(w, "host-a")).toEqual([mine.id]);
 
       // Offered: someone else's request is held for the owner. Nothing reaches the host, and the host cannot take it.
-      cmd("U1", "C1", "offer host-a");
+      // Without a key for other people's work it could not run it: its owner is told, and is not asked for a yes.
+      const card = people.agent(w.c, "host-a")!.card,
+        lends = (forOthers: string[]) =>
+          people.declare(w.c, "U1", { name: "host-a", kind: "host", available: true, card: { ...card, forOthers } });
+      lends([]);
+      expect(cmd("U1", "C1", "offer host-a")).toContain(`cannot run their work on \`${PROJECT}\` yet`);
+      t = await say("U2", "C1", "fix the build");
+      expect(t).toMatchObject({ state: "rejected", assignee: null });
+      expect(t.result).toContain("`host-a` has no key for other people's work on acme/app");
+      lends([PROJECT]);
       t = await say("U2", "C1", "fix the build");
       expect(t).toMatchObject({
         state: "auth-required",

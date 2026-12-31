@@ -4,8 +4,8 @@ import { z } from "zod";
 import { MAX_WAIT_MS } from "@hypha/protocol";
 import { first, rows, type Ctx } from "./db";
 import * as people from "./people";
-import { post, press, whereSent, type Send } from "./slack";
-import { escape, richText } from "./slack-text";
+import { post, press, revise, type Send } from "./slack";
+import { cut, escape, richText } from "./slack-text";
 
 const question = z.object({
   tool: z.string().min(1),
@@ -36,6 +36,24 @@ function asked(questions: unknown) {
     .join("\n\n");
 }
 
+/** The most of a question that is shown, and so the longest that can be answered in Slack. */
+const SHOWN = 10_000;
+/** Slack does not wrap code it colours: a longer line runs out of sight. What someone is asked to allow is all in sight. */
+const LINE = 80;
+type Part = { name: string; text: string; language?: string };
+/** The values, each in a box of its own under its name. */
+const boxes = (parts: Part[], coloured: (text: string) => boolean) => ({
+  type: "rich_text",
+  elements: parts.flatMap(({ name, text, language }) => [
+    ...(name ? [{ type: "rich_text_section", elements: [{ type: "text", text: name }] }] : []),
+    {
+      type: "rich_text_preformatted",
+      ...(language && coloured(text) && { language }),
+      elements: [{ type: "text", text: text || " " }],
+    },
+  ]),
+});
+
 function message(agent: string, id: string, q: z.infer<typeof question>) {
   const owner = q.lead === undefined ? agent : q.lead ? `${agent} (worker of ${q.lead})` : `${agent} (worker)`;
   const who = q.worker ? `${q.worker} (worker of ${owner})` : owner;
@@ -54,29 +72,45 @@ function message(agent: string, id: string, q: z.infer<typeof question>) {
   ];
   const parts = said
     .filter(([, v]) => v !== undefined)
-    .map(([name, v]): [string, string] => [
-      visible(name),
-      visible(
-        typeof v === "string" ? v : (notice && name === "questions" && asked(v)) || JSON.stringify(v, null, 1),
-        true,
-      ),
-    ]);
-  const length = parts.reduce((n, [name, v]) => n + name.length + v.length, where.length + title.length);
-  const full = length <= 2800 && parts.length <= 12;
+    .map(([name, v]): Part => {
+      const words = typeof v === "string" ? v : notice && name === "questions" && asked(v);
+      return {
+        name: visible(name),
+        text: visible(words || JSON.stringify(v, null, 1), true),
+        ...(!words ? { language: "json" } : name === "command" && q.tool === "Bash" && { language: "bash" }),
+      };
+    });
+  const length = parts.reduce((n, p) => n + p.name.length + p.text.length, where.length + title.length);
+  const full = length <= SHOWN && parts.length <= 12;
   const buttons = !notice && full && (q.tool !== "Bash" || (typeof command === "string" && !!command.trim()));
-  const blocks = richText([where.slice(0, 500), title.slice(0, 500)]);
-  const box = (text: string) => ({
-    type: "rich_text",
-    elements: [{ type: "rich_text_preformatted", elements: [{ type: "text", text }] }],
-  });
-  let left = 2000;
-  for (const [name, v] of parts.slice(0, 12)) {
+  const head = richText([[title.slice(0, 500), ""], where.slice(0, 500)]);
+  const kept: Part[] = [];
+  let left = SHOWN;
+  for (const { name, text, language } of parts.slice(0, 12)) {
     if (left <= 0) break;
-    if (!notice || name !== (q.tool === "ExitPlanMode" ? "plan" : "questions"))
-      blocks.push(...richText([name.slice(0, 100)]));
-    blocks.push(box((full ? v : v.length > left ? v.slice(0, left) + "…" : v) || " "));
-    if (!full) left -= v.length;
+    kept.push({
+      name: notice && name === (q.tool === "ExitPlanMode" ? "plan" : "questions") ? "" : name.slice(0, 100),
+      text: full || text.length <= left ? text : text.slice(0, left) + "…",
+      ...(language && { language }),
+    });
+    left -= text.length;
   }
+  const blocks: Record<string, unknown>[] = [
+    ...head,
+    boxes(kept, (text) => text.split("\n").every((l) => l.length <= LINE)),
+  ];
+  // Once nothing is asked any more it folds, so that the next question is not below a page of code.
+  const over = [
+    ...head,
+    {
+      type: "container",
+      title: { type: "plain_text", text: notice ? "What was asked" : "What it asked to do" },
+      width: "full",
+      is_collapsible: true,
+      default_collapsed: true,
+      child_blocks: [boxes(kept, () => true)],
+    },
+  ];
   if (buttons)
     blocks.push({
       type: "actions",
@@ -85,9 +119,9 @@ function message(agent: string, id: string, q: z.infer<typeof question>) {
   const how = buttons ? "" : full ? "Answer at the computer." : "Too long to show in full. Answer at the computer.";
   if (how) blocks.push(...richText([how]));
   // What a screen reader and a notification say: the same words, not only that there are some.
-  const words = [where, title, ...parts.map(([name, v]) => `${name}: ${v}`)].join("\n");
-  const text = (full ? words : words.slice(0, 2000) + "…") + (how && "\n" + how);
-  return { buttons, blocks, text: escape(text) };
+  // Slack takes no more than 4,000 characters of them.
+  const words = escape([title, where, ...parts.map((p) => `${p.name}: ${p.text}`)].join("\n"));
+  return { buttons, blocks, over, text: (words.length > 3500 ? cut(words, 3500) + "…" : words) + (how && "\n" + how) };
 }
 
 // Retain the original words only in memory so the edit can leave them in the DM. If the object
@@ -135,6 +169,7 @@ export function close(c: Ctx, person: string, session: string, end: string, id?:
     id ?? null,
   );
   for (const r of closed) c.notify?.(waitKey(String(r.id)));
+  if (closed.length) people.stale(c, person);
 }
 
 const outcomes: Record<string, string> = {
@@ -157,23 +192,14 @@ export async function settle(c: Ctx, send: Send, messages: Messages) {
   for (const row of due) {
     const id = String(row.id);
     c.notify?.(waitKey(id));
-    const kept = first(c, "SELECT ts, at FROM slack_posts WHERE id=?", receipt(id)),
-      age = now - Number(kept?.at ?? 0);
-    if (kept && !kept.ts && age < 30_000) continue; // it may still be on its way
-    const done = await whereSent(c, send, receipt(id), String(row.person))
-      .then(async (sent) => {
-        if (!sent) return true;
-        const original = messages.get(id),
-          ending = `${row.agent} · ${outcomes[String(row.outcome)]}`;
-        const text = original ? `${original.text}\n${escape(ending)}` : escape(ending);
-        const blocks = [...(original?.blocks ?? []), ...richText([ending])];
-        const r = await send("chat.update", { ...sent, text, blocks });
-        return r.ok || r.error === "message_not_found";
-      })
-      .catch(() => false);
-    if (!done && age < 3_600_000) continue;
+    const original = messages.get(id),
+      ending = `${row.agent} · ${outcomes[String(row.outcome)]}`;
+    const text = original ? `${original.text}\n${escape(ending)}` : escape(ending),
+      blocks = [...(original?.blocks ?? []), ...richText([[ending, ""]])];
+    if (!(await revise(c, send, receipt(id), String(row.person), { text, blocks }))) continue;
     messages.delete(id);
     c.sql.exec("DELETE FROM permissions WHERE id=?", id);
+    people.stale(c, String(row.person));
   }
 }
 
@@ -200,7 +226,7 @@ export async function open(
   messages: Messages,
 ) {
   const q = question.parse(JSON.parse(raw));
-  const { buttons, blocks, text } = message(agent, id, q);
+  const { buttons, blocks, over, text } = message(agent, id, q);
   // Reserve before the first await. Even after the question ends its receipt prevents a replay.
   if (
     first(c, "SELECT 1 FROM slack_posts WHERE id=?", receipt(id)) ||
@@ -216,7 +242,8 @@ export async function open(
     )
   )
     return false;
-  messages.set(id, { text, blocks: blocks.filter((b) => b.type !== "actions") });
+  people.stale(c, person);
+  messages.set(id, { text, blocks: over });
   const body = {
     channel: person,
     text,
@@ -250,22 +277,4 @@ export function answer(c: Ctx, person: string, session: string, id: string) {
     session,
     c.now(),
   );
-}
-
-export async function callPerson(c: Ctx, send: Send, person: string, agent: string, text: string) {
-  const session = listed(c, person, agent)?.session;
-  if (!session) return false;
-  // The same words within ten minutes are the same call, sent again because its answer was lost.
-  const id = receipt(await people.sha256(JSON.stringify([person, session, text, Math.floor(c.now() / 600_000)])));
-  const body = {
-    channel: person,
-    text: escape(`${agent} needs you at the computer.\n${visible(text)}`),
-    blocks: richText([agent, visible(text)]),
-    unfurl_links: false,
-    unfurl_media: false,
-  };
-  if (await whereSent(c, send, id, person)) return true;
-  if (first(c, "SELECT 1 FROM slack_posts WHERE id=?", id)) throw new Error("Delivery unconfirmed");
-  await post(c, send, id, body, {});
-  return true;
 }

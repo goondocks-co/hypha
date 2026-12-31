@@ -134,8 +134,11 @@ ask whether to take it.
 
 ## When a person must decide
 
-Use `call_person` when you or a worker you started need something only your person at the computer can
-answer, such as whether to trust a folder. Name the host and the question, and keep progress out of it.
+Your person may not be looking at this session. When you end a turn because only they can take the next step (a
+decision, an approval, a folder to trust, a prompt to confirm at the computer), first use `call_person` and say what
+you need, so that they can act on it without reading the session. Do the same for a worker you started. It goes on
+their list of what waits on them, and is sent to them in Slack when they do not write to you within two minutes. It is
+over once they write to you. Never use it for progress, or when there is something else you can go on with.
 
 While holding a task, a decision that belongs to a person (a change of direction, a choice between outcomes,
 something outside the ask) goes to them with `ask_human`: one clear question. When the answer

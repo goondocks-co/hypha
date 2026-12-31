@@ -60,7 +60,7 @@ export function ask(c: Ctx, person: string, id: string, text: string): Result<{ 
   // A host may have been taken off the list since. Only a host says which session of its harness a task was worked on in.
   const hosted = had ? had.kind === "host" || !!pools.of(c, had.name) : kind === "host" || !!before.session;
   if (name && !hosted) {
-    if (!had || !conversations.reachable(had))
+    if (!had || !people.reachable(had))
       return no(
         "no_host",
         `\`${name}\` did this in a session that has ended, and only that session can go on with it.`,

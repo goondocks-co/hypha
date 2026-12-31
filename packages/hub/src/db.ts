@@ -316,6 +316,14 @@ const MIGRATIONS: string[] = [
   // And a person's agents as their Home last showed them, to know when it no longer does.
   `CREATE INDEX tasks_open ON tasks (updated_at) WHERE state NOT IN ('completed', 'failed', 'canceled', 'rejected');
    ALTER TABLE slack_home ADD COLUMN roster TEXT;`,
+  // A session that waits for its person (waiting.ts). due: when to write to them about it, or to close what was written.
+  // over: how it ended, for that message.
+  `CREATE TABLE waits (
+    id TEXT PRIMARY KEY, person TEXT NOT NULL, agent TEXT NOT NULL, session TEXT NOT NULL,
+    words TEXT NOT NULL, at INTEGER NOT NULL, due INTEGER, over TEXT
+  );
+  CREATE INDEX waits_due ON waits(due);
+  CREATE INDEX waits_person ON waits(person);`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

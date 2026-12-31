@@ -17,7 +17,7 @@ What `declare` leaves out keeps its last value.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `call_person` | `agent`, `text` (up to 300 characters) when your person is needed at the computer | confirmation |
+| `call_person` | `agent`, `text` (up to 300 characters): what only your person can do for you to go on. `done: true` when that is over and they did not write to you | confirmation |
 | `message` | `agent`, `text`, `to` for a new conversation or with `task_id` for a task, `conversation` for a reply | confirmation |
 | `conversation` | `agent`, optional `conversation` and `before` for earlier messages | conversations or the participants and latest 50 messages |
 | `handoff` | `agent`, `can_go`, `why` if false, otherwise `next`, `brief`, `branch`, `commit` and `stays` | the handoff number |

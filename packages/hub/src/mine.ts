@@ -85,7 +85,7 @@ const form = (f: Sent, inside: string, cls = "") =>
 const press = (label: string, act: string, id: string, more = "") =>
   form({ do: act, id }, `<button${more}>${esc(label)}</button>`);
 /** Asked once more, since it cannot be had back. */
-const sure = (label: string, question: string, act: string, id: string) =>
+export const sure = (label: string, question: string, act: string, id: string) =>
   `<details><summary>${label}</summary><div class="row">${esc(question)} ${press(label, act, id, ' class="danger"')}</div></details>`;
 const area = (id: string, name: string, label: string, value: string, hint: string, longest: number, rows: number) =>
   `<div class="field"><label for="${id}">${label}</label><textarea id="${id}" name="${name}" rows="${rows}" maxlength="${longest}" required>${esc(value)}</textarea><span class="hint">${hint}</span></div>`;
@@ -317,7 +317,7 @@ export function pressed(
   person: string,
   sent: Sent,
 ): {
-  view: View;
+  view: View | "form&open=signins";
   does?: Press | { person: string; save: own.SaveRoutine | own.SaveNote };
   turn?: "on" | "off";
   say?: { id: string; words: string };
@@ -327,9 +327,9 @@ export function pressed(
 } | null {
   const { do: act = "", id = "" } = sent,
     view: View = act.startsWith("note-") ? "memory" : act.startsWith("routine-") ? "routines" : "talk";
-  if (act === "bot-test" || act === "bot-remove")
+  if (act === "bot-test" || act === "bot-remove" || act === "signin-drop")
     return {
-      view: "bots",
+      view: act === "signin-drop" ? "form&open=signins" : "bots",
       act: { user: { id: person }, container: { type: "view" }, actions: [{ action_id: act, value: id }] },
     };
   if (act === "own-on") return { view: is(id) ? id : view, turn: "on" };
