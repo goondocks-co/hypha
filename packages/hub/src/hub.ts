@@ -580,8 +580,8 @@ export class Hub extends DurableObject<Env> {
     if (!directory.visible(this.c, who.person, undefined, name).length) return wake.missing(name);
     return this.finish(wake.set(this.c, who.person, name, url, key));
   }
-  /** A cloud machine says when Claude Code's sign-in there ends. Its person is told here, once for each `left`. */
-  async signInEnds(token: string, agent: string, day: string, left: number) {
+  /** A cloud machine says when the sign-in of a harness there (`of`) ends. Its person is told here, once for each `left`. */
+  async signInEnds(token: string, agent: string, day: string, left: number, of: string) {
     const who = this.setUp ? await people.whoIs(this.c, token) : null;
     if (!who) return Hub.SIGNED_OUT;
     const name = agent.toLowerCase(),
@@ -594,7 +594,7 @@ export class Hub extends DurableObject<Env> {
         error: "invalid" as const,
         message: "Give the day, as 2027-01-27, and the days left.",
       };
-    await slack.signInEnds(this.c, this.send, who.person, name, day, left);
+    await slack.signInEnds(this.c, this.send, who.person, name, day, left, of === "codex" ? "codex" : "claude");
     return this.finish({ ok: true as const });
   }
 

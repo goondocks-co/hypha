@@ -2,12 +2,14 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { World } from "../src/cloud";
+import { Stopped, type World } from "../src/cloud";
 
 export const ACCOUNT = "a".repeat(32),
   CLAUDE = `sk-ant-oat01-${"c".repeat(40)}`,
   API = `sk-ant-api03-${"k".repeat(40)}`,
-  GITHUB = "gho_of-this-computer";
+  OPENAI = `sk-proj-${"o".repeat(40)}`,
+  GITHUB = "gho_of-this-computer",
+  CHATGPT = { id_token: "i.d.gpt", access_token: "a.c.gpt", refresh_token: "rt.gpt", account_id: "acct" };
 
 export function standin() {
   const dir = mkdtempSync(join(tmpdir(), "hypha-cloud-"));
@@ -25,6 +27,9 @@ export function standin() {
     typed: true,
     linked: false,
     projects: [] as string[],
+    /** The ChatGPT sign-in the Worker was given, and whether the person signs in when OpenAI's page opens. */
+    chatgpt: null as object | null,
+    approves: true,
     prepared: 0,
     called: false,
     commands: [] as string[],
@@ -68,6 +73,7 @@ export function standin() {
       if (path === "/link") return { say: "/hypha link ABCD-EFGH" };
       if (path === "/linked") return { linked: (is.linked = is.typed) };
       if (path === "/projects") is.projects = body as string[];
+      if (path === "/chatgpt") is.chatgpt = (body as { signIn: object | null }).signIn;
       if (path === "/prepare") is.prepared++;
       if (path === "/called") return { ok: (is.called = is.linked && is.prepared > 0) };
       if (path === "/log") return { log: "== the machine\n== acme/shop\n== ready" };
@@ -75,11 +81,19 @@ export function standin() {
         on: is.on,
         linked: is.linked,
         projects: is.projects,
-        signIns: { claude: is.secrets.CLAUDE_TOKEN ? "subscription" : "key", github: !!is.secrets.GITHUB_TOKEN },
+        signIns: {
+          claude: is.secrets.CLAUDE_TOKEN ? "subscription" : is.secrets.ANTHROPIC_API_KEY ? "key" : null,
+          codex: is.secrets.OPENAI_API_KEY ? "key" : is.chatgpt ? "subscription" : null,
+          github: !!is.secrets.GITHUB_TOKEN,
+        },
         prepared: is.prepared ? { at: is.prepared, code: 0, failed: [], log: "" } : null,
       };
     },
     source: async () => "// the Worker",
+    async chatgpt() {
+      if (!is.approves) throw new Stopped("ChatGPT is not signed in. Try again.");
+      return CHATGPT;
+    },
     gh: async () => GITHUB,
     here: async () => ["acme/shop"],
     sleep: () => Bun.sleep(1),

@@ -4,15 +4,17 @@
 //
 // What runs there is packages/cloud; its source travels in this program and Wrangler builds it as it is deployed.
 //
-// Sign-ins go to Cloudflare as the Worker's secrets through Wrangler's stdin, and are kept nowhere on this machine.
+// Sign-ins go to Cloudflare as the Worker's secrets through Wrangler's stdin, a ChatGPT one to the Worker itself, and are
+// kept nowhere on this machine.
 // What is kept is where the Worker is, the key this program proves itself to it with, when a sign-in ends, and, until
 // the machine is ready, how far setting it up has come.
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { holder, take } from "./auto";
 import { all, deployed, empty, needs, nodeFor, NO_WORKER, runner, wranglerAt, type Wrangler } from "./cloudflare";
 import { home, load, signedInAt, state } from "./config";
 import { projects as found } from "./git";
+import { program } from "./tree";
 import { newer } from "./update";
 import { VERSION } from "./version";
 
@@ -48,7 +50,14 @@ export type Size = keyof typeof SIZES;
 export const isSize = (v: unknown): v is Size => typeof v === "string" && Object.hasOwn(SIZES, v);
 
 /** What is said as the work goes on: a step begun, a part of the preparing begun, or what the person is to type in Slack. */
-export type Tell = (now: { step: Step } | { part: string } | { type: string; until?: number }) => void;
+export type Tell = (
+  now:
+    | { step: Step }
+    | { part: string }
+    | { type: string; until?: number }
+    /** Where the person signs in, with a code to give there when it asks for one. Null once they have. */
+    | { open: string | null; code?: string },
+) => void;
 
 /** What the work needs of the world, so that a test can stand in for it. */
 export interface World {
@@ -60,6 +69,11 @@ export interface World {
   source(): Promise<string>;
   /** GitHub's sign-in on this machine, when `gh` has one. */
   gh(): Promise<string | null>;
+  /**
+   * Have the person sign in to ChatGPT in their browser, by Codex's own program and apart from the sign-in they have
+   * here. What it wrote down, which is kept nowhere on this computer.
+   */
+  chatgpt(): Promise<ChatGPT>;
   /** The projects this machine has, as owner/name. */
   here(): Promise<string[]>;
   sleep(ms: number): Promise<void>;
@@ -149,15 +163,31 @@ export function wrongProject(names: string[]): string | null {
 export const wrongName = (machine: string): string | null =>
   NAME.test(machine) ? null : `"${machine}" is not a name for it: 2 to 30 lower-case letters, digits and hyphens.`;
 
-/** What a person gave it to sign in with: a token or an API key for Claude Code, a token for GitHub. */
+/** A ChatGPT sign-in as Codex writes it down. */
+export interface ChatGPT {
+  id_token: string;
+  access_token: string;
+  refresh_token: string;
+  account_id: string;
+}
+/** For `codex`: the person signs in to ChatGPT while it is being given. Not a key, which begins with sk-. */
+export const CHATGPT = "chatgpt";
+
+/**
+ * What a person gave it to sign in with: a token or an API key for Claude Code, an API key or `CHATGPT` for Codex, a
+ * token for GitHub.
+ */
 export interface SignIns {
   claude?: string;
+  codex?: string;
   github?: string;
 }
 /** Why these cannot be sign-ins, without repeating them. Null when they can. */
-export function wrongSignIn({ claude, github }: SignIns): string | null {
+export function wrongSignIn({ claude, codex, github }: SignIns): string | null {
   if (claude !== undefined && !/^sk-ant-[\w-]{20,}$/.test(claude))
     return "That is neither a Claude Code token (sk-ant-oat…) nor an API key (sk-ant-api…).";
+  if (codex !== undefined && codex !== CHATGPT && !/^sk-(?!ant-)[\w-]{20,}$/.test(codex))
+    return "That is not an OpenAI API key (sk-…).";
   if (github && !/^[\w.-]+$/.test(github)) return "That is not a GitHub token.";
   return null;
 }
@@ -186,7 +216,8 @@ export async function begin(
     wrongProject(want.projects) ??
     wrongSignIn(want.signIns);
   if (wrong) throw new Stopped(`${wrong} Nothing was done.`);
-  if (!want.signIns.claude) throw new Stopped("It needs a sign-in for Claude Code. Nothing was done.");
+  if (!want.signIns.claude && !want.signIns.codex)
+    throw new Stopped("It needs a sign-in for Claude Code or Codex. Nothing was done.");
   // Left empty, Wrangler would choose an account by itself.
   if (!/^[0-9a-f]{32}$/.test(want.account))
     throw new Stopped("Choose the Cloudflare account it is for. Nothing was done.");
@@ -230,7 +261,8 @@ export const goOn = (w: World, signIns: SignIns = {}): Promise<CloudRecord> =>
     if (!r.pending) return r;
     const wrong = wrongSignIn(signIns);
     if (wrong) throw new Stopped(wrong);
-    if (needsSignIns(r) && !signIns.claude) throw new Stopped("It needs a sign-in for Claude Code to go on.");
+    if (needsSignIns(r) && !signIns.claude && !signIns.codex)
+      throw new Stopped("It needs a sign-in for Claude Code or Codex to go on.");
     return steps(w, r, signIns);
   });
 
@@ -322,7 +354,9 @@ export const refresh = (w: World): Promise<string> =>
   });
 
 /** Hand the Worker its sign-ins, through Wrangler's stdin and nowhere else. */
-async function give(w: World, r: CloudRecord, { claude, github }: SignIns): Promise<CloudRecord> {
+async function give(w: World, r: CloudRecord, { claude, codex, github }: SignIns): Promise<CloudRecord> {
+  // First, since it waits for the person: nothing is changed when they do not sign in.
+  const chatgpt = codex === CHATGPT ? await w.chatgpt() : null;
   const token = claude?.startsWith("sk-ant-oat"),
     // The machine has its person told in Slack before that day.
     year = new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10);
@@ -333,6 +367,8 @@ async function give(w: World, r: CloudRecord, { claude, github }: SignIns): Prom
     // One of the two: the machine is told which it has. A new Worker has none to take away.
     ...(claude && !needsSignIns(r) && { [token ? "ANTHROPIC_API_KEY" : "CLAUDE_TOKEN"]: null }),
     ...(claude && !token && !needsSignIns(r) && { CLAUDE_ENDS: null }),
+    ...(codex && !chatgpt && { OPENAI_API_KEY: codex }),
+    ...(chatgpt && !needsSignIns(r) && { OPENAI_API_KEY: null }),
     ...((github || (github === "" && !needsSignIns(r))) && { GITHUB_TOKEN: github || null }),
   };
   empty(w.stage);
@@ -347,6 +383,12 @@ async function give(w: World, r: CloudRecord, { claude, github }: SignIns): Prom
       // What Cloudflare says of a value is not repeated with the value in it.
       Object.values(secrets).reduce<string>((text, value) => (value ? text.split(value).join("***") : text), all(out)),
     );
+  if (codex) {
+    // Not a secret of the Worker's like the others: it changes as it is used, and the Worker keeps it as it does.
+    // A new address takes a moment to answer, and a Worker a moment to have its key.
+    const taken = await wait(w, async () => (await w.call(r, "/chatgpt", { signIn: chatgpt }), true), 60);
+    if (!taken) throw new Stopped(`${r.url} did not take Codex's sign-in. Give it once more in a few minutes.`);
+  }
   if (!claude) return r;
   const { claudeEnds: _, ...rest } = r;
   // Asked how it is, it looks at the new day.
@@ -359,17 +401,31 @@ export async function changeSignIns(w: World, signIns: SignIns): Promise<void> {
   const wrong = wrongSignIn(signIns);
   if (wrong) throw new Stopped(`${wrong} Nothing was done.`);
   await alone(w, async (had) => {
-    const r = ready(had),
-      kind = signIns.claude?.startsWith("sk-ant-oat") ? "subscription" : "key";
-    if (signIns.claude) {
-      // It is told as it starts which of the two it has, and what runs there would be left with neither.
+    let r = ready(had);
+    const { claude, codex } = signIns;
+    if (claude || codex) {
       const { on, signIns: its } = await stateOf(w, r);
-      if (on && its.claude && its.claude !== kind)
+      // It is told as it starts which of the two it has, and what runs there would be left with neither.
+      const other = (now: string | null | undefined, next: string | undefined, subscription: boolean) =>
+        next && (now === "key" || now === "subscription") && (now === "subscription") !== subscription;
+      if (
+        on &&
+        (other(its.claude, claude, !!claude?.startsWith("sk-ant-oat")) || other(its.codex, codex, codex === CHATGPT))
+      )
         throw new Stopped(
           "It is on, and its work runs on the sign-in it has. Change between a subscription and an API key while it is off. Nothing was done.",
         );
+      // Its Worker is of a release that knows no Codex.
+      if (codex && its.codex === undefined) {
+        if (on) throw new Stopped("It has to be updated first, which waits until it is off. Nothing was done.");
+        r = await deploy(w, r);
+      }
+      r = await give(w, r, signIns);
+      // Codex is not there yet, or its host does not know it may use it.
+      if (codex && !its.codex) await startPreparing(w, r);
+      return;
     }
-    return give(w, r, signIns);
+    await give(w, r, signIns);
   });
 }
 
@@ -387,7 +443,12 @@ interface MachineState {
   prepared: { at: number; code: number; failed: string[]; log: string } | null;
   trouble: string | null;
   projects: string[];
-  signIns: { claude: "key" | "subscription" | null; github: boolean };
+  /** Codex: `ended` when OpenAI takes its ChatGPT sign-in no more, and left out by a Worker from before 0.37. */
+  signIns: {
+    claude: "key" | "subscription" | null;
+    codex?: "key" | "subscription" | "ended" | null;
+    github: boolean;
+  };
 }
 /** What the machine's own Worker says of it. Asking does not turn it on. */
 export async function stateOf(w: World, r: CloudRecord): Promise<MachineState> {
@@ -498,6 +559,64 @@ export const remove = (w: World, typed: string): Promise<CloudRecord> =>
     return r;
   });
 
+const CODEX_FOLDER = "codex-signin-";
+
+/** Codex's own sign-in, into a folder that is there for no longer than it takes. */
+async function chatgpt(tell: Tell, signal?: AbortSignal): Promise<ChatGPT> {
+  const codex = program("codex");
+  if (!codex)
+    throw new Stopped("Signing in to ChatGPT needs Codex on this computer. Install it, or give an OpenAI API key.");
+  // One that a computer switched off in the middle left behind.
+  for (const name of readdirSync(state()))
+    if (name.startsWith(CODEX_FOLDER)) rmSync(join(state(), name), { recursive: true, force: true });
+  const dir = mkdtempSync(join(state(), CODEX_FOLDER));
+  // Where no browser can come back to this computer, it is a code to type at OpenAI's page, on any device.
+  const { SSH_CONNECTION, DISPLAY, WAYLAND_DISPLAY } = process.env,
+    far = !!SSH_CONNECTION || (process.platform === "linux" && !DISPLAY && !WAYLAND_DISPLAY);
+  try {
+    const p = Bun.spawn(
+      [...codex, "login", ...(far ? ["--device-auth"] : []), "-c", 'cli_auth_credentials_store="file"'],
+      {
+        env: { ...process.env, CODEX_HOME: dir },
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        windowsHide: true,
+        signal: AbortSignal.any([AbortSignal.timeout(15 * 60_000), ...(signal ? [signal] : [])]),
+      },
+    );
+    let said = "";
+    const hear = async (from: ReadableStream<Uint8Array>) => {
+      const text = new TextDecoder();
+      for await (const chunk of from) {
+        said += text.decode(chunk, { stream: true }).replace(/\x1b\[[\d;]*m/g, "");
+        const open = /https:\/\/auth\.openai\.com\/\S+(?=\s)/.exec(said)?.[0],
+          code = /^\s*([A-Z0-9]{4,5}-[A-Z0-9]{4,5})\s/m.exec(said)?.[1];
+        if (open && (code || !far)) tell({ open, ...(code && { code }) });
+      }
+    };
+    await Promise.all([hear(p.stdout), hear(p.stderr)]);
+    const code = await p.exited;
+    if (signal?.aborted) throw new Stopped("You stopped it. Nothing was changed.");
+    if (code !== 0)
+      throw new Stopped(
+        "ChatGPT is not signed in. Try again.",
+        said
+          .replace(/https:\/\/\S+/g, "…")
+          .slice(-1500)
+          .trim(),
+      );
+    const { tokens } = JSON.parse(readFileSync(join(dir, "auth.json"), "utf8")) as { tokens?: Partial<ChatGPT> };
+    const { id_token, access_token, refresh_token, account_id } = tokens ?? {};
+    if (!id_token || !access_token || !refresh_token || !account_id)
+      throw new Stopped("Codex did not write down a ChatGPT sign-in as this release knows it. Give an OpenAI API key.");
+    return { id_token, access_token, refresh_token, account_id };
+  } finally {
+    tell({ open: null });
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 export const cloudFile = (): string => join(home(), "cloud.json");
 
 /**
@@ -557,6 +676,7 @@ export function world(tell: Tell, signal?: AbortSignal): World & { close(): void
       const token = (await new Response(p.stdout).text()).trim();
       return (await p.exited) === 0 && token ? token : null;
     },
+    chatgpt: () => chatgpt(tell, signal),
     here: async () => (await found(load().folders)).map((p) => p.name).sort(),
     sleep: (ms) => Bun.sleep(ms),
     hub: signedInAt(),

@@ -193,8 +193,9 @@ function cloudShow() {
     if (s) {
       add("projects", [s.projects, s.preparing], () => cloudProjects(s));
       add("signins", [m.claudeEnds, s.signIns, cloudPanel], () => cloudSignIns(m, s));
-      if (cloudPanel === "claude" || cloudPanel === "github")
-        cloudNeeds(add, "signin", cloudPanel, () => cloudChange(cloudPanel));
+      if (job?.link && job.what === "signin") add("openai", [job.link, job.code, job.stopping], () => cloudWaits(job));
+      else if (["claude", "codex", "github"].includes(cloudPanel))
+        cloudNeeds(add, "signin", cloudPanel, () => cloudChange(cloudPanel, s.signIns[cloudPanel]));
     }
     add("size", [m.size, cloudPanel === "size"], () => cloudSizeCard(m));
     if (cloudPanel === "size") cloudNeeds(add, "resize", m.size, () => cloudResize(m));
@@ -428,8 +429,11 @@ function cloudGive(which) {
   const box = el("div", "box"),
     gh = !!cloudTools?.gh;
   box.style.padding = "0";
+  const several = which.length > 1;
   let claude,
+    codex,
     github,
+    plan = several ? "none" : "chatgpt",
     from = gh ? "gh" : "token";
   if (which.includes("claude")) {
     claude = cloudField(
@@ -444,8 +448,36 @@ function cloudGive(which) {
         " in a terminal and paste the token it gives. It is good for a year.",
       ),
       el("span", "hint", "Or paste an API key from the ", cloudLink("Claude Console", "https://platform.claude.com/settings/keys"), ", which is billed by use."),
+      ...(several ? [el("span", "hint", "Leave it empty to use only Codex.")] : []),
     );
     box.append(claude.box);
+  }
+  if (which.includes("codex")) {
+    codex = cloudField(
+      "cloudCodex",
+      "OpenAI API key",
+      cloudInput("password", "", "sk-…"),
+      el("span", "hint", "Make one at ", cloudLink("OpenAI", "https://platform.openai.com/api-keys"), ". It is billed by use."),
+    );
+    const show = () => (codex.box.hidden = plan !== "key");
+    box.append(
+      cloudChoice(
+        "cloudPlan",
+        "Codex",
+        [
+          ...(several ? [{ value: "none", label: "None", about: "You can add it later." }] : []),
+          { value: "chatgpt", label: "Sign in with ChatGPT", about: "Uses your ChatGPT plan. OpenAI's page opens in your browser." },
+          { value: "key", label: "Paste an API key", about: "Billed by use." },
+        ],
+        plan,
+        (v) => {
+          plan = v;
+          show();
+        },
+      ),
+      codex.box,
+    );
+    show();
   }
   if (which.includes("github")) {
     github = cloudField(
@@ -480,13 +512,17 @@ function cloudGive(which) {
     box,
     read() {
       const key = claude?.input.value.trim(),
+        open = codex?.input.value.trim(),
         token = github?.input.value.trim();
-      if (claude && !claude.say(/^sk-ant-[\w-]{20,}$/.test(key) ? "" : key ? "This is neither a Claude Code token nor an API key." : "Paste a token or an API key."))
+      const without = several && plan !== "none";
+      if (claude && !claude.say(/^sk-ant-[\w-]{20,}$/.test(key) || (!key && without) ? "" : key ? "This is neither a Claude Code token nor an API key." : several ? "Paste a token or an API key, or choose a sign-in for Codex." : "Paste a token or an API key."))
+        return null;
+      if (codex && !codex.say(plan !== "key" || /^sk-(?!ant-)[\w-]{20,}$/.test(open) ? "" : open ? "This is not an OpenAI API key." : "Paste an API key, or choose another way."))
         return null;
       if (github && !github.say(from !== "token" || /^[\w.-]+$/.test(token) ? "" : token ? "This is not a GitHub token." : "Paste a token, or choose another way."))
         return null;
-      for (const f of [claude, github]) if (f) f.input.value = "";
-      return { ...(claude && { claude: key }), ...(github && (from === "gh" ? { gh: true } : from === "token" ? { github: token } : {})) };
+      for (const f of [claude, codex, github]) if (f) f.input.value = "";
+      return { ...(key && { claude: key }), ...(codex && plan !== "none" && { codex: plan === "key" ? open : plan }), ...(github && (from === "gh" ? { gh: true } : from === "token" ? { github: token } : {})) };
     },
   };
 }
@@ -589,7 +625,7 @@ function cloudNew() {
     el("span", "hint", "Lower-case letters, digits and hyphens."),
   );
   name.input.oninput = () => (d.name = name.input.value.trim());
-  const give = cloudGive(["claude", "github"]);
+  const give = cloudGive(["claude", "codex", "github"]);
   const projects = cloudPicker(d.projects, () => {});
   const machine = cloudCard(
     "The host",
@@ -645,9 +681,20 @@ function cloudList(at, cls, more = {}) {
 }
 const cloudParts = (parts) =>
   el("ul", "parts", ...parts.map((p, i) => el("li", "", (p.includes("/") ? p : cap(p)) + (i < parts.length - 1 ? ", done" : "…"))));
+/** While OpenAI's page waits for the person. */
+const cloudAtOpenAI = (job) => [
+  job.code
+    ? el("p", "", "Open ", cloudLink("OpenAI's sign-in", job.link), " on any device and give it this code: ", el("code", "", job.code))
+    : el("p", "", "Sign in to ChatGPT on the page that opened. No page? ", cloudLink("Open OpenAI's sign-in", job.link)),
+];
+function cloudWaits(job) {
+  const card = cloudCard("Codex's sign-in", ...cloudAtOpenAI(job), el("div", "row", cloudStop(job)));
+  card.classList.add("lift");
+  return card;
+}
 function cloudSetting(job) {
   const more = {
-    signins: [el("p", "dim", "They go to Cloudflare and are not kept on this computer.")],
+    signins: job.link ? cloudAtOpenAI(job) : [el("p", "dim", "They go to Cloudflare and are not kept on this computer.")],
     prepare: [el("p", "dim", "The first time takes a few minutes."), ...(job.parts.length ? [cloudParts(job.parts)] : [])],
     link: job.type
       ? [
@@ -676,7 +723,7 @@ function cloudStopped(m) {
   return card;
 }
 function cloudResume() {
-  const give = cloudGive(["claude", "github"]);
+  const give = cloudGive(["claude", "codex", "github"]);
   return cloudCard(
     "Give it its sign-ins to go on",
     el("p", "hint", "They were not kept here, so it needs them once more."),
@@ -811,15 +858,21 @@ function cloudSignIns(m, s) {
     el(
       "div",
       "rows",
-      row("Claude Code", claude, !s.signIns.claude || (left !== null && left <= 30), cloudOpener("claude", "Change", "Change its Claude Code sign-in")),
+      row("Claude Code", claude, (!s.signIns.claude && !s.signIns.codex) || (left !== null && left <= 30), cloudOpener("claude", s.signIns.claude ? "Change" : "Add", "Change its Claude Code sign-in")),
+      row(
+        "Codex",
+        { key: "An API key", subscription: "Your ChatGPT plan", ended: "Its ChatGPT sign-in has ended" }[s.signIns.codex] ?? "Not signed in",
+        s.signIns.codex === "ended",
+        cloudOpener("codex", s.signIns.codex ? "Change" : "Add", "Change its Codex sign-in"),
+      ),
       row("GitHub", s.signIns.github ? "Signed in" : "Not signed in: public projects only, and nothing is pushed", !s.signIns.github, cloudOpener("github", s.signIns.github ? "Change" : "Add", "Change its GitHub sign-in")),
     ),
   );
 }
-function cloudChange(which) {
+function cloudChange(which, had) {
   const give = cloudGive([which]);
   return cloudCard(
-    which === "claude" ? "Another Claude Code sign-in" : "Another GitHub sign-in",
+    (had ? "Another " : "Its ") + { claude: "Claude Code", codex: "Codex", github: "GitHub" }[which] + " sign-in",
     give.box,
     el(
       "div",

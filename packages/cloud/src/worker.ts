@@ -19,6 +19,8 @@ interface Env {
   /** One of the two: a subscription's long-lived token, or an API key. */
   CLAUDE_TOKEN?: string;
   ANTHROPIC_API_KEY?: string;
+  /** Codex's API key. Its other sign-in, ChatGPT's, changes as it is used and is kept by the object (`ChatGPT`). */
+  OPENAI_API_KEY?: string;
   GITHUB_TOKEN?: string;
   /** The day the long-lived token ends, as 2027-01-27. */
   CLAUDE_ENDS?: string;
@@ -43,6 +45,29 @@ interface Link {
   token: string;
   key: string;
 }
+/**
+ * A person's ChatGPT sign-in, made for this machine alone: OpenAI ends the last one of a line each time it is renewed,
+ * so two holders would sign each other out. This object is its one holder, and renews it.
+ */
+interface ChatGPT {
+  id: string;
+  access: string;
+  refresh: string;
+  account: string;
+  /** Counts the renewals. The stand-in for the refresh token names it, so that a program that is behind is known. */
+  turn: number;
+  at: number;
+  /** OpenAI renews it no more, since then; and its person has been told. */
+  ended?: number;
+  told?: boolean;
+}
+/** One as Codex writes it down. */
+interface Given {
+  id_token: string;
+  access_token: string;
+  refresh_token: string;
+  account_id: string;
+}
 interface Prepared {
   at: number;
   /** 0 when all went well; `failed` names the projects that could not be fetched. */
@@ -53,6 +78,15 @@ interface Prepared {
 
 const CLAUDE = { token: "sk-ant-oat01-hypha-stand-in", key: "sk-ant-api03-hypha-stand-in" };
 const HUB_STAND_IN = "hypha-stand-in";
+/**
+ * A ChatGPT token is a signed text that Codex reads: whose it is, and until when. The machine has it with this in place
+ * of the signature, which opens nothing.
+ */
+const CODEX = { signature: "hypha-stand-in", refresh: "hypha-stand-in-", key: "sk-hypha-stand-in" };
+const OPENAI = "https://auth.openai.com";
+/** Codex's own name at OpenAI, which its sign-ins are made for. */
+const CODEX_CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann";
+const unsigned = (token: string) => `${token.split(".").slice(0, 2).join(".")}.${CODEX.signature}`;
 const GITHUB = "gho_hyphastandin";
 const CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 const HOME = "/home/hypha";
@@ -63,6 +97,8 @@ const LIVES = 15 * MINUTE;
 const IDLE = 3 * MINUTE;
 const PREPARING = 45 * MINUTE;
 const DAY = 24 * 60 * MINUTE;
+/** A ChatGPT sign-in is renewed when it is this old, used or not. Codex itself does so after 8 days. */
+const RENEW = 7 * DAY;
 /** Cloudflare throws a saved machine away 30 days after it was last started. */
 const KEEPS = 25 * DAY;
 /** How many days before a sign-in ends its person is told, and once more when it has. */
@@ -72,6 +108,9 @@ const FRESH = DAY;
 
 /** Puts the real sign-ins on what the machine sends, each for its own place only. */
 export class SignIn extends WorkerEntrypoint<Env, { id: string }> {
+  private machine() {
+    return this.env.MACHINE.get(this.env.MACHINE.idFromString(this.ctx.props.id));
+  }
   override async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url),
       headers = new Headers(req.headers),
@@ -84,8 +123,7 @@ export class SignIn extends WorkerEntrypoint<Env, { id: string }> {
     } else if (url.origin === new URL(this.env.HUB).origin) {
       // A task's own token goes through as it is: only the machine's is a stand-in.
       if (given?.endsWith(`.${HUB_STAND_IN}`)) {
-        const machine = this.env.MACHINE.get(this.env.MACHINE.idFromString(this.ctx.props.id));
-        headers.set("authorization", `Bearer ${await machine.hubToken()}`);
+        headers.set("authorization", `Bearer ${await this.machine().hubToken()}`);
       }
     } else if (url.hostname === "github.com" || url.hostname === "api.github.com") {
       // git sends a name and a password, gh a token.
@@ -96,6 +134,26 @@ export class SignIn extends WorkerEntrypoint<Env, { id: string }> {
         if (!real) headers.delete("authorization");
         else headers.set("authorization", git ? `Basic ${btoa(`x-access-token:${real}`)}` : `Bearer ${real}`);
       }
+    } else if (url.hostname === "api.openai.com") {
+      if (given === `Bearer ${CODEX.key}` && this.env.OPENAI_API_KEY)
+        headers.set("authorization", `Bearer ${this.env.OPENAI_API_KEY}`);
+    } else if (url.hostname === "chatgpt.com") {
+      const real = given?.endsWith(`.${CODEX.signature}`) ? await this.machine().chatgpt() : null;
+      if (real) {
+        headers.set("authorization", `Bearer ${real.access}`);
+        if (headers.has("chatgpt-account-id")) headers.set("chatgpt-account-id", real.account);
+      }
+    } else if (url.origin === OPENAI) {
+      const body = await req.text(),
+        turn = body.split(CODEX.refresh)[1]?.match(/^\d+/)?.[0];
+      if (turn === undefined)
+        return fetch(new Request(url, { method: req.method, headers, body: body || null, redirect: "manual" }));
+      // Codex renews what it has: the object does, and Codex is given the new stand-ins. Signing out there ends nothing.
+      if (url.pathname !== "/oauth/token") return Response.json({});
+      const now = await this.machine().renewed(Number(turn));
+      return now
+        ? Response.json(now)
+        : Response.json({ error: { code: "refresh_token_invalidated" } }, { status: 401 });
     } else return new Response("Forbidden", { status: 403 });
     return fetch(new Request(url, { method: req.method, headers, body: req.body, redirect: "manual" }));
   }
@@ -113,11 +171,11 @@ tools="git curl ca-certificates unzip xz-utils bubblewrap procps sudo gh jq ripg
 dpkg -s $tools >/dev/null 2>&1 || { apt-get update -qq; apt-get install -y -qq $tools >/dev/null; }
 id hypha >/dev/null 2>&1 || useradd -m -s /bin/bash hypha
 echo "hypha ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/hypha; chmod 440 /etc/sudoers.d/hypha
-npm install -g --silent --no-fund --no-audit @anthropic-ai/claude-code@latest bun@latest
+npm install -g --silent --no-fund --no-audit @anthropic-ai/claude-code@latest @openai/codex@latest bun@latest
 as() { runuser -u hypha -- env -i HOME=/home/hypha USER=hypha LOGNAME=hypha LANG=C.UTF-8 SHELL=/bin/bash NODE_EXTRA_CA_CERTS="$NODE_EXTRA_CA_CERTS" PATH=/home/hypha/.local/bin:/usr/local/bin:/usr/bin:/bin bash -c "$@"; }
 # The installer and not "hypha-host update": that asks GitHub's API, which counts requests by address, and Cloudflare's are shared.
 as 'curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh' > /dev/null
-as 'hypha-host --version; claude --version'
+as 'hypha-host --version; claude --version; codex --version'
 : > /run/hypha-failed
 while read -r project; do
   [ -n "$project" ] || continue
@@ -126,7 +184,7 @@ while read -r project; do
 done < /run/hypha-projects
 echo "== ready"`;
 
-/** What an agent there is told of the machine it is on, in the words Claude Code reads from its user's own notes. */
+/** What an agent there is told of the machine it is on, which Claude Code and Codex read from their user's own notes. */
 const ABOUT = `# This machine
 
 A Linux machine in the cloud that is yours to set up. Finish work here from end to end, its checks included.
@@ -141,6 +199,7 @@ A Linux machine in the cloud that is yours to set up. Finish work here from end 
 
 export class Machine extends DurableObject<Env> {
   private starting?: Promise<void> | undefined;
+  private renewing?: Promise<ChatGPT> | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -176,8 +235,15 @@ export class Machine extends DurableObject<Env> {
     const door = (this.ctx as unknown as { exports: { SignIn(o: object): unknown } }).exports.SignIn({
       props: { id: this.ctx.id.toString() },
     });
-    for (const host of ["api.anthropic.com", "github.com", "api.github.com", new URL(this.env.HUB).hostname])
-      await this.box.interceptOutboundHttps(host, door);
+    const doors = [
+      "api.anthropic.com",
+      "api.openai.com",
+      "chatgpt.com",
+      "auth.openai.com",
+      "github.com",
+      "api.github.com",
+    ];
+    for (const host of [...doors, new URL(this.env.HUB).hostname]) await this.box.interceptOutboundHttps(host, door);
     if (!this.box.running) {
       // Whatever was being prepared went with the machine it was on.
       await this.ctx.storage.delete("preparing");
@@ -224,7 +290,7 @@ cp ${CA} /usr/local/share/ca-certificates/hypha-machine.crt && update-ca-certifi
       throw e;
     }
     const projects = (await this.kept<string[]>("projects")) ?? [];
-    await this.run(`${this.files(await this.hubToken(), projects)}
+    await this.run(`${await this.files(await this.hubToken(), projects)}
 ${this.write("/run/hypha-projects", projects.join("\n") + "\n")}
 ${this.write("/run/hypha-prepare.sh", PREPARE)}
 rm -f /run/hypha-prepared
@@ -233,11 +299,12 @@ rm -f /run/hypha-prepared
   }
 
   /** What the machine's user finds in their home, written at every start. Nothing in it is a real sign-in. */
-  private files(token: string | undefined, projects: string[]): string {
-    const { HUB, NAME } = this.env;
-    const claude = this.env.ANTHROPIC_API_KEY
-      ? { ANTHROPIC_API_KEY: CLAUDE.key }
-      : { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE.token };
+  private async files(token: string | undefined, projects: string[]): Promise<string> {
+    const { HUB, NAME } = this.env,
+      has = await this.signIns();
+    const claude = { key: { ANTHROPIC_API_KEY: CLAUDE.key }, subscription: { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE.token } };
+    const harnesses = [has.claude && "claude", has.codex && has.codex !== "ended" && "codex"].filter(Boolean);
+    const gpt = has.codex === "subscription" && (await this.kept<ChatGPT>("chatgpt"));
     const files: Record<string, string> = {
       ".gitconfig": `[credential "https://github.com"]
 	helper = "!f() { echo username=x-access-token; echo password=${GITHUB}; }; f"
@@ -248,7 +315,22 @@ rm -f /run/hypha-prepared
       ".config/gh/hosts.yml": `github.com:\n    oauth_token: ${GITHUB}\n    git_protocol: https\n`,
       ".claude/CLAUDE.md": ABOUT,
       // The host starts a task with a clean environment, so what Claude Code needs is in its own settings.
-      ".claude/settings.json": JSON.stringify({ env: { ...claude, NODE_EXTRA_CA_CERTS: CA } }),
+      ".claude/settings.json": JSON.stringify({
+        env: { ...(has.claude && claude[has.claude]), NODE_EXTRA_CA_CERTS: CA },
+      }),
+      ".codex/AGENTS.md": ABOUT,
+      ".codex/config.toml": 'cli_auth_credentials_store = "file"\n',
+      ...(has.codex === "key" && {
+        ".codex/auth.json": JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: CODEX.key }),
+      }),
+      ...(gpt && {
+        ".codex/auth.json": JSON.stringify({
+          auth_mode: "chatgpt",
+          OPENAI_API_KEY: null,
+          tokens: { ...this.standIns(gpt), account_id: gpt.account },
+          last_refresh: new Date(gpt.at).toISOString(),
+        }),
+      }),
       ...(token && {
         ".config/hypha/url": HUB,
         ".config/hypha/token": `${token.split(".")[0]}.${HUB_STAND_IN}`,
@@ -257,6 +339,9 @@ rm -f /run/hypha-prepared
           hub: HUB,
           name: NAME,
           available: true,
+          // Those that are signed in. Claude Code leads when a task names none, as on any host.
+          harnesses,
+          lead: harnesses[0] ?? "claude",
           // Projects are kept by owner, and the host looks one folder down.
           folders: [...new Set(projects.map((name) => `${HOME}/Repos/${name.split("/")[0]}`))],
           // One that was taken off the list still has its folder there.
@@ -268,8 +353,9 @@ rm -f /run/hypha-prepared
     };
     const own = Object.entries(files).map(([file, text]) => this.write(`${HOME}/${file}`, text));
     return `id hypha >/dev/null 2>&1 || useradd -m -s /bin/bash hypha
+rm -f ${HOME}/.codex/auth.json
 ${own.join("\n")}
-chown -R hypha:hypha ${HOME}/.config ${HOME}/.claude ${HOME}/.gitconfig
+chown -R hypha:hypha ${HOME}/.config ${HOME}/.claude ${HOME}/.codex ${HOME}/.gitconfig
 chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2>/dev/null; true`;
   }
 
@@ -280,7 +366,7 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
     // Nothing runs on a machine that has just started, but one started from what was saved gives its programs the
     // same numbers each time. The number the last host left would be runuser's here, taken for a host by its words.
     await this.run(
-      `${this.files(token, (await this.kept<string[]>("projects")) ?? [])}\nrm -f ${HOME}/.local/state/hypha/host.pid`,
+      `${await this.files(token, (await this.kept<string[]>("projects")) ?? [])}\nrm -f ${HOME}/.local/state/hypha/host.pid`,
     );
     // By runuser and not the option `user`, which leaves root's capabilities: the sandbox does not start with them.
     await this.box.exec(
@@ -357,12 +443,23 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
   private async rest(soonest = 0): Promise<void> {
     if (this.box.running) return;
     const kept = await this.kept<number>("savedAt"),
-      next = Math.min((await this.warning(Date.now()))?.at ?? Infinity, (kept ?? Infinity) + KEEPS);
+      gpt = await this.kept<ChatGPT>("chatgpt"),
+      next = Math.min(
+        (await this.warning(Date.now()))?.at ?? Infinity,
+        (kept ?? Infinity) + KEEPS,
+        !gpt || gpt.told ? Infinity : gpt.ended ? 0 : gpt.at + RENEW,
+      );
     if (Number.isFinite(next)) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + soonest));
   }
   private async asleep(): Promise<void> {
     const now = Date.now(),
-      due = await this.warning(now),
+      gpt = await this.kept<ChatGPT>("chatgpt");
+    if (gpt && !gpt.told && (gpt.ended || now >= gpt.at + RENEW)) {
+      // Not used for a week, or its person could not be told that it ended. What fails now is tried again in an hour.
+      const done = gpt.ended ? await this.tellEnded(gpt) : await this.renew(gpt).then(Boolean, () => false);
+      return this.rest(done ? 0 : 60 * MINUTE);
+    }
+    const due = await this.warning(now),
       day = this.env.CLAUDE_ENDS!;
     // Started for this alone, it brings itself up to date, is saved again and goes off.
     if (now >= ((await this.kept<number>("savedAt")) ?? Infinity) + KEEPS) return this.start();
@@ -407,6 +504,99 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
     await this.ctx.storage.delete(["preparing", "due"]);
     await this.ctx.storage.deleteAlarm();
     await this.rest();
+  }
+
+  /** Take a ChatGPT sign-in made for this machine, as Codex wrote it down. Null takes away the one it has. */
+  async signInChatGPT(given: Given | null) {
+    // What is being renewed is written down when that ends, and not over this.
+    await this.renewing?.catch(() => {});
+    const had = await this.kept<ChatGPT>("chatgpt");
+    if (given)
+      await this.keep("chatgpt", {
+        id: given.id_token,
+        access: given.access_token,
+        refresh: given.refresh_token,
+        account: given.account_id,
+        turn: (had?.turn ?? 0) + 1,
+        at: Date.now(),
+      } satisfies ChatGPT);
+    else await this.ctx.storage.delete("chatgpt");
+    await this.rest();
+  }
+  private standIns(gpt: ChatGPT) {
+    return {
+      id_token: unsigned(gpt.id),
+      access_token: unsigned(gpt.access),
+      refresh_token: `${CODEX.refresh}${gpt.turn}`,
+    };
+  }
+  /** The real one, for a request of Codex's. Null when there is none, or it has ended. */
+  async chatgpt(): Promise<{ access: string; account: string } | null> {
+    let gpt = await this.kept<ChatGPT>("chatgpt");
+    if (!gpt || gpt.ended) return null;
+    const { exp = Infinity } = JSON.parse(atob(gpt.access.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/")));
+    // One that cannot be renewed this minute may be good for a while yet: OpenAI says so if not.
+    if (exp * 1000 < Date.now() + 5 * MINUTE || Date.now() > gpt.at + RENEW)
+      gpt = await this.renew(gpt).catch(() => gpt!);
+    return gpt.ended ? null : gpt;
+  }
+  /** Codex asks for new ones in place of those of `turn`: another of its programs may have had them already. */
+  async renewed(turn: number) {
+    let gpt = await this.kept<ChatGPT>("chatgpt");
+    if (gpt && !gpt.ended && gpt.turn <= turn) gpt = await this.renew(gpt);
+    return gpt && !gpt.ended ? this.standIns(gpt) : null;
+  }
+  /** One at a time, since each renewal ends what the one before it gave. Throws when OpenAI cannot be asked now. */
+  private renew(gpt: ChatGPT): Promise<ChatGPT> {
+    return (this.renewing ??= (async () => {
+      // Renewed since it was read: that one is spent.
+      const kept = await this.kept<ChatGPT>("chatgpt");
+      if (kept && kept.turn > gpt.turn) return kept;
+      const r = await fetch(`${OPENAI}/oauth/token`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "user-agent": "hypha-host" },
+        body: JSON.stringify({ client_id: CODEX_CLIENT, grant_type: "refresh_token", refresh_token: gpt.refresh }),
+      });
+      const said = (await r.json().catch(() => null)) as Record<string, string> | null;
+      if (r.ok && said?.access_token) {
+        const next: ChatGPT = {
+          ...gpt,
+          id: said.id_token ?? gpt.id,
+          access: said.access_token,
+          refresh: said.refresh_token ?? gpt.refresh,
+          turn: gpt.turn + 1,
+          at: Date.now(),
+        };
+        await this.keep("chatgpt", next);
+        return next;
+      }
+      // Only what OpenAI itself says of the sign-in ends it, and not a page of something in between.
+      if (!said?.error || ![400, 401].includes(r.status)) throw new Error(`OpenAI answered ${r.status}`);
+      const over: ChatGPT = { ...gpt, ended: Date.now() };
+      await this.keep("chatgpt", over);
+      await this.tellEnded(over);
+      return over;
+    })().finally(() => (this.renewing = undefined)));
+  }
+  private async tellEnded(gpt: ChatGPT): Promise<boolean> {
+    const day = new Date(gpt.ended!).toISOString().slice(0, 10);
+    const r = await this.hook("ends", { day, left: "0", of: "codex" }).catch(() => null);
+    if (r?.ok) await this.keep("chatgpt", { ...gpt, told: true });
+    return !!r?.ok;
+  }
+  private async signIns() {
+    const gpt = await this.kept<ChatGPT>("chatgpt");
+    return {
+      claude: this.env.ANTHROPIC_API_KEY ? ("key" as const) : this.env.CLAUDE_TOKEN ? ("subscription" as const) : null,
+      codex: this.env.OPENAI_API_KEY
+        ? ("key" as const)
+        : gpt
+          ? gpt.ended
+            ? ("ended" as const)
+            : ("subscription" as const)
+          : null,
+      github: !!this.env.GITHUB_TOKEN,
+    };
   }
 
   async hubToken(): Promise<string | undefined> {
@@ -479,10 +669,7 @@ curl -s -m 10 -H 'origin: http://127.0.0.1:7878' -H 'content-type: application/j
       prepared: (all.prepared as Prepared | undefined) ?? null,
       trouble: (all.trouble as string | undefined) ?? null,
       projects: (all.projects as string[] | undefined) ?? [],
-      signIns: {
-        claude: this.env.ANTHROPIC_API_KEY ? "key" : this.env.CLAUDE_TOKEN ? "subscription" : null,
-        github: !!this.env.GITHUB_TOKEN,
-      },
+      signIns: await this.signIns(),
     };
   }
   async log(): Promise<string> {
@@ -512,6 +699,9 @@ export default {
           return Response.json(await machine.called(`${url.origin}/wake`));
         case "/projects":
           await machine.projects((await req.json()) as string[]);
+          return Response.json({});
+        case "/chatgpt":
+          await machine.signInChatGPT(((await req.json()) as { signIn: Given | null }).signIn);
           return Response.json({});
         case "/prepare":
           await machine.start();

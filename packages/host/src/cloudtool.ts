@@ -3,6 +3,7 @@
 import {
   begin,
   changeSignIns,
+  CHATGPT,
   goOn,
   isSize,
   logOf,
@@ -44,7 +45,7 @@ const USAGE = `hypha-host cloud <what>
                  the projects it has; what else they need, its agents install there, and it stays
   prepare        bring its programs and projects up to date now; it does so by itself once a day it is used
   update         bring its Worker to this program's release; the daily update does so by itself
-  signin [claude|github]
+  signin [claude|codex|github]
                  give it another sign-in
   size <small|medium|large>
                  change its size, from its next start
@@ -58,9 +59,15 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
   const { ask, say } = o;
   const [what, ...args] = rest;
   const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+  let at: string | null = null;
   const tell: Tell = (now) => {
     if ("type" in now) say(`\nSign the host in as you. In Slack, type:\n\n  ${now.type}\n`);
-    else if ("part" in now) say(`  ${now.part}`);
+    else if ("open" in now) {
+      if (now.open !== at && (at = now.open)) {
+        say(`\nSign in to ChatGPT for the host. If no page opened, open:\n\n  ${now.open}\n`);
+        if (now.code) say(`and give it this code:\n\n  ${now.code}\n`);
+      }
+    } else if ("part" in now) say(`  ${now.part}`);
     else if (now.step === "deploy") say("\nPutting the host in your Cloudflare account…");
     else if (now.step === "prepare") say("Signed in. Preparing it: the first time takes a few minutes.");
   };
@@ -103,11 +110,15 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
         return (say(await refresh(w)), 0);
       case "signin": {
         const [which] = args;
-        if (which && which !== "claude" && which !== "github") return (say(USAGE), 2);
-        const given = await signIns(which ? [which] : ["claude", "github"]);
+        if (which && !["claude", "codex", "github"].includes(which)) return (say(USAGE), 2);
+        const given = await signIns(which ? [which] : ["claude", "codex", "github"]);
         if (!given) return 1;
         await changeSignIns(w, given);
-        say("Saved. It is used from the host's next request on.");
+        say(
+          given.codex
+            ? "Saved. Codex takes work there once the host is prepared: hypha-host cloud status"
+            : "Saved. It is used from the host's next request on.",
+        );
         return 0;
       }
       case "size": {
@@ -137,7 +148,7 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
       );
     if (had) {
       say(`Going on with setting up ${had.machine}, from where it stopped.`);
-      const given = needsSignIns(had) ? await signIns(["claude", "github"]) : {};
+      const given = needsSignIns(had) ? await signIns(["claude", "codex", "github"], true) : {};
       return given ? done(await goOn(w, given)) : 1;
     }
     if (!w.hub) return (say("Sign this computer in to your hub first: hypha-host link <hub address>"), 1);
@@ -164,7 +175,7 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
     say("It is on only while it works: Hypha turns it on when a task waits and none of your own hosts is on.");
     if (!args.includes("--yes") && !YES.test((await ask("Go on? (y/n) ")) ?? "")) return (say("Nothing was done."), 1);
 
-    const given = await signIns(["claude", "github"]);
+    const given = await signIns(["claude", "codex", "github"], true);
     if (!given) return 1;
     const mine = await w.here();
     say("");
@@ -182,14 +193,25 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
     return code;
   }
 
-  /** Ask for sign-ins. Null when none was given that it cannot do without. */
-  async function signIns(which: string[]): Promise<SignIns | null> {
-    const given: SignIns = {};
+  /** Ask for sign-ins. Null when none was given that it cannot do without: to set one up, that is Claude Code or Codex. */
+  async function signIns(which: string[], first = false): Promise<SignIns | null> {
+    const given: SignIns = {},
+      none = which.length > 1 ? (first ? ", or Enter for none" : ", or Enter to leave it as it is") : "";
     if (which.includes("claude")) {
       say("\nClaude Code there runs on your own subscription or on an API key. For your subscription, run");
       say("  claude setup-token\nin another terminal; the token it gives is good for a year.");
-      given.claude = (await ask("Paste the token, or an API key (it is not shown): ", true))?.trim() ?? "";
+      const claude = (await ask(`Paste the token, or an API key${none} (it is not shown): `, true))?.trim();
+      if (claude) given.claude = claude;
     }
+    if (which.includes("codex")) {
+      say("\nCodex there runs on your ChatGPT plan or on an OpenAI API key.");
+      const codex = (
+        await ask(`Type chatgpt to sign in with your plan, or paste an API key${none} (it is not shown): `, true)
+      )?.trim();
+      if (codex) given.codex = codex.toLowerCase() === CHATGPT ? CHATGPT : codex;
+    }
+    if (!given.claude && !given.codex && (first || !which.includes("github")))
+      return (say("Nothing was given. Nothing was done."), null);
     if (which.includes("github")) {
       // Not asked for more when the first will not do.
       const wrong = wrongSignIn(given);
@@ -235,6 +257,8 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
     const claude =
       s.signIns.claude && { subscription: `your subscription${until}`, key: "an API key" }[s.signIns.claude];
     say(`Claude Code: ${claude ?? "not signed in"}`);
+    const codex = { subscription: "your ChatGPT plan", key: "an API key", ended: "its sign-in has ended" };
+    say(`Codex: ${s.signIns.codex ? codex[s.signIns.codex] : "not signed in"}`);
     say(`GitHub: ${s.signIns.github ? "signed in" : "not signed in"}`);
     if (!s.linked) say("It is not signed in to Hypha.");
     if (r.pending) throw new Stopped("It is not set up to the end yet.");

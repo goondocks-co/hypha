@@ -200,7 +200,7 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
     return r.ok ? text(r.woken ? "on" : "off") : refused(r);
   }
   if (route === "ends") {
-    const r = await hub.signInEnds(m[2]!, agent, f("day") ?? "", Number(f("left")));
+    const r = await hub.signInEnds(m[2]!, agent, f("day") ?? "", Number(f("left")), f("of") ?? "claude");
     return r.ok ? text("told") : refused(r);
   }
   if (route === "renew") {
