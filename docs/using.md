@@ -152,7 +152,7 @@ Hypha sends you a direct message.
 Afterwards the message folds to one line with your answer. Open it to see what was asked.
 
 Sometimes a session just stops with a question. When its last words end in one, Hypha shows
-those words the same way. To stop that, turn off **Ask me in Slack** under **General** on the host's page.
+those words the same way. To stop that, turn off **Ask me in Slack when a session needs me** under **General** on the host's page.
 
 ### Where's my task?
 
@@ -188,7 +188,7 @@ A lead can also send you a short note when a worker needs you there, for example
 review whether to trust a folder.
 
 To keep these questions on the host, open **General** on the host's
-page and turn off **Ask me in Slack**.
+page and turn off **Ask me in Slack when a session needs me**.
 
 ## Message a host or session
 

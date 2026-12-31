@@ -19,6 +19,9 @@ export function closing(message: string): string | undefined {
     .trim()
     .split(/\n(?:[ \t]*\n)+/);
   let words = paragraphs.pop()!;
+  // The answers to choose from often stand below the question, in a list of their own.
+  while (paragraphs.length && words.split("\n").every((line) => /^\s*(?:[-*•]|\d+[.)])\s|^\s{2,}\S/.test(line)))
+    words = paragraphs.pop() + "\n\n" + words;
   if (words.length > ASKS_MOST) return;
   const last = words.replace(/(`+)[\s\S]*?\1|(?:\w+:\/\/|www\.)[^\s<>)]*/gi, " ");
   if (!/\?(?=\s|["'’”»)}\]*_~]|$)/.test(last)) return;

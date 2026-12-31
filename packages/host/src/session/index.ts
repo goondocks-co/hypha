@@ -348,7 +348,7 @@ const ended = (k: string, entry: place.Entry & { off?: never }, harness: string,
 });
 
 const coordinate =
-  "When you begin a piece of work and when it changes, use declare with working_on. Write one line, nothing private, and leave it there while you pause or wait for your person. Read what other leads say. If their work could touch what you are about to change or decide, write to them with message before you build it and settle who does what. No introduction from your person is needed. If nothing overlaps, say nothing to them. Use conversation to read an exchange again, including after compaction. When you end a turn that only your person can move on (a decision, an approval, something at the computer), first use call_person with what you need: they may not be looking at this session.";
+  "When you begin a piece of work and when it changes, use declare with working_on. Write one line, nothing private, and leave it there while you pause or wait for your person. Read what other leads say. If their work could touch what you are about to change or decide, write to them with message before you build it and settle who does what. No introduction from your person is needed. If nothing overlaps, say nothing to them. Use conversation to read an exchange again, including after compaction. When you end a turn that only your person can move on (a decision, an approval, something at the computer), first use call_person: they may not be looking at this session. Give each thing you ask as one of its questions (up to four, each with ask), with choices (two to five short answers) where the answer is one of a few: they become buttons.";
 
 const waysMark = place.sha(coordinate).slice(0, 16);
 
@@ -1274,10 +1274,12 @@ async function permission(
   const signals = ["SIGTERM", "SIGINT", "SIGHUP", "SIGPIPE"] as const;
   if (!pending) for (const sig of signals) process.on(sig, cancel);
   const timer = request.limit === undefined ? undefined : setTimeout(() => stop.abort(), request.limit);
-  const id = crypto.randomUUID(),
-    fields = { agent: entry.agent, session: k, id },
-    line = bell(at.hub, at.token, entry.agent, PERMISSION_KEPT_MS / 2);
+  let id = crypto.randomUUID(),
+    fields = { agent: entry.agent, session: k, id };
+  const line = bell(at.hub, at.token, entry.agent, PERMISSION_KEPT_MS / 2);
+  // sent: it may have reached the hub, so its end is told. kept: the hub has it.
   let sent = false,
+    kept = false,
     again = false,
     end = "gone";
   try {
@@ -1286,16 +1288,29 @@ async function permission(
     while (live()) {
       const rings = await line.on();
       if (!live()) return;
+      sent = true;
       const r = await ask(
         at,
         d.name,
         "permission",
-        { ...fields, ...((!sent || again) && { question }), ...(rings && { wait: "0" }) },
+        { ...fields, ...((!kept || again) && { question }), ...(rings && { wait: "0" }) },
         MAX_WAIT_MS + 20_000,
         signal,
       );
-      sent = true;
-      if (!r || r.status !== 200 || !r.text.startsWith(id + " ")) return;
+      // A question can stand for hours. No network for a while, or a hub that starts anew, does not end it.
+      if (!r || r.status >= 500) {
+        await delay(15_000, undefined, { signal });
+        continue;
+      }
+      // The host slept, or was cut off for so long that the hub closed the question. It still stands here: ask anew.
+      if (r.status === 204 && kept) {
+        id = crypto.randomUUID();
+        fields = { ...fields, id };
+        kept = again = false;
+        continue;
+      }
+      if (r.status !== 200 || !r.text.startsWith(id + " ")) return;
+      kept = true;
       const value = r.text.slice(id.length + 1);
       if (value === "wait again" && rings) again = true;
       if (!live()) return;

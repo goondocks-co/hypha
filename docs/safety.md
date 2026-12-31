@@ -80,7 +80,7 @@ The hub keeps no copy of the tool input in its tables.
 When a session's turn ends with a question to you, its last words go to your list and your DMs too.
 The hub keeps those, and the questions a session asks you, until they are answered.
 
-To keep all of this local, turn off **Ask me in Slack** under **General**
+To keep all of this local, turn off **Ask me in Slack when a session needs me** under **General**
 on that host. A session can still use `call_person` to write to you.
 
 <a id="what-the-people-in-a-workspace-can-see-and-do"></a>
