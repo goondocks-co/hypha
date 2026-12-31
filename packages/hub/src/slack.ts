@@ -3,7 +3,7 @@
 //  in:  what a person says to Hypha (a mention, a reply in a task's thread, a command, a button) becomes a
 //       call on the core. Agents never read Slack; they get inbox items.
 import { createHash } from "node:crypto";
-import { hex, isTerminal, nameOf, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
+import { HARNESS_PRODUCTS, hex, isTerminal, nameOf, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
 import { cut, richText, escape, typed, when } from "./slack-text";
@@ -715,14 +715,29 @@ export async function answer(c: Ctx, send: Send, id: string, channel: string, th
 }
 
 /** Tell a person that Claude Code's sign-in on their cloud machine ends, or has. */
-export async function signInEnds(c: Ctx, send: Send, person: string, host: string, day: string, left: number) {
+export async function signInEnds(
+  c: Ctx,
+  send: Send,
+  person: string,
+  host: string,
+  day: string,
+  left: number,
+  of: "claude" | "codex",
+) {
+  const its = `${HARNESS_PRODUCTS[of]}'s sign-in on your cloud host \`${host}\``;
   const on = new Date(day).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "long" });
   const text = `${
     left > 0
-      ? `Claude Code's sign-in on your cloud host \`${host}\` ends on ${on}, in ${left} day${left === 1 ? "" : "s"}.`
-      : `Claude Code's sign-in on your cloud host \`${host}\` has ended, and work there fails until it has a new one.`
-  } To give it one, open *Cloud host* in the settings of the computer you set it up from, or run \`hypha-host cloud signin claude\` there.`;
-  await post(c, send, `ends:${host}:${day}:${left}`, { channel: person, text }, { ends: host });
+      ? `${its} ends on ${on}, in ${left} day${left === 1 ? "" : "s"}.`
+      : `${its} has ended. No work there can run on it until it has a new one.`
+  } To give it one, open *Cloud host* in the settings of the computer you set it up from, or run \`hypha-host cloud signin ${of}\` there.`;
+  await post(
+    c,
+    send,
+    `ends:${host}:${day}:${left}${of === "claude" ? "" : `:${of}`}`,
+    { channel: person, text },
+    { ends: host },
+  );
 }
 
 function rememberDM(c: Ctx, person: string, channel: string): void {

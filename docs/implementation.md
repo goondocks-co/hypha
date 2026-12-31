@@ -497,6 +497,13 @@ A [cloud host](setup.md#cloud-host) is a `host` in the owner's Cloudflare accoun
 wake it for queued work. A [cloud agent](#cloud-agents) is a separate `cloud` client run by a
 provider. A connector can't take a host's name or the name of the agent that answers for it.
 
+A cloud host holds no sign-in. Its programs have stand-ins, and what they send to Anthropic, OpenAI, GitHub and the hub
+passes through its Worker (`packages/cloud`), which puts the real one on. Most are the Worker's secrets. A ChatGPT sign-in
+cannot be, because it changes: OpenAI gives a new refresh token at each renewal and ends the last, so two holders would
+sign each other out. The Worker's object is its one holder and renews it, one renewal at a time, when a request needs it
+and once a week while the host is off. Codex reads its own tokens for the account and the expiry, so it has them with
+the signature replaced. When it asks OpenAI to renew what it has, the object answers with new stand-ins.
+
 A host checks each offer again before it takes the task.
 
 **When a host says no.** A host that will not take an offer (no checkout of the project, no key it would

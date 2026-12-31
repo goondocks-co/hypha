@@ -86,11 +86,12 @@ describe("what hooks call", () => {
     const ends = { agent: "lead-app", day: "2027-01-27", left: "30" };
     expect((await bob.post("/hook/ends", ends)).status).toBe(403);
     for (let i = 0; i < 2; i++) expect(await (await ann.post("/hook/ends", ends)).text()).toBe("told");
+    expect(await (await ann.post("/hook/ended", { ...ends, of: "codex" })).text()).toBe("told");
     expect(
       await runInDurableObject(env.HUB.getByName(ws), (_, state) =>
         state.storage.sql.exec("SELECT id FROM slack_posts").toArray(),
       ),
-    ).toEqual([{ id: "ends:lead-app:2027-01-27:30" }]);
+    ).toEqual([{ id: "ends:lead-app:2027-01-27:0:codex" }, { id: "ends:lead-app:2027-01-27:30" }]);
     expect((await SELF.fetch("https://hub.example.test/hook/inbox?agent=lead-app")).status).toBe(401);
     expect(
       (

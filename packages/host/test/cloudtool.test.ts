@@ -3,7 +3,7 @@
 import { expect, it } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { cloud } from "../src/cloudtool";
-import { API, CLAUDE, GITHUB, standin } from "./cloud-standin";
+import { API, CHATGPT, CLAUDE, GITHUB, OPENAI, standin } from "./cloud-standin";
 
 it("sets a machine up, keeps no sign-in on this computer, changes one, and takes the machine away", async () => {
   const { is, world, gone } = standin(),
@@ -19,9 +19,9 @@ it("sets a machine up, keeps no sign-in on this computer, changes one, and takes
 
     // Cloudflare does not take the sign-ins. The next install goes on from there, and asks for nothing but those.
     is.refuses = "not now";
-    expect(await run("install", "y", CLAUDE, "y", "acme/shop")).toBe(1);
+    expect(await run("install", "y", CLAUDE, "", "y", "acme/shop")).toBe(1);
     is.refuses = "";
-    expect(await run("install", CLAUDE, "y")).toBe(0);
+    expect(await run("install", CLAUDE, "", "y")).toBe(0);
     expect(is.commands.filter((c) => c.startsWith("deploy "))).toHaveLength(1);
     expect(is.secrets).toEqual({
       KEY: expect.any(String),
@@ -40,11 +40,23 @@ it("sets a machine up, keeps no sign-in on this computer, changes one, and takes
     // None for GitHub takes away the one it has.
     expect(await run("signin github", "n", "")).toBe(0);
     expect(is.secrets).toEqual({ KEY: expect.any(String), ANTHROPIC_API_KEY: API });
+    // Codex beside it, on the person's ChatGPT plan. Not signed in at OpenAI's page, nothing changes. Then the host is
+    // prepared again, which brings Codex, and a key takes the plan's place.
+    is.approves = false;
+    expect([await run("signin codex", "chatgpt"), is.chatgpt]).toEqual([1, null]);
+    is.approves = true;
+    const prepared = is.prepared;
+    expect([await run("signin codex", "chatgpt"), is.chatgpt, is.prepared]).toEqual([0, CHATGPT, prepared + 1]);
+    expect([await run("lead codex"), is.lead]).toEqual([0, "codex"]);
+    expect(await run("signin codex", OPENAI)).toBe(0);
+    expect([is.secrets.OPENAI_API_KEY, is.chatgpt]).toEqual([OPENAI, null]);
     is.on = true;
+    // On, it goes on with the kind it has.
+    expect([await run("signin codex", "chatgpt"), is.chatgpt]).toEqual([1, null]);
 
     // No sign-in is said, given on a command line, or kept here.
     const seen = [...said, ...is.commands, readFileSync(w.recordFile, "utf8")].join("\n");
-    for (const secret of [CLAUDE, API, GITHUB]) expect(seen).not.toContain(secret);
+    for (const secret of [CLAUDE, API, OPENAI, GITHUB, ...Object.values(CHATGPT)]) expect(seen).not.toContain(secret);
 
     // Of an earlier release, its Worker is brought to this one, but not under work that goes on there.
     const kept = JSON.parse(readFileSync(w.recordFile, "utf8"));

@@ -15,6 +15,7 @@ import {
   readRecord,
   remove,
   resize,
+  setLead,
   setProjects,
   SIZES,
   startPreparing,
@@ -53,7 +54,7 @@ export const tools = (): Tools => ({
   recordFile: cloudFile(),
 });
 
-type What = "install" | "login" | "setup" | "prepare" | "projects" | "signin" | "size" | "remove";
+type What = "install" | "login" | "setup" | "prepare" | "projects" | "signin" | "lead" | "size" | "remove";
 
 /** Work under way, as the page shows it. A sign-in the person gave is never part of it. */
 interface Job {
@@ -62,8 +63,9 @@ interface Job {
   step?: Step;
   parts: string[];
   type?: { say: string; until?: number };
-  /** Cloudflare's sign-in page, for when the browser did not open by itself. */
+  /** Cloudflare's or ChatGPT's sign-in page, for when the browser did not open by itself, and a code it may ask for. */
   link?: string;
+  code?: string;
   stopping: boolean;
 }
 
@@ -99,7 +101,11 @@ export function desk(t: Tools): Desk {
     const w = t.world((now) => {
       if ("step" in now) ((mine.step = now.step), delete mine.type);
       else if ("part" in now) mine.parts.push(now.part);
-      else mine.type = { say: now.type, ...(now.until && { until: now.until }) };
+      else if ("open" in now) {
+        delete mine.link;
+        delete mine.code;
+        if (now.open) Object.assign(mine, { link: now.open, ...(now.code && { code: now.code }) });
+      } else mine.type = { say: now.type, ...(now.until && { until: now.until }) };
     }, mine.stop.signal);
     job = mine;
     ended = null;
@@ -131,15 +137,16 @@ export function desk(t: Tools): Desk {
 
   const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   const names = (v: unknown) => (Array.isArray(v) ? v.map(text).filter(Boolean) : []);
-  /** The sign-ins the page sent: Claude Code's as typed, GitHub's as typed or the one of this computer. */
+  /** The sign-ins the page sent: Claude Code's and Codex's as typed or chosen, GitHub's as typed or the one of this computer. */
   async function signIns(w: World, b: Record<string, any>): Promise<SignIns> {
-    const claude = text(b.claude);
+    const claude = text(b.claude),
+      codex = text(b.codex);
     let github = text(b.github);
     if (b.gh === true) {
       github = (await w.gh()) ?? "";
       if (!github) throw new Stopped("gh has no sign-in on this computer any more. Paste a GitHub token.");
     }
-    return { ...(claude && { claude }), ...(github && { github }) };
+    return { ...(claude && { claude }), ...(codex && { codex }), ...(github && { github }) };
   }
 
   async function act(b: Record<string, any>): Promise<object> {
@@ -178,13 +185,16 @@ export function desk(t: Tools): Desk {
         });
       case "stop":
         // Only what can be taken up again: a change to a machine that is set up is let come to its end.
-        if (job && ["setup", "login"].includes(job.what)) ((job.stopping = true), job.stop.abort());
+        // Of one, only the wait for its person to sign in.
+        if (job && (["setup", "login"].includes(job.what) || job.link)) ((job.stopping = true), job.stop.abort());
         return { ok: true };
       case "look":
         return asked(async (w, r) => {
           const s = await stateOf(w, r);
           return { ok: true, state: s, wrongs: wrongs(s), parts: s.preparing ? await parts(w, r) : [] };
         });
+      case "lead":
+        return run("lead", async (w) => (await setLead(w, text(b.lead)), "Saved."));
       case "log":
         return asked(async (w, r) => ({ ok: true, log: await logOf(w, r) }));
       case "off":
@@ -210,9 +220,11 @@ export function desk(t: Tools): Desk {
       case "signin":
         return run("signin", async (w) => {
           const given = await signIns(w, b);
-          if (!given.claude && !given.github) throw new Stopped("Nothing was given. Nothing was done.");
+          if (!given.claude && !given.codex && !given.github) throw new Stopped("Nothing was given. Nothing was done.");
           await changeSignIns(w, given);
-          return "Saved. It is used from the host's next request on.";
+          return given.codex
+            ? "Saved. Codex takes work there once the host is prepared."
+            : "Saved. It is used from the host's next request on.";
         });
       case "size":
         return run("size", async (w) => {

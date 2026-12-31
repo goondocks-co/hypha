@@ -580,21 +580,26 @@ export class Hub extends DurableObject<Env> {
     if (!directory.visible(this.c, who.person, undefined, name).length) return wake.missing(name);
     return this.finish(wake.set(this.c, who.person, name, url, key));
   }
-  /** A cloud machine says when Claude Code's sign-in there ends. Its person is told here, once for each `left`. */
-  async signInEnds(token: string, agent: string, day: string, left: number) {
+  /** A cloud machine says when the sign-in of a harness there (`of`) ends. Its person is told here, once for each `left`. */
+  async signInEnds(token: string, agent: string, day: string, left: number, of: string) {
     const who = this.setUp ? await people.whoIs(this.c, token) : null;
     if (!who) return Hub.SIGNED_OUT;
     const name = agent.toLowerCase(),
       at = Date.parse(day);
     if (who.taskId || people.agent(this.c, name)?.owner !== who.person)
       return { ok: false as const, error: "not_yours" as const, message: `\`${name}\` is not a host of yours.` };
-    if (!/^\d{4}-\d\d-\d\d$/.test(day) || !Number.isFinite(at) || !Number.isInteger(left))
+    if (
+      !/^\d{4}-\d\d-\d\d$/.test(day) ||
+      !Number.isFinite(at) ||
+      !Number.isInteger(left) ||
+      (of !== "claude" && of !== "codex")
+    )
       return {
         ok: false as const,
         error: "invalid" as const,
-        message: "Give the day, as 2027-01-27, and the days left.",
+        message: "Give the day, as 2027-01-27, and the days left, or of which harness it ended.",
       };
-    await slack.signInEnds(this.c, this.send, who.person, name, day, left);
+    await slack.signInEnds(this.c, this.send, who.person, name, day, left, of);
     return this.finish({ ok: true as const });
   }
 
