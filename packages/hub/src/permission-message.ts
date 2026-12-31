@@ -11,17 +11,23 @@ import { post, revise, type Send } from "./slack";
 import { cut, escape } from "./slack-text";
 import * as waiting from "./waiting";
 
-const question = z.object({
-  tool: z.string().min(1),
+const shape = z.object({
+  tool: z.string().min(1).optional(),
   input: z.custom<Record<string, unknown>>((v) => !!v && typeof v === "object" && !Array.isArray(v)),
   reason: z.string().optional(),
-  /** It can be answered only in the session, and is announced here. */
-  here: z.boolean().optional(),
+  /** In place of `tool`: it can be answered only in the session, and is announced here. */
+  here: z.string().min(1).optional(),
   worker: z.string().optional(),
   lead: z.string().optional(),
   machine: z.string().min(1),
   project: z.string().min(1),
   questions: z.array(Question).min(1).max(QUESTIONS_MOST).optional(),
+});
+const question = shape.transform((q, ctx) => {
+  const tool = q.tool ?? q.here;
+  if (tool) return { ...q, tool };
+  ctx.addIssue({ code: "custom", message: "what is asked for" });
+  return z.NEVER;
 });
 
 // Shown as it is, apart from what would not be seen: that is written out as `\u{…}`, and so is a backslash that would

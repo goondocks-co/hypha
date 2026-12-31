@@ -66,7 +66,13 @@ export const plain = (a: Asks) =>
     markdown.text(a.text),
     ...a.questions.map(
       (q, i) =>
-        `${a.questions.length > 1 ? `${i + 1}. ` : ""}${markdown.text(q.ask)}${q.choices ? ` (${q.choices.join(" / ")})` : ""}`,
+        `${a.questions.length > 1 ? `${i + 1}. ` : ""}${markdown.text(q.ask)}${
+          q.choices
+            ? ` (${listed(q, false)
+                .items.map((x) => x.choice + (x.note && `: ${x.note}`))
+                .join(" / ")})`
+            : ""
+        }`,
     ),
   ]
     .filter(Boolean)
