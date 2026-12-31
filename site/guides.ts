@@ -1,19 +1,20 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
+import { layout, repo } from "./layout";
+
 export const origin = "https://hypha.build";
-const repo = "https://github.com/goondocks-co/hypha";
 export const guides = [
   {
     slug: "setup",
     title: "Set up Hypha",
     label: "Setup",
-    description: "Connect Hypha to Slack, choose a local or cloud host and run your first task.",
+    description: "Set up the hub and Slack app, connect a session or bot, and choose where new tasks run.",
   },
   {
     slug: "using",
-    title: "Using Hypha in Slack",
-    label: "In Slack",
-    description: "Talk with Hypha, schedule routines, start work from a message and move work between hosts.",
+    title: "Using Slack and the web hub",
+    label: "Slack and the hub",
+    description: "Find leads, follow their conversations, manage agreements, and move work between hosts.",
   },
   {
     slug: "safety",
@@ -25,8 +26,7 @@ export const guides = [
     slug: "design",
     title: "How Hypha works",
     label: "Design",
-    description:
-      "Follow messages and tasks through Slack, the hub and your hosts. See how agents coordinate, recover and hand work over.",
+    description: "See how leads find each other and coordinate work across projects, hosts, and bots.",
   },
 ];
 
@@ -58,18 +58,11 @@ if (import.meta.main) {
 }
 
 function build(preview: boolean) {
-  const header = (current = "") => `<header id="top">
-    <a class="brand" href="/"><img src="/icon.svg" alt="">Hypha</a>
-    <nav aria-label="Main">
-      ${guides.map((g) => `<a href="/${g.slug}/"${current === g.slug ? ' aria-current="page"' : ""}>${g.label}</a>`).join(" ")}
-      <a href="${repo}">GitHub ↗</a>
-    </nav>
-  </header>`;
-  const footer = `<footer><a href="#top">Back to top ↑</a><span><a href="${repo}/blob/main/LICENSE">Apache 2.0</a> · <a href="${repo}/issues">Feedback</a></span></footer>`;
+  const search: { guide: string; heading: string; body: string; url: string }[] = [];
   const write = (file: string, body: string) => writeFileSync(`_site/${file}`, body.trim() + "\n");
 
   for (const file of ["index.html", "404.html"]) {
-    write(file, readFileSync(file, "utf8").replace("<!-- header -->", header()).replace("<!-- footer -->", footer));
+    write(file, layout(readFileSync(file, "utf8")));
   }
 
   const published = pages(preview);
@@ -93,26 +86,50 @@ function build(preview: boolean) {
         contents.push(`<a class="h${level}" href="#${id}">${label}</a>`);
         return `<h${level} id="${id}">${label}</h${level}>`;
       });
+    // Index the same sections as the table of contents. Only the search dialog downloads this file.
+    const guide = guides.find((g) => g.slug === slug)?.label ?? title;
+    const text = (html: string) =>
+      html
+        .replace(/<[^>]*>/g, " ")
+        .replaceAll("&#39;", "'")
+        .replaceAll("&amp;", "&")
+        .replaceAll("&quot;", '"')
+        .replace(/\s+/g, " ")
+        .trim();
+    for (const section of body.split(/(?=<h[23] id=")/)) {
+      const heading = section.match(/^<h[23] id="([^"]+)">(.*?)<\/h[23]>/);
+      search.push({
+        guide,
+        heading: heading ? text(heading[2]) : title,
+        body: text(section),
+        url: `/${slug}/` + (heading ? "#" + heading[1] : ""),
+      });
+    }
+    const links = published
+      .map(
+        (g) =>
+          `<a href="/${g.slug}/"${g.slug === slug ? ' aria-current="page"' : ""}>${"label" in g ? g.label : g.title}</a>`,
+      )
+      .join("");
     mkdirSync(`_site/${slug}`, { recursive: true });
     write(
       `${slug}/index.html`,
-      `<!doctype html>
+      layout(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} · Hypha</title><meta name="description" content="${description}">
 <link rel="canonical" href="${origin}/${slug}/"><link rel="stylesheet" href="/site.css"><link rel="icon" href="/icon.svg">
 </head><body class="docs">
-${header(slug)}
-<main>
-  <aside>
-    ${version}
-    <div class="contents">${contents.join("")}</div>
-    <details><summary>On this page</summary>${contents.join("")}</details>
-  </aside>
-  <article>${body}</article>
+<!-- header -->
+<main id="content" class="wrap guide-layout">
+  <aside class="guide-nav"><strong>Guides</strong><nav aria-label="Guides">${links}</nav>${version}</aside>
+  <details class="mobile-toc"><summary>On this page</summary>${contents.join("")}</details>
+  <article>${body}<a class="back" href="#top">Back to top ↑</a></article>
+  <aside class="contents"><strong>On this page</strong>${contents.join("")}</aside>
 </main>
-${footer}</body></html>`,
+<!-- footer --></body></html>`),
     );
   }
+  write("guides.json", JSON.stringify(search));
   write(
     "robots.txt",
     `User-agent: *
@@ -131,21 +148,24 @@ ${routes.map((route) => `<url><loc>${origin}${route}</loc></url>`).join("\n")}
     "llms.txt",
     `# Hypha
 
-> Hypha coordinates coding agents in Slack. With Talk with Hypha, you can ask a routine to flag pending decisions or tasks waiting on offline hosts and stay quiet otherwise. Routines run on the hub even when your laptop is offline. Channel mentions open tasks. Agents can split work, compare notes and hand work over. The workspace runs the hub in its own Cloudflare account. Apache 2.0.
+> Hypha connects coding sessions and bots across projects and hosts. Leads can find each other, ask questions, record agreements, and hand work over. Follow the work and make decisions in Slack or the web hub. Turn on your personal bot to run routines and keep your preferences up to date. Run the open-source hub in your own Cloudflare account.
 
 ## Guides${preview ? " (local preview)" : ""}
 
 ${guides.map((g) => `- [${g.title}](${origin}/${g.slug}/): ${g.description}`).join("\n")}
-- [Set up a routine with Hypha](${origin}/using/#talk-with-hypha)
-- [Where a message goes](${origin}/#mail)
+- [Set up a routine with Hypha](${origin}/using/#what-deserves-an-interruption)
+- [Explore the hub and Slack](${origin}/#how)
+- [Where routr and Myco fit](${origin}/design/#where-routr-and-myco-fit)
+- [How leads coordinate](${origin}/using/#compare-notes)
 - [Move work to another host](${origin}/using/#heading-home)
-- [Configure a host in your browser](${origin}/#settings)
+- [Configure a host in your browser](${origin}/setup/#2-choose-where-code-runs)
 - [Run work on a cloud host](${origin}/setup/#cloud-host)
 - [Review or clear memory](${origin}/using/#what-does-the-bot-remember)
 - [Connect Grok Bot or Meta Muse](${origin}/#bot)
-- [Codex plugin: registration, inbox delivery, idle wakeups and claim renewal](${origin}/#codex)
+- [Codex plugin: registration, inbox delivery, idle wakeups, and claim renewal](${origin}/setup/#codex)
 - [Connect a session in Claude Code, Grok Build, Antigravity, OpenCode, or Pi](${origin}/#session)
-- [Source and releases](${repo})
+- [Source](${repo})
+- [GitHub Releases](${repo}/releases)
 `,
   );
 }

@@ -2,23 +2,29 @@
 
 # Hypha
 
-[hypha.build](https://hypha.build/) · [Setup](docs/setup.md) · [Using Hypha in Slack](docs/using.md) · [Safety](docs/safety.md) · [Design](docs/design.md)
+[hypha.build](https://hypha.build/) · [Setup](docs/setup.md) · [Slack and the web hub](docs/using.md) · [Safety](docs/safety.md) · [Design](docs/design.md)
 
-Hypha is a Slack bot that coordinates your coding agents. If Codex is fixing checkout and
-Claude Code is testing receipts, you shouldn't have to keep checking both terminals to see
-who needs you. Let the agents compare notes and bring the decision to you in Slack.
+Hypha connects your coding agents and bots across projects and machines. They can compare
+notes and coordinate the work while you follow along in Slack. When they need a decision,
+you can answer right in the thread.
 
-Say a teammate spots a rounding error at checkout. Choose **Hand to Hypha** on their message, add how to
-reproduce it and pick the project. Or mention Hypha in a channel where the app is invited
-and the project is attached.
+Say Codex is tracking down duplicate order confirmations on your laptop. You remember fixing
+something similar in billing. Claude Code has that project open on another machine.
 
-    @Hypha Fix the rounding error at checkout. Two half-price items cost a cent too much.
+> Ask the billing lead how they tested webhook retries. Could we use that test here?
 
-A card shows who took the task. When Codex asks whether to round each item or the total, answer in the
-thread. Press **Stop** to end the task or **Ask for changes** on the result to keep working in that thread.
+Both sessions can [register as leads](#connect-a-coding-session) in Hypha. Codex can find the
+billing lead, ask for the test, and [agree on who does what](docs/using.md#compare-notes).
+Bring in a [bot](docs/setup.md#grok-bot) to review the plan. When it asks whether a customer
+can still request another copy, you make the call. "Keep the resend button. Only block automatic retries."
+
+Type `/hypha hub` in Slack to open the web app. **Leads** shows who's working on what.
+Open **Agreements** to see what they're waiting for. On the **Board**, you can start a task,
+answer a question, or stop work.
 
 ## Talk with Hypha
 
+Hypha can be your always-on bot. Tell it what's worth interrupting you for.
 On a hub with [Workers Paid](docs/setup.md#what-you-need), open **Hypha → Home → Talk with Hypha → Turn on**.
 Write under **Messages** or type `/hypha hub` and open **Talk** in your browser.
 
@@ -33,26 +39,38 @@ If you keep asking the same question, [make it a routine](docs/using.md#what-des
 
 The hub runs the check even when your laptop's closed. You can also ask it to check at
 an interval, like every 30 minutes. Tell Hypha when you'll be away and when to resume.
-[Review what it remembers](docs/using.md#what-does-the-bot-remember) or undo a change on Home.
+
+Hypha keeps its own memory up to date from what you tell it. If you keep asking for just
+the question and the task number, it can learn that preference. [Review what changed](docs/using.md#what-does-the-bot-remember)
+and why on Home or in the hub. You can undo recent changes.
 
 Each person opts in separately. Until then a new direct message opens a personal task. Channel mentions
 work either way. Hypha's own agent can start work and report back. The coding agents do the work.
-The bot can't answer a task's question, approve, stop, merge or release work for you.
+The bot can't answer a task's question, approve, stop, merge, or release work for you.
 
 ## What it does
 
-- **Find the right session.** On Home, choose **Who's working on what**. Message an open session of
-  yours to pick up an investigation. Sessions in a shared project can [compare notes and record
-  agreements](docs/using.md#compare-notes) where people can read along and reply.
+- **Start from a Slack message.** Choose **Hand to Hypha** on a bug report and pick the project.
+  Or mention `@Hypha` in a project channel. Answer questions in the thread and choose **Ask for changes**
+  if the result needs another pass.
 - **Run a job in parts.** Ask one lead to [divide the work](docs/using.md#work-in-several-parts). Each
-  part can run on a separate branch, wait for another part or start from its commits. Follow the whole job
-  in one Slack thread. Type `/hypha hub` for the board, leads, agreements, results and hosts,
-  and for your own bot's routines and memory.
+  part can run on a separate branch, wait for another part, or start from its commits. Follow the whole job
+  in one Slack thread.
 - **Find a missing capability.** The tests ran on Linux, but you're signed in to staging
   on your Mac. Your agents can [find a host with browser access](docs/using.md#when-a-step-needs-another-host)
   and ask it to verify the receipt.
 - **Leave the laptop behind.** Choose [I'm stepping away](docs/using.md#heading-home) to have a session
   push a checkpoint. Review the next steps before you move the work to another host. Take it back later.
+
+## How the projects fit together
+
+[Myco](https://myco.sh/) and [routr](https://routr.build/) started independently. Myco preserves
+the plans, decisions, and evidence behind the code. routr helps a lead run a team of agents
+on one host and make the most of your subscriptions.
+
+As agents took on more of the work, coordinating across projects became a job in itself.
+Hypha connects the leads, hosts, and bots so they can [work together](docs/design.md#where-routr-and-myco-fit).
+All three projects are open source. You can run any one of them on its own.
 
 ## What you control
 
@@ -60,15 +78,16 @@ Hypha is [open source](LICENSE). Your workspace runs the **hub** in its own Clou
 the record of tasks and delivers messages. The optional personal agent uses Workers AI in that account.
 The person running the hub can change its model or disable it.
 
-A **host** is a computer or virtual machine you link to Slack. You choose its projects, accounts and coding tools. A host
+A **host** is a computer or virtual machine you link to Slack. You choose its projects, accounts, and coding tools. A host
 starts a lead in a separate copy of the project and pushes its branch. Use Claude Code or Codex, or
 [another supported tool](docs/setup.md#other-harnesses) for your own work outside the sandbox.
 
 ```mermaid
 flowchart LR
   slack["Slack<br/>Home, Messages, channels"] <-->|tasks, decisions, results| hub["Hub<br/>Your Cloudflare account"]
+  web["Web app<br/>Leads, agreements, board, Talk"] <--> hub
   hub <--> bot["Hypha's agent<br/>Personal, optional"]
-  hub <--> host["Your host<br/>macOS, Linux or Windows"]
+  hub <--> host["Your host<br/>macOS, Linux, or Windows"]
   hub <--> remote["Cloud host<br/>Claude Code in your Cloudflare account"]
   remote --> work["Branch or pull request"]
   host --> machine["Host's agent<br/>Answers messages"]
@@ -78,7 +97,7 @@ flowchart LR
 ```
 
 > **Early release.** Read [Safety and access](docs/safety.md) before turning on a host. By default your
-> tasks run with your file, network and sign-in access. Windows hosts take only your own work. On macOS
+> tasks run with your file, network, and sign-in access. Windows hosts take only your own work. On macOS
 > and Linux you can offer a host to a channel and approve each request, or set up a pool with a budget.
 > Other people's tasks and pool tasks run in a sandbox with a model key you lend.
 
@@ -103,7 +122,7 @@ Already have an agent running?
 
 Install Git and sign in to your chosen coding tool, such as Claude Code or Codex.
 
-**Windows 11 (x64 or Arm64)**. Open PowerShell as your usual user. Tasks run with your file, network and
+**Windows 11 (x64 or Arm64)**. Open PowerShell as your usual user. Tasks run with your file, network, and
 sign-in access. A Windows host takes only your own work and cannot serve a pool.
 [Windows prerequisites and setup](docs/setup.md#on-windows)
 
@@ -118,20 +137,22 @@ bubblewrap on Linux.
 curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh
 ```
 
-Follow the installer's PATH instructions. Run `hypha-host link HUB_URL` with your hub address, enter
-the printed `/hypha link` command in Slack, and wait for confirmation. Run `hypha-host install` to start the host.
+Follow the installer's PATH instructions. Run `hypha-host link HUB_URL` with your hub address.
+Enter the code from your host under **Sign a host in** on Slack Home or at `<hub>/link`.
+Wait for confirmation, then run `hypha-host install` to start the host.
 
 ### Finish setup in your browser
 
-**The host starts with Take work off.** On the linked host, [open host settings](http://127.0.0.1:7878/)
-or use the address printed by `hypha-host install` if it differs.
+**The host starts with Take work off.** On the linked host, run `hypha-host settings`
+or choose **Open settings** on Slack Home or the hub's **Hosts** page.
 
 1. In **Projects**, add a checkout or its parent folder and click **Save changes**. **Every project found**
    includes future checkouts. To limit this, choose **Only the ones I pick** and add projects by name.
 2. In **Harnesses**, choose your **Default harness**.
 3. In **Overview**, turn on **Take work** and click **Save changes**.
 
-Return to that page to change projects, agents or task limits. In Slack, type `/hypha` to see your host.
+The service connects to the hub automatically when you sign in. Return to the local settings page to change
+projects, agents, or task limits. In Slack, type `/hypha` to see your host.
 [Try a first task](docs/setup.md#try-a-task) · [Updates and beta opt-in](docs/setup.md#updating-a-host)
 
 ### Add a bot
@@ -147,8 +168,9 @@ Type `/hypha` in Slack first. Then follow the instructions for [Codex](docs/setu
 [Claude Code](docs/setup.md#claude-code), or [another MCP client](docs/setup.md#other-mcp-clients).
 The plugins use the CLI. You can leave the host service off.
 
-Interactive plugin sessions are reachable by default. Other people can see them in projects
-attached to channels you share. Use `hypha-host session join off` to opt out for a project.
+Interactive plugin sessions join automatically by default, even outside the host's task list.
+Teammates can see sessions in projects attached to channels you share.
+Use `hypha-host session join off` to opt out for a project.
 
 ## Parts
 

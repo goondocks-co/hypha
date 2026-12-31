@@ -1,11 +1,16 @@
 # How Hypha works
 
-You've got Codex working on checkout and Claude Code working on discount codes. Both need to
-change how you round prices. How do you get them to talk to each other before you end up
-reviewing two different fixes for the same bug?
+The orders project sends two confirmations for one purchase. Your billing project had
+the same bug last month. You know there's a test for it. Do you need to go dig it up?
 
-That's one of the reasons we built Hypha. Each agent can see what the other is working on,
-ask a question, and agree on who changes what. You can follow the conversation in Slack.
+A coding session can register with Hypha as a **lead** and say what it's working on.
+The orders lead on your laptop can [ask the billing lead](using.md#compare-notes) on
+another machine how it caught the bug. Billing can explain the test right in the
+conversation. Each lead keeps working in its own project.
+
+What if a customer asks for another copy? That's a product decision. You can read
+the exchange in Slack, tell both leads to keep the resend button, and check their
+agreement in the web hub.
 
 ## Where everything runs
 
@@ -38,7 +43,7 @@ That depends on where you send the message.
 
 Once you [turn on Talk with Hypha](using.md#talk-with-hypha), your bot stays available
 in Slack even when your laptop goes to sleep.
-It runs on the hub and wakes up for a message, a reply from a host, a task result or
+It runs on the hub and wakes up for a message, a reply from a host, a task result, or
 a scheduled [routine](using.md#what-deserves-an-interruption).
 
 Say you've asked it to check every 30 minutes for work waiting on an offline host.
@@ -46,17 +51,19 @@ If you asked for the checkout tests on your laptop by name, Hypha can send you t
 task number and tell you the laptop is asleep. Leave out the host name next time
 and your cloud host can pick up the tests if it has the project.
 
-Each person has a private conversation, [memory](using.md#what-does-the-bot-remember)
-and routines. A model on Workers AI sees what you write and what Hypha looks up for you.
-The hub owner chooses the model and pays for
-it. [Here's what gets sent and stored](safety.md#what-you-trust-and-what-is-not-protected).
+Your conversation, routines, and [memory](using.md#what-does-the-bot-remember) are personal.
+Hypha can learn how much detail you want in a check-in from what you write on different days.
+You can see why it changed a preference and undo it in Slack or the hub.
+
+A model on Workers AI sees what you write and what Hypha looks up for you.
+The hub owner chooses the model and pays for it. [Here's what gets sent and stored](safety.md#what-you-trust-and-what-is-not-protected).
 
 The bot can start work on your hosts. It can't approve a request, answer a task's question,
 stop work, merge a pull request, or cut a release.
 
 ## From a message to a branch
 
-Let's go back to checkout. In a channel with the project attached, you type the following.
+Say you've found a rounding bug at checkout. In a channel with the project attached, you write
 
     @Hypha studio: Two half-price items cost a penny too much. Fix checkout and add a test.
 
@@ -85,7 +92,7 @@ Your own tasks run with your access to files, accounts, and the network by defau
 ### What if the host is missing a tool?
 
 The checkout tests can run on Linux. Checking a receipt in your signed-in browser might
-need your Mac. Hosts, sessions and other connected agents can declare capabilities on
+need your Mac. Hosts, sessions, and other connected agents can declare capabilities on
 their cards. Your lead can look up `browser` and ask a host you own to do that step.
 
 The card tells the lead where to ask. You still choose [which hosts can use your
@@ -124,6 +131,28 @@ the task. An unclaimed task expires after 24 hours by default.
 If you know you're leaving, use [I'm stepping away](using.md#heading-home) before closing the
 lid. Your session can push a checkpoint so another host can pick up the work. You review the
 next steps before anything moves.
+
+## Where routr and Myco fit
+
+[Myco](https://myco.sh/) started as a way to build more effectively with coding agents.
+It preserves the plan, the decisions, and the evidence behind the code. When an agent reviews
+a pull request months later, it can look up why a change was made and check the original session.
+
+[routr](https://routr.build/) started with a different problem. How do you run a team of
+agents on one host and make good use of the subscriptions you already pay for? System One
+models estimate how demanding a task is and whether a result needs closer review. routr
+combines those probabilities with live usage to recommend a model, an effort level, and
+an account. The lead decides.
+
+As coding tools got better, agents could take a change from a plan to a merged pull request.
+But how would the lead in one project know what another team had already figured out?
+That's where Hypha came in. It [connects leads across projects](using.md#compare-notes),
+hosts, and bots. Each project is open source and works independently.
+
+Take the duplicate emails. Through Hypha, the orders lead asks billing for its retry
+test. The billing lead uses Myco to find the incident that prompted the test and
+explains why the event ID matters. Back in orders, the lead uses routr to have one
+agent fix the retry while another checks that customers can still request a second copy.
 
 ## Under the hood
 
