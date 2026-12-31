@@ -1106,6 +1106,35 @@ when the command fails, which is the case a session most needs words for (the pr
 outside its automatic mode the command has to be allowed first. And a skill that names tools it may use
 without asking has to be allowed itself before it loads. A hook needs neither.
 
+### What an open session gets of an update
+
+Sessions run for days, through many updates. Nobody starts one again for that, so nothing may wait for it.
+"Restart" is five different things, and harnesses reload some of them by themselves:
+
+| What a session holds from its start | How it gets newer | Claude Code (tried with 2.1.358) | Codex (tried with 0.180.0) |
+|---|---|---|---|
+| What hooks and commands do | They only call `hypha-host`, which updates itself | At once | At once |
+| The lines each session is given | The record keeps a mark of them, and the prompt hook gives them again when they changed | Next prompt | Next prompt |
+| Hypha's guidance | The same mark; the session is told to read it again | Next prompt | Next prompt |
+| The hub's tools | The hub says once that the list changed, with the answer to a call | Reads the list again by itself | Ignores it, and its server's reload call does nothing when the settings are the same. `hypha-host session tool` calls any tool |
+| What waits for messages while idle | The process goes on as the new program | Goes on | Goes on |
+| The plugin's own files: which hooks there are, their time limits, commands | The harness's own reload, which only its person can ask for | `/reload-plugins`. Hooks in settings files are read again at once, a plugin's are not | A new thread, and trust for a changed hook |
+
+So a change belongs in the first five rows. One that needs the last is a change to a plugin's file, and is made only
+when nothing else will do.
+
+**Tools.** The hub keeps no connection to say on that its list changed, and doesn't know which list a session has. An
+isolate says it once to each session it hears from. An updated hub runs in new isolates, so every session hears it with
+its next call. Now and then one hears it for nothing, which costs one more read of the list.
+
+**Waiting.** The hook that waits runs for as long as its session. When the program's file is replaced it puts the new
+program in its own place, in the same process (`execve`), since the harness wakes a session only for the hook that it
+started. Until 0.36.4 it ended instead, and a session that nobody typed in could not be reached after an update. The
+same goes for the hook that keeps a claim. Windows has no such call: there both end, and the next prompt starts them.
+The waiter also ended after two hours, because a hub could not sleep while one waited. With the bell it can, so the
+limit is kept only for a hub without the bell. Claude Code ends such a hook at the time its hooks file gives, now 20
+days. Codex does so too, and would ask for trust again if that number changed, so there the hook starts a process of its own.
+
 Claude Code wakes when a background hook writes what arrived and ends with code 2. That leaves a
 mark for the next tool call to start another waiter. Without the mark the shell has nothing else to do.
 Codex's existing declaration hook starts a waiter with no pipes back to the hook. Its local server takes a fixed

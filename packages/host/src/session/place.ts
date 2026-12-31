@@ -247,6 +247,8 @@ export type Entry = {
        * given any.
        */
       guide?: string;
+      /** The same of the few lines every session is given with its first news. Absent: given by a program that kept none. */
+      ways?: string;
       /** The last news given to this session. False means the hub is older and has none to give. */
       seen?: string | false;
       /** The hub did not answer for news. It is not asked again before this. */

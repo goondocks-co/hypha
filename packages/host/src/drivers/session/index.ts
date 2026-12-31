@@ -44,6 +44,11 @@ export interface Input {
 export const EVENTS = ["declare", "context", "wake", "rearm", "news", "keep", "end", "skill", "permission"] as const;
 export type Event = (typeof EVENTS)[number];
 
+/**
+ * A harness as its sessions meet Hypha. A session is open for days, through many updates, and nobody starts it again for
+ * one. What it holds from the day it began, and how each part gets newer, is the same for every harness, and a new one
+ * is tried for each: "What an open session gets of an update" in docs/implementation.md says what was found.
+ */
 export interface SessionDriver {
   /** What `--harness` names, and what the hub is told the session runs in. */
   name: string;

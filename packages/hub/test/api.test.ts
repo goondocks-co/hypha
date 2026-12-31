@@ -270,7 +270,7 @@ const rpc = async (token: string, method: string, params: unknown) => {
         .filter((l) => l.startsWith("data:"))
         .at(-1)!
         .slice(5);
-  return { status: res.status, body: JSON.parse(json) };
+  return { status: res.status, body: JSON.parse(json), relist: text.includes("tools/list_changed") };
 };
 const tool = async (token: string, name: string, args: unknown = {}) =>
   JSON.parse((await rpc(token, "tools/call", { name, arguments: args })).body.result.content[0].text);
@@ -301,6 +301,10 @@ describe("over HTTP", () => {
     const listed = await rpc(token, "tools/list", {});
     expect(listed.body.result.tools.map((t: any) => t.name)).toContain("create_task");
     expect(await tool(token, "whoami")).toMatchObject({ ok: true, person: "U1", sign_in: "claude-code@mac" });
+    // Each session is told once to read the tools again: it may be open since before the hub was updated.
+    const says = (agent: string) => rpc(token, "tools/call", { name: "declare", arguments: { agent } });
+    const relists = [await says("one"), await says("one"), await says("two")].map((r) => r.relist);
+    expect(relists).toEqual([true, false, true]);
 
     // The same secret in another workspace is nobody; no bearer is refused before anything runs.
     expect(await tool(token.replace("T0WS.", "T0OTHER."), "whoami")).toMatchObject({ ok: false, error: "signed_out" });

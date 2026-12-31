@@ -125,15 +125,17 @@ export const claude: SessionDriver = {
       command: either(event, "claude", event === "wake" || event === "rearm" ? 2 : undefined),
       ...more,
     });
-    // A waiter lives two hours at most; Claude Code ends a background hook at its timeout, set past that.
-    const wait = run("wake", { timeout: 7500, async: true, asyncRewake: true });
+    // A waiter lives as long as its session. Claude Code ends such a hook at its timeout: 20 days, as a timer of more
+    // than 24 would go off at once.
+    const days = 20 * 86_400,
+      wait = run("wake", { timeout: days, async: true, asyncRewake: true });
     return {
       hooks: {
         SessionStart: [{ hooks: [run("declare", { timeout: 15 }), wait] }],
         UserPromptSubmit: [{ hooks: [run("context", { timeout: 15 })] }],
         PermissionRequest: [{ hooks: [run("permission", { timeout: 600 })] }],
         // A wake ends the background hook. Until then the shell alone checks for its mark.
-        PreToolUse: [{ hooks: [run("rearm", { timeout: 7500, async: true, asyncRewake: true })] }],
+        PreToolUse: [{ hooks: [run("rearm", { timeout: days, async: true, asyncRewake: true })] }],
         PostToolUse: [
           { matcher: "mcp__.*hypha__claim", hooks: [run("keep", { async: true })] },
           // Every skill the session loads comes by here; the program answers for Hypha's own and no other.
