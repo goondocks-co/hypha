@@ -1001,7 +1001,7 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
   }
   if (action === "write") {
     const a = people.byAddress(c, value);
-    if (!a || a.owner !== person || !conversations.reachable(a))
+    if (!a || a.owner !== person || !people.reachable(a))
       return note(
         "Message a session",
         "That session has ended, or no longer takes messages. Open Home again to see who is here.",
@@ -1056,7 +1056,7 @@ function take(c: Ctx, person: string, view: Shown): Reply {
   }
   if (view.callback_id === "write") {
     const a = people.byAddress(c, about);
-    if (!a || a.owner !== person || !conversations.reachable(a))
+    if (!a || a.owner !== person || !people.reachable(a))
       return wrong("That session has ended, or no longer takes messages. Nothing was sent.");
     conversations.write(c, person, a, text);
     return {

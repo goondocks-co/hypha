@@ -1,7 +1,9 @@
 import { PROTOCOL_VERSION } from "@hypha/protocol";
 import { expect, it } from "vitest";
 import * as api from "../src/api";
+import * as briefing from "../src/briefing";
 import * as people from "../src/people";
+import * as tasks from "../src/tasks";
 import { peers } from "../src/peers";
 import { board, render } from "../src/pipeline";
 import { world, PROJECT, type World } from "./sharing";
@@ -43,6 +45,22 @@ it("advances a mark in a turn only for work it told, leaving silent arrivals, en
     await bo("declare", { agent: "not-hers", available: true, card: { project: "acme/other" } });
     const initial = await poll();
     expect(initial.body).toContain("Your person's leads on other projects: far (acme/other). ");
+
+    // What a host starts, and a bot, hear the same with what they start on. Somebody else's work hears of this project only.
+    await ann("declare", { agent: "mac", kind: "host", available: true, card: { projects: [PROJECT] } });
+    await ann("declare", { agent: "bot", kind: "cloud", available: true, card: { project: PROJECT } });
+    await ann("create_task", { agent: "app-ann", project: PROJECT, ask: "Hers", assignee: "mac" });
+    await ann("create_task", { agent: "app-ann", project: PROJECT, ask: "The bot's", assignee: "bot" });
+    const hers = await ann("claim", { agent: "mac", task_id: "T-1" });
+    for (const told of [hers, await ann("inbox", { agent: "bot" })])
+      expect(told.briefing).toMatch(
+        /changing \(yours, here, reachable\) is working on:\n> Old work[^]*far \(acme\/other\)/,
+      );
+    await bo("declare", lead("app-bo"));
+    await bo("create_task", { agent: "app-bo", project: PROJECT, ask: "His" });
+    const his = briefing.text(w.c, "U1", "mac", PROJECT, tasks.get(w.c, "T-3"));
+    expect(his).toContain("app-bo");
+    expect(his).not.toMatch(/far|changing/); // no channel says that he may see her work
     await ann("declare", { agent: "departing", available: false, card: { project: PROJECT, ended: true } });
     await ann("declare", lead("newcomer"));
     expect((await poll(initial.mark, true)).body).toBe("");

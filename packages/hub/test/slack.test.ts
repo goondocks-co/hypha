@@ -3,12 +3,15 @@ import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare
 import { used } from "./used";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Ctx } from "../src/db";
+import * as directory from "../src/directory";
 import * as conversations from "../src/conversations";
 import * as forms from "../src/forms";
 import * as own from "../src/own";
 import * as people from "../src/people";
 import * as slack from "../src/slack";
 import * as tasks from "../src/tasks";
+import * as waiting from "../src/waiting";
+import { settle } from "../src/waiting-message";
 
 let n = 0;
 type Call = { method: string; body: any };
@@ -300,12 +303,32 @@ describe("controls", () => {
       expect(calls).toHaveLength(before);
       expect(tasks.inbox(c, "web-lead").at(-1)).toMatchObject({ body: { text: "And now?", conversation: "C-1" } });
 
+      // A session that can go no further without its person is on their list at once, and in their messages if they
+      // have not written to it for a while. Writing to it ends that, and the message says so.
+      c.sql.exec("UPDATE agents SET session = 's1' WHERE name = 'web-lead'");
+      const now = directory.address(c, "web-lead")!;
+      const waits = () => JSON.stringify(slack.homeView(c, "U1").blocks).includes("Approve the <prompt>");
+      expect(waiting.begin(c, "U2", "web-lead", "Not theirs")).toBe(false);
+      expect(waiting.begin(c, "U1", "web-lead", "Approve the <prompt>")).toBe(true);
+      expect(waits()).toBe(true);
+      await settle(c, send);
+      expect(calls).toHaveLength(before);
+      await settle(later(c, waiting.QUIET_MS), send);
+      expect(calls.at(-1)).toMatchObject({ method: "chat.postMessage", body: { channel: "U1" } });
+      expect(buttons(calls.at(-1)!.body.blocks)).toMatchObject([{ action_id: "write", value: now }]);
+      forms.sent(c, "U1", typed(now, "write", "Go."));
+      expect(waits()).toBe(false);
+      await settle(later(c, waiting.QUIET_MS), send);
+      expect(calls.at(-1)).toMatchObject({ method: "chat.update" });
+      expect(buttons(calls.at(-1)!.body.blocks)).toEqual([]);
+      expect(JSON.stringify(calls.at(-1)!.body.blocks)).toContain("Answered.");
+
       // What is written to a machine reaches the agent that answers for it, and only from its own person's side.
       const mac = { name: "mac", kind: "host" as const, available: true, card: { agent: "mac-agent" } };
       people.declare(c, "U1", mac);
       people.declare(c, "U1", { name: "mac-agent", kind: "standing", available: true, card: { host: "mac" } });
       const [first, ...rest] = buttons(slack.homeView(c, "U1").blocks);
-      expect([first!.value, rest.map((b) => b.action_id)]).toEqual([at, ["write", "open"]]);
+      expect([first!.value, rest.map((b) => b.action_id)]).toEqual([now, ["write", "open"]]);
       const asked = await conversations.send(c, "U1", "web-lead", { agent: "web-lead", to: "mac", text: "Busy?" });
       expect(asked).toMatchObject({ ok: true, recipients: [{ name: "mac-agent" }] });
       expect(tasks.inbox(c, "mac-agent")).toHaveLength(1);

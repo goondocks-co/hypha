@@ -1,30 +1,21 @@
 // Peer news is asked for at a turn. Nothing here delivers an item or asks an idle session to run.
 import { firstLine, quote, PROTOCOL_VERSION, type Result } from "@hypha/protocol";
 import * as agreements from "./agreements";
+import * as briefing from "./briefing";
 import type { Read } from "./channels";
 import { described, mine } from "./conversations";
 import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as people from "./people";
-import * as pipeline from "./pipeline";
 import { warning } from "./handoffs";
-import * as tasks from "./tasks";
 
 type Lead = { name: string; owner: string; address: string; work?: string; returned: number };
 type Mark = { moved?: number; leads: Lead[]; initial: boolean; ended?: string[]; asked?: number };
-const LIMIT = 12;
+const { LIMIT } = briefing;
 /** A reader comes back with its newest mark, or with one a little older when an answer was lost on the way. One
  * whose mark is gone is only told the whole list again. */
 const MARKS_KEPT = 4;
 const HOUR = 3600000;
-
-function working(c: Ctx, project: string) {
-  return rows(
-    c,
-    `SELECT id FROM tasks WHERE holder IS NOT NULL AND ${tasks.OPEN_SQL} AND lower(project)=lower(?) ORDER BY created_at`,
-    project,
-  ).map((r) => tasks.get(c, String(r.id))!);
-}
 
 /**
  * What the other leads of a session's project say they work on, newest first. Two leads can begin in the same
@@ -34,15 +25,9 @@ function working(c: Ctx, project: string) {
 export function others(c: Ctx, person: string, me: string) {
   const project = directory.projectOf(people.agent(c, me)!);
   if (!project) return [];
-  return directory
-    .leads(directory.visible(c, person, project))
-    .filter(
-      (a) =>
-        a.name !== me &&
-        a.working_on &&
-        directory.projectOf(a).toLowerCase() === project.toLowerCase() &&
-        directory.state(a, c.now()) !== "quiet",
-    )
+  return briefing
+    .leads(c, person, project, me)
+    .filter((a) => a.working_on && directory.state(a, c.now()) !== "quiet")
     .sort((a, b) => b.said_at! - a.said_at!)
     .slice(0, LIMIT)
     .map((a) => ({ name: a.name, owner: people.whose(c, person, a.owner), here: a.here, working_on: a.working_on! }));
@@ -85,18 +70,12 @@ export async function peers(
   const previous = Array.isArray(saved) ? saved : saved?.leads;
   const initial = !previous || (!Array.isArray(saved) && !!saved?.initial);
   if (project) {
-    await directory.learn(c, read, project);
-    if (initial && !turn)
-      for (const task of working(c, project))
-        await pipeline.learnVisibility(c, read, who.person, tasks.get(c, task.contextId) ?? task);
+    if (initial && !turn) await briefing.learn(c, read, who.person, project);
+    else await directory.learn(c, read, project);
   }
   if (current() !== address || directory.projectOf(people.agent(c, me)!) !== project)
     return { ok: false, error: "renamed", message: "Declare this session again before asking for its peers." };
-  const leads = project
-    ? directory
-        .leads(directory.visible(c, who.person, project))
-        .filter((a) => a.name !== me && directory.projectOf(a).toLowerCase() === project.toLowerCase())
-    : [];
+  const leads = briefing.leads(c, who.person, project, me);
   const addresses = new Map(
     rows(c, "SELECT name,address,returned_at,json_extract(card,'$.project') AS project FROM directory").map((r) => [
       String(r.name),
@@ -132,10 +111,7 @@ export async function peers(
     // in that same mark, even if no ordinary poll comes before it ends again.
     if (news.length < LIMIT) ended.delete(lead.address);
     const label = previous ? (joined ? "Joined: " : "Changed: ") : "";
-    news.push(
-      `${label}${a.name} (${people.whose(c, who.person, a.owner)}, ${a.here ? "here" : "away"}, ${a.available ? "reachable" : "not reachable"})` +
-        (lead.work ? ` is working on:\n${quote(lead.work)}` : " has not said what it is working on."),
-    );
+    news.push(label + briefing.lead(c, who.person, a));
   }
   const lines: string[] = [];
   const last = Array.isArray(saved) ? undefined : saved;
@@ -250,33 +226,8 @@ export async function peers(
     );
   if (initial && !turn) {
     if (!news.length && !previous) lines.push("Other leads: none.");
-    // Only that they are there. Whether it matters to its work is the reader's to judge.
-    const elsewhere = directory.leads(people.agents(c)).filter((a) => {
-      const theirs = directory.projectOf(a);
-      return (
-        a.owner === who.person &&
-        a.name !== me &&
-        !!theirs &&
-        theirs.toLowerCase() !== project.toLowerCase() &&
-        directory.state(a, c.now()) !== "quiet"
-      );
-    });
-    if (elsewhere.length)
-      lines.push(
-        `Your person's leads on other projects: ${elsewhere
-          .slice(0, LIMIT)
-          .map((a) => `${a.name} (${directory.projectOf(a)})`)
-          .join(", ")}${elsewhere.length > LIMIT ? ` and ${elsewhere.length - LIMIT} more` : ""}. ` +
-          "Call agents to see what they are doing. You can write to them with message.",
-      );
-    const held = working(c, project).filter((t) => pipeline.sees(c, who.person, t));
-    lines.push(held.length ? "Tasks at work:" : "Tasks at work: none.");
-    for (const t of held.slice(0, LIMIT)) {
-      const ask = firstLine(t.ask);
-      lines.push(`${t.id} (${t.lease!.holder})\n${quote(ask.length > 80 ? ask.slice(0, 79) + "…" : ask)}`);
-    }
-    const more = held.length - LIMIT;
-    if (more > 0) lines.push(`${more} more task${more === 1 ? "" : "s"}.`);
+    lines.push(...briefing.elsewhere(c, who.person, project, me));
+    lines.push(...briefing.atWork(c, who.person, project));
     const open = mine(c, String(address), who.person).map(
       (t) =>
         `${t.conversation} with ${t.participants

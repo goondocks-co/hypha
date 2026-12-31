@@ -76,8 +76,8 @@ async function session(m: typeof desk, env: Record<string, string> = {}, cwd = m
       stdout: "pipe",
       stderr: "pipe",
     });
-  const hook = async (on: Hook, nth = 0) => {
-    const p = start(on, nth);
+  const hook = async (on: Hook, nth = 0, input: object = {}) => {
+    const p = start(on, nth, input);
     const [out, err, code] = await Promise.all([
       new Response(p.stdout).text(),
       new Response(p.stderr).text(),
@@ -99,7 +99,7 @@ async function session(m: typeof desk, env: Record<string, string> = {}, cwd = m
       start("PermissionRequest", 0, { tool_name, tool_input, ...extra }),
     call,
     /** What it is shown as its person sends a prompt. */
-    prompt: async () => (await hook("UserPromptSubmit")).out,
+    prompt: async () => (await hook("UserPromptSubmit", 0, { prompt: "Go on." })).out,
     /** Waits as an idle session does, and gives what woke it: Claude Code wakes on code 2, with what is on stderr. */
     woken: async () => {
       const { err, code } = await hook("SessionStart", 1);
@@ -113,13 +113,18 @@ const openHome = () => event({ type: "app_home_opened", user: A, tab: "home", ch
 await check("Permission in Slack: only my press on this message reaches this hook", async () => {
   const s = await session(desk);
   const worker = await session(desk, { BAGGAGE: `hypha.agent=${s.name}` });
+  // It is on Home until its person types there. They sit before it, so Slack is left alone.
   const text = "Trust the folder on desk?";
+  await openHome();
   await s.call("call_person", { text });
-  await s.call("call_person", { text });
+  const onHome = () => JSON.stringify(homeOf(A)).includes(text);
+  await until("the wait on Home", onHome);
+  await s.prompt();
+  await until("the wait gone from Home", () => !onHome());
   const dm = `D${A.slice(1)}`;
   const containing = (words: string) =>
     posts().filter((p) => p.answer.channel === dm && JSON.stringify(p.params.blocks).includes(words));
-  expect(containing(text).length === 1, "the lead did not send exactly one DM");
+  expect(!containing(text).length, "a person who answered at once was written to in Slack as well");
   const command = "echo <@U123> /hypha \u202E";
   const one = worker.permission("Bash", { command, description: "Print a name" });
   const two = s.permission("Bash", { command: "touch local" }, { agent_id: "helper" });

@@ -424,3 +424,12 @@ function prune(c: Ctx): void {
 
 export const agentsOf = (c: Ctx, person: string): string[] =>
   rows(c, "SELECT name FROM agents WHERE owner = ? ORDER BY name", person).map((r) => r.name as string);
+
+/** This person's Home no longer shows what is true. Only people who have opened it have one. */
+export const stale = (c: Ctx, person: string): void => {
+  c.sql.exec("UPDATE slack_home SET stale = 1, generation = generation + 1 WHERE person = ?", person);
+};
+
+export const takesTasksOnly = (a: Agent) => a.kind === "host" || a.kind === "lead";
+/** Does it read what its person writes to it? */
+export const reachable = (a: Agent) => a.available && !takesTasksOnly(a);

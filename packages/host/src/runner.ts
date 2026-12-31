@@ -48,7 +48,7 @@ import {
   unmerged,
 } from "./git";
 import { offerDecided, type Hub } from "./hub";
-import { changePrompt, firstPrompt, requested, instructions, listed, read } from "./instructions";
+import { briefed, changePrompt, firstPrompt, requested, instructions, listed, read } from "./instructions";
 import { lead as startLead, type Finished, type Lead } from "./lead";
 import { start as startProxy, type Proxy, type ProxyEvent } from "./proxy";
 import type { Running, Sandbox } from "./sandbox";
@@ -397,7 +397,7 @@ async function go(
     }
   }
   const claimedAt = now();
-  let claimed: { epoch: number; resume: boolean; task: Task };
+  let claimed: { epoch: number; resume: boolean; task: Task; briefing?: string };
   // What the hub said of a task taken up again: it has been stopped, or it is no longer this host's.
   let halted: string | undefined, gone: string | undefined;
   if (paused) {
@@ -421,7 +421,7 @@ async function go(
     claimed = { epoch: paused.epoch, resume: false, task: paused.wait.task };
     log(gone ? "waited here, and is no longer this host's" : "taken up again where it waited");
   } else {
-    const c = await s.hub.call<"claim", { epoch: number; resume: boolean; task: Task }>("claim", {
+    const c = await s.hub.call<"claim", { epoch: number; resume: boolean; task: Task; briefing?: string }>("claim", {
       agent: s.host,
       task_id: taskId,
       ...(prepared && { checkpoint: prepared.baseAt }),
@@ -1068,9 +1068,7 @@ async function go(
       ? ""
       : inPlace
         ? "The host this task runs on stopped, or lost its hold on the task, while you were at work on it, and has it again now. You are in the same session and the same folder, and what you changed is here as you left it, committed or not. A command that was running then did not finish. Carry on from where you were, and finish as before."
-        : claimed.resume || work.resumed
-          ? await picked()
-          : firstPrompt(await first());
+        : briefed(claimed.resume || work.resumed ? await picked() : firstPrompt(await first()), claimed.briefing);
 
     const turns = await runTurns(s, work, prompt, {
       lead: ready.lead,

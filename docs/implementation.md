@@ -1202,8 +1202,24 @@ streams. It matches the first press against the person, DM channel, message
 timestamp and question id. The hook checks participation and the switch again
 before writing a decision, then reports the outcome. A signal can end the
 wait without a decision. An older hub or host leaves the terminal in charge.
-Sessions can also use `call_person` with `agent` and a short `text` for
-questions only someone at the computer can answer. That DM has no buttons.
+### What waits on a person
+
+`packages/hub/src/waiting.ts` keeps one list of what waits on a person: questions and approvals in tasks,
+sessions that can go no further without them, and permissions a session asks for. Home, the hub's board and
+Hypha's own agent read that list, so something new that waits is added there and nowhere else.
+
+A session says that it waits with `call_person`. Two minutes later its person gets a direct message with an
+**Answer** button (`waiting-message.ts`), unless it is over by then. It is over when they type in the session,
+which the prompt hook reports as `typed=1` and nothing of what they typed, when they write to it from Slack or
+the hub, or when it ends. The message then says so and loses its button.
+
+### The briefing
+
+`packages/hub/src/briefing.ts` writes what an agent is told of the rest before it starts: the leads on its
+project, tasks at work, and the names and projects of its person's other leads. Whatever starts an agent brings
+it: the first hook of a session, the claim a host makes for the agent it starts, and the inbox of a bot when
+something waits in it. An agent that works for somebody else is told only what they may see, and nothing of
+other projects.
 
 ## Standards
 

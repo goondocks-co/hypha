@@ -25,6 +25,7 @@ import * as routing from "./routing";
 import { elsewhere, recordInUse } from "./setup";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
+import * as waiting from "./waiting";
 
 // ---------- a browser's sign-in ----------
 
@@ -155,6 +156,8 @@ export interface Card {
 export interface Board {
   at: number;
   viewer: string;
+  /** What waits on who reads this (waiting.ts), tasks and sessions alike. */
+  waiting: Omit<waiting.Wait, "task">[];
   cards: Card[];
   leads: leads.Lead[];
   agreements: {
@@ -268,6 +271,9 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
   return {
     at: c.now(),
     viewer: people.nameOf(c, viewer),
+    waiting: waiting
+      .list(c, viewer, sees)
+      .map(({ task, ...w }) => ({ ...w, words: task ? plain(c, w.words) : w.words })),
     cards: roots.filter((r) => sees(c, viewer, r)).map(card),
     agreements: {
       ...catalog,
@@ -803,7 +809,14 @@ export function render(
   const summary = hosts.length
     ? `${hosts.filter((h) => h.state === "taking").length} of ${hosts.length} host${hosts.length === 1 ? "" : "s"} taking work · ${hosts.filter((h) => h.state === "away").length} away`
     : "No hosts yet";
-  return page(`<p><a href="${esc(address("hosts"))}">${summary} →</a></p>
+  const yours = b.waiting
+    .map((w) => {
+      const task = `/pipeline?view=task&id=${encodeURIComponent(w.who)}`,
+        to = w.permission ? "" : w.write ? parts.href("write", w.write) : /^T-\d+$/.test(w.who) ? esc(task) : "";
+      return `<article class="card"><div class="row"><strong>${esc(w.who)}</strong>${w.project ? `<span class="dim">${esc(w.project)}</span>` : ""}${Number.isFinite(w.at) ? `<time>${ago(b.at, w.at)}</time>` : ""}</div><h3>${esc(w.words.slice(0, 300))}</h3>${to ? `<p><a href="${to}">Answer</a></p>` : ""}</article>`;
+    })
+    .join("");
+  return page(`${yours ? `<section class="needs"><h2>Waiting on you <span class="count">${b.waiting.length}</span></h2>${yours}</section>` : ""}<p><a href="${esc(address("hosts"))}">${summary} →</a></p>
 <p class="dim">Open a task number to read all of it, and to answer, approve or stop. The live board refreshes every 30 seconds.</p>
 <div class="grid">${column("needs", "Waiting for approval or an answer.")}${column("queued", "No host has taken these yet.")}${column("working", "A host holds each task.")}</div>
 ${open.length ? "" : blank("Nothing in flight", `<a href="${esc(address("finished"))}">See finished work</a>`)}`);

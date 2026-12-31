@@ -9,7 +9,7 @@ import { harnessFacts, installed } from "./drivers";
 import { fitness } from "./fit";
 import { accounts as findAccounts, keyOf, shown as folderShown, ticked } from "./accounts";
 import { found, projects, pushable, runs, sweep } from "./git";
-import { host, serve } from "./host";
+import { freeName, host, serve } from "./host";
 import { connect, hubSaid, releaseOf } from "./hub";
 import { ghSignedIn, remotes } from "./remotes";
 import { run } from "./runner";
@@ -494,6 +494,12 @@ if (cmd === "run") {
           ? "This host's sign-in is no longer good. Run: hypha-host link"
           : `The hub refused this host: ${who.message}`,
       );
+  const free = await freeName(hub, cfg.name).catch(() => cfg.name);
+  if (free !== cfg.name) {
+    log(`the name ${cfg.name} is another person's host in Hypha: this one is ${free}. Settings can change it.`);
+    cfg.name = free;
+    save({ ...load(), name: free });
+  }
   let tasksDir: string;
   try {
     tasksDir = tasksDirOf(state(), { hub: cfg.hub!, workspace: signedIn!.workspace });

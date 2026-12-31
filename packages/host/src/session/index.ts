@@ -335,7 +335,7 @@ const ended = (k: string, entry: place.Entry & { off?: never }, harness: string,
 });
 
 const coordinate =
-  "When you begin a piece of work and when it changes, use declare with working_on. Write one line, nothing private, and leave it there while you pause or wait for your person. Read what other leads say. If their work could touch what you are about to change or decide, write to them with message before you build it and settle who does what. No introduction from your person is needed. If nothing overlaps, say nothing to them. Use conversation to read an exchange again, including after compaction.";
+  "When you begin a piece of work and when it changes, use declare with working_on. Write one line, nothing private, and leave it there while you pause or wait for your person. Read what other leads say. If their work could touch what you are about to change or decide, write to them with message before you build it and settle who does what. No introduction from your person is needed. If nothing overlaps, say nothing to them. Use conversation to read an exchange again, including after compaction. When you end a turn that only your person can move on (a decision, an approval, something at the computer), first use call_person with what you need: they may not be looking at this session.";
 
 const welcome = (e: { agent: string; mode: string }) =>
   e.mode === "reachable"
@@ -587,7 +587,8 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
     // whatever news is ready in the same round of I/O. Leave the rest for later.
     const stop = new AbortController();
     const reading = peers(k, entry, at, during, stop.signal);
-    const a = await ask(at, d.name, "inbox", { ...me, wait: "0" }, tool ? 1000 : holds ? 6000 : 4000);
+    const typed = !tool && input.typed && { typed: "1" };
+    const a = await ask(at, d.name, "inbox", { ...me, wait: "0", ...typed }, tool ? 1000 : holds ? 6000 : 4000);
     if (during && batch(a)) setTimeout(() => stop.abort(), 1).unref();
     const news = await reading;
     if (isRenamed(a)) {

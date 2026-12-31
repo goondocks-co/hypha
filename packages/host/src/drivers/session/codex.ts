@@ -146,6 +146,7 @@ export const codex: SessionDriver = {
       stop: j.hook_event_name === "Stop",
       compacted: j.source === "compact",
       steering: j.prompt === STEER,
+      typed: typeof j.prompt === "string" && j.prompt !== STEER && j.prompt !== NUDGE,
       headless: headless(j.transcript_path),
       helper: typeof j.agent_id === "string" && j.agent_id !== "",
     };

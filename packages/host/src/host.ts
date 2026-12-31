@@ -126,6 +126,20 @@ export interface Host {
 
 export const leadName = (host: string) => `${host}-lead`.slice(0, 40);
 
+/**
+ * The name this host is listed under. Computers of two people are often called the same, and a name is the first
+ * one's to use it, so the next one takes the name with a number: it is listed at once and nobody has to find out why not.
+ */
+export async function freeName(hub: Pick<Hub, "call">, name: string): Promise<string> {
+  for (let n = 1; n < 10; n++) {
+    const next = n === 1 ? name : `${name}-${n}`,
+      r = await hub.call("declare", { agent: next, kind: "host" });
+    if (r.ok) return next;
+    if (r.error !== "not_yours") break;
+  }
+  return name;
+}
+
 export function host(d: Deps): Host {
   const { cfg } = d,
     runs = new Map<string, { run: Run; preview: TaskPreview }>(),

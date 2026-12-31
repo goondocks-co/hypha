@@ -4,7 +4,7 @@ import { z } from "zod";
 import { MAX_WAIT_MS } from "@hypha/protocol";
 import { first, rows, type Ctx } from "./db";
 import * as people from "./people";
-import { post, press, whereSent, type Send } from "./slack";
+import { post, press, revise, type Send } from "./slack";
 import { cut, escape, richText } from "./slack-text";
 
 const question = z.object({
@@ -169,6 +169,7 @@ export function close(c: Ctx, person: string, session: string, end: string, id?:
     id ?? null,
   );
   for (const r of closed) c.notify?.(waitKey(String(r.id)));
+  if (closed.length) people.stale(c, person);
 }
 
 const outcomes: Record<string, string> = {
@@ -191,23 +192,14 @@ export async function settle(c: Ctx, send: Send, messages: Messages) {
   for (const row of due) {
     const id = String(row.id);
     c.notify?.(waitKey(id));
-    const kept = first(c, "SELECT ts, at FROM slack_posts WHERE id=?", receipt(id)),
-      age = now - Number(kept?.at ?? 0);
-    if (kept && !kept.ts && age < 30_000) continue; // it may still be on its way
-    const done = await whereSent(c, send, receipt(id), String(row.person))
-      .then(async (sent) => {
-        if (!sent) return true;
-        const original = messages.get(id),
-          ending = `${row.agent} · ${outcomes[String(row.outcome)]}`;
-        const text = original ? `${original.text}\n${escape(ending)}` : escape(ending);
-        const blocks = [...(original?.blocks ?? []), ...richText([[ending, ""]])];
-        const r = await send("chat.update", { ...sent, text, blocks });
-        return r.ok || r.error === "message_not_found";
-      })
-      .catch(() => false);
-    if (!done && age < 3_600_000) continue;
+    const original = messages.get(id),
+      ending = `${row.agent} · ${outcomes[String(row.outcome)]}`;
+    const text = original ? `${original.text}\n${escape(ending)}` : escape(ending),
+      blocks = [...(original?.blocks ?? []), ...richText([[ending, ""]])];
+    if (!(await revise(c, send, receipt(id), String(row.person), { text, blocks }))) continue;
     messages.delete(id);
     c.sql.exec("DELETE FROM permissions WHERE id=?", id);
+    people.stale(c, String(row.person));
   }
 }
 
@@ -250,6 +242,7 @@ export async function open(
     )
   )
     return false;
+  people.stale(c, person);
   messages.set(id, { text, blocks: over });
   const body = {
     channel: person,
@@ -284,22 +277,4 @@ export function answer(c: Ctx, person: string, session: string, id: string) {
     session,
     c.now(),
   );
-}
-
-export async function callPerson(c: Ctx, send: Send, person: string, agent: string, text: string) {
-  const session = listed(c, person, agent)?.session;
-  if (!session) return false;
-  // The same words within ten minutes are the same call, sent again because its answer was lost.
-  const id = receipt(await people.sha256(JSON.stringify([person, session, text, Math.floor(c.now() / 600_000)])));
-  const body = {
-    channel: person,
-    text: escape(`${agent} needs you at the computer.\n${visible(text)}`),
-    blocks: richText([[`${agent} needs you at the computer.`, ""], visible(text)]),
-    unfurl_links: false,
-    unfurl_media: false,
-  };
-  if (await whereSent(c, send, id, person)) return true;
-  if (first(c, "SELECT 1 FROM slack_posts WHERE id=?", id)) throw new Error("Delivery unconfirmed");
-  await post(c, send, id, body, {});
-  return true;
 }
