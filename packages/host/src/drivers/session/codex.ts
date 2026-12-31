@@ -8,7 +8,8 @@ import { above } from "../../session/alive";
 import { VERSION } from "../../version";
 import main from "./guide/codex.md" with { type: "text" };
 import { powershell, sh } from "./hook-command";
-import type { Input, SessionDriver } from "./index";
+import { questions } from "./questions";
+import type { Input, Permission, SessionDriver } from "./index";
 
 /** Codex's local server, where there is one (not on Windows, and not in every way of running Codex). */
 export const socket = (env: NodeJS.ProcessEnv) =>
@@ -39,10 +40,86 @@ const NUDGE =
 const STEER =
   "Hypha update in this turn. Read the supplied context. Follow normal approvals. If nothing arrived, take no action.";
 
-/**
- * Only a loaded thread in the same folder, and never a helper. The server can refuse to steer
- * a review or compaction. Nothing is read on that account and the waiter tries again.
- */
+/** Requests from the server can arrive between replies, even with the same id. */
+function client(env: NodeJS.ProcessEnv, receive?: (message: any) => void) {
+  const ws = new WebSocket("ws+unix://" + socket(env) + ":/");
+  const closed = new AbortController();
+  let seq = 0;
+  const replies = new Map<number, (reply: any) => void>();
+  const opened = new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error("Codex timed out")), 8000);
+    ws.onopen = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    ws.onerror = ws.onclose = () => {
+      clearTimeout(timer);
+      reject(Error("Codex closed"));
+      closed.abort();
+      for (const reply of replies.values()) reply(null);
+    };
+  });
+  const send = (message: unknown) => {
+    if (ws.readyState !== WebSocket.OPEN) throw Error("Codex closed");
+    ws.send(JSON.stringify(message));
+  };
+  ws.onmessage = (e) => {
+    try {
+      const m = JSON.parse(String(e.data));
+      if (m.method) receive?.(m);
+      else replies.get(m.id)?.(m);
+    } catch {
+      ws.close();
+    }
+  };
+  const call = (method: string, params: unknown) =>
+    new Promise<any>((resolve, reject) => {
+      const id = ++seq;
+      send({ id, method, params });
+      const timer = setTimeout(() => finish(null), 8000);
+      function finish(reply: any) {
+        replies.delete(id);
+        clearTimeout(timer);
+        if (!reply || reply.error) reject(Error("Codex declined request"));
+        else resolve(reply.result);
+      }
+      replies.set(id, finish);
+    });
+  return {
+    send,
+    call,
+    closed: closed.signal,
+    close: () => ws.close(),
+    async read(threadId: string, cwd: string, current: () => boolean) {
+      await opened;
+      await call("initialize", {
+        clientInfo: { name: "hypha", version: VERSION },
+        ...(receive && { capabilities: { experimentalApi: true } }),
+      });
+      send({ method: "initialized" });
+      const { thread } = await call("thread/read", { threadId });
+      if (
+        !current() ||
+        thread.id !== threadId ||
+        thread.parentThreadId ||
+        realpathSync(thread.cwd) !== realpathSync(cwd)
+      )
+        return;
+      return thread.status?.type;
+    },
+    async active(threadId: string) {
+      // Only the newest turn's summary. A long session has days of history.
+      const { data } = await call("thread/turns/list", {
+        threadId,
+        limit: 1,
+        sortDirection: "desc",
+        itemsView: "summary",
+      });
+      return data?.[0]?.status === "inProgress" ? data[0].id : undefined;
+    },
+  };
+}
+
 async function nudge(
   threadId: string,
   cwd: string,
@@ -50,55 +127,173 @@ async function nudge(
   env: NodeJS.ProcessEnv,
   news?: { turn: string; ready: () => Promise<boolean> },
 ): Promise<boolean> {
-  const ws = new WebSocket("ws+unix://" + socket(env) + ":/");
-  let seq = 0;
-  const signal = AbortSignal.timeout(8000);
+  const server = client(env);
+  const { call } = server;
+  const timer = setTimeout(server.close, 8000);
   try {
-    await new Promise<void>((resolve, reject) => {
-      ws.onopen = () => resolve();
-      ws.onerror = ws.onclose = () => reject(Error("Codex unavailable"));
-      signal.onabort = () => reject(Error("Codex timed out"));
-    });
-    const call = (method: string, params: unknown) =>
-      new Promise<any>((resolve, reject) => {
-        const id = ++seq;
-        ws.onmessage = (e) => {
-          const msg = JSON.parse(String(e.data));
-          if (msg.id === id && !msg.method) msg.error ? reject(Error("Codex declined request")) : resolve(msg.result);
-        };
-        ws.onclose = ws.onerror = () => reject(Error("Codex closed"));
-        signal.onabort = () => reject(Error("Codex timed out"));
-        ws.send(JSON.stringify({ method, id, params }));
-      });
-    await call("initialize", { clientInfo: { name: "hypha", version: VERSION } });
-    ws.send(JSON.stringify({ method: "initialized" }));
-    const { thread } = await call("thread/read", { threadId });
-    if (!current() || thread.id !== threadId || thread.parentThreadId || realpathSync(thread.cwd) !== realpathSync(cwd))
-      return false;
-    const input = [{ type: "text", text: thread.status?.type === "active" ? STEER : NUDGE, text_elements: [] }];
-    if (thread.status?.type === "active") {
-      // The newest turn's summary is enough. Do not load a thread's whole history to find its id.
-      const { data } = await call("thread/turns/list", {
-        threadId,
-        limit: 1,
-        sortDirection: "desc",
-        itemsView: "summary",
-      });
-      const active = data?.[0];
-      if (!current() || !active?.id || active.status !== "inProgress") return false;
+    const status = await server.read(threadId, cwd, current);
+    const input = [{ type: "text", text: status === "active" ? STEER : NUDGE, text_elements: [] }];
+    if (status === "active") {
+      const active = await server.active(threadId);
+      if (!current() || !active) return false;
       // An interrupt need not fire Stop. Ask for work only inside the exact turn
       // that submitted the prompt. The server checks it again when taking the steer.
-      if (news && (active.id !== news.turn || !(await news.ready()) || !current())) return false;
-      const reply = await call("turn/steer", { threadId, expectedTurnId: active.id, input });
-      return reply.turnId === active.id;
+      if (news && (active !== news.turn || !(await news.ready()) || !current())) return false;
+      const reply = await call("turn/steer", { threadId, expectedTurnId: active, input });
+      return reply.turnId === active;
     }
-    if (news || thread.status?.type !== "idle") return false;
+    if (news || status !== "idle") return false;
     const { turn } = await call("turn/start", { threadId, input });
     return !!turn?.id;
   } finally {
-    ws.close();
+    clearTimeout(timer);
+    server.close();
   }
 }
+
+/** A file approval names only the item. A client joining after it started
+ * can still read the changes from that turn. Never show part of a patch. */
+async function patch(server: ReturnType<typeof client>, p: any, known: Map<string, unknown>) {
+  let raw = known.get(p.itemId);
+  if (!raw) {
+    const { data } = await server.call("thread/items/list", {
+      threadId: p.threadId,
+      turnId: p.turnId,
+      sortDirection: "desc",
+      limit: 50,
+    });
+    raw = data.find(
+      ({ turnId, item }: any) => turnId === p.turnId && item.id === p.itemId && item.type === "fileChange",
+    )?.item.changes;
+  }
+  if (!Array.isArray(raw) || !raw.length) return;
+  const changes = [];
+  for (const change of raw) {
+    const { path, kind, diff } = change;
+    if (
+      !path ||
+      typeof path !== "string" ||
+      typeof diff !== "string" ||
+      !diff ||
+      !["add", "update", "delete"].includes(kind?.type) ||
+      (kind.move_path != null && (typeof kind.move_path !== "string" || !kind.move_path))
+    )
+      return;
+    const rename = kind.move_path
+      ? `rename from ${JSON.stringify(path)}\nrename to ${JSON.stringify(kind.move_path)}\n`
+      : "";
+    changes.push({ path, kind: kind.type, diff: rename + diff });
+  }
+  return changes;
+}
+
+async function request(
+  server: ReturnType<typeof client>,
+  method: string,
+  p: any,
+  files: Map<string, unknown>,
+  send: (result: unknown) => boolean,
+): Promise<Permission | undefined> {
+  const base = { automatic: false, ...(typeof p.reason === "string" && { reason: p.reason }) };
+  if (method === "item/tool/requestUserInput") {
+    const set = questions(p.questions, "id");
+    if (!set) return;
+    return {
+      question: { ...base, tool: "requestUserInput", input: {}, questions: set.list },
+      answer: (value) =>
+        Array.isArray(value) &&
+        send({ answers: Object.fromEntries(set.keys.map((key, i) => [key, { answers: value[i] }])) }),
+    };
+  }
+  let question: Permission["question"];
+  if (method === "item/commandExecution/requestApproval") {
+    const { command, cwd } = p;
+    if (
+      (p.kind !== undefined && p.kind !== "command") ||
+      p.networkApprovalContext ||
+      p.additionalPermissions ||
+      (p.environmentId && p.environmentId !== "local") ||
+      typeof command !== "string" ||
+      !command.trim() ||
+      typeof cwd !== "string" ||
+      !cwd.trim()
+    )
+      return;
+    question = { ...base, tool: "commandExecution", input: { command, cwd } };
+  } else if (method === "item/fileChange/requestApproval" && !p.grantRoot) {
+    const changes = await patch(server, p, files);
+    if (!changes) return;
+    question = { ...base, tool: "fileChange", input: { changes } };
+  } else return;
+  return {
+    question,
+    ...(Number.isSafeInteger(p.startedAtMs) && { started: p.startedAtMs }),
+    answer: (value) => !Array.isArray(value) && send({ decision: value === "allow" ? "accept" : "decline" }),
+  };
+}
+
+/** Join as a second client. The terminal keeps its prompt and whoever
+ * answers first closes the request for both clients. */
+const listen: NonNullable<SessionDriver["listen"]> = async (input, turn, env, current, stop, offer) => {
+  const threadId = input.session;
+  const pending = new Map<number | string, { stop: AbortController; item: string }>();
+  const files = new Map<string, unknown>();
+  const done = new AbortController();
+  const server = client(env, receive);
+  const over = AbortSignal.any([stop, done.signal, server.closed]);
+  const live = () => !over.aborted && current();
+  let joining: Promise<any> | undefined;
+  function receive({ id, method, params: p }: any) {
+    if (!joining || p?.threadId !== threadId) return;
+    if (method === "serverRequest/resolved") {
+      pending.get(p.requestId)?.stop.abort("computer");
+      pending.delete(p.requestId);
+      return;
+    }
+    if (method === "turn/completed" && p.turn?.id === turn) return done.abort();
+    if (p.turnId !== turn) return;
+    if (method === "item/started" && p.item?.type === "fileChange") files.set(p.item.id, p.item.changes);
+    if (method === "item/completed") files.delete(p.item?.id);
+    if (method === "item/fileChange/patchUpdated") {
+      // A press for the old diff cannot allow the new one.
+      for (const { item, stop } of pending.values()) if (item === p.itemId) stop.abort();
+      files.set(p.itemId, p.changes);
+    }
+    if ((typeof id !== "number" && typeof id !== "string") || pending.has(id) || !p.itemId || !live()) return;
+    const waiting = new AbortController();
+    pending.set(id, { stop: waiting, item: p.itemId });
+    const open = () => live() && !waiting.signal.aborted;
+    void joining
+      .then(async () => {
+        if (!open()) return;
+        const q = await request(server, method, p, files, (result) => {
+          if (!open()) return false;
+          server.send({ id, result });
+          return true;
+        });
+        if (q && open()) await offer(q, waiting.signal);
+      })
+      .catch(() => {});
+  }
+  over.addEventListener("abort", server.close, { once: true });
+  try {
+    if (
+      (await server.read(threadId, input.cwd, live)) !== "active" ||
+      (await server.active(threadId)) !== turn ||
+      !live()
+    )
+      return;
+    joining = server.call("thread/resume", { threadId, excludeTurns: true });
+    const { thread } = await joining;
+    if (thread && (thread.id !== threadId || thread.status?.type !== "active")) return;
+    if (!over.aborted)
+      await new Promise<void>((resolve) => over.addEventListener("abort", () => resolve(), { once: true }));
+  } finally {
+    done.abort();
+    for (const wait of pending.values()) wait.stop.abort();
+    server.close();
+  }
+};
 
 /**
  * Both interactive Codex and exec say "startup". The first rollout record says which started
@@ -144,6 +339,7 @@ export const codex: SessionDriver = {
       cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
       ...(typeof j.turn_id === "string" && { turn: j.turn_id }),
       stop: j.hook_event_name === "Stop",
+      ...(typeof j.last_assistant_message === "string" && { last: j.last_assistant_message }),
       compacted: j.source === "compact",
       steering: j.prompt === STEER,
       typed: typeof j.prompt === "string" && j.prompt !== STEER && j.prompt !== NUDGE,
@@ -168,6 +364,7 @@ export const codex: SessionDriver = {
 
   wakes: (env) => existsSync(socket(env)),
   shared,
+  listen,
 
   current: (env) => ({ session: env.CODEX_THREAD_ID ?? "" }),
   wake: {

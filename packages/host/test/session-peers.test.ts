@@ -92,7 +92,7 @@ it.skipIf(process.platform === "win32")(
           if (!id) return;
           const answer = (result: unknown) => ws.send(JSON.stringify({ id, result }));
           if (method === "initialize") answer({});
-          else if (method === "thread/read") {
+          else if (method === "thread/read" || method === "thread/resume") {
             answer({ thread: { id: session, cwd: m.app, status: { type: "active" } } });
           } else if (method === "thread/turns/list") {
             answer({ data: [{ id: "original", status: "inProgress" }] });
