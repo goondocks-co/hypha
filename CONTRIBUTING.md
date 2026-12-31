@@ -46,8 +46,11 @@ one for majors, and one a month for the GitHub Actions the checks use.
 Edit the Markdown in `docs/`. The [setup](docs/setup.md), [Slack](docs/using.md),
 [safety](docs/safety.md), and [design](docs/design.md) guides also appear on hypha.build.
 Keep protocol details in the [implementation reference](docs/implementation.md) on GitHub.
-The public site uses the latest stable release's guides. Preview your edits with
-`sh site/build.sh --preview`. Each build checks local links, heading anchors, and assets.
+The site publishes the Markdown from `main` as soon as your guide changes merge.
+If a feature hasn't shipped yet, say so in the guide.
+
+Use `sh site/build.sh` for the public build. Add `--preview` to include the implementation
+reference locally. Both builds check local links, heading anchors, and assets.
 
 The Documentation workflow checks pull requests and pushes to main. If you change product code,
 update the relevant guide in the same pull request. When the guides already describe the behaviour,
@@ -60,8 +63,8 @@ whether a button moved or a default changed.
 
 ## Releasing
 
-Merging to `main` runs the checks, unless exactly these files passed them in the pull request, and nothing else. **A release happens when a version tag is pushed, and
-only then:**
+Merging to `main` runs the checks unless the same files passed in the pull request.
+**Pushing a version tag publishes a software release.**
 
     git tag v0.2.0 && git push origin v0.2.0                  # a release
     git tag v0.2.0-beta.1 && git push origin v0.2.0-beta.1    # a pre-release: -alpha.N, -beta.N or -rc.N

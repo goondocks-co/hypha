@@ -400,7 +400,7 @@ nav [aria-current],
   display: block;
   padding: 0.3rem 0;
 }
-.docs aside a:not(.version) {
+.docs aside :is(.contents, details) a {
   text-decoration: none;
   color: var(--ink);
 }
@@ -414,6 +414,14 @@ nav [aria-current],
 .docs .version {
   display: block;
   margin-bottom: 0.8rem;
+}
+.docs .version a {
+  display: inline;
+  padding: 0;
+}
+.docs .version a:first-child {
+  display: block;
+  margin-bottom: 0.25rem;
 }
 .docs aside details {
   display: none;
