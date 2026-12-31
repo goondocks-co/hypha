@@ -47,7 +47,7 @@ ${["System", "Light", "Dark"].map((x) => `<button data-theme-choice="${x.toLower
 <button id="menu" class="tool" hidden aria-label="Menu" aria-controls="nav" aria-expanded="false">${icon("menu")}</button>
 </div></div></header>
 <dialog id="finder" aria-label="Search guides"><div class="query">${icon("search")}<input aria-label="Search guides" type="search" placeholder="Search the guides" autocomplete="off" autofocus/><button aria-label="Close search">${icon("close")}</button></div>
-<div id="matches"></div></dialog>`;
+<div id="matches"><div role="status"></div><div id="results"></div></div></dialog>`;
 const footer = `<footer><div class="wrap">${brand}<a href="/setup/">Setup</a><a href="/using/">Slack and the hub</a><a href="/safety/">Safety</a><a href="/design/">Design</a><a href="${repo}/issues">Feedback ↗</a><a href="${repo}/blob/main/LICENSE">Apache 2.0</a></div></footer>`;
 
 export function layout(html: string) {

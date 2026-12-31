@@ -977,13 +977,17 @@ dialog::backdrop {
   background: none;
   border: 0;
   font-size: 1.1rem;
-  outline: 0;
   padding: 0.45em 0;
 }
 #matches {
   max-height: 55vh;
   overflow: auto;
   padding: 0.8rem;
+}
+#matches [role="status"] {
+  color: var(--muted);
+  font-size: 0.9rem;
+  padding: 0.3rem 0.75rem;
 }
 #matches a {
   display: flex;
@@ -1003,7 +1007,7 @@ dialog::backdrop {
 #matches a:hover,
 #matches a:focus {
   background: var(--soft);
-  outline: none;
+  outline-offset: -3px;
 }
 .guide-layout {
   display: grid;

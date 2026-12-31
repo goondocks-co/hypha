@@ -142,8 +142,9 @@ receipt."
 
 A session that needs your answer can flag its question under **Waiting on you**
 on Slack Home and the hub's board. If it's still waiting after two minutes,
-Hypha sends you a direct message with an **Answer** button. Reply there, answer
-in the hub, or type in the session. Ending the session clears the request, too.
+Hypha sends you a direct message. If the session can receive messages, press
+**Answer**, type your reply in the form, and press **Send**. You can also answer
+in the hub or type directly in the session. Ending the session clears the request, too.
 
 ### Where's my task?
 

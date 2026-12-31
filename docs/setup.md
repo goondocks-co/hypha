@@ -1268,7 +1268,7 @@ Restart with `hypha-host install` after editing.
 | `HYPHA_BIN` | the install script | `~/.local/bin`: where the `hypha-host` command is written |
 | `HYPHA_VERSION` | the install script | The newest release: a version to install instead, such as `0.2.0-beta.1` |
 | `HYPHA_AGENT` | sessions | The session name. Left unset, the hub names a session after the project and your user name (`api-jules`, then `api-jules-2`). Workers get `<name>-w-<id>` |
-| `HYPHA_MODE` | sessions | `reachable`, `listed` or `off` for one session, over the project choice. In Codex it only limits that choice |
+| `HYPHA_MODE` | sessions | `reachable`, `listed`, or `off` for one session, over the project choice. In Codex it only limits that choice |
 | `HYPHA_WAKE_MIN`, `HYPHA_KEEP_MIN`, `HYPHA_KEEP_S` | sessions | no limit, 120, 30: see "Claude Code" and "Codex" |
 
 Sessions use the hub you linked with `hypha-host link`. Updates come from this

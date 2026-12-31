@@ -52,7 +52,8 @@ window.addEventListener("storage", (e) => {
 
 const dialog = document.querySelector("#finder");
 const input = dialog.querySelector("input");
-const results = dialog.querySelector("#matches");
+const searchStatus = dialog.querySelector('[role="status"]');
+const results = dialog.querySelector("#results");
 const search = document.querySelector("#search");
 let index;
 function find() {
@@ -70,10 +71,10 @@ function find() {
       }
       return { ...entry, score };
     })
-    .filter(Boolean)
+    .filter((hit) => hit && (words.length || !hit.url.includes("#")))
     .sort((a, b) => b.score - a.score);
   results.replaceChildren();
-  for (const { url, guide, heading } of hits.filter((hit) => words.length || !hit.url.includes("#")).slice(0, 12)) {
+  for (const { url, guide, heading } of hits.slice(0, 12)) {
     const link = document.createElement("a"),
       section = document.createElement("small");
     link.href = url;
@@ -82,19 +83,23 @@ function find() {
     link.append(section);
     results.append(link);
   }
-  if (!results.childElementCount) results.textContent = "No matches. Try a project, a tool, or a shorter phrase.";
+  const count = hits.length;
+  if (!count) searchStatus.textContent = "No matches. Try a project, a tool, or a shorter phrase.";
+  else if (count > results.childElementCount)
+    searchStatus.textContent = `Showing ${results.childElementCount} of ${count} results`;
+  else searchStatus.textContent = count === 1 ? "1 result" : `${count} results`;
 }
 async function openSearch() {
   dialog.showModal();
   input.select();
   if (!index) {
-    results.textContent = "Loading guides…";
+    searchStatus.textContent = "Loading guides…";
     try {
       const response = await fetch("/guides.json");
       if (!response.ok) throw Error();
       index = await response.json();
     } catch {
-      results.textContent = "Couldn't load the guides. Close search and try again.";
+      searchStatus.textContent = "Couldn't load the guides. Close search and try again.";
       return;
     }
   }
