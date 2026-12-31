@@ -312,6 +312,15 @@ small,
   text-transform: uppercase;
   margin-bottom: 1.35rem;
 }
+.pitch .eyebrow {
+  flex-wrap: wrap;
+  column-gap: 0.5rem;
+}
+.release {
+  text-transform: none;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
 p + p {
   margin-top: 0.85rem;
 }
@@ -903,7 +912,33 @@ h1 + .dek {
   grid-template-rows: auto 1fr;
 }
 .examples figcaption {
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto auto 1fr auto;
+}
+.project-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin-bottom: 0.8rem;
+}
+.activity {
+  color: var(--muted);
+  font:
+    500 0.78rem/1.5 system-ui,
+    sans-serif;
+  text-decoration: none;
+}
+.activity:hover {
+  text-decoration: underline;
+}
+.activity.active::before {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 0.5em;
+  margin: 0 0.45em 0.12em 0;
+  background: var(--mint);
+  border-radius: 50%;
 }
 .sketch {
   width: 100%;
@@ -1531,6 +1566,9 @@ pre {
   }
 }
 @media (max-width: 390px) {
+  .pitch .eyebrow {
+    letter-spacing: 0.06em;
+  }
   .pitch .button .icon {
     display: none;
   }

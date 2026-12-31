@@ -90,3 +90,34 @@ function previewHost() {
 hostPreview.querySelector(".host-controls").inert = false;
 hostPreview.addEventListener("change", previewHost);
 previewHost();
+
+// The homepage already links to each repository and its releases. Enhance those links after load.
+async function showProjectActivity() {
+  const response = await fetch("https://api.chriskirby.net/v1/projects", {
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) return;
+  const { projects } = await response.json();
+  if (!Array.isArray(projects)) return;
+  for (const link of document.querySelectorAll("a.release")) {
+    const project = projects.find((p) => link.pathname === `/${p?.repo}/releases`);
+    if (!project) continue;
+    const activity = link.parentElement.querySelector(".activity");
+    if (activity && project.active === true) {
+      activity.classList.add("active");
+      activity.textContent = "Active on GitHub";
+      activity.title = "Pushed to GitHub in the last 90 days";
+    }
+    const { version, url } = project.release ?? {};
+    if (typeof version !== "string" || !/^v[0-9][0-9a-z.+-]*$/i.test(version)) continue;
+    // Accept both plain tags and namespaced tags like myco/v2.0.0-beta.9 in this repository.
+    const tags = link.href + "/tag/";
+    const name = link.pathname.split("/")[2];
+    if (url !== tags + version && url !== tags + name + "/" + version) continue;
+    link.href = url;
+    link.textContent = version;
+  }
+}
+window.addEventListener("load", () => showProjectActivity().catch(() => {}));
