@@ -187,6 +187,10 @@ describe("a browser", () => {
     expect(html).toContain("Signed in as <strong>Pat");
     expect(html).toContain("paint the shed");
     expect((await get("/pipeline?view=constructor&project=%FF&state=%&page=--", s.cookie)).status).toBe(200);
+    // Left open, it is loaded again often at first and seldom after a while.
+    const next = async (left: string) =>
+      (await (await get(`/pipeline?view=leads${left}`, s.cookie)).text()).match(/refresh" content="(\d+)/)?.[1];
+    expect([await next(""), await next("&left=600")]).toEqual(["30", "300"]);
 
     // What the cookie carries reads this page and is no sign-in for anything else.
     const headers = { authorization: `Bearer ${s.cookie.match(/__Host-hy_s=([^;]+)/)![1]!}` };

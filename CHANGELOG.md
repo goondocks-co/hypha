@@ -7,6 +7,12 @@ release they lead to.
 
 ## Unreleased
 
+## v0.36.2 — 2026-12-30
+
+[Full notes](docs/releases/v0.36.2.md)
+
+- A page of the hub that is left open loads itself every five minutes after the first ten, no longer every 30 seconds for as long as the tab is there.
+
 ## v0.36.1 — 2026-12-30
 
 [Full notes](docs/releases/v0.36.1.md)
