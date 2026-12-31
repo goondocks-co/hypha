@@ -78,7 +78,8 @@ function build(preview: boolean) {
     const source = readFileSync(`../${path}`, "utf8");
     const version = preview
       ? '<strong class="version">Local preview</strong>'
-      : `<a class="version" href="${repo}/blob/main/${path}">Source on main ↗</a>`;
+      : `<div class="version"><a href="${repo}/blob/main/${path}">Source on main ↗</a>
+        This guide may include features newer than the <a href="${repo}/releases/latest">latest release</a>.</div>`;
     const contents: string[] = [];
     const body = Bun.markdown
       .html(source, { tables: true })
