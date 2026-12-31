@@ -328,6 +328,15 @@ export function mayActAs(c: Ctx, who: Who, name: string): boolean {
   return agent(c, name)?.owner === who.person;
 }
 
+/** May a line opened with this sign-in, kept by its hash, hear that something arrived for `agent:<name>`? */
+export const mayHear = (c: Ctx, hash: string, key: string): boolean =>
+  !!first(
+    c,
+    "SELECT 1 FROM tokens t JOIN agents a ON a.owner = t.person WHERE t.hash = ? AND a.name = ?",
+    hash,
+    key.slice("agent:".length),
+  );
+
 /** An agent that makes a call is here. */
 export function touch(c: Ctx, name: string): void {
   const at = c.now();

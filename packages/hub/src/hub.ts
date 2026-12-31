@@ -73,7 +73,9 @@ export class Hub extends DurableObject<Env> {
         set?.forEach((wake) => wake());
         for (const bell of ctx.getWebSockets(key))
           try {
-            bell.send(BELL.ring);
+            // A sign-in can be taken back, and a name go to someone else, while the line stands.
+            if (people.mayHear(this.c, bell.deserializeAttachment() as string, key)) bell.send(BELL.ring);
+            else bell.close(1008, "This sign-in is not valid here.");
           } catch {
             // It is closing. Whoever held it reads its inbox when it opens the next.
           }
@@ -491,12 +493,14 @@ export class Hub extends DurableObject<Env> {
    * here as a request, since only a request can carry a WebSocket.
    */
   async fetch(req: Request): Promise<Response> {
-    const who = this.setUp ? await people.whoIs(this.c, req.headers.get("authorization") ?? "") : null;
+    const token = req.headers.get("authorization") ?? "",
+      who = this.setUp ? await people.whoIs(this.c, token) : null;
     if (!who) return new Response(Hub.SIGNED_OUT.message, { status: REFUSED.signed_out });
     const as = api.actAs(this.c, who, new URL(req.url).searchParams.get("agent") ?? "");
     if (!as.ok) return new Response(as.message, { status: REFUSED.not_yours });
     const { 0: theirs, 1: ours } = new WebSocketPair();
     this.ctx.acceptWebSocket(ours, [`agent:${as.agent}`]);
+    ours.serializeAttachment(await people.sha256(token));
     return this.finish(new Response(null, { status: 101, webSocket: theirs }));
   }
 
