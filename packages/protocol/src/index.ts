@@ -1,6 +1,7 @@
 // What the hub and everything that talks to it agree on. Shapes follow A2A 1.0 where it has one.
 import { z } from "zod";
 
+export * from "./ask";
 export * from "./hook";
 export * from "./quote";
 
@@ -408,16 +409,19 @@ export const TOOLS = {
   call_person: {
     title: "Say You Wait for Your Person",
     description:
-      "Say that you, or a worker you started, can go no further until your own person does something: decide, approve, be at the computer. Call it before you end such a turn. It goes on their list of what waits on them, and reaches them in Slack when they do not write to you within two minutes. It is over once they write to you. Never for progress.",
+      "Say that you, or a worker you started, can go no further until your own person does something: decide, approve, be at the computer. Call it before you end such a turn. Give each thing you ask as one of `questions`, with `choices` where the answer is one of a few: they are buttons in Slack and on the hub. It goes on their list of what waits on them, and reaches them in Slack when they do not write to you within two minutes. It is over once they write to you. Never for progress.",
     input: z.strictObject({
       agent,
       text: z
         .string()
         .trim()
         .min(1)
-        .max(300)
+        .max(1500)
         .optional()
-        .describe("What you need from them, so that it can be acted on without reading your session"),
+        .describe(
+          "What they need to know to act without reading your session, in Markdown: links, lists and code are shown as such. What you ask goes in questions",
+        ),
+      questions: z.array(Question).min(1).max(QUESTIONS_MOST).optional().describe("What you ask, one thing each"),
       done: z.boolean().optional().describe("True when you no longer wait and they have not written to you"),
     }),
   },

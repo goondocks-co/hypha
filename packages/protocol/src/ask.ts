@@ -1,0 +1,26 @@
+// What an agent asks its person, in one shape for all who ask: a session that waits (call_person), a harness with questions
+// of its own (Claude Code, Codex), a task (ask_human). The hub shows every one of them the same way, in Slack and on its pages.
+import { z } from "zod";
+
+/** Room for each on a button, which Slack cuts at 75. */
+export const CHOICE = z.string().trim().min(1).max(75);
+export const QUESTIONS_MOST = 4;
+/** The most of a session's last words that is sent when they end in a question. */
+export const ASKS_MOST = 1200;
+
+/** One question. `several`: more than one of the choices can be given. */
+export const Question = z.object({
+  ask: z.string().trim().min(1).max(1000).describe("One question, Markdown"),
+  choices: z
+    .array(CHOICE)
+    .min(2)
+    .max(5)
+    .optional()
+    .describe("Two to five short answers, each saying by itself what it means. The person presses one"),
+  several: z.boolean().optional().describe("True when more than one choice can be given"),
+});
+export type Question = z.infer<typeof Question>;
+
+/** What was answered to one question: the choices by their place (0 is the first), or the person's own words. */
+export const Given = z.union([z.array(z.number().int().min(0).max(4)).min(1), z.string().min(1)]);
+export type Given = z.infer<typeof Given>;
