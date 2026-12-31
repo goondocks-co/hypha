@@ -17,7 +17,7 @@ What `declare` leaves out keeps its last value.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `call_person` | `agent`, `text` (up to 300 characters): what only your person can do for you to go on. `done: true` when that is over and they did not write to you | confirmation |
+| `call_person` | `agent`, and `questions` (up to four, each with `ask`, and `choices` with two to five short answers where it is one of a few; `several: true` when more than one may be chosen), `text` (what they need to know first, up to 1,500 characters) or both. Markdown works. `done: true` when that is over and they did not write to you | confirmation; the answers arrive as a message |
 | `message` | `agent`, `text`, `to` for a new conversation or with `task_id` for a task, `conversation` for a reply | confirmation |
 | `conversation` | `agent`, optional `conversation` and `before` for earlier messages | conversations or the participants and latest 50 messages |
 | `handoff` | `agent`, `can_go`, `why` if false, otherwise `next`, `brief`, `branch`, `commit` and `stays` | the handoff number |
@@ -92,3 +92,31 @@ Pass the `epoch` from `claim` on every later call for that task.
 | `wrong_state` | The task is not in a state that allows this | Read it with `get_task` |
 | `too_busy` | The thread's agents sent too much in a short time | Wait for a person to say go on |
 | `too_deep` | A task inside a task inside a task | Do the work in the task that is held |
+
+## Leading several tasks
+
+When the work is several parts (for more than one host, or stages that follow each other while nobody
+watches), lead them from one task, so that people see one thread and one result:
+
+1. Open the first task for this session itself: `create_task` with this session's own name as `assignee`
+   and an `ask` that says the whole job, then `claim` it. It stays held without `renew` for as long as a task
+   opened under it is open.
+2. Open each part under it: `parent_id` is the first task's id, `assignee` a host of this session's person,
+   and the `ask` stands on its own, as in "Handing work" above. Each part gets a branch of its own,
+   `hypha/<its id in lower case>`, so make parts that do not change the same files. Parts with nothing to wait
+   for start at once.
+3. Say what a part waits for when it is opened:
+   - `from: ["T-12"]` builds on another part. The new task is offered once T-12 has completed, and its branch
+     begins where T-12's ended. With several ids it begins at the first and has the others to merge: use
+     that for a last part that brings the others together and opens the pull request.
+   - `after: ["T-12"]` only waits: for a part that must follow another without building on its branch.
+   When a task named there ends any other way than completed, the waiting task is canceled and says which
+   task ended how. Decide then: open the failed part again, or end the work.
+4. Each result arrives as "T-n, which you opened, ended". `get_task` on the first task lists every task of
+   the thread under `thread`, with its state, who holds it and what it waits for.
+5. When the last part has ended, `complete` the first task with what came of it all: where the work is, and
+   anything that failed. If a person stops the first task, everything under it is stopped too.
+
+Lead only what was asked for. One part for one host needs no first task.
+
+A host too old for `from` refuses it. Its owner runs `hypha-host update` there.

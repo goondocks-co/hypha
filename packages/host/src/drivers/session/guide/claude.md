@@ -94,31 +94,9 @@ Asked whether you can take a step, say yes only if you can do it now with the to
 
 ## Leading several tasks
 
-When the work is several parts (for more than one host, or stages that follow each other while nobody
-watches), lead them from one task, so that people see one thread and one result:
-
-1. Open the first task for this session itself: `create_task` with this session's own name as `assignee`
-   and an `ask` that says the whole job, then `claim` it. It stays held without `renew` for as long as a task
-   opened under it is open.
-2. Open each part under it: `parent_id` is the first task's id, `assignee` a host of this session's person,
-   and the `ask` stands on its own, as in "Handing work" above. Each part gets a branch of its own,
-   `hypha/<its id in lower case>`, so make parts that do not change the same files. Parts with nothing to wait
-   for start at once.
-3. Say what a part waits for when it is opened:
-   - `from: ["T-12"]` builds on another part. The new task is offered once T-12 has completed, and its branch
-     begins where T-12's ended. With several ids it begins at the first and has the others to merge: use
-     that for a last part that brings the others together and opens the pull request.
-   - `after: ["T-12"]` only waits: for a part that must follow another without building on its branch.
-   When a task named there ends any other way than completed, the waiting task is canceled and says which
-   task ended how. Decide then: open the failed part again, or end the work.
-4. Each result arrives as "T-n, which you opened, ended". `get_task` on the first task lists every task of
-   the thread under `thread`, with its state, who holds it and what it waits for.
-5. When the last part has ended, `complete` the first task with what came of it all: where the work is, and
-   anything that failed. If a person stops the first task, everything under it is stopped too.
-
-Lead only what was asked for. One part for one host needs no first task.
-
-A host too old for `from` refuses it. Its owner runs `hypha-host update` there.
+When the work is several parts (for more than one host, or stages that follow each other while nobody watches), read
+"Leading several tasks" in `hypha-host session guide tools --harness claude` first. Lead only what was asked for. One
+part for one host needs no first task.
 
 ## Taking work
 
@@ -135,10 +113,12 @@ ask whether to take it.
 ## When a person must decide
 
 Your person may not be looking at this session. When you end a turn because only they can take the next step (a
-decision, an approval, a folder to trust, a prompt to confirm at the computer), first use `call_person` and say what
-you need, so that they can act on it without reading the session. Do the same for a worker you started. It goes on
-their list of what waits on them, and is sent to them in Slack when they do not write to you within two minutes. It is
-over once they write to you. Never use it for progress, or when there is something else you can go on with.
+decision, an approval, a folder to trust, a prompt to confirm at the computer), first use `call_person`, so that they
+can act on it without reading the session. Give each thing you ask as one of `questions`, with `choices` where the
+answer is one of a few: they become buttons. `text` holds only what they need to know to answer. Do the same for a
+worker you started. It goes on their list of what waits on them, and to Slack when they do not write to you within two
+minutes. Their answers come to you together, as a message. It is over once they write to you. Never use it for
+progress, or when there is something else you can go on with.
 
 While holding a task, a decision that belongs to a person (a change of direction, a choice between outcomes,
 something outside the ask) goes to them with `ask_human`: one clear question. When the answer
