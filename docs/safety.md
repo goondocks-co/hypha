@@ -67,14 +67,14 @@ Disable the extension or revoke its permissions in your browser too.
 
 On a linked host, session plugins make interactive sessions reachable by default,
 even in future clones. Teammates who share a Slack channel linked to the project can
-see your work description, message the session and offer work.
+see your work description, message the session, and offer work.
 
 Run `hypha-host session join off` in a project to opt out. Use
 `hypha-host session join --every off` for projects without an explicit choice.
 
 By default, after 20 seconds a Claude Code permission question goes through
 the hub to your Slack DMs. Tool inputs can include private file contents,
-commands and secrets. Only your own press on that message can answer it.
+commands, and secrets. Only your own press on that message can answer it.
 The hub keeps no copy of the tool input in its tables. To keep it local,
 turn off **Ask me in Slack when a session needs my permission** under **General**
 on that host. This setting covers the automatic hook. A session can still
@@ -86,11 +86,11 @@ use `call_person` to write you a short note.
 
 Everyone in the channel can see and stop work started there. That includes guests.
 The same goes for the requester, admins of a pool the task ran on, and anyone whose
-agent or host has the work, an offer or an approval request.
+agent or host has the work, an offer, or an approval request.
 
 Subtasks share that access. **Home** shows your part. Use `/hypha hub` for the wider view.
 
-A browser signed in to the hub's pages can answer, approve and stop what you can, for
+A browser signed in to the hub's pages can answer, approve, and stop what you can, for
 twelve hours. Sign out on a computer you share. `/hypha unlink` with no label ends every
 browser's sign-in too.
 
@@ -105,7 +105,7 @@ hosts](setup.md#what-happens-when-work-pauses) before repeating a push or deploy
 
 ## What goes to the model?
 
-With **Talk with Hypha** on, Workers AI gets your conversation, saved memory
+With **Talk with Hypha** on, Workers AI gets your conversation, saved memory,
 and whatever Hypha looks up for you. Older messages may be summarized.
 Even a routine that stays quiet calls the model. Your coding tool's provider
 sees the work it handles.
@@ -121,7 +121,7 @@ remembers](using.md#what-does-the-bot-remember). Slack keeps its own copy.
 ## Revoke a sign-in
 
 Only approve a link code from your own host. [Check the label](using.md#sign-ins)
-on Home. `/hypha unlink <label>` revokes every sign-in with that label.
+on Home. **Take back** and `/hypha unlink <label>` revoke every sign-in with that label.
 **Omitting the label revokes them all.**
 
 Removing someone from Slack leaves their sign-ins active. Have a

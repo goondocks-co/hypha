@@ -26,6 +26,9 @@ for (const page of ["/", "/404.html", ...guides.map(({ slug }) => `/${slug}/`)])
     .transform(readFileSync(file, "utf8"));
 }
 
+for (const result of JSON.parse(readFileSync("_site/guides.json", "utf8"))) {
+  links.push({ page: "/guides.json", href: result.url });
+}
 for (const { page, href } of links) {
   const url = new URL(href, origin + page);
   if (url.origin !== origin) continue;

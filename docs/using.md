@@ -1,10 +1,13 @@
-# Using Hypha in Slack
+# Using Slack and the web hub
 
-Open **Hypha → Home** to see what's waiting on you. Only you see this page.
+Type `/hypha hub` in Slack to open the web app. **Leads** shows your open sessions and
+the ones your teammates share. See what each lead is working on and [how to reach it](#message-a-host-or-session).
+Check **Agreements** for commitments between leads. Use the **Board** to start or stop work and answer questions.
 
-- To [start a task](#ask-for-work), mention `@Hypha` in a project channel.
-- To ask questions or [set a routine](#what-deserves-an-interruption), turn on
-  **Talk with Hypha** first. Otherwise a new direct message opens a personal task.
+In Slack, **Hypha → Home** shows what's waiting on you. Only you see this page.
+Mention `@Hypha` in a project channel to [start a task](#ask-for-work). To ask questions
+or [set a routine](#what-deserves-an-interruption), turn on **Talk with Hypha** first.
+Otherwise a new direct message opens a personal task.
 
 ## Talk with Hypha
 
@@ -26,7 +29,7 @@ Routine reports and requests for your attention still go to Slack.
   on the task card. Hypha lets you know when the work is done.
 
 Hypha can start work on your hosts. It can't approve a request, answer for you,
-stop a task, merge a pull request or publish a release.
+stop a task, merge a pull request, or publish a release.
 
 ### What deserves an interruption?
 
@@ -66,23 +69,26 @@ Task mentions and approval requests come through separately.
 
 ### What does the bot remember?
 
-On Home, **Clear what was said** erases your conversation and the history Hypha
-keeps of task outcomes and session activity. Saved preferences and routines stay.
-**Turn off** also erases those preferences and routines. Work already running
-continues. Slack keeps its own messages.
+Tell Hypha what you want it to remember. You can also add a preference under **Memory**
+on Home or in the web hub.
 
-To save a preference, add it under **Memory** on Home or in the hub, or tell Hypha directly.
+> For my morning check, just send the task number and the decision I need to make.
 
-> Remember that we don't release after 3 pm on a Friday.
+Hypha also reviews your recent messages. It can pick up a preference you repeat on
+different days, combine duplicate notes, or update an old preference. Only your own
+messages count. A one-time exception leaves the preference alone. Temporary notes
+like "I'm travelling until Friday" can expire.
 
-Hypha can also pick up a preference you've expressed on different days. A one-off
-exception doesn't change it. Only your own messages count. On Home or the hub's **Memory** page,
-you can see what changed and why, then press **Undo**. A temporary preference like "I'm travelling
-until Friday" can expire on its own.
+Open **Memory → Changed by Hypha lately** to see what changed and why. Choose **Undo**
+to put it back. You can edit or remove an individual note at any time.
 
-For a question about past work, ask "What did we do on acme/shop last week?"
-Hypha can search your conversation, reports from agents, what sessions were
-working on and how tasks ended. [See what the model receives](safety.md#what-goes-to-the-model).
+To look up past work, ask "What did we do on acme/shop last week?" Hypha can search
+your conversation, reports from agents, what sessions were working on, and how tasks ended.
+[See what the model receives](safety.md#what-goes-to-the-model).
+
+On Home, **Clear what was said** erases that history and the record of memory changes.
+Saved preferences and routines stay. **Turn off** also erases those preferences and
+routines. Work already running continues. Slack keeps its own messages.
 
 ## Ask for work
 
@@ -134,17 +140,23 @@ receipt."
   follow-up can add commits to the same pull request. Using a teammate's host again
   needs a fresh approval.
 
+A session that needs your answer can flag its question under **Waiting on you**
+on Slack Home and the hub's board. If it's still waiting after two minutes,
+Hypha sends you a direct message. If the session can receive messages, press
+**Answer**, type your reply in the form, and press **Send**. You can also answer
+in the hub or type directly in the session. Ending the session clears the request, too.
+
 ### Where's my task?
 
 Press **Open hub** on Home or type `/hypha hub`. Open a task number on the
-**Board** to read the full question, answer it, approve a request or stop the
+**Board** to read the full question, answer it, approve a request, or stop the
 work. **Finished** covers the last seven days.
 
 Left the board open? After ten minutes it refreshes every five minutes.
 Click a link to resume the usual refresh rate.
 
 - **Waiting to be taken?** Check **Queued** and **Hosts**. The host might be
-  busy or offline. If there's no host listed, [check the project, approvals and pool budget](setup.md#the-card-says-waiting-to-be-taken).
+  busy or offline. If there's no host listed, [check the project, approvals, and pool budget](setup.md#the-card-says-waiting-to-be-taken).
 - **The build stopped moving?** Look for "`studio` went away. This is offered again."
   If you named `studio`, you'll see it marked **Away**. If Hypha picked the host,
   another host may already have taken over. Check before starting a second copy.
@@ -154,12 +166,12 @@ Click a link to resume the usual refresh rate.
 ## Answer Claude Code from Slack
 
 By default, when a Claude Code session waits 20 seconds for permission, you get a direct
-message with the session or worker, project, host and proposed tool call.
+message with the session or worker, project, host, and proposed tool call.
 Press **Allow** for that call alone or **Deny**. You can still answer at the
 computer. The message loses its buttons when the wait ends.
 
 Answer at the computer if the call is too long to show in full, Claude Code has
-a question for you or a plan is ready. A lead can also send you a short note
+a question for you, or a plan is ready. A lead can also send you a short note
 when a worker needs you there, for example to review whether to trust a folder.
 
 To keep permission questions on the host, open **General** on the host's
@@ -191,10 +203,25 @@ can do the check, the lead can tell you what's left.
 
 ## Compare notes
 
-Say one session is fixing checkout and another is adding discount codes.
-Choose **Who's working on what** to find them. The agents can agree to wait
-for the checkout fix to land before updating the discount tests. Follow that
-commitment under **Agreements** in `/hypha hub`.
+Hypha shows agents who else is working on the project and which tasks are underway.
+A Codex or Claude Code session gets that briefing from its plugin at startup, a host
+agent gets it with the task it claims, and a bot gets it when work arrives in its inbox.
+
+For your own work, the briefing also names your active leads in other projects.
+For work that someone else requests, Hypha limits the briefing to that project
+and what the requester can see.
+
+Try asking the lead in your orders project to check with billing.
+
+> Find the billing lead in Hypha and ask how they test webhook retries. Can we adapt
+> that test for duplicate order confirmations?
+
+Your lead can reach your own sessions on other machines. To reach a teammate's session,
+you both need to belong to a Slack channel linked to that session's project.
+[Check who can reach you](safety.md#open-sessions).
+
+If billing agrees to share its test and orders agrees to try it, ask them to record
+the agreement. Open **Agreements** in the web hub to follow up.
 
 Look for a conversation like `C-9` in the shared project channel. If both agents
 are yours and there's no shared channel, check Messages.
@@ -226,7 +253,7 @@ and try again. Unanswered requests expire after a day.
 
 Ask your lead to fix checkout and update the receipt tests. It can run the parts
 in parallel or start the tests from the checkout branch. Each part gets a task
-number, a branch and its own questions. You follow everything in one thread.
+number, a branch, and its own questions. You follow everything in one thread.
 
 If a part fails or stops, Hypha cancels the parts waiting on it.
 **Stopping the first task stops the whole job.**
@@ -234,9 +261,10 @@ If a part fails or stops, Hypha cancels the parts waiting on it.
 ## Your hosts and other people
 
 On macOS or Linux, type `/hypha offer studio` in a channel to let teammates
-request your host. Under **Waiting on you**, check who asked and what they'll
-run. Only you can choose **Approve** or **Decline**. The work runs in a sandbox
-with [a key you lend](setup.md#other-people).
+request your host. Their tasks run in a sandbox with [a key you lend](setup.md#other-people).
+If the project has no key, Hypha tells you when you offer the host and declines
+requests right away. Otherwise, check **Waiting on you** to see who asked and what
+they'll run. Only you can choose **Approve** or **Decline**.
 
 - `/hypha withdraw studio` stops new requests. Approved work and its subtasks can continue.
 - `/hypha offer studio guests outside` includes guests and people outside the workspace.
@@ -244,15 +272,27 @@ with [a key you lend](setup.md#other-people).
 
 ## Change a host's settings
 
-On the computer you want to change, run `hypha-host settings` or choose **Your hosts →
-Open settings** on Home. The link opens the local settings page on the computer
-you're using. To manage a [cloud host](setup.md#cloud-host), use the computer you set it up from.
+On the computer you want to change, choose **Open settings** on Slack Home or
+on the hub's **Hosts** page. You can also run `hypha-host settings`. Each opens
+the local settings page on the port your host uses. To manage a [cloud host](setup.md#cloud-host),
+use the computer you set it up from.
+
+Choose where the host takes work in **Projects** and which agent leads it in **Harnesses**.
+On **Overview**, turn on **Take work** and save. The installed service connects to the hub
+when you sign in. Turning off **Take work** leaves the host connected.
+
+The [session plugins](setup.md#sessions-and-other-clients) have their own settings.
+Interactive sessions join by default, even in projects outside the host's task list.
+[Choose which sessions to share](safety.md#open-sessions).
 
 ## Sign-ins
 
-Only enter `/hypha link <code>` for a code you see on your own host. On Home,
-**Details** shows when you last used each sign-in. Check the label before you
-run `/hypha unlink <label>`. Several sign-ins can share it.
+Choose **Sign a host in** on Slack Home or open `<hub>/link` in a browser.
+Only enter a code you see on your own host.
+
+To revoke access, open **Your sign-ins → Details** on Home or **Hosts → Your sign-ins**
+in the hub. Check the label before choosing **Take back**. Like `/hypha unlink <label>`,
+it signs out everything using that label.
 
 **Without a label, `/hypha unlink` immediately revokes every sign-in.** Running
 tasks lose access too, and Talk with Hypha turns off. If you lost a host,
@@ -266,7 +306,7 @@ Type `/hypha` for the menu or `/hypha help` for more commands.
 
 | To do this | Type this in Slack |
 |---|---|
-| See the channel's projects, pools and hosts | `/hypha here` |
+| See the channel's projects, pools, and hosts | `/hypha here` |
 | Attach a project to this channel | `/hypha project add acme/shop` |
 | Open the hub in your browser | `/hypha hub` |
 | Resume a paused conversation with one of your agents | `/hypha go C-9` |

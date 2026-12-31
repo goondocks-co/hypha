@@ -43,11 +43,14 @@ one for majors, and one a month for the GitHub Actions the checks use.
 
 ## Documentation
 
-Edit the Markdown in `docs/`. The [setup](docs/setup.md), [Slack](docs/using.md),
+Edit the Markdown in `docs/`. The [setup](docs/setup.md), [Slack and the hub](docs/using.md),
 [safety](docs/safety.md), and [design](docs/design.md) guides also appear on hypha.build.
 Keep protocol details in the [implementation reference](docs/implementation.md) on GitHub.
 The site publishes the Markdown from `main` as soon as your guide changes merge.
-If a feature hasn't shipped yet, say so in the guide.
+Describe the workflow a reader can use. Include a version only when it changes what
+they need to install or do. Keep release announcements and timelines off the site.
+The release workflow publishes `docs/releases/<tag>.md` to GitHub Releases. Link
+there for release history.
 
 Use `sh site/build.sh` for the public build. Add `--preview` to include the implementation
 reference locally. Both builds check local links, heading anchors, and assets.

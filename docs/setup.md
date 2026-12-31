@@ -1,9 +1,9 @@
 # Set up Hypha
 
 1. [Connect Hypha to Slack](#1-connect-hypha-to-slack) once for your workspace.
-   Already have Hypha? Type `/hypha` in Slack and get the hub address from whoever set it up.
-2. [Choose where code runs](#2-choose-where-code-runs). Use a computer you control,
-   a cloud host in your Cloudflare account, or both. Then [try a task](#try-a-task).
+   Already have Hypha? Open Hypha's **Home** tab in Slack and ask whoever set it up for the hub address.
+2. Choose how to join. [Connect an open session](#sessions-and-other-clients), [add a bot](#grok-bot),
+   or [set up a local or cloud host](#2-choose-where-code-runs) and [try a task](#try-a-task).
 
 We recommend [Workers Paid](https://developers.cloudflare.com/workers/platform/pricing/)
 (from $5 a month). You need it for **Talk with Hypha** on the hub and for a cloud host.
@@ -12,9 +12,6 @@ Leave it on if you want work to start while you're away.
 
 With [Talk with Hypha](#talk-with-hypha) on, you can ask questions and set routines
 before you have a host. To have Hypha start coding for you, give a host the project.
-
-Already working in a [coding session](#sessions-and-other-clients)? Connect it directly.
-You can also [add a bot](#grok-bot) that runs on its provider's computers.
 
 We've used these steps on macOS, Linux, and Windows. We also walked through a clean install
 and removal on Ubuntu 26.04 with 0.23.1. "Not run" means we checked the code and documentation
@@ -62,7 +59,9 @@ needs its own hub.
 Use the same commands to create a hub or configure one you already run. You need Git,
 [Node.js](https://nodejs.org) 22.19 or newer with npm, and permission to deploy in your Cloudflare
 account. A new installation also needs permission to create a Worker and its storage. You can run
-the installer without a host, a fork or a Workers Builds connection.
+the installer without a host, a fork, or a Workers Builds connection.
+
+The tag below pins the installer. A new hub still gets the latest stable signed release.
 
     git clone --depth 1 --branch v0.36.4 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
@@ -85,6 +84,8 @@ control and pass its path to both commands.
 
     { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.36.4" }
 
+Run the following commands from `deploy/hub`.
+
     npm run plan -- hub.json
     npm run apply -- hub.json
     npm run plan -- hub.json
@@ -93,18 +94,18 @@ Check the first plan before applying. If you expected an existing hub and see **
 the account and name. The installer reads Cloudflare again at apply time. Avoid concurrent deployments.
 Expect **Unchanged** on the second plan. If the Worker has no update token yet, it reports notices only.
 
-- A new hub gets the latest stable signed release, its own OAuth storage, Durable Object storage
+- A new hub gets its own OAuth storage, Durable Object storage,
   and the daily schedule. Open the Worker's HTTPS address in Cloudflare and append `/setup`.
   Install the Slack app with the first manifest. Enter the four secrets in Cloudflare, then save
   the full manifest in Slack to enable Events. Check the signed challenge receipt, then
   [choose where code runs](#2-choose-where-code-runs).
-- On an existing hub, the installer manages `HYPHA_ACCOUNT_ID`, `HYPHA_WORKER_NAME` and
+- On an existing hub, the installer manages `HYPHA_ACCOUNT_ID`, `HYPHA_WORKER_NAME`, and
   `AUTO_UPDATE`. Settings changes redeploy the signed bundle for the installed release and
-  retain the serving storage, Slack configuration and other bindings. Leave the existing Slack app in place.
-- `minimumRelease` is optional. Use the example above to upgrade a hub from 0.16.0 or later. If the installed
+  retain the serving storage, Slack configuration, and other bindings. Leave the existing Slack app in place.
+- `minimumRelease` is optional. Use the value in `example.json` to upgrade a hub from 0.16.0 or later. If the installed
   version is lower, the installer requires a signed rollback review for that exact upgrade.
   It leaves newer versions in place. Omit this field for settings-only changes on existing hubs.
-  For older, unstamped or incompatible hubs, follow the manual update instructions below first.
+  For older, unstamped, or incompatible hubs, follow the manual update instructions below first.
 
 ### Install from a browser
 
@@ -125,6 +126,9 @@ Install the CLI on the computer you'll deploy from ([macOS or Linux](#on-macos-a
 hypha-host hub login
 hypha-host hub install
 ```
+
+Over SSH or without a local browser? Use `hypha-host hub login --device` in place of
+the login command and approve the code in a browser on another computer.
 
 Choose your Cloudflare account and review the changes before confirming. By default, the command
 creates a Worker named `hypha-hub`, its Durable Objects, and a KV namespace. It installs its own
@@ -200,7 +204,7 @@ warns you if that would upgrade the hub.
 | Setting | Default | What it changes |
 |---|---|---|
 | `CLOSE_AFTER_HOURS` | 24 | Hours an unclaimed task waits for approval or an agent. Choose 1 to 720. A claimed task waiting for an answer stays open. |
-| `RETAIN_DAYS` | 90 | Days to keep a finished task, events and inbox items after its last change. Choose 1 to 720. Usage stays at least 30 days. Slack has its own retention settings. |
+| `RETAIN_DAYS` | 90 | Days to keep a finished task, events, and inbox items after its last change. Choose 1 to 720. Usage stays at least 30 days. Slack has its own retention settings. |
 | `SLASH_COMMAND` | `/hypha` | The Slack command for this app. Each app needs a distinct command. |
 | `AGENT_MODEL` | DeepSeek V4.1 Flash | The model for [Talk with Hypha](using.md#talk-with-hypha). Set it to `off` to disable the feature for everyone. |
 
@@ -218,7 +222,7 @@ whether to turn it on.
 ### The hub's settings
 
 Until someone uses the hub from Slack, `<hub>/setup` walks whoever opens it through connecting Slack. From then on
-that address leads to **Settings**, the last page in the hub's menu. It shows the hub's updates, how it is set up and the
+that address leads to **Settings**, the last page in the hub's menu. It shows the hub's updates, how it is set up, and the
 Slack app manifest. The hub's operators see it, and so do admins and owners of the Slack workspace. Everyone else's
 menu leaves it out. It changes nothing and shows no secret. Can't sign in there?
 `hypha-host hub status` and `hypha-host hub set` work from the deployment computer.
@@ -274,7 +278,7 @@ Only name people you trust to revoke other members' sign-ins. You can leave the 
 with `automatic` set to `true`. In Cloudflare, create an account-owned API token with
 [Editor access scoped to this Worker](https://developers.cloudflare.com/workers/authorization/): open
 **Manage account → Settings → Access management → Account API tokens**, create a token, choose
-**Specified Workers**, pick this Worker and give it **Editor**. The token page in your own profile
+**Specified Workers**, pick this Worker, and give it **Editor**. The token page in your own profile
 cannot limit a token to one Worker. Check that only the intended Worker is selected. Anyone with this token can replace that Worker's
 code and thereby use its bindings. Keep it private.
 
@@ -290,9 +294,9 @@ Rerun plan to check for the binding. The setup page reports configuration, and t
 deployment tests the token's permissions. To pause updates, set `automatic` to `false` and apply.
 To remove deployment access, revoke the token in Cloudflare too.
 
-The hub checks the signed manifest, the exact installed version's rollback eligibility and the bundle
+The hub checks the signed manifest, the exact installed version's rollback eligibility, and the bundle
 checksum. It uploads an inactive Worker version, checks that it has every part the release names, that
-storage and bindings match and that the serving deployment has stayed the same, then switches traffic. It checks the running code and
+storage and bindings match, and that the serving deployment has stayed the same, then switches traffic. It checks the running code and
 a Durable Object after the switch. Check **Deployments** if the hub cannot confirm an update within
 30 minutes.
 
@@ -300,7 +304,7 @@ If the hub stops before requesting the switch, it tries again at the next daily 
 attempts per release. See **Settings** on the hub for the last completed step and where the attempt stopped.
 After a later attempt succeeds, the page keeps the time and details of the last stop until another
 stop replaces it. Slack reports the outcome without repeating that history. A refused or unconfirmed
-switch, a failed health check or a rollback pauses that release without another deployment attempt.
+switch, a failed health check, or a rollback pauses that release without another deployment attempt.
 A newer release gets its own three attempts.
 
 Cloudflare inherits settings and secrets from the newest upload. The hub can continue past its
@@ -314,12 +318,12 @@ upload. The hub verifies a fresh signed bundle before each new upload.
 If updates pause at **check latest version** because the newest upload differs from the serving
 version, review **Deployments** and redeploy a known good release with the intended settings and
 secrets. This restores a safe starting point for later releases. A rollback in Cloudflare restores
-the old code, settings and secrets together.
+the old code, settings, and secrets together.
 Stored data stays in place. Review storage compatibility first. Cloudflare refuses to go back to a version that
 lacks a part the hub has got since, from 0.24.1 on. The hub then runs as before, and a newer release is the way on.
 
 **Existing Workers Builds installations.** A connected installation repository, a production branch
-Deploy Hook stored as `DEPLOY_HOOK` and the exact HTTPS origin in `HYPHA_ORIGIN` still work together.
+Deploy Hook stored as `DEPLOY_HOOK`, and the exact HTTPS origin in `HYPHA_ORIGIN` still work together.
 Applying per-Worker settings disables this path, even if the new token is missing. Retire the old
 hook after switching. Restrict write access to any connected installation repository.
 
@@ -334,18 +338,19 @@ unless it's already running. The hub keeps its data and updates it when the work
 object starts. Hosts retry interrupted requests at the next poll or renewal.
 
 Hosts work with the previous hub release. Check the host page or `/hypha:status` for
-the running version and any compatibility warning. Release notes cover required upgrades.
+the running version and any compatibility warning. Check [GitHub Releases](https://github.com/goondocks-co/hypha/releases)
+for required upgrades.
 
 **If the new hub won't start**, run `hypha-host hub rollback` soon after deployment.
 It restores the version serving before the last deploy from this computer, including its
-settings, operator list and secrets. Stored data stays in place. Cloudflare can block a
+settings, operator list, and secrets. Stored data stays in place. Cloudflare can block a
 rollback if the new version added a required component.
 
 After a rollback, run `hypha-host hub update --force` before changing secrets with
 `hub secrets` or `hub set OPERATORS`. Cloudflare requires a fresh deployment first.
 
 **Removing the hub.** Take every host off first (see "Removing a host"). It cannot be undone: every task,
-event and sign-in the hub holds goes with it. A hub made from a configuration file is removed from the same
+event, and sign-in the hub holds goes with it. A hub made from a configuration file is removed from the same
 `deploy/hub` folder, with `CLOUDFLARE_ACCOUNT_ID` set as before. Always give your Worker's name: without one, Wrangler
 takes `hypha-hub` from the folder's own file.
 
@@ -363,7 +368,7 @@ The CLI deletes the bound KV namespace only if its name matches `<worker>-oauth-
 It lists any other namespace for you to review. Wrangler stays signed in for other
 projects unless you use `hypha-host hub remove --logout`.
 
-Finally, open [your Slack app](https://api.slack.com/apps), select **Basic Information**
+Finally, open [your Slack app](https://api.slack.com/apps), select **Basic Information**,
 and choose **Delete App** at the bottom.
 
 <a id="2-a-host-once-per-computer-that-takes-work"></a>
@@ -388,7 +393,7 @@ through starting the service. You can leave **Take work** off on that computer.
 1. Run `hypha-host settings`. Open **Cloud host → Set up a cloud host**.
    You'll need Node.js and npm. Follow the prompts to install Wrangler and
    sign in to Cloudflare.
-2. Choose the account, host name and size. Check the hourly estimate before
+2. Choose the account, host name, and size. Check the hourly estimate before
    you decide. [Cloudflare bills for container use](https://developers.cloudflare.com/containers/platform/pricing/).
 3. For Claude Code, run `claude setup-token` in a terminal and paste the token
    into the settings page to use your subscription. Or enter an API key.
@@ -442,8 +447,10 @@ or `~/.bashrc` and open a new terminal.
 hypha-host link HUB_URL
 ```
 
-Type the `/hypha link` command it prints into Slack. The code expires in ten minutes. If you
-miss it, run the command again. Wait for the terminal to confirm you're signed in.
+On Hypha's Home tab in Slack, choose **Sign a host in**, or open `<hub>/link` in
+a browser. Enter the code printed by your own host. Slack members can also paste
+the printed `/hypha link` command in Slack. Guests need the form. The code expires
+after ten minutes. Wait for the terminal to confirm your sign-in.
 
 **Start the service.** Run `hypha-host install` from your desktop on macOS or a login session
 with a working `systemctl --user status` on Linux. The service starts each time you sign in.
@@ -451,12 +458,14 @@ On Linux, `loginctl enable-linger` keeps it running after you sign out. Without 
 run `hypha-host run` in the foreground.
 
 **Choose your projects.** Run `hypha-host settings` to open the host's settings page in your browser.
-It is at `http://127.0.0.1:7878` unless you changed the port. Hypha's Home in Slack links to it too.
+The usual port is 7878. If another host on this computer uses it, the installer looks for a free port.
+**Open settings** on Slack Home or the hub's **Hosts** page uses your host's address.
 
-1. In **Projects**, add a checkout or its parent folder and click **Save changes**. Hypha looks
-   one level down. For `~/code/acme/shop`, add `~/code/acme` or the checkout itself.
-2. **Every project found** includes future checkouts. To limit the list, choose **Only the ones
-   I pick**, find the project by name, and click **Add**.
+1. In **Projects → Folders**, add a checkout or the folder where you keep your repositories,
+   such as `~/Repos`. Click **Save changes**. Hypha checks that folder and its immediate
+   subfolders for Git checkouts with an `origin` remote.
+2. **Every project found** includes new checkouts in those folders. To limit the list,
+   choose **Only the ones I pick**, find each project by name, and click **Add**.
 3. Choose a **Default harness** under **Harnesses**. Turn on **Take work** in **Overview** and save.
 4. Type `/hypha` in Slack. Find the host under **Your hosts** on Home, then
    [try a task](#try-a-task).
@@ -491,18 +500,19 @@ after installation if you want to try a beta.
     irm https://raw.githubusercontent.com/goondocks-co/hypha/main/install.ps1 | iex
 
 The installer downloads the newest release's file for this computer's processor, checks it against the
-release's checksums and writes one file, `%USERPROFILE%\.local\bin\hypha-host.exe` (`$env:HYPHA_BIN` names
+release's checksums, and writes one file, `%USERPROFILE%\.local\bin\hypha-host.exe` (`$env:HYPHA_BIN` names
 another folder). The Windows files are unsigned. If the installer reports that the folder is missing from
 PATH, add it to your user Path under **Edit environment variables for your account** and reopen PowerShell.
 
 1. Run `hypha-host --version` to check the installation. Make sure `claude` or `codex` also works in this window.
-2. Run `hypha-host link HUB_URL` with your workspace's HTTPS hub address in place of `HUB_URL`. Enter the
-   `/hypha link` command it prints in Slack. Wait for PowerShell to confirm your sign-in.
+2. Run `hypha-host link HUB_URL` with your workspace's HTTPS hub address in place of `HUB_URL`.
+   Enter the code under **Sign a host in** on Slack Home or at `<hub>/link`.
+   Wait for PowerShell to confirm your sign-in.
 3. Run `hypha-host install` in that same window. The scheduled task inherits its PATH. A program you install
    later whose installer adds its folder to Windows' own Path (`gh`, another harness) is found the next time
    the host starts, with nothing to run again.
 4. Open the settings URL printed by the host (normally `http://127.0.0.1:7878`). In **General**, turn on **Take work**. In **Projects**, add
-   your checkout folders, click **Save changes** and find your project. Then [try a first task](#try-a-task).
+   your checkout folders, click **Save changes**, and find your project. Then [try a first task](#try-a-task).
 
 What differs from the rest of this guide:
 
@@ -523,7 +533,7 @@ What differs from the rest of this guide:
 
 Updating and removing are as below. An update moves the old file aside as `hypha-host.exe.old`
 (`hypha-host.exe.2.old` when that one is still running, and so on), since Windows will not replace a program
-that is running. Each is removed once nothing runs from it: by the next update, the next start of the host or
+that is running. Each is removed once nothing runs from it: by the next update, the next start of the host, or
 the next session that starts. If the new file cannot be put in place, the old one is put back.
 
 ### Messages and browser access
@@ -585,11 +595,11 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude auth login
 mkdir -p ~/.codex-work && CODEX_HOME=~/.codex-work codex login
 ```
 
-The host checks `~/.claude`, `~/.codex` and adjacent folders like `~/.claude-work`.
-It also checks `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and any accounts listed in
+The host checks `~/.claude`, `~/.codex`, and adjacent folders like `~/.claude-work`.
+It also checks `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and any accounts listed in
 `~/.config/routr/config.json`. You don't need routr installed.
 
-At startup, every hour and when you save settings, the host runs `claude auth status`
+At startup, every hour, and when you save settings, the host runs `claude auth status`
 or `codex login status`. It keeps only the sign-in status.
 
 Open **Harnesses → Accounts**, select the accounts you want and save. Only the default
@@ -643,7 +653,7 @@ in place.
 The host or a session's first hook starts a background check once a day. A failed check
 or download can retry after an hour. There's no separate scheduled job.
 
-The updater downloads a release from GitHub, checks its checksum and runs it to verify
+The updater downloads a release from GitHub, checks its checksum, and runs it to verify
 its version before replacing the executable. Only one update runs at a time. It leaves
 a file you replaced or deleted during the download alone. It also skips custom builds
 with unreleased versions. For a source checkout, [update with Git](../CONTRIBUTING.md).
@@ -667,8 +677,8 @@ updates on, a newer release on your channel can replace that version within a da
 `hypha-host update` to check both, even with automatic updates off.
 
 The updater only handles an enabled, user-scope plugin in the default `~/.claude` folder
-from the official `goondocks-co/hypha` marketplace. GitHub names, HTTPS and SSH URLs work.
-For a fork, local marketplace or another `CLAUDE_CONFIG_DIR`, update it yourself.
+from the official `goondocks-co/hypha` marketplace. GitHub names, HTTPS URLs, and SSH URLs work.
+For a fork, a local marketplace, or another `CLAUDE_CONFIG_DIR`, update it yourself.
 
 Look for `Claude Code plugin:` alongside the program's update status. If it skipped an
 update, the line tells you what to do.
@@ -689,12 +699,12 @@ skill. To see the instructions, run `hypha-host session guide --harness claude` 
 
 Run `hypha-host uninstall` to stop the service and remove its startup file. This also
 stops background listeners. Open sessions with the plugin can reconnect on their next
-prompt. The CLI, account, settings and local work stay on disk.
+prompt. The CLI, account, settings, and local work stay on disk.
 
 To retire the host, finish or stop any open tasks first. After uninstalling the service,
 follow these steps.
 
-1. On Home, find the original sign-in label. Run `/hypha unlink <label>` in Slack.
+1. On Home, find the original sign-in under **Your sign-ins → Details** and choose **Take back**.
    [Always include the label](using.md#sign-ins). This signs out sessions sharing that account.
 2. Run `/hypha forget <name> <name>-lead` to release the names and remove channel offers
    and pool membership. Hypha refuses while the host has open tasks. If you just stopped
@@ -708,7 +718,7 @@ Give the new computer a different name or stop and unlink the old host first. Tw
 computers using the same name under your account look like one host to the hub.
 
 Install the CLI, run `hypha-host link <hub>`, then `hypha-host install`. Choose the project
-folders, enable **Take work** and add secrets again. Don't copy the old computer's folders.
+folders, enable **Take work**, and add secrets again. Don't copy the old computer's folders.
 
 If you reuse a name, its channel offers and pool membership carry over. Running
 `/hypha forget` first clears both and releases the name for another person.
@@ -800,13 +810,14 @@ from scratch.
 ### Other people
 
 Run `/hypha offer <host>` in the channel where teammates can request your host.
-Each request waits for your approval. Use `/hypha withdraw <host>` to stop offering it.
-If the host can't run teammates' work on a project here yet, the answer says so.
+Use `/hypha withdraw <host>` to stop offering it.
 
 Teammates' tasks run in the sandbox with a model key you lend to the project.
 Under **Sandbox → Secrets**, choose the project and click **Add secret** for each key.
-A blank project list shares it with every project. Until a project has a key,
-Hypha turns teammates' requests for it down and doesn't ask you to approve them.
+A blank project list shares it with every project.
+
+If the project has no key, Hypha warns you when you offer the host and declines requests
+without asking for approval. Once the host can take the work, you approve each request.
 
 | Harness | Name | Domain it is sent to |
 |---|---|---|
@@ -849,7 +860,7 @@ Hypha charges cache writes at 1.25 times the input price, assuming a five-minute
 Once a pool exists, only pool admins can change workspace prices.
 
 Use `/hypha pool list` to find pools and `/hypha pool <name>` to inspect one.
-Use `host remove`, `member remove` or `admin remove` to remove access.
+Use `host remove`, `member remove`, or `admin remove` to remove access.
 
 **Budgets can overshoot.** The hub refuses new work at the limit. Hosts report changes
 up to once a minute and after each turn. When a report puts the pool or a member over
@@ -860,7 +871,7 @@ delay that stop. A host has no separate spending cap.
 
 ## Sessions and other clients
 
-Connect an MCP client to `<hub>/mcp` to exchange messages, hand off work and get the result.
+Connect an MCP client to `<hub>/mcp` to exchange messages, hand off work, and get the result.
 You can sign in through a browser with Slack or enter a code in Slack.
 
 **Start by typing `/hypha` in Slack.** Otherwise the browser may say "Hypha is not in that
@@ -891,7 +902,7 @@ Already linked this host? Skip `/hypha:link`. Your sessions use the same sign-in
 the host.
 
 **By default, people can reach you in every project, including future clones.** Teammates
-can see a session, write to it or offer work if the project is attached to a Slack channel
+can see a session, write to it, or offer work if the project is attached to a Slack channel
 you share. Your own agents can see all your participating sessions.
 
 Claude Code and Codex share these choices across worktrees on this computer.
@@ -907,7 +918,7 @@ Claude Code and Codex share these choices across worktrees on this computer.
 In a terminal, use `hypha-host session join --every off` to change the default. Start a
 new session after changing settings.
 
-**Unattended runs** need a project choice for `codex exec`, Claude Code `-p` and SDK
+**Unattended runs** need a project choice for `codex exec`, Claude Code `-p`, and SDK
 calls. For Claude Code, `HYPHA_MODE` can also set the mode for a single run. In Codex,
 it can only restrict the project's choice. By default a worker launched by a participating
 session is listed without delivery.
@@ -988,7 +999,7 @@ Waking the idle thread can consume model usage. Without the local Unix socket, i
 Windows, messages arrive on the next prompt.
 
 **Approvals.** Stay nearby. A woken session can ask you before accepting work. Codex may also ask for
-approval at the terminal for each Hypha tool call, including claiming, posting and completing a task.
+approval at the terminal for each Hypha tool call, including claiming, posting, and completing a task.
 
 **Closing a session.** Hypha marks it away when Codex sends SessionEnd. By default the shared server
 keeps an inactive thread loaded for 60 seconds after its last client disconnects. During that time a
@@ -1011,7 +1022,7 @@ shell:
 If the version changed, review and trust the hooks again with `/hooks`. Restart open
 sessions. Codex disables the hooks until you approve the updated plugin.
 
-The host and hub don't update this plugin. Check the release notes for plugin changes.
+The host and hub don't update this plugin. Check [GitHub Releases](https://github.com/goondocks-co/hypha/releases) for plugin changes.
 If your CLI is older than the plugin, run `hypha-host update`.
 
 **MCP only.** For manual participation, run just the `codex mcp add` command, then use the
@@ -1097,7 +1108,7 @@ You can now write `@Hypha shop-keeper: …` in Slack, or let a session hand the 
 
 **If the bot doesn't respond**, look at **Your bots** on Home.
 
-- For a timeout, server error or 429, Hypha retries once a minute for up to two hours
+- For a timeout, server error, or 429, Hypha retries once a minute for up to two hours
   while unread work waits. A refusal stops retries.
 - If the webhook succeeds but the bot doesn't check in within five minutes, Hypha calls
   again, up to three attempts total. Home shows when the bot never arrived.
@@ -1113,7 +1124,7 @@ You can give the address and key in a terminal instead, on a host signed in to H
 
 ### Meta Muse
 
-Muse has no address that Hypha could call. It looks in by itself, every 15, 30 or 60 minutes. **Each look
+Muse has no address that Hypha could call. It looks in by itself, every 15, 30, or 60 minutes. **Each look
 counts as a run**, even when nothing waits.
 
 Press **Add a bot** on Home and choose **Meta Muse**. Paste the message into a new chat with Muse. It adds
@@ -1123,7 +1134,7 @@ wait for you. The test is answered at its next look.
 
 Muse checks what it reads for orders that don't come from you, and sometimes ends a run because of what waits in
 Hypha. Nothing is lost: whatever it left waits for its next look. If Home still says after several looks that Muse
-hasn't taken its work, open that run in Muse to see why. For work that can't wait, use a session, one of your hosts
+hasn't taken its work, open that run in Muse to see why. For work that can't wait, use a session, one of your hosts,
 or a Grok Bot.
 
 ## Removing Hypha from a computer
@@ -1144,29 +1155,29 @@ Remove the parts you installed in this order so a running process can't put them
    removal in settings. Codex can leave `~/.codex/plugins/cache/hypha` and hook trust
    entries beginning with `[hooks.state."hypha@hypha:` in `~/.codex/config.toml`.
    You can remove the caches and Codex trust entries.
-2. **Run `hypha-host uninstall`.** This stops the host, background listeners and any
+2. **Run `hypha-host uninstall`.** This stops the host, background listeners, and any
    running updater. It tells the hub the sessions have left and removes the launchd
-   file, systemd service or Windows scheduled task.
+   file, systemd service, or Windows scheduled task.
 3. **Remove the program** at `~/.local/bin/hypha-host` or
    `%USERPROFILE%\.local\bin\hypha-host.exe`. Leave the directory for other programs.
    You can remove `hypha-host.exe*.old` and interrupted downloads named
    `.hypha-host.<number>.new` (`.new.exe` on Windows).
 4. **Remove the data folders** once you've saved anything you need.
-   `~/.config/hypha` contains settings, sign-ins, secrets and project choices.
-   `~/.local/state/hypha` contains logs, task folders, session records and update state.
-   On Windows, start in `%USERPROFILE%`. Check `HYPHA_HOME`, `HYPHA_STATE` and
+   `~/.config/hypha` contains settings, sign-ins, secrets, and project choices.
+   `~/.local/state/hypha` contains logs, task folders, session records, and update state.
+   On Windows, start in `%USERPROFILE%`. Check `HYPHA_HOME`, `HYPHA_STATE`, and
    `HYPHA_BIN` if you changed the defaults.
 
-**In Slack**, revoke the host's sign-in with `/hypha unlink <label>`. Use
-`/hypha forget <name>` to release each name. Tasks, Slack threads, remote branches and
+**In Slack**, [revoke the host's sign-in](using.md#sign-ins). Use
+`/hypha forget <name>` to release each name. Tasks, Slack threads, remote branches, and
 your coding tool's session history remain.
 
 If you changed `loginctl enable-linger` or Ubuntu's AppArmor settings for the host,
 review those changes separately.
 
-## Reference: settings, files and variables
+## Reference: settings, files, and variables
 
-Open the [host page](http://127.0.0.1:7878) to see active work and problems. You can
+Run `hypha-host settings` to see active work and problems. You can
 change **Take work** on either **Overview** or **General**.
 
 **Secrets change immediately.** For other edits, **Discard** resets all five pages.
@@ -1257,7 +1268,7 @@ Restart with `hypha-host install` after editing.
 | `HYPHA_BIN` | the install script | `~/.local/bin`: where the `hypha-host` command is written |
 | `HYPHA_VERSION` | the install script | The newest release: a version to install instead, such as `0.2.0-beta.1` |
 | `HYPHA_AGENT` | sessions | The session name. Left unset, the hub names a session after the project and your user name (`api-jules`, then `api-jules-2`). Workers get `<name>-w-<id>` |
-| `HYPHA_MODE` | sessions | `reachable`, `listed` or `off` for one session, over the project choice. In Codex it only limits that choice |
+| `HYPHA_MODE` | sessions | `reachable`, `listed`, or `off` for one session, over the project choice. In Codex it only limits that choice |
 | `HYPHA_WAKE_MIN`, `HYPHA_KEEP_MIN`, `HYPHA_KEEP_S` | sessions | no limit, 120, 30: see "Claude Code" and "Codex" |
 
 Sessions use the hub you linked with `hypha-host link`. Updates come from this
@@ -1265,9 +1276,9 @@ repository's GitHub releases. Environment variables can't change either source.
 
 **Where to find local files**
 
-- `~/.config/hypha/` contains `host.json`, `token`, `url`, `secrets/` and `projects`.
+- `~/.config/hypha/` contains `host.json`, `token`, `url`, `secrets/`, and `projects`.
   The last file holds each project's session settings.
-- `~/.local/state/hypha/` contains `host.log`, open session records in `sessions/` and
+- `~/.local/state/hypha/` contains `host.log`, open session records in `sessions/`, and
   updater files (`update.stamp`, `update.json`, `update.lock`).
 - Under `tasks/`, look for the work folder and `T-n.json` while a task is running.
   The host keeps the lead's output in `T-n.lead.jsonl` for a month after the last write.
@@ -1277,7 +1288,7 @@ repository's GitHub releases. Environment variables can't change either source.
 ## When something is not right
 
 Check the hub with `curl <hub>/health`. A healthy hub returns `{"ok":true}`. For a
-host, open **Overview** at `http://127.0.0.1:7878` and check
+host, run `hypha-host settings`, open **Overview**, and check
 `~/.local/state/hypha/host.log`.
 
 ### My host is missing or isn't taking work
@@ -1298,7 +1309,7 @@ On the host page, turn on **General → Take work** and save. Then check **Overv
 - **Can't sandbox tasks.** Check [the OS requirements](#on-macos-and-linux). Only
   your own unsandboxed tasks can run until you fix this. A pool host can't run any.
   Windows only supports your own unsandboxed work.
-- **No settings page.** If the log says port 7878 is busy, set `port` in `host.json`.
+- **No settings page.** Check the address printed by `hypha-host install`. If the log says the port is busy, set `port` in `host.json`.
 - **Can't reach the hub or sign in.** Check the hub address and
   [link the host again](#my-host-cant-sign-in).
 
@@ -1349,13 +1360,13 @@ Read the error in the thread. For the agent's output, open
 - **"Runs other people's work only on a key."** [Lend a model key](#other-people)
   for the project and coding tool.
 - **"Cannot sandbox" or "needs the openssl command."** Install the dependency the
-  message names. Check OpenSSL, bubblewrap on Linux and Apple's command line tools on macOS.
+  message names. Check OpenSSL, bubblewrap on Linux, and Apple's command line tools on macOS.
 - **"Harnesses cannot start in the sandbox."** The host runs the tool's version command
   inside the sandbox before assigning work. It repeats this when the tool or readable
   paths change. Check the error for the missing program.
 - If the tool or its Node runtime lives outside the sandbox's readable paths, add
   just its folder under **Sandbox → Filesystem access → Read only**. Check version
-  manager paths and Linux installs under `/snap`, `/home/linuxbrew` or `/nix`.
+  manager paths and Linux installs under `/snap`, `/home/linuxbrew`, or `/nix`.
 - **"Tasks have wider filesystem access."** On macOS, the host couldn't find Claude
   Code's test session. Sandboxed tasks using that account can now change its settings
   and hooks, which may run later outside the sandbox. Check the account on **Overview**.
@@ -1371,7 +1382,7 @@ Read the error in the thread. For the agent's output, open
 
 In Claude Code, type `/hypha:status`. In Codex, ask **Use the Hypha skill to show this
 session's status.** Check the CLI version, hub URL, sign-in, MCP connection, project,
-mode and idle delivery. Follow the instructions beside any failed check.
+mode, and idle delivery. Follow the instructions beside any failed check.
 
 If everything looks right, start a new session and send a prompt. The hub lists a session
 for two minutes after its last contact. An idle session stays listed
@@ -1398,7 +1409,7 @@ sign in again through their settings after 30 days of inactivity.
 ### Slack isn't responding
 
 - **No response to `/hypha`.** Check the five URLs in the app manifest, the hub's
-  health and `SLACK_SIGNING_SECRET`. For a CLI install, run `hypha-host hub log` on
+  health, and `SLACK_SIGNING_SECRET`. For a CLI install, run `hypha-host hub log` on
   the deployment computer to watch incoming requests.
 - **Commands work but mentions don't.** Type `/invite @Hypha` in the channel. Verify
   Event Subscriptions in [step 4 of Slack setup](#connect-the-slack-app).
