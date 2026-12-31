@@ -56,7 +56,8 @@ export interface Want {
 }
 
 interface CommandResult {
-  exitCode: number;
+  /** Null when the command was ended before it finished. */
+  exitCode: number | null;
   stdout: Buffer;
   stderr: Buffer;
 }
@@ -74,7 +75,11 @@ export function stepFailure(
   invoke: (command: string[]) => CommandResult,
 ): string | null {
   if (result.exitCode === 0 || step.ok || step.absent?.matches(invoke(step.absent.run))) return null;
-  return result.stderr.toString().trim() || result.stdout.toString().trim() || `exit ${result.exitCode}`;
+  return (
+    result.stderr.toString().trim() ||
+    result.stdout.toString().trim() ||
+    (result.exitCode === null ? "ended before it finished" : `exit ${result.exitCode}`)
+  );
 }
 
 export interface Unit {
@@ -280,7 +285,7 @@ WantedBy=default.target
     // Task Scheduler says in the reader's own language that a task is not there, so only the failure is read.
     const absent = {
       run: ["schtasks", "/Query", "/TN", LABEL],
-      matches: (r: CommandResult) => r.exitCode !== 0,
+      matches: (r: CommandResult) => r.exitCode !== null && r.exitCode !== 0,
     };
     return {
       path,
