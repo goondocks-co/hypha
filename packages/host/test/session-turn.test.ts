@@ -295,3 +295,68 @@ it.skipIf(process.platform === "win32")(
   },
   50000,
 );
+it.skipIf(process.platform === "win32")("answers only the Codex approval still open at the terminal", async () => {
+  const temp = mkdtempSync("/tmp/hypha-ask-");
+  const dir = join(temp, "app-server-control");
+  mkdirSync(dir);
+  const replies: unknown[] = [];
+  let resolve = () => {};
+  const server = Bun.serve({
+    unix: join(dir, "app-server-control.sock"),
+    fetch(req, s) {
+      s.upgrade(req);
+    },
+    websocket: {
+      message(ws, raw) {
+        const { id, method, result } = JSON.parse(String(raw));
+        const send = (msg: unknown) => ws.send(JSON.stringify(msg));
+        const thread = { id: session, cwd: m.app, status: { type: "active" } };
+        if (!method) replies.push({ id, result });
+        else if (method === "initialize") send({ id, result: {} });
+        else if (method === "thread/read") send({ id, result: { thread } });
+        else if (method === "thread/turns/list") send({ id, result: { data: [{ id: "turn", status: "inProgress" }] } });
+        else if (method === "thread/resume") {
+          send({ id, result: { thread } });
+          resolve = () => {
+            send({ method: "serverRequest/resolved", params: { threadId: session, requestId: 1 } });
+          };
+          for (const n of [0, 1, 2])
+            send({
+              method: "item/commandExecution/requestApproval",
+              id: n,
+              params: {
+                threadId: session,
+                turnId: "turn",
+                itemId: "item" + n,
+                startedAtMs: Date.now() - 21000,
+                cwd: m.app,
+                command: "echo " + n,
+                kind: n === 2 ? "writeStdin" : "command",
+              },
+            });
+        }
+      },
+    },
+  });
+  const env = { CODEX_HOME: temp };
+  try {
+    inbox.bell = true;
+    inbox.reply = (fields) => {
+      if (JSON.parse(fields.question!).input.command === "echo 1") {
+        resolve();
+        return "wait again";
+      }
+      return "allow";
+    };
+    await m.run(shell, codex.hooks.SessionStart[0]!.hooks[0]!.command, {}, env);
+    await m.run(shell, codex.hooks.UserPromptSubmit[0]!.hooks[0]!.command, { turn_id: "turn" }, env);
+    await m.until(() => inbox.permissions.filter((p) => p.end).length >= 2 && replies.length > 0, 8000);
+    expect(replies).toEqual([{ id: 0, result: { decision: "accept" } }]);
+    expect(inbox.permissions.flatMap((p) => (p.end ? [p.end] : [])).sort()).toEqual(["allow", "computer"]);
+    expect(inbox.permissions.filter((p) => !p.end)).toHaveLength(2);
+  } finally {
+    await m.run(shell, codex.hooks.SessionEnd[0]!.hooks[0]!.command, {}, env);
+    server.stop(true);
+    rmSync(temp, { recursive: true, force: true });
+  }
+});

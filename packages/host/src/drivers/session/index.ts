@@ -81,6 +81,15 @@ export interface SessionDriver {
    * runs this (place.ts, `trusted`, says what then counts). `ms`: how long it may take.
    */
   shared?(ms: number): Promise<boolean | "unknown">;
+  /** While this turn is active, pass on each question until the harness closes it. */
+  listen?(
+    input: Input,
+    turn: string,
+    env: NodeJS.ProcessEnv,
+    current: () => boolean,
+    stop: AbortSignal,
+    offer: (request: Permission, pending: AbortSignal) => Promise<void>,
+  ): Promise<void>;
   /** The session as a command outside the hooks can identify it. */
   current(env: NodeJS.ProcessEnv): Pick<Input, "session" | "headless">;
   /** A waiter either shows the words itself or asks for a prompt that will show them. */

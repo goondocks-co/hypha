@@ -609,7 +609,18 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
     if (!entry || entry.off || !at) break;
     const typed = !tool && input.typed && { typed: "1" };
     if (entry.mode !== "reachable") {
-      // It is given nothing that arrives. That its person wrote to it ends what it waited for all the same.
+      // A listed session takes no deliveries but can have questions of its own.
+      if (
+        d.listen &&
+        input.turn &&
+        !during &&
+        entry.kind === "session" &&
+        d.wakes(io.env) &&
+        load().askInSlack === true
+      ) {
+        place.active(k, input.turn);
+        startWaiter(d, input, io, k);
+      }
       if (typed) await ask(at, d.name, "inbox", { agent: entry.agent, session: k, wait: "0", ...typed }, 4000);
       break;
     }
@@ -758,7 +769,9 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
   /** The session as it is listed now, while it may still be waited for: it can be named anew when it resumes. */
   const now = () => {
     const { entry, at, holds } = listed(d, input, io);
-    return holds && entry && !entry.off && at && entry.mode === "reachable" ? { agent: entry.agent, at } : null;
+    if (!holds || !entry || entry.off || !at) return null;
+    if (entry.mode !== "reachable" && !(d.listen && entry.kind === "session" && place.active(k))) return null;
+    return { agent: entry.agent, as: entry.as, at, mode: entry.mode };
   };
   if (!now()) return 0;
   // One waiter for a session: this one, from now. An earlier one sees that and ends without showing anything.
@@ -775,17 +788,45 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
   let asked = "",
     stop = new AbortController();
   const current = () => mine.mine() && there() && now()?.agent === asked;
-  // A call that waits is given up the moment it is no longer this waiter's to make.
-  // A long inbox read must never hold up news or wait for it. In Claude Code
-  // leave only a shell flag. In Codex the server can verify the exact turn.
+  // A turn can start and end while the inbox call still waits. Check for
+  // questions and news independently of that call and each other.
+  let listening: { turn: string; stop: AbortController; current: () => boolean } | undefined;
+  function listen(turn: string) {
+    if (!d.listen) return;
+    if (listening && (turn !== listening.turn || !listening.current())) {
+      listening.stop.abort();
+      listening = undefined;
+    }
+    if (!turn || listening || load().askInSlack !== true) return;
+    const owner = now();
+    if (!owner) return;
+    const sameTurn = () => {
+      const here = now();
+      return (
+        here?.as === owner.as &&
+        here.agent === owner.agent &&
+        mine.mine() &&
+        there() &&
+        place.active(k) === turn &&
+        load().askInSlack === true
+      );
+    };
+    const controller = new AbortController();
+    listening = { turn, stop: controller, current: sameTurn };
+    void d
+      .listen(input, turn, io.env, sameTurn, controller.signal, (q, signal) =>
+        permission(d, input, io, q, { signal, current: sameTurn }),
+      )
+      .catch(() => {});
+  }
   let next = 0;
   const check = async () => {
     if (!current()) return stop.abort();
-    if (Date.now() < next || Date.now() >= end) return;
     const active = place.active(k);
-    if (!active) return;
+    listen(active);
+    if (!active || Date.now() < next || Date.now() >= end) return;
     const { entry, at } = listed(d, input, io);
-    if (!entry || entry.off || !at || entry.kind !== "session" || !due(entry)) return;
+    if (!entry || entry.off || !at || entry.mode !== "reachable" || entry.kind !== "session" || !due(entry)) return;
     const log = place.delivery(k, at, entry.agent);
     const running = () =>
       current() && Date.now() < end && place.active(k) === active && Date.now() - log.last() >= 20_000;
@@ -809,6 +850,12 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
     for (let s = now(); s && Date.now() < end && mine.mine() && there(); s = now()) {
       asked = s.agent;
       stop = new AbortController();
+      if (s.mode === "listed") {
+        if (!io.env.HYPHA_WAKE_MIN) end = Infinity;
+        if (load().askInSlack !== true) break;
+        await Bun.sleep(2000);
+        continue;
+      }
       // One for each name and sign-in, which can both change while this waits.
       if (of !== (of = JSON.stringify([s.at.hub, s.at.token, asked]))) {
         line?.close();
@@ -835,6 +882,7 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
     return 0;
   } finally {
     clearInterval(look);
+    listening?.stop.abort();
     line?.close();
     mine.leave();
   }
