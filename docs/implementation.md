@@ -1116,7 +1116,7 @@ Sessions run for days, through many updates. Nobody starts one again for that, s
 | What hooks and commands do | They only call `hypha-host`, which updates itself | At once | At once |
 | The lines each session is given | The record keeps a mark of them, and the prompt hook gives them again when they changed | Next prompt | Next prompt |
 | Hypha's guidance | The same mark; the session is told to read it again | Next prompt | Next prompt |
-| The hub's tools | The hub says once that the list changed, with the answer to a call | Reads the list again by itself | Ignores it, and its server's reload call does nothing when the settings are the same. `hypha-host session tool` calls any tool |
+| The hub's tools | The hub says once that the list changed, with the answer to a call | Reads the list again by itself. A new tool is there; of a tool it had, the model still sees the old description, but a call with a new option works | Ignores it, and its server's reload call does nothing when the settings are the same. `hypha-host session tool` calls any tool |
 | What waits for messages while idle | The process goes on as the new program | Goes on | Goes on |
 | The plugin's own files: which hooks there are, their time limits, commands | The harness's own reload, which only its person can ask for | `/reload-plugins`. Hooks in settings files are read again at once, a plugin's are not | A new thread, and trust for a changed hook |
 
@@ -1126,6 +1126,7 @@ when nothing else will do.
 **Tools.** The hub keeps no connection to say on that its list changed, and doesn't know which list a session has. An
 isolate says it once to each session it hears from. An updated hub runs in new isolates, so every session hears it with
 its next call. Now and then one hears it for nothing, which costs one more read of the list.
+A new option of a tool must also be named in the guidance, which is the only place where an open session learns of it.
 
 **Waiting.** The hook that waits runs for as long as its session. When the program's file is replaced it puts the new
 program in its own place, in the same process (`execve`), since the harness wakes a session only for the hook that it
