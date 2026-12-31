@@ -193,7 +193,7 @@ function cloudShow() {
     add("head", [m, s, cloudSeen?.parts, cloudSeen?.wrongs, cloudSeen?.trouble], () => cloudHead(m));
     if (s) {
       add("projects", [s.projects, s.preparing], () => cloudProjects(s));
-      add("signins", [m.claudeEnds, s.signIns, cloudPanel], () => cloudSignIns(m, s));
+      add("signins", [m.claudeEnds, s.signIns, s.lead, cloudPanel], () => cloudSignIns(m, s));
       if (job?.link && job.what === "signin") add("openai", [job.link, job.code, job.stopping], () => cloudWaits(job));
       else if (["claude", "codex", "github"].includes(cloudPanel))
         cloudNeeds(add, "signin", cloudPanel, () => cloudChange(cloudPanel, s.signIns[cloudPanel]));

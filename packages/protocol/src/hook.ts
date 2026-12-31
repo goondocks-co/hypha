@@ -52,6 +52,8 @@ export const HOOK = {
   wake: { method: "POST", path: "/hook/wake", fields: ["agent", "url", "key"] },
   /** The day (2027-01-27) a sign-in on this machine ends. The hub tells its person, once for each `left`: the days until then. */
   ends: { method: "POST", path: "/hook/ends", fields: ["agent", "day", "left"] },
+  /** The provider ended the sign-in of a harness (`of`) on this machine. A hub that does not know this tells of no other. */
+  ended: { method: "POST", path: "/hook/ended", fields: ["agent", "day", "of"] },
 } as const satisfies Record<string, { method: "GET" | "POST"; path: string; fields: readonly string[] }>;
 
 export type HookRoute = keyof typeof HOOK;

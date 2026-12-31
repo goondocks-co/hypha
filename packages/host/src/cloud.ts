@@ -406,13 +406,14 @@ export async function changeSignIns(w: World, signIns: SignIns): Promise<void> {
     const { claude, codex } = signIns;
     if (claude || codex) {
       const { on, signIns: its } = await stateOf(w, r);
-      // It is told as it starts which of the two it has, and what runs there would be left with neither.
-      const other = (now: string | null | undefined, next: string | undefined, subscription: boolean) =>
-        next && (now === "key" || now === "subscription") && (now === "subscription") !== subscription;
-      if (
-        on &&
-        (other(its.claude, claude, !!claude?.startsWith("sk-ant-oat")) || other(its.codex, codex, codex === CHATGPT))
-      )
+      // It is told as it starts what it has of each. Where that becomes another, what runs on the one before would be left
+      // with neither, and what could not run at all has to be told now.
+      const given = [
+        claude && { was: its.claude, is: claude.startsWith("sk-ant-oat") ? "subscription" : "key" },
+        codex && { was: its.codex, is: codex === CHATGPT ? "subscription" : "key" },
+      ].filter((s) => !!s);
+      const other = given.filter((s) => s.was !== s.is);
+      if (on && other.some((s) => s.was && s.was !== "ended"))
         throw new Stopped(
           "It is on, and its work runs on the sign-in it has. Change between a subscription and an API key while it is off. Nothing was done.",
         );
@@ -422,8 +423,8 @@ export async function changeSignIns(w: World, signIns: SignIns): Promise<void> {
         r = await deploy(w, r);
       }
       r = await give(w, r, signIns);
-      // Codex is not there yet, or its host does not know it may use it.
-      if (codex && !its.codex) await startPreparing(w, r);
+      // Once its tasks have ended. That also brings a program that is not there yet.
+      if (on ? other.length : codex && !its.codex) await startPreparing(w, r);
       return;
     }
     await give(w, r, signIns);

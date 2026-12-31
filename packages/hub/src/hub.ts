@@ -588,13 +588,18 @@ export class Hub extends DurableObject<Env> {
       at = Date.parse(day);
     if (who.taskId || people.agent(this.c, name)?.owner !== who.person)
       return { ok: false as const, error: "not_yours" as const, message: `\`${name}\` is not a host of yours.` };
-    if (!/^\d{4}-\d\d-\d\d$/.test(day) || !Number.isFinite(at) || !Number.isInteger(left))
+    if (
+      !/^\d{4}-\d\d-\d\d$/.test(day) ||
+      !Number.isFinite(at) ||
+      !Number.isInteger(left) ||
+      (of !== "claude" && of !== "codex")
+    )
       return {
         ok: false as const,
         error: "invalid" as const,
-        message: "Give the day, as 2027-01-27, and the days left.",
+        message: "Give the day, as 2027-01-27, and the days left, or of which harness it ended.",
       };
-    await slack.signInEnds(this.c, this.send, who.person, name, day, left, of === "codex" ? "codex" : "claude");
+    await slack.signInEnds(this.c, this.send, who.person, name, day, left, of);
     return this.finish({ ok: true as const });
   }
 

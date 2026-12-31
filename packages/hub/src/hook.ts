@@ -199,8 +199,9 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
     const r = await hub.setWake(m[2]!, agent, f("url") ?? null, f("key") ?? null);
     return r.ok ? text(r.woken ? "on" : "off") : refused(r);
   }
-  if (route === "ends") {
-    const r = await hub.signInEnds(m[2]!, agent, f("day") ?? "", Number(f("left")), f("of") ?? "claude");
+  if (route === "ends" || route === "ended") {
+    const [left, of] = route === "ends" ? [Number(f("left")), "claude"] : [0, f("of") ?? ""];
+    const r = await hub.signInEnds(m[2]!, agent, f("day") ?? "", left, of);
     return r.ok ? text("told") : refused(r);
   }
   if (route === "renew") {

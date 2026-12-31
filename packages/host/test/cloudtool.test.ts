@@ -51,6 +51,8 @@ it("sets a machine up, keeps no sign-in on this computer, changes one, and takes
     expect(await run("signin codex", OPENAI)).toBe(0);
     expect([is.secrets.OPENAI_API_KEY, is.chatgpt]).toEqual([OPENAI, null]);
     is.on = true;
+    // On, it goes on with the kind it has.
+    expect([await run("signin codex", "chatgpt"), is.chatgpt]).toEqual([1, null]);
 
     // No sign-in is said, given on a command line, or kept here.
     const seen = [...said, ...is.commands, readFileSync(w.recordFile, "utf8")].join("\n");

@@ -581,7 +581,7 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
   }
   private async tellEnded(gpt: ChatGPT): Promise<boolean> {
     const day = new Date(gpt.ended!).toISOString().slice(0, 10);
-    const r = await this.hook("ends", { day, left: "0", of: "codex" }).catch(() => null);
+    const r = await this.hook("ended", { day, of: "codex" }).catch(() => null);
     if (r?.ok) await this.keep("chatgpt", { ...gpt, told: true });
     return !!r?.ok;
   }
