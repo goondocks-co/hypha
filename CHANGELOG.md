@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+## v0.36.0 — 2026-12-30
+
+[Full notes](docs/releases/v0.36.0.md)
+
+- The hub sleeps when there is nothing to do. Before, one connected host kept it awake day and night, which Cloudflare bills for on the paid plan and nearly used up the free plan's day.
+- The hub reads far fewer rows of its database, also when it has kept thousands of events. On the free plan, a hub in daily use went over the limit for a day.
+
 ## v0.35.5 — 2026-12-30
 
 [Full notes](docs/releases/v0.35.5.md)

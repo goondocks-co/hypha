@@ -870,12 +870,14 @@ export async function serve(
   })();
   const read = async (agent: string) => {
     let ack: number[] = [];
+    const bell = d.hub.bell?.(agent);
     while (!signal.aborted) {
       try {
+        const rings = await bell?.on();
         const r = await d.hub.call<"inbox", { items: InboxItem[] }>("inbox", {
           agent,
           ack,
-          wait_s: MAX_WAIT_MS / 1000,
+          wait_s: rings ? 0 : MAX_WAIT_MS / 1000,
         });
         if (!r.ok) {
           d.log(`inbox for ${agent}: ${r.message}`);
@@ -889,6 +891,7 @@ export async function serve(
         // comes straight back on every read. Reading again at once would ask the hub once a second for as long
         // as the task ahead of it runs; five seconds still hears a stop well inside its minute.
         if (ack.length < r.items.length) await sleep(5_000);
+        else if (rings && !r.items.length) await bell!.rung(signal);
       } catch (e) {
         // A host that is stopping closes its line under a read that was waiting: nothing to report.
         if (signal.aborted) break;
@@ -896,6 +899,7 @@ export async function serve(
         await sleep(10_000);
       }
     }
+    bell?.close();
   };
   await Promise.all([
     listed,

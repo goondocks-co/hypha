@@ -2,6 +2,7 @@
 // written once, in packages/protocol/src/hook.ts, with the exchanges this file is tested to give. Each route
 // uses the same calls as the tools, with naming and peer news for sessions alone.
 import {
+  BELL,
   branchOf,
   CORE_AGENT,
   GIVEN_NAME,
@@ -98,6 +99,14 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
             ? REFUSED[r.error]
             : REFUSED.other,
         );
+  if (url.pathname === BELL.path) {
+    if (req.headers.get("upgrade") !== "websocket" || !url.searchParams.get("agent"))
+      return text("A bell is a WebSocket for one agent.", REFUSED.other);
+    // The object is told the sign-in without the workspace, as in every call.
+    const headers = new Headers(req.headers);
+    headers.set("authorization", m[2]!);
+    return hub.fetch(new Request(req, { headers }));
+  }
   const route = hookRoute(req.method, url.pathname);
   if (!route) return text("Not found", 404);
   const form =

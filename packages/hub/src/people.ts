@@ -82,7 +82,8 @@ export async function whoIs(c: Ctx, token: string): Promise<Who | null> {
     epoch: r.lease_epoch as number | null,
   };
   if (!current(c, who)) return null;
-  c.sql.exec("UPDATE tokens SET used_at = ? WHERE hash = ?", c.now(), hash);
+  if (c.now() - Number(r.used_at ?? 0) >= 60_000)
+    c.sql.exec("UPDATE tokens SET used_at = ? WHERE hash = ?", c.now(), hash);
   return who;
 }
 
@@ -326,6 +327,15 @@ export function mayActAs(c: Ctx, who: Who, name: string): boolean {
   if (who.taskId) return who.agent === name;
   return agent(c, name)?.owner === who.person;
 }
+
+/** May a line opened with this sign-in, kept by its hash, hear that something arrived for `agent:<name>`? */
+export const mayHear = (c: Ctx, hash: string, key: string): boolean =>
+  !!first(
+    c,
+    "SELECT 1 FROM tokens t JOIN agents a ON a.owner = t.person WHERE t.hash = ? AND a.name = ?",
+    hash,
+    key.slice("agent:".length),
+  );
 
 /** An agent that makes a call is here. */
 export function touch(c: Ctx, name: string): void {

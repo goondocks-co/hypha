@@ -1,7 +1,8 @@
 // The routes a harness's hooks call: forms in, plain words out, and nothing a tool call could not do.
-import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { env, evictDurableObject, runInDurableObject, SELF } from "cloudflare:test";
 import { PROJECT, shareProject } from "./sharing";
 import {
+  BELL,
   CORE_AGENT,
   GIVEN_NAME,
   HOOK_EXCHANGES,
@@ -31,12 +32,14 @@ async function world() {
       SELF.fetch(`https://hub.example.test${path}`, { headers: { authorization: `Bearer ${bearer}`, ...said } }),
     call: (tool: string, args: unknown) => hub.call(bearer.split(".")[1]!, tool, args) as Promise<any>,
   });
-  const ann = await signIn("U1");
+  const ann = await signIn("U1"),
+    bob = await signIn("U2");
   return {
     share: () => runInDurableObject(hub, (_, state) => shareProject({ sql: state.storage.sql, now: Date.now })),
     ann: as(ann),
     annBearer: ann,
-    bob: as(await signIn("U2")),
+    bob: as(bob),
+    bobBearer: bob,
     as,
     ws,
     plugin: (said: Record<string, string>) => as(ann, said),
@@ -44,17 +47,24 @@ async function world() {
 }
 
 describe("what hooks call", () => {
-  it("gives what arrived as words, and again until the hook says it was read", async () => {
-    const { ann, bob, share } = await world();
+  it("rings when something arrives though the hub slept, gives it as words, and again until the hook says it was read", async () => {
+    const { ann, annBearer, bob, share, ws } = await world();
     await share();
     await ann.post("/hook/declare", { agent: "lead-app", kind: "session", project: PROJECT, available: "1" });
     expect((await ann.get("/hook/inbox?agent=lead-app")).status).toBe(204);
     await bob.call("declare", { agent: "bob-session", kind: "session" });
+    const { webSocket: bell } = await SELF.fetch(`https://hub.example.test${BELL.path}?agent=lead-app`, {
+      headers: { authorization: `Bearer ${annBearer}`, upgrade: "websocket" },
+    });
+    bell!.accept();
+    const rang = new Promise((done) => bell!.addEventListener("message", (e) => done(e.data)));
+    await evictDurableObject(env.HUB.getByName(ws));
     const made = await bob.call("create_task", {
       agent: "bob-session",
       ask: "Is the build green?\nSay which job fails.",
       assignee: "lead-app",
     });
+    expect(await rang).toBe(BELL.ring);
     const first = await ann.get("/hook/inbox?agent=lead-app"),
       words = await first.text();
     expect(words).toContain(`You are offered ${made.task.id}. Take it with claim`);
@@ -67,10 +77,11 @@ describe("what hooks call", () => {
   });
 
   it("is for the signed-in owner of the name only", async () => {
-    const { ann, bob, ws } = await world();
+    const { ann, as, bob, bobBearer, ws } = await world();
     await ann.post("/hook/declare", { agent: "lead-app", kind: "session" });
     expect((await bob.get("/hook/inbox?agent=lead-app")).status).toBe(403);
     expect((await bob.post("/hook/declare", { agent: "lead-app" })).status).toBe(403);
+    expect((await as(bobBearer, { upgrade: "websocket" }).get(`${BELL.path}?agent=lead-app`)).status).toBe(403);
     // Nor can another person have its owner told that a sign-in ends. Told again, it is still one message.
     const ends = { agent: "lead-app", day: "2027-01-27", left: "30" };
     expect((await bob.post("/hook/ends", ends)).status).toBe(403);
