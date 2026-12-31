@@ -15,11 +15,13 @@ import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as handoffs from "./handoffs";
 import * as leads from "./leads";
+import * as markdown from "./markdown";
 import * as mine from "./mine";
 import * as own from "./own";
 import * as parts from "./page-parts";
 import * as people from "./people";
 import * as pools from "./pools";
+import * as questions from "./card";
 import { RELEASE, older, said } from "./release";
 import * as routing from "./routing";
 import { elsewhere, recordInUse } from "./setup";
@@ -818,8 +820,26 @@ export function render(
   const yours = b.waiting
     .map((w) => {
       const task = `/pipeline?view=task&id=${encodeURIComponent(w.who)}`,
-        to = w.permission ? "" : w.write ? parts.href("write", w.write) : /^T-\d+$/.test(w.who) ? esc(task) : "";
-      return `<article class="card"><div class="row"><strong>${esc(w.who)}</strong>${w.project ? `<span class="dim">${esc(w.project)}</span>` : ""}${Number.isFinite(w.at) ? `<time>${ago(b.at, w.at)}</time>` : ""}</div><h3>${esc(w.words.slice(0, 300))}</h3>${to ? `<p><a href="${to}">Answer</a></p>` : ""}</article>`;
+        to = w.permission ? "" : w.id ? parts.href("wait", w.id) : w.about ? esc(task) : "",
+        a = w.asks;
+      const row = (all: string[]) => (all.length ? `<div class="answers">${all.join("")}</div>` : "");
+      const words = !a
+        ? `<h3>${esc(w.words.slice(0, 300))}</h3>${row((w.choices ?? []).map((x, i) => parts.pressTask(x, `choose-${i}`, `${w.about} ${i}`)))}`
+        : `${a.text ? `<div class="prose">${markdown.html(a.text)}</div>` : ""}${a.questions
+            .map((q, i) => {
+              const given = a.given[i],
+                asked = `<div class="prose ask">${markdown.html(`${a.questions.length > 1 ? `**${i + 1}.** ` : ""}${q.ask}`)}</div>`;
+              if (given != null) return `${asked}<blockquote>${esc(questions.answer(q, given))}</blockquote>`;
+              const press = (x: string, n: number) => {
+                const [act, id] = questions.choice(w.id!, i, n);
+                return parts.post({ do: act, id }, `<button>${esc(x)}</button>`);
+              };
+              return w.id && !q.several
+                ? asked + row((q.choices ?? []).map(press))
+                : `${asked}${q.choices ? `<ul>${q.choices.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}`;
+            })
+            .join("")}`;
+      return `<article class="card"><div class="row"><strong>${esc(w.who)}</strong>${w.project ? `<span class="dim">${esc(w.project)}</span>` : ""}${Number.isFinite(w.at) ? `<time>${ago(b.at, w.at)}</time>` : ""}</div>${words}${to ? `<p><a href="${to}">${w.choices?.length || a?.questions.some((q) => q.choices) ? "Answer in words" : "Answer"}</a></p>` : ""}</article>`;
     })
     .join("");
   return page(`${yours ? `<section class="needs"><h2>Waiting on you <span class="count">${b.waiting.length}</span></h2>${yours}</section>` : ""}<p><a href="${esc(address("hosts"))}">${summary} →</a></p>

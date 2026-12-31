@@ -101,7 +101,12 @@ describe("out: a task's thread", () => {
         "`host-a`: Found it.",
         "<@U1> `host-a` needs a yes or no: Delete the old branch?",
       ]);
-      expect(thread.at(-1)!.body.blocks[1].elements.map((b: any) => [b.action_id, b.value])).toEqual([
+      expect(
+        thread
+          .at(-1)!
+          .body.blocks[1].child_blocks.at(-1)
+          .elements.map((b: any) => [b.action_id, b.value]),
+      ).toEqual([
         ["approve", `T-1 ${asking(c, "T-1")}`],
         ["decline", `T-1 ${asking(c, "T-1")}`],
       ]);
@@ -258,6 +263,7 @@ describe("controls", () => {
   /** The buttons under what is listed. Five are always on Home. */
   const buttons = (blocks: any[]) =>
     blocks
+      .flatMap((b) => [b, ...(b.child_blocks ?? [])])
       .flatMap((b) => [...(b.type === "actions" ? b.elements : []), ...(b.accessory ? [b.accessory] : [])])
       .filter((b) => !["start", "away", "team", "bot-add", "link"].includes(b.action_id));
 
@@ -308,20 +314,56 @@ describe("controls", () => {
       c.sql.exec("UPDATE agents SET session = 's1' WHERE name = 'web-lead'");
       const now = directory.address(c, "web-lead")!;
       const waits = () => JSON.stringify(slack.homeView(c, "U1").blocks).includes("Approve the <prompt>");
-      expect(waiting.begin(c, "U2", "web-lead", "Not theirs")).toBe(false);
-      expect(waiting.begin(c, "U1", "web-lead", "Approve the <prompt>")).toBe(true);
+      expect(waiting.begin(c, "U2", "web-lead", { text: "Not theirs" })).toBe(false);
+      const questions = [
+        { ask: "Ship **it**?", choices: ["Ship it", "Wait"] },
+        { ask: "Which name?" },
+        { ask: "Which hosts?", choices: ["Mac", "VM"], several: true },
+      ];
+      const text = "Approve the <prompt> at localhost:8080";
+      expect(waiting.begin(c, "U1", "web-lead", { text, questions })).toBe(true);
+      // Its turn ends with words of its own: what it said it waits for stands.
+      waiting.begin(c, "U1", "web-lead", { text: "Shall I?" }, { guessed: true });
       expect(waits()).toBe(true);
       await settle(c, send);
       expect(calls).toHaveLength(before);
       await settle(later(c, waiting.QUIET_MS), send);
       expect(calls.at(-1)).toMatchObject({ method: "chat.postMessage", body: { channel: "U1" } });
-      expect(buttons(calls.at(-1)!.body.blocks)).toMatchObject([{ action_id: "write", value: now }]);
-      forms.sent(c, "U1", typed(now, "write", "Go."));
-      expect(waits()).toBe(false);
+      const [ship, wait, words] = buttons(calls.at(-1)!.body.blocks);
+      expect([ship, wait, words].map((b) => b!.action_id)).toEqual(["wait-choose-0-0", "wait-choose-0-1", "wait"]);
+      expect(JSON.stringify(calls.at(-1)!.body.blocks)).toContain('"url":"http://localhost:8080"');
+      const pressed = (user: string) =>
+        slack.onAction(c, {
+          user: { id: user },
+          container: { type: "message" },
+          actions: [{ action_id: ship!.action_id, value: ship!.value }],
+        });
+      expect([pressed("U2"), pressed("U1")]).toEqual([false, true]);
+      // One of three: the message shows it, the session has nothing yet.
+      expect(waits()).toBe(true);
+      await settle(later(c, waiting.QUIET_MS), send);
+      expect(calls.at(-1)).toMatchObject({ method: "chat.update" });
+      expect(JSON.stringify(calls.at(-1)!.body.blocks)).toContain("1 of 3 answered");
+      const rest3 = {
+        callback_id: "wait",
+        private_metadata: words!.value,
+        state: {
+          values: {
+            q0: { q0: { selected_option: { value: "0" } } },
+            w1: { w1: { value: "Fern" } },
+            q2: { q2: { selected_options: [{ value: "0" }, { value: "1" }] } },
+          },
+        },
+      };
+      expect(forms.sent(c, "U1", rest3)).toMatchObject({ response_action: "update" });
+      expect(tasks.inbox(c, "web-lead").at(-1)!.body.text).toBe(
+        "1. Ship it?\n→ Ship it\n2. Which name?\n→ Fern\n3. Which hosts?\n→ Mac, VM",
+      );
+      expect([waits(), pressed("U1")]).toEqual([false, false]);
       await settle(later(c, waiting.QUIET_MS), send);
       expect(calls.at(-1)).toMatchObject({ method: "chat.update" });
       expect(buttons(calls.at(-1)!.body.blocks)).toEqual([]);
-      expect(JSON.stringify(calls.at(-1)!.body.blocks)).toContain("Answered.");
+      expect(JSON.stringify(calls.at(-1)!.body.blocks)).toContain("web-lead · Ship it · Fern · Mac, VM");
 
       // What is written to a machine reaches the agent that answers for it, and only from its own person's side.
       const mac = { name: "mac", kind: "host" as const, available: true, card: { agent: "mac-agent" } };
@@ -372,7 +414,7 @@ describe("controls", () => {
       await slack.project(c, send);
       const question = calls.filter((x) => x.method === "chat.postMessage").at(-1)!.body;
       const values = (blocks: any[]) => buttons(blocks).map((b) => b.value);
-      expect(values(question.blocks)).toEqual([`${about} 0`, `${about} 1`]);
+      expect(values(question.blocks)).toEqual([`${about} 0`, `${about} 1`, about]);
       expect(values(slack.homeView(c, "U1").blocks)).toEqual(expect.arrayContaining([`${about} 0`, `${about} 1`]));
       expect(press(c, "choose-1", `${about} 1`)).toBe(true);
       expect(press(c, "choose-0", `${about} 0`)).toBe(false); // it has its answer
@@ -380,7 +422,7 @@ describe("controls", () => {
       await slack.project(c, send);
       const settled = calls.find((x) => x.method === "chat.update" && x.body.text === question.text)!.body;
       expect(buttons(settled.blocks)).toEqual([]);
-      expect(JSON.stringify(settled.blocks)).toContain("<@U1>: Merge");
+      expect(settled.blocks.at(-1)).toMatchObject({ title: { text: "T-1 · U1: Merge" }, default_collapsed: true });
     }));
 
   it("takes an answer written in the form on Home, once, only for the question it was opened for, from who may see it", () =>

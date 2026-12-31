@@ -1,12 +1,21 @@
 // The message a person gets of a session that waits for them (waiting.ts), once they have not answered it for a while.
-import { first, rows, type Ctx } from "./db";
+import * as card from "./card";
+import { first, rows, type Ctx, type Row } from "./db";
 import * as directory from "./directory";
 import * as people from "./people";
-import { post, press, revise, type Send } from "./slack";
-import { escape, richText } from "./slack-text";
+import { post, revise, type Send } from "./slack";
+import { escape } from "./slack-text";
 import * as waiting from "./waiting";
 
 export const nextDue = (c: Ctx) => first(c, "SELECT MIN(due) AS at FROM waits")?.at as number | null;
+
+/** Folded: who asked, and what was answered or how else it ended. */
+function over(r: Row, open: card.Block, where: string) {
+  const a = waiting.asks(r),
+    // A harness has its answer once its hook says so. Until then what was pressed did not arrive.
+    said = r.over !== "Answered" ? "" : card.complete(a) ? card.answers(a) : String(r.said ?? "");
+  return [card.folded(open, `${r.agent} · ${said || r.over}`, said ? `${where} · You answered` : where)];
+}
 
 /** Write to who has not answered, and close the messages of what is over. */
 export async function settle(c: Ctx, send: Send) {
@@ -14,33 +23,37 @@ export async function settle(c: Ctx, send: Send) {
   for (const r of rows(c, "UPDATE waits SET due=? WHERE due<=? RETURNING *", now + 30_000, now)) {
     const id = `private:wait:${r.id}`,
       person = String(r.person),
-      a = waiting.running(c, person, r.session);
+      a = waiting.running(c, person, r.session),
+      asks = waiting.asks(r);
     const title = `${r.agent} needs you`,
-      about = a && directory.projectOf(a);
-    const blocks = richText([[title, about ? `· ${about}` : ""], String(r.words)]),
-      text = escape(`${title}.\n${r.words}`);
+      where = [a && directory.projectOf(a), a?.card.description].filter(Boolean).join(" · "),
+      can = r.hook || (a && people.reachable(a));
+    const blocks = card.asked(can ? String(r.id) : undefined, title, where, asks),
+      text = escape(`${title}: ${card.plain(asks)}`).slice(0, 2900);
     const gone = () => c.sql.exec("DELETE FROM waits WHERE id=?", r.id!);
     if (r.over) {
-      const said = {
-        text: `${text}\n${escape(String(r.over))}`,
-        blocks: [...blocks, ...richText([[String(r.over), ""]])],
-      };
-      if (await revise(c, send, id, person, said, Number(r.at))) gone();
+      if (await revise(c, send, id, person, { text, blocks: over(r, blocks[0]!, where) }, Number(r.at))) gone();
       continue;
     }
     if (!a) {
-      waiting.end(c, person, String(r.session), "The session has ended.");
+      waiting.end(c, person, String(r.session), "The session has ended");
       continue;
     }
-    const write = people.reachable(a) && directory.address(c, a.name);
-    const buttons = write ? [{ type: "actions", elements: [press("Answer", "write", write, "primary")] }] : [];
-    const body = { channel: person, text, blocks: [...blocks, ...buttons], unfurl_links: false, unfurl_media: false };
-    const sent = await post(c, send, id, body, {}).then(
-      () => true,
-      () => false,
-    );
-    // Not sent: tried again for an hour. It stays on the list either way.
+    const kept = !!first(c, "SELECT 1 FROM slack_posts WHERE id=? AND ts IS NOT NULL", id);
+    const body = { channel: person, text, blocks, unfurl_links: false, unfurl_media: false };
+    const sent = kept
+      ? await revise(c, send, id, person, { text, blocks }, Number(r.at))
+      : await post(c, send, id, body, {}).then(
+          () => true,
+          () => false,
+        );
+    // Not sent: tried again for an hour. It stays on the list either way. Answered meanwhile: it is due again already.
     if (sent || now - Number(r.at) > 3_600_000)
-      c.sql.exec("UPDATE waits SET due=NULL WHERE id=? AND over IS NULL", r.id!);
+      c.sql.exec(
+        "UPDATE waits SET due=NULL WHERE id=? AND over IS NULL AND due=? AND asks IS ?",
+        r.id!,
+        now + 30_000,
+        r.asks ?? null,
+      );
   }
 }

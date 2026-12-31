@@ -324,6 +324,13 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX waits_due ON waits(due);
   CREATE INDEX waits_person ON waits(person);`,
+  // What it asks, each with its choices and what was given so far (JSON). said: the person's own words that ended it.
+  // guessed: it did not say that it waits, its turn ended with a question. hook: a harness's own question, which takes its
+  // answer through the hook that brought it (permissions.ts) and not as a message.
+  `ALTER TABLE waits ADD COLUMN asks TEXT;
+   ALTER TABLE waits ADD COLUMN said TEXT;
+   ALTER TABLE waits ADD COLUMN guessed INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE waits ADD COLUMN hook TEXT;`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

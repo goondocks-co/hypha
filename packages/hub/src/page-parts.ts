@@ -8,6 +8,7 @@ import * as people from "./people";
 /** The forms that open here, and the page each belongs to. The others have a place of their own (mine.ts, task-page.ts). */
 export const OPEN: Record<string, "board" | "leads" | "bots" | "hosts"> = {
   start: "board",
+  wait: "board",
   write: "leads",
   away: "leads",
   "bot-add": "bots",
@@ -20,6 +21,15 @@ export const OPEN: Record<string, "board" | "leads" | "bots" | "hosts"> = {
 export const opens = (name: string) => Object.hasOwn(OPEN, name);
 export const href = (name: string, about = "") =>
   `/pipeline?view=form&amp;open=${name}${about && `&amp;about=${encodeURIComponent(about)}`}`;
+
+/** What a press or a form on these pages sends. */
+export const post = (fields: Record<string, string>, inside: string, cls = "") =>
+  `<form method="post" action="/pipeline/do"${cls && ` class="${cls}"`}>${Object.entries(fields)
+    .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`)
+    .join("")}${inside}</form>`;
+/** A press that a question of a task takes (task-page.ts). */
+export const pressTask = (label: string, action: string, value: string, cls = "") =>
+  post({ do: "task-press", press: action, about: value }, `<button${cls && ` class="${cls}"`}>${esc(label)}</button>`);
 
 /** Slack's marks as HTML. Its words are escaped already; everything else in them is escaped here. */
 export function marks(c: Ctx, person: string, text: string): string {

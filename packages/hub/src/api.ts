@@ -198,9 +198,12 @@ export async function call(
   }
 
   if (tool === "call_person") {
-    const { agent, text, done } = a as ToolArgs<"call_person">;
-    if (!done && !text) return no("invalid", "text: say what you need from them.");
-    if (!who.taskId && (done ? waiting.met(c, who.person, agent) : waiting.begin(c, who.person, agent, text!)))
+    const { agent, text = "", questions, done } = a as ToolArgs<"call_person">;
+    if (!done && !text && !questions) return no("invalid", "text or questions: say what you need from them.");
+    if (
+      !who.taskId &&
+      (done ? waiting.met(c, who.person, agent) : waiting.begin(c, who.person, agent, { text, questions }))
+    )
       return {
         ok: true,
         ...(!done && {
