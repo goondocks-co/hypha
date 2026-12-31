@@ -91,7 +91,7 @@ function message(agent: string, id: string, q: z.infer<typeof question>) {
     .map(([name, v]): Part => {
       const words = typeof v === "string" ? v : notice && name === "questions" && asked(v);
       return {
-        name: visible(name),
+        name: q.tool === "commandExecution" && name === "cwd" ? "folder" : visible(name),
         text: visible(words || JSON.stringify(v, null, 1), true),
         ...(!words ? { language: "json" } : name === "command" && shell && { language: "bash" }),
       };

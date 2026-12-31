@@ -47,6 +47,7 @@ export function folded(open: Block, title: string, where?: string): Block {
   };
 }
 
+export const ANY = "Choose any that apply:";
 /** What was answered to a question, in words. */
 export const answer = (q: Question, g: Given): string =>
   typeof g === "string" ? g : g.map((i) => q.choices?.[i] ?? "").join(", ");
@@ -71,7 +72,8 @@ export const plain = (a: Asks) =>
  * cannot be answered here. A question that takes several choices has them in the form alone.
  */
 export function inside(a: Asks, press?: (label: string, question: number, choice: number) => Block): Block[] {
-  const many = a.questions.length > 1;
+  const many = a.questions.length > 1,
+    row = (q: Question, given: unknown) => given == null && !!q.choices && !!press && !q.several;
   return [
     ...(a.text ? [rich(markdown.slack(a.text))] : []),
     ...a.questions.flatMap((q, i) => {
@@ -82,15 +84,14 @@ export function inside(a: Asks, press?: (label: string, question: number, choice
         if (said[0]?.type === "rich_text_section") said[0] = { ...said[0], elements: [number, ...said[0].elements] };
         else said.unshift(markdown.words([number]) as Block);
       }
-      const open = given == null && !!q.choices,
-        buttons = open && !!press && !q.several;
+      const buttons = row(q, given);
       if (given != null)
         said.push({
           type: "rich_text_quote",
           elements: [{ type: "text", text: answer(q, given), style: { bold: true } }],
         });
-      else if (open && !buttons)
-        said.push({
+      else if (q.choices && !buttons)
+        said.push(...(q.several ? [markdown.words([{ type: "text", text: ANY, style: { italic: true } }])] : []), {
           type: "rich_text_list",
           style: "bullet",
           elements: q.choices!.map((text) => markdown.words([{ type: "text", text }])),
@@ -113,7 +114,9 @@ export function asked(id: string | undefined, title: string, where: string, a: A
   const many = a.questions.length > 1,
     done = a.given.filter((g) => g != null).length;
   const shown = inside(a, id ? (label, q, n) => press(label, ...choice(id, q, n)) : undefined);
-  const words = a.questions.some((q) => q.choices) ? "Answer in words…" : "Answer…";
+  // Where every question has its buttons, the form is only for other words. Else it is the way to answer.
+  const pressed = a.questions.length > 0 && a.questions.every((q) => q.choices && !q.several),
+    words = pressed ? "Answer in words…" : "Answer…";
   return [
     frame(title, where, [
       ...shown,
@@ -121,7 +124,7 @@ export function asked(id: string | undefined, title: string, where: string, a: A
         ? [
             {
               type: "actions",
-              elements: [press(words, "wait", id, a.questions.some((q) => q.choices) ? undefined : "primary")],
+              elements: [press(words, "wait", id, pressed ? undefined : "primary")],
             },
           ]
         : [note("Answer in the session.")]),

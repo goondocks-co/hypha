@@ -836,7 +836,7 @@ export function render(
               };
               return w.id && !q.several
                 ? asked + row((q.choices ?? []).map(press))
-                : `${asked}${q.choices ? `<ul>${q.choices.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}`;
+                : `${asked}${q.choices && q.several ? `<p class="dim">${questions.ANY}</p>` : ""}${q.choices ? `<ul>${q.choices.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}`;
             })
             .join("")}`;
       return `<article class="card"><div class="row"><strong>${esc(w.who)}</strong>${w.project ? `<span class="dim">${esc(w.project)}</span>` : ""}${Number.isFinite(w.at) ? `<time>${ago(b.at, w.at)}</time>` : ""}</div>${words}${to ? `<p><a href="${to}">${w.choices?.length || a?.questions.some((q) => q.choices) ? "Answer in words" : "Answer"}</a></p>` : ""}</article>`;
