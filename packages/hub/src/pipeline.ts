@@ -357,9 +357,20 @@ const HEADERS = {
   "content-security-policy":
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
+/** A page left open is loaded again as often as it asks for LIVE_S. Then only every REST_S: nobody may be looking, and each load wakes the hub. */
+const LIVE_S = 600,
+  REST_S = 300;
+/** When a browser loads this address again, and at which: it carries how long it has been left open. */
+function reload(url: URL, left: number, again: number): string {
+  if (!again) return "";
+  const s = left < LIVE_S ? again : Math.max(again, REST_S),
+    to = new URLSearchParams(url.searchParams);
+  to.set("left", String(left + s));
+  return `${s};url=${url.pathname}?${to}`;
+}
 /** A whole document around a page's body. */
-export const doc = (title: string, body: string, again = 0, style = STYLE): string =>
-  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${again ? `<meta http-equiv="refresh" content="${again}">` : ""}<title>${esc(title)}</title>${ICON}<style>${style}</style>${body}`;
+export const doc = (title: string, body: string, again = "", style = STYLE): string =>
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${again ? `<meta http-equiv="refresh" content="${esc(again)}">` : ""}<title>${esc(title)}</title>${ICON}<style>${style}</style>${body}`;
 const tab = (page: Page) => `${page.title ?? "Board"} · Hypha`;
 const html = (title: string, body: string, status = 200, more: [string, string][] = []): Response => {
   const headers = new Headers(HEADERS);
@@ -851,10 +862,13 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     );
 
   if (p === "/pipeline" && req.method === "GET") {
-    const m = cookie(req, SESSION)?.match(OWN);
+    const m = cookie(req, SESSION)?.match(OWN),
+      left = Math.max(0, Number(url.searchParams.get("left")) || 0);
+    // Only the browser's own loading carries it. Links on the page do not, so a click makes the page live again.
+    url.searchParams.delete("left");
     const page = m ? await env.HUB.getByName(m[1]!).pipeline(m[1]!, m[2]!, url.href) : null;
     if (page)
-      return new Response(doc(tab(page), page.body, page.again, PAGE), {
+      return new Response(doc(tab(page), page.body, reload(url, left, page.again), PAGE), {
         status: page.status ?? 200,
         headers: HEADERS,
       });
@@ -873,7 +887,7 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     const r = m ? await env.HUB.getByName(m[1]!).fromPage(m[1]!, m[2]!, sent) : null;
     if (!r) return signInPage(401);
     if (r.page)
-      return new Response(doc(tab(r.page), r.page.body, 0, PAGE), { status: r.ok ? 200 : 400, headers: HEADERS });
+      return new Response(doc(tab(r.page), r.page.body, "", PAGE), { status: r.ok ? 200 : 400, headers: HEADERS });
     // Loading the page again must not do it again.
     return new Response(null, {
       status: 303,
