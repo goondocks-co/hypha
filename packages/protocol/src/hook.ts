@@ -51,8 +51,10 @@ export const HOOK = {
    * (`question`, JSON), the waits after it only the id. End after writing the answer or on cancellation.
    * A `question` that holds `questions` (Question in ask.ts) can be answered from afar, and is answered with
    * `<id> answers <Given[] as JSON>`, one for each question. Any other is answered `<id> allow` or `<id> deny`.
-   * `<id> wait`: ask again. With `wait=0` the hub answers at once, keeps the question for PERMISSION_KEPT_MS from then, and
-   * rings the agent's bell when it is answered: that way it can sleep while a question stands for hours.
+   * `<id> wait`: ask again, with the id alone. With `wait=0` the hub answers at once and keeps the question for
+   * PERMISSION_KEPT_MS from then, and it rings the agent's bell when something was pressed: that way it can sleep while a
+   * question stands for hours. It then answers `<id> wait again`, and from there on every call brings `question` anew, the one
+   * with `end` too: the hub keeps no words of it while it sleeps. A hub that does not know `wait` answers without `again`.
    */
   permission: {
     method: "POST",
