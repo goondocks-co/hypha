@@ -915,10 +915,15 @@ export async function serve(
     }
     bell?.close();
   };
+  const lead = leadName(d.cfg.name);
   await Promise.all([
     listed,
     read(d.cfg.name),
-    read(leadName(d.cfg.name)),
+    // Said first: who only reads an inbox is taken for a session, and would be on its person's Home as one.
+    d.hub
+      .call("declare", { agent: lead, kind: "lead" })
+      .catch(() => undefined)
+      .then(() => read(lead)),
     ...(standing ? [standing.serve(signal, sleep)] : []),
   ]);
 }

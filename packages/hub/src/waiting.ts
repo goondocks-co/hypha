@@ -109,6 +109,16 @@ export function met(c: Ctx, person: string, agent: string): boolean {
   return true;
 }
 
+/** What a session waits for, in its own words, while it does. */
+export const wordsOf = (c: Ctx, person: string, address: string) =>
+  first(
+    c,
+    `SELECT w.words FROM waits w JOIN directory d ON d.session=w.session AND d.owner=w.person
+    WHERE d.address=? AND w.person=? AND w.over IS NULL`,
+    address,
+    person,
+  )?.words as string | undefined;
+
 /** Its person wrote to it in Slack or on the hub. */
 export function answered(c: Ctx, person: string, address: string) {
   const session = first(c, "SELECT session FROM directory WHERE owner=? AND address=?", person, address)?.session;

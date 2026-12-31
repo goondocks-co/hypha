@@ -15,6 +15,7 @@ import { seen } from "./retention";
 import * as routing from "./routing";
 import { escape, typed as spoken, when } from "./slack-text";
 import * as tasks from "./tasks";
+import * as waiting from "./waiting";
 import * as wake from "./wake";
 
 const plain = (text: string) => ({ type: "plain_text", text, emoji: false });
@@ -1006,14 +1007,15 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
         "Message a session",
         "That session has ended, or no longer takes messages. Open Home again to see who is here.",
       );
-    const host = a.kind === "standing" && String(a.card.host ?? a.name);
+    const host = a.kind === "standing" && String(a.card.host ?? a.name),
+      needs = waiting.wordsOf(c, person, value);
     return form(
       "write",
       value,
       host ? "Message a host" : "Message a session",
       host
         ? `To *${escape(host)}*\nIts agent answers what you ask about it, and has work started there. The answer comes in your messages with Hypha.`
-        : `To *${a.name}*${directory.projectOf(a) ? ` · ${escape(directory.projectOf(a))}` : ""}\nThis is a message, not a task. The answer comes in your messages with Hypha.`,
+        : `To *${a.name}*${directory.projectOf(a) ? ` · ${escape(directory.projectOf(a))}` : ""}\n${needs ? `>${escape(needs).replace(/\s+/g, " ")}\n` : ""}This is a message, not a task. The answer comes in your messages with Hypha.`,
       "Message",
     );
   }
