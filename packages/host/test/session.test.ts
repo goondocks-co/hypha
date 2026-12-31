@@ -498,10 +498,10 @@ it("ends every waiter and keeper when the program is uninstalled, and says for e
     "",
   ]);
   expect(hub.calls.find((c) => c.route === "declare")!.fields).toMatchObject({ ended: "1", available: "0" });
-  expect(records()).toEqual([]);
   const t = Date.now();
   expect(await waiter.done).toEqual([0, "", ""]);
   expect(await keeper.done).toEqual([0, "", ""]);
+  expect(records()).toEqual([]); // looked at now: Windows lists a deleted file for as long as another program reads it
   expect(Date.now() - t).toBeLessThan(10_000);
 }, 60_000);
 
