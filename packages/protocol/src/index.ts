@@ -1,5 +1,6 @@
 // What the hub and everything that talks to it agree on. Shapes follow A2A 1.0 where it has one.
 import { z } from "zod";
+import { Question, QUESTIONS_MOST } from "./ask";
 
 export * from "./ask";
 export * from "./hook";
