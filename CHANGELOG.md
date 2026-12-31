@@ -7,6 +7,12 @@ release they lead to.
 
 ## Unreleased
 
+## v0.36.1 — 2026-12-30
+
+[Full notes](docs/releases/v0.36.1.md)
+
+- The hub redraws a person's Home in Slack when something on it changed, no longer each time a host or session says it is still here. That was most of what it read.
+
 ## v0.36.0 — 2026-12-30
 
 [Full notes](docs/releases/v0.36.0.md)

@@ -312,6 +312,8 @@ const MIGRATIONS: string[] = [
   CREATE INDEX tasks_held ON tasks (lease_expires) WHERE holder IS NOT NULL;
   CREATE INDEX agents_called ON agents (name) WHERE wake_url IS NOT NULL;
   CREATE INDEX events_ended ON events (id) WHERE type IN ('completed', 'failed', 'canceled', 'rejected');`,
+  // The tasks that are not over, in the words of OPEN_SQL (tasks.ts): of all that are kept, they are few.
+  `CREATE INDEX tasks_open ON tasks (updated_at) WHERE state NOT IN ('completed', 'failed', 'canceled', 'rejected');`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

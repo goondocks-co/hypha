@@ -123,7 +123,7 @@ export function enter(
   who: people.Who,
   s: people.Session & { kind?: AgentKind; card?: Record<string, unknown>; available?: boolean },
   version = PROTOCOL_VERSION,
-): Result<{ agent: people.Agent }> {
+): Result<{ agent: people.Agent; was?: people.Agent }> {
   if (!people.current(c, who)) return no("signed_out", "This sign-in is not valid here. Sign in again.");
   if (version < PROTOCOL_VERSION) return no("old_protocol", old(version));
   if (who.taskId) return no("not_yours", "A task's own token acts as that task's lead, and lists no session.");
@@ -148,7 +148,7 @@ export function enter(
   if (s.card?.ended === true) people.declare(c, who.person, { name, working_on: "" });
   const agent = people.agent(c, name)!;
   handoffs.presence(c, was, agent);
-  return { ok: true, agent };
+  return { ok: true, agent, ...(was && { was }) };
 }
 
 const old = (version: number) =>
