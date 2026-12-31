@@ -63,7 +63,7 @@ the installer without a host, a fork, or a Workers Builds connection.
 
 The tag below pins the installer. A new hub still gets the latest stable signed release.
 
-    git clone --depth 1 --branch v0.36.3 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.36.4 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -82,7 +82,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.36.3" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.36.4" }
 
 Run the following commands from `deploy/hub`.
 
@@ -934,7 +934,9 @@ then `api-jules-2`. A worker with a known launcher gets `<name>-w-<id>`. Set
 `HYPHA_AGENT` to request a specific name.
 
 **How long does it stay reachable?** A running session can receive messages while
-working and wake for up to two hours while idle (`HYPHA_WAKE_MIN`, default 120).
+working, and wakes for one while idle for as long as it is open, also after Hypha was updated.
+To set a limit in minutes, use `HYPHA_WAKE_MIN`. With a hub before 0.36.0 the limit is two hours.
+On Windows an update of `hypha-host` ends the wait until your next message.
 Nearby messages arrive together, about 20 seconds apart. Stop requests skip the delay.
 A finished `claude -p` run can't wake up.
 
@@ -950,7 +952,8 @@ check both now. To update the plugin yourself, run these in a terminal.
     claude plugin marketplace update hypha
     claude plugin update hypha@hypha --scope user
 
-Type `/reload-plugins` or start a new session. The plugin needs a CLI at least as new
+Open sessions need nothing from you: what Hypha does and tells them comes from `hypha-host` and the hub. Only the
+plugin's own files, such as a new command, wait for `/reload-plugins` or the next session. The plugin needs a CLI at least as new
 as its own version. If your session reports an older CLI, run `hypha-host update`.
 
 ### Codex
@@ -990,8 +993,8 @@ Use the plugin for interactive sessions. Hosts already manage `codex exec` tasks
 
 **Idle wakeups.** Start with plain `codex`. On our Mac and on Ubuntu 24.04, Codex 0.177.4 started the
 local daemon automatically. If needed on macOS or Linux, run `codex app-server daemon start` and open the
-repository with `codex --remote unix://`. A reachable session waits from startup and for up to two hours after each
-turn. The server can notify a running turn. During review or compaction the message waits.
+repository with `codex --remote unix://`. A reachable session waits from startup for as long
+as it is open. The server can notify a running turn. During review or compaction the message waits.
 Waking the idle thread can consume model usage. Without the local Unix socket, including on native
 Windows, messages arrive on the next prompt.
 
@@ -1266,7 +1269,7 @@ Restart with `hypha-host install` after editing.
 | `HYPHA_VERSION` | the install script | The newest release: a version to install instead, such as `0.2.0-beta.1` |
 | `HYPHA_AGENT` | sessions | The session name. Left unset, the hub names a session after the project and your user name (`api-jules`, then `api-jules-2`). Workers get `<name>-w-<id>` |
 | `HYPHA_MODE` | sessions | `reachable`, `listed` or `off` for one session, over the project choice. In Codex it only limits that choice |
-| `HYPHA_WAKE_MIN`, `HYPHA_KEEP_MIN`, `HYPHA_KEEP_S` | sessions | 120, 120, 30: see "Claude Code" and "Codex" |
+| `HYPHA_WAKE_MIN`, `HYPHA_KEEP_MIN`, `HYPHA_KEEP_S` | sessions | no limit, 120, 30: see "Claude Code" and "Codex" |
 
 Sessions use the hub you linked with `hypha-host link`. Updates come from this
 repository's GitHub releases. Environment variables can't change either source.
@@ -1382,8 +1385,8 @@ session's status.** Check the CLI version, hub URL, sign-in, MCP connection, pro
 mode, and idle delivery. Follow the instructions beside any failed check.
 
 If everything looks right, start a new session and send a prompt. The hub lists a session
-for two minutes after its last contact. An idle session checks in only while waiting
-for messages, by default for two hours after its last turn.
+for two minutes after its last contact. An idle session stays listed
+for as long as it waits for messages, which is as long as it is open.
 
 If there's no status, install or update `hypha-host` and the [Claude Code](#claude-code)
 or [Codex](#codex) plugin. In Codex, check `/hooks`. If the hub refuses a name that

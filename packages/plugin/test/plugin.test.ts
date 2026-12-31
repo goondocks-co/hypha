@@ -87,7 +87,7 @@ describe.each(SHELLS.map((s) => [s.name, s] as const))(
       expect(hub.routes().slice(-2)).toEqual(["inbox", "ack"]);
 
       // Idle: the background hook ends with the code that wakes Claude Code, the words on stderr.
-      expect(hooks.Stop![0]!.hooks[0]).toMatchObject({ async: true, asyncRewake: true, timeout: 7500 });
+      expect(hooks.Stop![0]!.hooks[0]).toMatchObject({ async: true, asyncRewake: true, timeout: 1_728_000 });
       expect(line("SessionStart", 1)).toBe(line("Stop"));
       hub.offerId = "2";
       const woken = await m.run(shell, line("Stop"));

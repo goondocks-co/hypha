@@ -1,7 +1,7 @@
 // The hub's MCP server: streamable HTTP, one server per request, every tool a call into the workspace's object.
-import { McpServer } from "@modelcontextprotocol/server";
+import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
-import { PROTOCOL_VERSION, TOOLS, type ToolName } from "@hypha/protocol";
+import { PROTOCOL_VERSION, SAID_PROTOCOL, TOOLS, type ToolName } from "@hypha/protocol";
 import { RELEASE } from "./release";
 
 const INSTRUCTIONS = [
@@ -16,6 +16,13 @@ const INSTRUCTIONS = [
   "If you were started by a call that says something is waiting for you in Hypha, do only that: whoami, declare, inbox, deal with every item, pass their ids as ack, and end. An answer or a stop is about a task you already hold: get_task gives its epoch.",
 ].join("\n");
 
+/**
+ * Who has been told, by this isolate, that the list of tools has changed. A session is open for days and has the
+ * tools of the day it began; told so, a harness reads the list again by itself. A hub that was updated runs in new
+ * isolates, which have told nobody. One started for another reason tells it once more, and the list is read in vain.
+ */
+const told = new Set<string>();
+
 export function mcp(
   req: Request,
   env: Env,
@@ -25,8 +32,17 @@ export function mcp(
 ): Promise<Response> {
   const hub = env.HUB.getByName(workspace);
   // A host says which protocol it speaks, so an old one is told to update. Other clients say nothing and are taken as current.
-  const said = Number(req.headers.get("hypha-protocol") ?? PROTOCOL_VERSION),
+  const said = Number(req.headers.get(SAID_PROTOCOL) ?? PROTOCOL_VERSION),
     version = Number.isInteger(said) ? said : 0;
+  const refresh = async (args: unknown, call: ServerContext) => {
+    // A host reads the list itself.
+    if (req.headers.has(SAID_PROTOCOL)) return;
+    const caller = `${token} ${(args as { agent?: unknown } | undefined)?.agent ?? ""}`;
+    if (told.has(caller)) return;
+    if (told.size >= 1000) told.clear();
+    told.add(caller);
+    await call.mcpReq.notify({ method: "notifications/tools/list_changed" }).catch(() => told.delete(caller));
+  };
   const server = new McpServer({ name: "hypha", version: RELEASE }, { instructions: INSTRUCTIONS });
   for (const name of Object.keys(TOOLS) as ToolName[]) {
     const tool = TOOLS[name];
@@ -38,8 +54,9 @@ export function mcp(
         inputSchema: tool.input,
         ...("annotations" in tool && { annotations: tool.annotations }),
       },
-      async (args: unknown) => {
+      async (args: unknown, call: ServerContext) => {
         const r = await hub.call(token, name, args, version);
+        if (r.ok || r.error !== "signed_out") await refresh(args, call);
         return { content: [{ type: "text" as const, text: JSON.stringify(r) }], isError: !r.ok };
       },
     );

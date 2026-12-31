@@ -37,6 +37,11 @@ MCP server named `hypha` must use the same Slack account and hub. Never read or 
 
 ## Work in a session
 
+Codex keeps the list of tools a thread began with. If a Hypha tool named here is not offered to you, or
+refuses an argument named here, call it in the shell, with your name as `agent` as in any call:
+
+    hypha-host session tool --harness codex call_person '{"agent":"<your name>","text":"<what you need>"}'
+
 Use the exact agent name from the registration hook on every Hypha call. Do not pick a replacement
 or fetch messages the hook delivered. Without a registration, do not volunteer the session.
 

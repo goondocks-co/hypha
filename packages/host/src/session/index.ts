@@ -38,6 +38,7 @@ import {
   hookCall,
   type HookFields,
   type HookRoute,
+  type ToolName,
 } from "@hypha/protocol";
 import { EVENTS, SESSION_DRIVERS, WOKE, type Event, type Input, type SessionDriver } from "../drivers/session";
 import { begin, take, standing as updates } from "../auto";
@@ -262,6 +263,7 @@ async function enter(
       before.agent === a.given && { seen: before.seen, newsAt: before.newsAt }),
     // A session that was listed before, and was given the guidance then, still has that text and no other.
     ...(before && !before.off && before.guide && { guide: before.guide }),
+    ...(before && !before.off && before.ways && { ways: before.ways }),
   };
   place.record(k, entry);
   d.started?.({ agent: entry.agent, sid: place.short(input.session) }, io.env);
@@ -337,6 +339,8 @@ const ended = (k: string, entry: place.Entry & { off?: never }, harness: string,
 const coordinate =
   "When you begin a piece of work and when it changes, use declare with working_on. Write one line, nothing private, and leave it there while you pause or wait for your person. Read what other leads say. If their work could touch what you are about to change or decide, write to them with message before you build it and settle who does what. No introduction from your person is needed. If nothing overlaps, say nothing to them. Use conversation to read an exchange again, including after compaction. When you end a turn that only your person can move on (a decision, an approval, something at the computer), first use call_person with what you need: they may not be looking at this session.";
 
+const waysMark = place.sha(coordinate).slice(0, 16);
+
 const welcome = (e: { agent: string; mode: string }) =>
   e.mode === "reachable"
     ? `You are in Hypha as agent "${e.agent}" (already declared; use this name on every hypha call and do not pick another). People and agents may message you or offer you work there; what arrives is shown to you as it comes, and a task you claim is kept for you while this session is open.`
@@ -403,9 +407,8 @@ function remember(k: string, pid: number): void {
  * What a hook that runs in the background watches, to end when it should: its session's process, and the
  * program it was started from (alive.ts). Returns a test that is false once either has gone.
  */
-function watch(k: string): () => boolean {
-  const session = alive((pid) => remember(k, pid)),
-    same = program();
+function watch(k: string, same: () => boolean): () => boolean {
+  const session = alive((pid) => remember(k, pid));
   return () => session() && same();
 }
 
@@ -520,8 +523,30 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
       (news ? "\n\n" + news.text : ""),
   );
   news?.told();
+  if (news) given(k, { ways: waysMark });
   if (r.entry.mode === "reachable" && "nudge" in d.wake && d.wakes(io.env)) startWaiter(d, input, io, k);
   return r.entry;
+}
+
+const itself = (event: Event, d: SessionDriver) => [
+  process.execPath,
+  ...(BUILT ? [] : [resolve(import.meta.dir, "../main.ts")]),
+  "session",
+  event,
+  "--harness",
+  d.name,
+];
+const least = (input: Input) => JSON.stringify({ session_id: input.session, cwd: input.cwd });
+
+/**
+ * The program was replaced under a hook that waits or keeps a claim, which lasts as long as its session: days. Go on
+ * as the new one in the same process, so that the harness still has the hook it started and a session nobody types in
+ * can still be reached. Windows has no such call: there the hook ends, and the next prompt or stop starts the new one.
+ */
+function goOn(event: "wake" | "keep", d: SessionDriver, input: string, io: Io): void {
+  if (process.platform === "win32") return;
+  const [file, ...rest] = itself(event, d);
+  process.execve!(file!, [file!, ...rest], { ...io.env, HYPHA_SESSION_INPUT: input } as Record<string, string>);
 }
 
 /**
@@ -534,21 +559,13 @@ function startWaiter(d: SessionDriver, input: Input, io: Io, k: string) {
   const mine = place.turn(k, "wait", id);
   mine.take();
   try {
-    const command = [
-      process.execPath,
-      ...(BUILT ? [] : [resolve(import.meta.dir, "../main.ts")]),
-      "session",
-      "wake",
-      "--harness",
-      d.name,
-    ];
-    Bun.spawn(command, {
+    Bun.spawn(itself("wake", d), {
       detached: true,
       windowsHide: true,
       env: {
         ...io.env,
         HYPHA_SESSION_WAITER: id,
-        HYPHA_SESSION_INPUT: JSON.stringify({ session_id: input.session, cwd: input.cwd }),
+        HYPHA_SESSION_INPUT: least(input),
       },
       stdin: "ignore",
       stdout: "ignore",
@@ -560,8 +577,8 @@ function startWaiter(d: SessionDriver, input: Input, io: Io, k: string) {
 }
 
 async function context(d: SessionDriver, input: Input, io: Io, tool = false): Promise<void> {
-  const changed = tool ? null : guideChanged(d, input);
-  const pending = changed ? [changed.text] : [];
+  const changed = tool ? [] : outdated(d, input);
+  const pending = changed.map((c) => c.text);
   const k = place.key(d.name, input.session);
   // Claude Code can be interrupted without Stop. Only a tool result proves that
   // the model is still working, and its synchronous context cannot wake it.
@@ -618,7 +635,8 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
       const include = news?.current() ? news : undefined;
       // The first successful listing may itself be at a prompt. Older hubs
       // cannot take working_on or conversation, so give that advice only here.
-      if (include && initial) pending.push(coordinate);
+      const first = include && initial;
+      if (first) pending.push(coordinate);
       if (include) {
         pending.push(include.text);
         // Only here do we know that the peer warning will actually be shown. Keep the
@@ -634,6 +652,7 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
       if (text) pending.push(arrived(me.agent, text));
       if (pending.length) io.out(d.say(tool ? "skill" : "context", pending.join("\n\n")));
       include?.told();
+      if (first) given(k, { ways: waysMark });
       pending.length = 0;
     };
     if (a && isRefusal(a)) pending.push(refused(a, "give this session what arrives for it", d));
@@ -644,7 +663,7 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
     break;
   }
   if (pending.length) io.out(d.say("context", pending.join("\n\n")));
-  changed?.told();
+  for (const c of changed) given(k, c.now);
 }
 
 const batch = (a: Answer | null): a is Answer => a?.status === 200 && /^\d+(,\d+)*$/.test(a.given) && !!a.text;
@@ -738,9 +757,11 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
   const mine = place.turn(k, "wait", detached),
     pid = here.entry && !here.entry.off ? here.entry.pid : undefined,
     same = program(),
-    there = detached ? () => same() && (!pid || exists(pid)) : watch(k);
+    there = detached ? () => same() && (!pid || exists(pid)) : watch(k, same);
   if (!detached) mine.take();
-  const end = Date.now() + minutes(io.env, "HYPHA_WAKE_MIN", 120) * 60_000;
+  // It waits as long as the session is open, unless its person set a limit. Only a hub without the bell cannot
+  // sleep meanwhile, so there it is two hours.
+  let end = Date.now() + minutes(io.env, "HYPHA_WAKE_MIN", 120) * 60_000;
   let asked = "",
     stop = new AbortController();
   const current = () => mine.mine() && there() && now()?.agent === asked;
@@ -785,8 +806,9 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
       }
       const rings = await line!.on(),
         wait = rings ? "0" : "25";
+      if (rings && !io.env.HYPHA_WAKE_MIN) end = Infinity;
       const a = await ask(s.at, d.name, "inbox", { agent: asked, session: k, wait }, 35_000, stop.signal);
-      if (!mine.mine() || !there()) return 0;
+      if (!mine.mine() || !there()) break;
       // The session has gone, another waiter is its waiter now, or it goes by another name: what arrived is
       // left unread, for whoever is there.
       if (!current()) continue;
@@ -799,6 +821,7 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
       if (rings && a?.status === 204) await line!.rung(stop.signal);
       else await Bun.sleep(2000);
     }
+    if (!same() && mine.mine() && now()) goOn("wake", d, least(input), io);
     return 0;
   } finally {
     clearInterval(look);
@@ -807,7 +830,7 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
   }
 }
 
-async function keep(d: SessionDriver, input: Input, io: Io): Promise<void> {
+async function keep(d: SessionDriver, input: Input, io: Io, given: string): Promise<void> {
   const { k, entry, at, holds } = listed(d, input, io);
   if (!holds || !entry || entry.off || !at || !input.claim) return;
   // The hub's answer to the claim, read as what it is. A refused claim leaves nothing to keep.
@@ -825,7 +848,8 @@ async function keep(d: SessionDriver, input: Input, io: Io): Promise<void> {
   // or for HYPHA_KEEP_MIN minutes at most. One keeper for a task: the newest claim's.
   const { agent, task } = input.claim,
     mine = place.turn(k, `keep-${task}`),
-    there = watch(k);
+    same = program(),
+    there = watch(k, same);
   mine.take();
   const every = Math.max(0.05, minutes(io.env, "HYPHA_KEEP_S", 30)) * 1000,
     end = Date.now() + minutes(io.env, "HYPHA_KEEP_MIN", 120) * 60_000;
@@ -834,6 +858,7 @@ async function keep(d: SessionDriver, input: Input, io: Io): Promise<void> {
       // Between two renewals it looks every two seconds whether it is still wanted, as a waiter does.
       for (let left = every; left > 0; left -= 2000) {
         await Bun.sleep(Math.min(left, 2000));
+        if (mine.mine() && !same()) goOn("keep", d, given, io);
         if (!mine.mine() || !there()) return;
       }
       if (Date.now() >= end || !mine.mine() || !listed(d, input, io).holds || !there()) return;
@@ -1014,6 +1039,32 @@ function headers(d: SessionDriver, args: string[], io: Io): number {
   return 0;
 }
 
+/**
+ * Call one of the hub's tools by name, for a session whose harness did not give it that tool: it is open since before
+ * the tool was there, and the harness does not read the list again when told to (Codex).
+ */
+async function tool([name, given]: string[], io: Io): Promise<number> {
+  const at = place.signIn();
+  if (!name || !at) {
+    io.out(name ? "This host is not signed in to Hypha.\n" : "Name a tool, and give its arguments as JSON.\n");
+    return 1;
+  }
+  try {
+    const { connect } = await import("../hub");
+    const hub = await connect(at.hub + "/mcp", at.token, "hypha-session");
+    try {
+      const r = await hub.call(name as ToolName, JSON.parse(given ?? ((await io.stdin()) || "{}")));
+      io.out(JSON.stringify(r) + "\n");
+      return r.ok ? 0 : 1;
+    } finally {
+      await hub.close();
+    }
+  } catch (e) {
+    io.out(`${name}: ${e instanceof Error ? e.message : e}\n`);
+    return 1;
+  }
+}
+
 // ---------- what a session is told of Hypha ----------
 
 /** A mark of the guidance this program carries for a harness: it changes when a word of it does. */
@@ -1040,13 +1091,10 @@ function guide(d: SessionDriver, args: string[], io: Io): number {
   return 0;
 }
 
-/** Keep, in a listed session's record, which guidance it has. */
-function guideGiven(d: SessionDriver, input: Input): void {
-  if (!input.session) return;
-  const k = place.key(d.name, input.session),
-    e = place.entry(k),
-    now = guideMark(d);
-  if (e && !e.off && e.guide !== now) place.record(k, { ...e, guide: now });
+/** Keep, in a listed session's record, which of this program's words it has. */
+function given(k: string, now: { guide?: string; ways?: string }): void {
+  const e = place.entry(k);
+  if (e && !e.off) place.record(k, { ...e, ...now });
 }
 
 /**
@@ -1057,22 +1105,36 @@ function guideGiven(d: SessionDriver, input: Input): void {
 function skill(d: SessionDriver, input: Input, io: Io): void {
   if (!/(^|:)hypha$/.test(input.skill ?? "")) return;
   io.out(d.say("skill", d.guide.main));
-  guideGiven(d, input);
+  if (input.session) given(place.key(d.name, input.session), { guide: guideMark(d) });
 }
 
 /**
- * What to tell a session that was given guidance which is no longer this program's: it was open while the
- * program was updated. Nothing for a session that was never given any (it is given the newest when it asks),
- * nor for one that is not listed. `told` marks it as said, so it is said once.
+ * What to tell a session that was given words which are no longer this program's: it was open while the program was
+ * updated, and nobody has to start it again for that. The few lines that every session gets are given again as they
+ * are now. The guidance, which is long, it is told to read again, and only if it ever had it. `now` is kept once said.
  */
-function guideChanged(d: SessionDriver, input: Input): { text: string; told: () => void } | null {
+function outdated(d: SessionDriver, input: Input): { text: string; now: { guide?: string; ways?: string } }[] {
   const had = place.entry(place.key(d.name, input.session)),
-    now = guideMark(d);
-  if (!had || had.off || !had.guide || had.guide === now) return null;
-  return {
-    text: `What Hypha tells a session to do has changed since this session read it: hypha-host has been updated (it is ${VERSION} now). Before the next thing you do in Hypha, ${d.words.reread}, and go by that in place of the earlier text.`,
-    told: () => guideGiven(d, input),
-  };
+    guide = guideMark(d);
+  if (!had || had.off) return [];
+  return [
+    ...(had.seen && had.ways !== waysMark
+      ? [
+          {
+            text: `What Hypha asks of every session has changed since this one began: hypha-host has been updated (it is ${VERSION} now). Go by this in place of the earlier text. ${coordinate}`,
+            now: { ways: waysMark },
+          },
+        ]
+      : []),
+    ...(had.guide && had.guide !== guide
+      ? [
+          {
+            text: `Hypha's guidance has changed since this session read it: hypha-host has been updated (it is ${VERSION} now). Before the next thing you do in Hypha, ${d.words.reread}, and go by that in place of the earlier text.`,
+            now: { guide },
+          },
+        ]
+      : []),
+  ];
 }
 
 // ---------- the command ----------
@@ -1081,6 +1143,7 @@ const USAGE = `hypha-host session <what> --harness <${Object.keys(SESSION_DRIVER
 
   join [--every] [reachable|listed|off]  choose for this project or set the host default in Hypha
   status [session id] [hub address]   say why a session here is or is not in Hypha
+  tool <name> [arguments as JSON]     call a tool of the hub that this session was not given
   guide [tools]                       print what a session is told of Hypha, which the plugin's skill asks for
   hooks                               print the harness's hooks file, as its plugin ships it
   connector                           print the file that gives the harness its connection to the hub's tools
@@ -1198,6 +1261,7 @@ export async function session(argv: string[], io: Io): Promise<number> {
   // A hook is never failed and never given words that are not for a model: not when its line names a
   // harness this program does not know, nor an event a newer plugin knows and this program does not.
   if (!d) return (what === "headers" && io.out("{}\n"), 0);
+  if (what === "tool") return tool(args, io);
   if (what === "status") return status(d, args, await whose(d, io, d.current(io.env).session));
   if (what === "guide") return guide(d, args, await whose(d, io, d.current(io.env).session));
   if (what === "hooks") return (io.out(JSON.stringify(d.hooks(), null, 2) + "\n"), 0);
@@ -1224,8 +1288,8 @@ export async function session(argv: string[], io: Io): Promise<number> {
     const budget = BUDGET[what as Event];
     if (budget) io = { ...io, until: performance.now() + budget };
     if (io.env.HYPHA_TASK_ID && !d.shared) return 0;
-    const data = what === "wake" && io.env.HYPHA_SESSION_WAITER ? io.env.HYPHA_SESSION_INPUT : undefined;
-    const input = d.read(what as Event, data ?? (await io.stdin()), io.env);
+    const data = (what === "wake" || what === "keep" ? io.env.HYPHA_SESSION_INPUT : undefined) ?? (await io.stdin());
+    const input = d.read(what as Event, data, io.env);
     io = await whose(d, io, input.session, what as Event);
     if (io.env.HYPHA_TASK_ID) return 0;
     if (what === "skill") return (skill(d, input, io), 0);
@@ -1244,8 +1308,11 @@ export async function session(argv: string[], io: Io): Promise<number> {
       // The harness would wait for this hook before it lets such a run end. The waiter there was sees its turn
       // taken and ends, and what arrives from now on stays unread, for whoever is there next.
       if (input.stop && input.once) return (place.turn(place.key(d.name, input.session), "wait").take(), 0);
+      // Codex ends a hook after a time its person would have to allow anew. A waiter of its own has none.
+      if ("nudge" in d.wake && !io.env.HYPHA_SESSION_WAITER && d.wakes(io.env))
+        return (startWaiter(d, input, io, place.key(d.name, input.session)), 0);
       return await wake(d, input, io);
-    } else if (what === "keep") await keep(d, input, io);
+    } else if (what === "keep") await keep(d, input, io, data);
     else await end(d, input, io);
   } catch {
     // A broken connection, a full disk, an input this program cannot read: none of it is the session's trouble.

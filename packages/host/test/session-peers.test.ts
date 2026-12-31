@@ -1,6 +1,6 @@
 // The hub's recorded replies, delivered through the lines the two harnesses run.
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { machine, SHELLS } from "./standin";
 import claude from "../../plugin/hooks/hooks.json";
@@ -29,6 +29,16 @@ it("gives the name before all the news, then just changes with the message in on
   expect(start.out).toMatch(/as agent "app-ann"[\s\S]+working_on[\s\S]+Other leads: none/);
   expect(start.out).toContain("conversation");
   expect((await m.run(sh, submit)).out).toBe("");
+  // The program is updated under the open session, and asks something else of sessions than it did.
+  const file = join(
+    m.top,
+    "state",
+    "sessions",
+    readdirSync(join(m.top, "state", "sessions")).find((f) => f.endsWith(".json"))!,
+  );
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ways: "older" }));
+  expect((await m.run(sh, submit)).out).toContain("call_person");
+  expect((await m.run(sh, submit)).out).toBe("");
   m.hub.given = ["a conversation waiting", "an offer waiting", "a lead came"];
   // Neither read can depend on the other having finished.
   let inbox = false,
@@ -50,7 +60,7 @@ it("gives the name before all the news, then just changes with the message in on
   const ended = (await m.run(sh, submit)).out;
   expect(ended).toContain("Ended: app-ann-2");
   expect(ended).not.toContain("approve nothing");
-  expect(requests().map((r) => r.seen)).toEqual([undefined, "1", "1", "2"]);
+  expect(requests().map((r) => r.seen)).toEqual([undefined, "1", "1", "1", "1", "2"]);
 });
 
 it("asks an older hub only once and still delivers its offers", async () => {

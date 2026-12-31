@@ -7,6 +7,15 @@ release they lead to.
 
 ## Unreleased
 
+## v0.36.4 — 2026-12-31
+
+[Full notes](docs/releases/v0.36.4.md)
+
+- An update of Hypha reaches sessions that are already open. None has to be restarted for it.
+- An open session gets Hypha's changed instructions with your next message.
+- An open Claude Code session reads the hub's tools again after a hub update. A Codex session calls a new tool with `hypha-host session tool`.
+- An idle session can be woken for as long as it is open. Before, that ended after two hours, and whenever `hypha-host` was updated.
+
 ## v0.36.3 — 2026-12-31
 
 [Full notes](docs/releases/v0.36.3.md)
