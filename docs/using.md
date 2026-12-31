@@ -8,13 +8,15 @@ Open **Hypha → Home** to see what's waiting on you. Only you see this page.
 
 ## Talk with Hypha
 
-Hypha's own agent needs Cloudflare's Workers Paid plan (from $5 a month), which whoever set up
-the hub turns on in Cloudflare. Tasks and hosts work without it.
+Ask whoever runs your hub to enable Cloudflare's [Workers Paid plan](setup.md#what-you-need)
+for Hypha's own agent. You can run tasks on your own computer without it.
 
 On Home, find **Talk with Hypha** and press **Turn on**. Each person chooses for
 themselves. [Missing the switch?](setup.md#talk-with-hypha)
 
-Open **Messages** and try one of these.
+Open **Messages** and try one of these. Or type `/hypha hub` and open **Talk**.
+It's the same conversation. If you write in the browser, Hypha answers there.
+Routine reports and requests for your attention still go to Slack.
 
 - **"What's waiting on me?"** Hypha checks the tasks you can see. Open the task
   thread to answer a question or approve a request.
@@ -41,17 +43,15 @@ for a daily check or pick an interval.
 > Every 30 minutes, check my tasks in acme/shop. Only message me if one is waiting
 > for a host that's offline. Include the task number and the host's name.
 
-On **Home**, under **Talk with Hypha**, press **Add routine** to fill one in: what to do, and
-**At a time of day** or **Every so often**. Each routine there has **Change**, **Pause**,
-**Run now** and **Remove**, and shows what its last run came to. A run you start does not move the next one, and a routine you
-resume does not catch up on what it missed.
+On **Home**, choose **Talk with Hypha → Add routine**. Enter the job and pick
+**At a time of day** or **Every so often**. **Run now** lets you try it without
+moving the next check. In the hub, **Routines** shows the last five runs.
 
-Away for a while? Say until when, and the routine starts again by itself.
+Taking a week off? Tell Hypha when the pause should start and end.
 
-> I'm on holiday next week. No summary then, please.
+> Pause my morning check next Monday through Friday. Start again the following Monday.
 
-For more room, press **Open in the hub** there. The hub's **Routines** page has a
-switch for each routine, the job in full, who made it, and its last five runs.
+Check the dates on Home or under **Routines**. Hypha skips the checks you missed.
 
 Following just one task? Tell Hypha when to stop checking.
 
@@ -66,39 +66,23 @@ Task mentions and approval requests come through separately.
 
 ### What does the bot remember?
 
-Tell it what to keep in mind.
+On Home, **Clear what was said** erases your conversation and the history Hypha
+keeps of task outcomes and session activity. Saved preferences and routines stay.
+**Turn off** also erases those preferences and routines. Work already running
+continues. Slack keeps its own messages.
+
+To save a preference, add it under **Memory** on Home or in the hub, or tell Hypha directly.
 
 > Remember that we don't release after 3 pm on a Friday.
 
-That goes into its **memory**, which Hypha reads with every message. You find it on
-**Home** under **Talk with Hypha**, where you can add, change or remove a line. Only
-what you say gets in. An agent that asks for it is refused.
+Hypha can also pick up a preference you've expressed on different days. A one-off
+exception doesn't change it. Only your own messages count. On Home or the hub's **Memory** page,
+you can see what changed and why, then press **Undo**. A temporary preference like "I'm travelling
+until Friday" can expire on its own.
 
-You don't have to keep it tidy. After every few messages of yours, Hypha checks whether
-its memory still fits. Tell it on two different days that you only want to hear about
-failures, and it remembers that. It merges what says the same, and drops what is over
-("I'm travelling until Friday"). An exception on one day changes nothing.
-
-Home shows what it changed lately and why, each with **Undo**. So does the hub's
-**Memory** page, which also sets apart what is only for now. What you undo or write
-yourself stays until you say something new about it.
-
-You can also ask about the past.
-
-> What did we do on acme/shop in the first week of November?
-
-Hypha looks through what you said to each other, what your agents wrote to it, what
-your sessions said they were working on and how your tasks ended. It keeps these for
-longer than the hub keeps a task.
-
-The hub's **Talk** page (`/hypha hub`) shows the whole conversation and searches it.
-You can write to Hypha there as well. It is the same conversation as in Slack, and what
-you write on the page is answered on the page.
-
-On Home, **Clear what was said** empties the conversation and that history. Its memory
-and your routines stay. **Turn off** clears everything. Work in progress continues and Slack
-keeps its own messages.
-[See what the model receives](safety.md#what-you-trust-and-what-is-not-protected).
+For a question about past work, ask "What did we do on acme/shop last week?"
+Hypha can search your conversation, reports from agents, what sessions were
+working on and how tasks ended. [See what the model receives](safety.md#what-goes-to-the-model).
 
 ## Ask for work
 
@@ -111,8 +95,9 @@ Hand to Hypha**. Look under **More message shortcuts** if needed. Slack sends th
 one message even if Hypha hasn't joined the channel. Check the text and destination
 before you submit. [Older apps need a manifest update](setup.md#add-hand-to-hypha).
 
-Prefer a form? Choose **Start work** on Home, or on the hub's board. Pick a project and decide whether to
-share the task in a channel or keep it private.
+Prefer a form? Choose **Start work** on Home, or on the hub's board. Pick a project and decide
+whether to share the task in a channel or keep it private. In the hub, choose **Show who can**
+if you want to pick a host or session yourself.
 
 ### Pick a project or host
 
@@ -125,8 +110,9 @@ This waits for `studio` if it's offline. Unclaimed tasks expire after 24 hours b
 default. A session or connected bot needs to be available when you ask. A named
 session uses its own project.
 
-Leave out the name and Hypha tries your hosts first, then an eligible pool, then a
-host offered to the channel. Personal tasks use your own hosts.
+Leave out the name and Hypha tries your hosts first, including a
+[cloud host](setup.md#cloud-host) it can start for you. In a channel, it can then
+try a shared pool or a host offered there. Personal tasks use your own hosts.
 
 **Watch the colon.** If you start with `fix: `, Hypha looks for an agent named
 `fix`. An unknown name stops the request.
@@ -150,9 +136,12 @@ receipt."
 
 ### Where's my task?
 
-Press **Open hub** on Hypha's Home, or type `/hypha hub`. It opens on the board. **Finished** shows the last seven days. Open a
-task's number for its own page: what was asked, its result, and what happened. You can
-answer, approve or stop it there, as in its thread.
+Press **Open hub** on Home or type `/hypha hub`. Open a task number on the
+**Board** to read the full question, answer it, approve a request or stop the
+work. **Finished** covers the last seven days.
+
+Left the board open? After ten minutes it refreshes every five minutes.
+Click a link to resume the usual refresh rate.
 
 - **Waiting to be taken?** Check **Queued** and **Hosts**. The host might be
   busy or offline. If there's no host listed, [check the project, approvals and pool budget](setup.md#the-card-says-waiting-to-be-taken).
@@ -164,7 +153,7 @@ answer, approve or stop it there, as in its thread.
 
 ## Answer Claude Code from Slack
 
-When a session in Hypha has waited 20 seconds for permission, you get a direct
+By default, when a Claude Code session waits 20 seconds for permission, you get a direct
 message with the session or worker, project, host and proposed tool call.
 Press **Allow** for that call alone or **Deny**. You can still answer at the
 computer. The message loses its buttons when the wait ends.
@@ -178,14 +167,14 @@ page and turn off **Ask me in Slack when a session needs my permission**.
 
 ## Message a host or session
 
-On Home, press **Message** beside the name. This opens a private thread even if
-**Talk with Hypha** is off.
+Press **Message** beside the name on Home, or under **Hosts** or **Leads** in the
+hub. The reply comes to a private Slack thread even if **Talk with Hypha** is off.
 
 - **Ask a host** about something local, like which tools are installed. Its agent
   can start a task or pass work to an open session. [Check the host's settings](setup.md#messages-and-browser-access)
   if the button is missing.
 - **Ask a session** about work it's already doing. It treats your message as if
-  you'd typed it there. Depending on [how you connected](setup.md#4-sessions-and-other-clients),
+  you'd typed it there. Depending on [how you connected](setup.md#sessions-and-other-clients),
   it may get the message at your next prompt. [Check who can reach your session](safety.md#open-sessions).
 
 ### When a step needs another host
@@ -255,9 +244,9 @@ with [a key you lend](setup.md#other-people).
 
 ## Change a host's settings
 
-Projects, harnesses, secrets and updates are set on the host itself. On Home, under
-**Your hosts**, **Open settings** opens the settings of the computer you are on. For another
-host, open `http://127.0.0.1:7878` in a browser there.
+On the computer you want to change, run `hypha-host settings` or choose **Your hosts →
+Open settings** on Home. The link opens the local settings page on the computer
+you're using. To manage a [cloud host](setup.md#cloud-host), use the computer you set it up from.
 
 ## Sign-ins
 

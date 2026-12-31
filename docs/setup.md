@@ -1,18 +1,20 @@
 # Set up Hypha
 
-**New workspace?** [Install the hub and Slack app](#1-the-hub-once-per-slack-workspace) once.
-If your workspace already has Hypha, type `/hypha` in Slack. Ask whoever installed it for the hub
-address if you're connecting a tool or host.
+1. [Connect Hypha to Slack](#1-connect-hypha-to-slack) once for your workspace.
+   Already have Hypha? Type `/hypha` in Slack and get the hub address from whoever set it up.
+2. [Choose where code runs](#2-choose-where-code-runs). Use a computer you control,
+   a cloud host in your Cloudflare account, or both. Then [try a task](#try-a-task).
 
-| What you want to do | Where to start |
-|---|---|
-| Ask what's waiting or set a routine | [Turn on Talk with Hypha](#talk-with-hypha) in Slack |
-| Run a coding task on a computer you control | [Install a host](#2-a-host-once-per-computer-that-takes-work), then [try a task](#3-a-first-task) |
-| Reach a session you already have open | Connect [Claude Code](#claude-code), [Codex](#codex) or [another MCP client](#other-mcp-clients) |
-| Send tasks to a bot running on its provider's machines | Add a [Grok Bot](#grok-bot) or [Meta Muse](#meta-muse) in Slack |
+We recommend [Workers Paid](https://developers.cloudflare.com/workers/platform/pricing/)
+(from $5 a month). You need it for **Talk with Hypha** on the hub and for a cloud host.
+On the free plan, you can still start tasks in Slack and run them on your own computer.
+Leave it on if you want work to start while you're away.
 
-You can talk to Hypha or connect a session without running a host service. To have Hypha's own agent
-start coding work for you, link a host and enable the project there.
+With [Talk with Hypha](#talk-with-hypha) on, you can ask questions and set routines
+before you have a host. To have Hypha start coding for you, give a host the project.
+
+Already working in a [coding session](#sessions-and-other-clients)? Connect it directly.
+You can also [add a bot](#grok-bot) that runs on its provider's computers.
 
 We've used these steps on macOS, Linux, and Windows. We also walked through a clean install
 and removal on Ubuntu 26.04 with 0.23.1. "Not run" means we checked the code and documentation
@@ -35,7 +37,8 @@ on a host, and the lead working on your code.
 
 **For a new workspace**, you'll need permission to add a Slack app and a Cloudflare account.
 The hub uses a Worker, SQLite-backed Durable Objects, and a KV namespace. Talk with Hypha uses
-Workers AI. Check your plan limits before you start.
+Workers AI. Choose Workers Paid for Talk with Hypha or a cloud host. For local
+tasks without the personal agent, you can start on the free plan.
 
 **For a host**, you'll need Git, a coding tool, and a Mac, Linux, or Windows computer (Intel or Arm).
 Claude Code and Codex can run in the sandbox. You can also use [other harnesses](#other-harnesses)
@@ -45,7 +48,9 @@ for your own work outside it.
 Other people's tasks and all pool tasks run in a sandbox. The provider bills the key's owner.
 [Check what a task can access](safety.md#three-kinds-of-task) before you turn on sharing.
 
-## 1. The hub, once per Slack workspace
+<a id="1-the-hub-once-per-slack-workspace"></a>
+
+## 1. Connect Hypha to Slack
 
 The hub is a Cloudflare Worker in your own Cloudflare account. One hub serves one Slack workspace.
 Work on a given repository from one workspace only. Task branches use the task number (`hypha/t-12`),
@@ -91,7 +96,8 @@ Expect **Unchanged** on the second plan. If the Worker has no update token yet, 
 - A new hub gets the latest stable signed release, its own OAuth storage, Durable Object storage
   and the daily schedule. Open the Worker's HTTPS address in Cloudflare and append `/setup`.
   Install the Slack app with the first manifest. Enter the four secrets in Cloudflare, then save
-  the full manifest in Slack to enable Events. Check the signed challenge receipt and continue to part 2.
+  the full manifest in Slack to enable Events. Check the signed challenge receipt, then
+  [choose where code runs](#2-choose-where-code-runs).
 - On an existing hub, the installer manages `HYPHA_ACCOUNT_ID`, `HYPHA_WORKER_NAME` and
   `AUTO_UPDATE`. Settings changes redeploy the signed bundle for the installed release and
   retain the serving storage, Slack configuration and other bindings. Leave the existing Slack app in place.
@@ -109,7 +115,7 @@ file above. Check the permissions Cloudflare requests before connecting a build 
 
 ### Install from the command line
 
-Use **`hypha-host` 0.25.2 or newer** for Talk with Hypha. The program carries the hub it deploys.
+Use the latest `hypha-host`. The program carries the hub it deploys.
 You also need [Node.js](https://nodejs.org) 22.19 or newer with npm for Wrangler, Cloudflare's deployment tool.
 
 Install the CLI on the computer you'll deploy from ([macOS or Linux](#on-macos-and-linux),
@@ -137,10 +143,11 @@ Keep this file on the computer you'll use for manual updates. It contains no sec
 You can specify an account with `--account <id>`. We haven't tested skipping login with
 `CLOUDFLARE_API_TOKEN`.
 
-**To use a domain of your own** that Cloudflare manages, first run `hypha-host update` and check that `hypha-host --version`
-shows 0.30.2 or newer: before that, a domain switched the `workers.dev` address off. Then add `--domain <host>`, such as `hypha.example.com`. You can
-run `hypha-host hub install --domain <host>` for a hub you already have. The `workers.dev` address goes on working, so
-hosts and bots that signed in there stay connected.
+**Custom domain.** For a domain managed by Cloudflare, update the CLI first.
+Versions before 0.30.2 disabled the `workers.dev` address when adding a domain.
+Run `hypha-host hub install --domain hypha.example.com` with your own hostname.
+Existing hosts and bots can keep using the original address. Browser visits to
+that address redirect to the custom domain.
 
 ### Connect the Slack app
 
@@ -225,13 +232,14 @@ and choose **Copy member ID**. Separate IDs with commas or spaces.
     hypha-host hub set OPERATORS "U012AB3CD, U045EF6GH"
 
 An operator can run `/hypha unlink @person` for all of that person's sign-ins or add a
-label to revoke just those with that label. Home shows who revoked access. The role grants
-no additional access to work or settings. **Remove departing members from Slack too.**
-Otherwise they can sign in again.
+label to revoke just those with that label. Home shows who revoked access. Operators can also view the
+hub's **Settings**. The role gives them no extra access to tasks.
+
+**Remove departing members from Slack too.** Otherwise they can sign in again.
 
 The hub stores this list with the app secrets. Changing it doesn't redeploy the hub.
-Use `hypha-host hub set OPERATORS none` to clear the list. If a hub serves multiple
-workspaces, qualify each ID as `<workspace-id>.<member-id>`.
+To limit an entry to one Slack workspace, use `<workspace-id>.<member-id>`.
+Use `hypha-host hub set OPERATORS none` to clear the list.
 
 ### Talk with Hypha
 
@@ -358,10 +366,50 @@ projects unless you use `hypha-host hub remove --logout`.
 Finally, open [your Slack app](https://api.slack.com/apps), select **Basic Information**
 and choose **Delete App** at the bottom.
 
-## 2. A host, once per computer that takes work
+<a id="2-a-host-once-per-computer-that-takes-work"></a>
+<a id="2-a-host-once-per-machine-that-takes-work"></a>
 
-A host runs each task in its own copy of a project you choose. **On Windows, [start with PowerShell](#on-windows).**
-Windows hosts run only your own tasks, without a sandbox.
+## 2. Choose where code runs
+
+- **Your computer or VM.** Use the tools you've already set up. Start with
+  [macOS or Linux](#on-macos-and-linux) or [Windows](#on-windows).
+- **A [cloud host](#cloud-host).** Run Claude Code in your Cloudflare account
+  while your computer is off.
+- **Both.** Give both hosts the same project. Ask for the work by project name
+  and Hypha prefers a host that's already on. Name a specific host, like
+  `@Hypha studio:`, and the task waits for it.
+
+### Cloud host
+
+Start on a computer linked to your hub. If you haven't linked one, follow the
+[macOS or Linux](#on-macos-and-linux) or [Windows](#on-windows) instructions
+through starting the service. You can leave **Take work** off on that computer.
+
+1. Run `hypha-host settings`. Open **Cloud host → Set up a cloud host**.
+   You'll need Node.js and npm. Follow the prompts to install Wrangler and
+   sign in to Cloudflare.
+2. Choose the account, host name and size. Check the hourly estimate before
+   you decide. [Cloudflare bills for container use](https://developers.cloudflare.com/containers/platform/pricing/).
+3. For Claude Code, run `claude setup-token` in a terminal and paste the token
+   into the settings page to use your subscription. Or enter an API key.
+4. Give it GitHub access to read your repositories and push branches. You can
+   use this computer's `gh` sign-in or a token limited to the projects you choose.
+   **None** allows public repositories only and prevents pushes.
+5. Pick at least one project or type its GitHub name, like `acme/shop`.
+   Choose **Set it up** and enter the link command it shows you in Slack.
+
+If setup stops, press **Go on**. Prefer the terminal? Run `hypha-host cloud install`
+to start or resume setup. Check the result with `hypha-host cloud status`.
+
+The host turns off a few minutes after work ends. Waiting for your answer doesn't
+keep it running. A task that needs your Mac still needs a Mac.
+
+The host finishes active tasks before it prepares new projects or updates.
+You can switch between a Claude subscription and an API key only while the host is off.
+
+**Turn off** stops active work. **Remove** deletes the cloud host and its Cloudflare
+container application. Push any work you want to keep before removing it. Then
+[revoke its sign-in](using.md#sign-ins) in Slack.
 
 ### On macOS and Linux
 
@@ -411,7 +459,7 @@ It is at `http://127.0.0.1:7878` unless you changed the port. Hypha's Home in Sl
    I pick**, find the project by name, and click **Add**.
 3. Choose a **Default harness** under **Harnesses**. Turn on **Take work** in **Overview** and save.
 4. Type `/hypha` in Slack. Find the host under **Your hosts** on Home, then
-   [try a task](#3-a-first-task).
+   [try a task](#try-a-task).
 
 **Something missing?** Check **Overview > Needs attention**. On Ubuntu, AppArmor can prevent
 bubblewrap from creating a user namespace even when it's installed. Check the
@@ -436,9 +484,8 @@ Install Git for Windows (`winget install --id Git.Git -e`) and sign in to your c
 The host can run an npm-installed tool like `codex.cmd` by starting Node directly.
 
 Open a regular PowerShell window in any folder. The installer selects x64 or Arm64 automatically.
-The default install needs a stable Windows build (0.2.0 or later). For a first install before that,
-set `$env:HYPHA_VERSION = "0.2.0-beta.1"` in this window before running the command. This selects one
-download. Close that PowerShell window after setup to clear the version override. To keep following the beta channel, see [Updating a host](#updating-a-host).
+The installer follows stable releases by default. [Choose a different channel](#updating-a-host)
+after installation if you want to try a beta.
 
     irm https://raw.githubusercontent.com/goondocks-co/hypha/main/install.ps1 | iex
 
@@ -454,7 +501,7 @@ PATH, add it to your user Path under **Edit environment variables for your accou
    later whose installer adds its folder to Windows' own Path (`gh`, another harness) is found the next time
    the host starts, with nothing to run again.
 4. Open the settings URL printed by the host (normally `http://127.0.0.1:7878`). In **General**, turn on **Take work**. In **Projects**, add
-   your checkout folders, click **Save changes** and find your project. Then [try a first task](#3-a-first-task).
+   your checkout folders, click **Save changes** and find your project. Then [try a first task](#try-a-task).
 
 What differs from the rest of this guide:
 
@@ -667,10 +714,12 @@ If you reuse a name, its channel offers and pool membership carry over. Running
 
 We haven't tested this move end to end.
 
-## 3. A first task
+<a id="3-a-first-task"></a>
+
+## Try a task
 
 Pick a repository you're comfortable pushing a branch to. Your host needs to read and push
-to `origin` without a password prompt. Check **Overview > Needs attention** first.
+to `origin` without a password prompt. On your computer, check **Overview → Needs attention** first.
 
 In Slack, invite the app to your channel. Run these as two separate messages, replacing
 `owner/name` with your project.
@@ -804,7 +853,9 @@ up to once a minute and after each turn. When a report puts the pool or a member
 budget, the hub asks running work to stop. The host has a minute to comply. Late reports
 delay that stop. A host has no separate spending cap.
 
-## 4. Sessions and other clients
+<a id="4-sessions-and-other-clients"></a>
+
+## Sessions and other clients
 
 Connect an MCP client to `<hub>/mcp` to exchange messages, hand off work and get the result.
 You can sign in through a browser with Slack or enter a code in Slack.
@@ -818,7 +869,7 @@ The CLI keeps one sign-in in `~/.config/hypha`. To switch hubs, run
 A second host also needs its own `HYPHA_STATE` and `port`. Only one service can run per
 user, so start the other host with `hypha-host run`.
 
-For either plugin, install Git and the [Hypha CLI](#2-a-host-once-per-computer-that-takes-work).
+For either plugin, install Git and the [Hypha CLI](#2-choose-where-code-runs).
 You can leave the host service off. The hooks look for `hypha-host` on your `PATH`, then
 in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows). If it's missing, you'll see a
 message when the session starts.
@@ -1003,9 +1054,9 @@ an idle session. To stop taking offers, ask it to declare again with the same na
 
 ### Grok Bot
 
-A bot runs at its maker's, outside the host sandbox, even with your laptop closed. It uses the
-connections you give it there, and its maker counts what it spends. Hypha knows how to guide you
-through Grok Bot and [Meta Muse](#meta-muse).
+Grok Bot and [Meta Muse](#meta-muse) run on their providers' servers, outside the host
+sandbox. The provider manages connections and billing. Choose a name different from
+your hosts. For example, if your cloud host is called `cloud`, use `shop-keeper` for the bot.
 
 In Slack, open Hypha's **Home** and press **Add a bot** under **Your bots**. The hub's **Bots** page has the same steps.
 
@@ -1328,7 +1379,7 @@ belongs to someone else, set `HYPHA_AGENT` to a different name.
 - **Check the hub address.** Use the HTTPS origin with no path. Try the health check above.
 - **Expired or used code.** Run `hypha-host link <hub>` again. A code lasts ten minutes
   and works once. Only approve codes from hosts you control.
-- **Already linked to another hub.** [Switch hubs or use a separate folder](#4-sessions-and-other-clients).
+- **Already linked to another hub.** [Switch hubs or use a separate folder](#sessions-and-other-clients).
 - **"This host's sign-in is no longer good."** Check Home to see if an operator
   revoked it. Run `hypha-host link <hub>`, enter the command in Slack, then run
   `hypha-host install`. A running host keeps its old sign-in until you restart it.
