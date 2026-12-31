@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+## v0.36.4 — 2026-12-31
+
+[Full notes](docs/releases/v0.36.4.md)
+
+- An open session gets Hypha's changed instructions at your next message, without a restart.
+- An open Claude Code session reads the hub's tools again after a hub update, so a new or changed tool works without a restart. This starts with sessions opened after this update.
+
 ## v0.36.3 — 2026-12-31
 
 [Full notes](docs/releases/v0.36.3.md)

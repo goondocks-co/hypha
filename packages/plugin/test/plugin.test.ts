@@ -168,7 +168,7 @@ describe.each(CONNECTOR_SHELLS.map((s) => [s.name, s] as const))(
         m.app.replaceAll("\\", "/"),
       );
       const to = (url: string) => m.run(shell, helper, {}, { CLAUDE_CODE_MCP_SERVER_URL: url });
-      expect(JSON.parse((await to(m.hub.origin + "/mcp")).out)).toEqual({ Authorization: `Bearer ${TOKEN}` });
+      expect(JSON.parse((await to(m.hub.origin + "/mcp")).out)).toMatchObject({ Authorization: `Bearer ${TOKEN}` });
       expect(JSON.parse((await to("https://another-hub.example/mcp")).out)).toEqual({});
       expect(m.hub.calls).toEqual([]);
     }, 120_000);

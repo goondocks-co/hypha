@@ -3,7 +3,7 @@ import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { used } from "./used";
 import { PROJECT, shareProject } from "./sharing";
 import { describe, expect, it } from "vitest";
-import { BREAKER_COUNT, LEASE_MS } from "@hypha/protocol";
+import { BREAKER_COUNT, LEASE_MS, SAID_CONNECTED } from "@hypha/protocol";
 import root from "../../../package.json";
 import * as api from "../src/api";
 import type { Ctx } from "../src/db";
@@ -251,7 +251,7 @@ describe("the breaker", () => {
 
 // ---------- through the Worker ----------
 
-const rpc = async (token: string, method: string, params: unknown) => {
+const rpc = async (token: string, method: string, params: unknown, connected?: number) => {
   const res = await SELF.fetch("https://hub.test/mcp", {
     method: "POST",
     headers: {
@@ -259,6 +259,7 @@ const rpc = async (token: string, method: string, params: unknown) => {
       accept: "application/json, text/event-stream",
       authorization: `Bearer ${token}`,
       "mcp-protocol-version": "2025-06-18",
+      ...(connected && { [SAID_CONNECTED]: String(connected) }),
     },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
@@ -270,7 +271,7 @@ const rpc = async (token: string, method: string, params: unknown) => {
         .filter((l) => l.startsWith("data:"))
         .at(-1)!
         .slice(5);
-  return { status: res.status, body: JSON.parse(json) };
+  return { status: res.status, body: JSON.parse(json), relist: text.includes("tools/list_changed") };
 };
 const tool = async (token: string, name: string, args: unknown = {}) =>
   JSON.parse((await rpc(token, "tools/call", { name, arguments: args })).body.result.content[0].text);
@@ -301,6 +302,10 @@ describe("over HTTP", () => {
     const listed = await rpc(token, "tools/list", {});
     expect(listed.body.result.tools.map((t: any) => t.name)).toContain("create_task");
     expect(await tool(token, "whoami")).toMatchObject({ ok: true, person: "U1", sign_in: "claude-code@mac" });
+    // A session open since before the hub was updated is told once to read the tools again.
+    const call = (connected: number) => rpc(token, "tools/call", { name: "whoami", arguments: {} }, connected);
+    const relists = [await call(Date.now() + 1000), await call(1), await call(1)].map((r) => r.relist);
+    expect(relists).toEqual([false, true, false]);
 
     // The same secret in another workspace is nobody; no bearer is refused before anything runs.
     expect(await tool(token.replace("T0WS.", "T0OTHER."), "whoami")).toMatchObject({ ok: false, error: "signed_out" });

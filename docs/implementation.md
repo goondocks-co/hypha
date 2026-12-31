@@ -1106,6 +1106,15 @@ when the command fails, which is the case a session most needs words for (the pr
 outside its automatic mode the command has to be allowed first. And a skill that names tools it may use
 without asking has to be allowed itself before it loads. A hook needs neither.
 
+Two more things a session has from the day it began: the few lines each is given at its start, and the hub's list
+of tools. The record keeps a mark of the lines too, and the prompt hook gives them again when they have changed.
+The tools are the hub's, which nobody's program can load again for a session; but a harness reads the list again
+when the server says that it changed. The hub keeps no connection to say it on and does not know which list a
+session has. So the sign-in that `hypha-host` gives a connection carries the time (`hypha-connected`), the hub
+keeps when it first ran its release, and the first call on an older connection is answered with that notice in
+front. An isolate remembers whom it told; another may tell it again, which costs one more read of the list.
+Codex's connection signs itself in and says no time, so its sessions get the new lines but not new tools.
+
 Claude Code wakes when a background hook writes what arrived and ends with code 2. That leaves a
 mark for the next tool call to start another waiter. Without the mark the shell has nothing else to do.
 Codex's existing declaration hook starts a waiter with no pipes back to the hook. Its local server takes a fixed

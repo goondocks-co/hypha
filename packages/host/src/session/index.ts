@@ -32,6 +32,7 @@ import {
   GIVEN_NAME,
   PROTOCOL_VERSION,
   REFUSED,
+  SAID_CONNECTED,
   SAID_PROTOCOL,
   TO_ACK,
   PEERS_SEEN,
@@ -262,6 +263,7 @@ async function enter(
       before.agent === a.given && { seen: before.seen, newsAt: before.newsAt }),
     // A session that was listed before, and was given the guidance then, still has that text and no other.
     ...(before && !before.off && before.guide && { guide: before.guide }),
+    ...(before && !before.off && before.ways && { ways: before.ways }),
   };
   place.record(k, entry);
   d.started?.({ agent: entry.agent, sid: place.short(input.session) }, io.env);
@@ -336,6 +338,8 @@ const ended = (k: string, entry: place.Entry & { off?: never }, harness: string,
 
 const coordinate =
   "When you begin a piece of work and when it changes, use declare with working_on. Write one line, nothing private, and leave it there while you pause or wait for your person. Read what other leads say. If their work could touch what you are about to change or decide, write to them with message before you build it and settle who does what. No introduction from your person is needed. If nothing overlaps, say nothing to them. Use conversation to read an exchange again, including after compaction. When you end a turn that only your person can move on (a decision, an approval, something at the computer), first use call_person with what you need: they may not be looking at this session.";
+
+const waysMark = place.sha(coordinate).slice(0, 16);
 
 const welcome = (e: { agent: string; mode: string }) =>
   e.mode === "reachable"
@@ -520,6 +524,7 @@ async function declare(d: SessionDriver, input: Input, io: Io, pending?: string[
       (news ? "\n\n" + news.text : ""),
   );
   news?.told();
+  if (news) given(k, { ways: waysMark });
   if (r.entry.mode === "reachable" && "nudge" in d.wake && d.wakes(io.env)) startWaiter(d, input, io, k);
   return r.entry;
 }
@@ -560,8 +565,8 @@ function startWaiter(d: SessionDriver, input: Input, io: Io, k: string) {
 }
 
 async function context(d: SessionDriver, input: Input, io: Io, tool = false): Promise<void> {
-  const changed = tool ? null : guideChanged(d, input);
-  const pending = changed ? [changed.text] : [];
+  const changed = tool ? [] : outdated(d, input);
+  const pending = changed.map((c) => c.text);
   const k = place.key(d.name, input.session);
   // Claude Code can be interrupted without Stop. Only a tool result proves that
   // the model is still working, and its synchronous context cannot wake it.
@@ -618,7 +623,8 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
       const include = news?.current() ? news : undefined;
       // The first successful listing may itself be at a prompt. Older hubs
       // cannot take working_on or conversation, so give that advice only here.
-      if (include && initial) pending.push(coordinate);
+      const first = include && initial;
+      if (first) pending.push(coordinate);
       if (include) {
         pending.push(include.text);
         // Only here do we know that the peer warning will actually be shown. Keep the
@@ -634,6 +640,7 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
       if (text) pending.push(arrived(me.agent, text));
       if (pending.length) io.out(d.say(tool ? "skill" : "context", pending.join("\n\n")));
       include?.told();
+      if (first) given(k, { ways: waysMark });
       pending.length = 0;
     };
     if (a && isRefusal(a)) pending.push(refused(a, "give this session what arrives for it", d));
@@ -644,7 +651,7 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
     break;
   }
   if (pending.length) io.out(d.say("context", pending.join("\n\n")));
-  changed?.told();
+  for (const c of changed) given(k, c.now);
 }
 
 const batch = (a: Answer | null): a is Answer => a?.status === 200 && /^\d+(,\d+)*$/.test(a.given) && !!a.text;
@@ -1010,7 +1017,7 @@ function headers(d: SessionDriver, args: string[], io: Io): number {
     to = d.connectsTo?.(io.env);
   if (!at || (mode !== "reachable" && mode !== "listed")) return none();
   if (to && !(to === at.hub || to.startsWith(at.hub + "/"))) return none();
-  io.out(JSON.stringify({ Authorization: `Bearer ${at.token}` }) + "\n");
+  io.out(JSON.stringify({ Authorization: `Bearer ${at.token}`, [SAID_CONNECTED]: String(Date.now()) }) + "\n");
   return 0;
 }
 
@@ -1040,13 +1047,10 @@ function guide(d: SessionDriver, args: string[], io: Io): number {
   return 0;
 }
 
-/** Keep, in a listed session's record, which guidance it has. */
-function guideGiven(d: SessionDriver, input: Input): void {
-  if (!input.session) return;
-  const k = place.key(d.name, input.session),
-    e = place.entry(k),
-    now = guideMark(d);
-  if (e && !e.off && e.guide !== now) place.record(k, { ...e, guide: now });
+/** Keep, in a listed session's record, which of this program's words it has. */
+function given(k: string, now: { guide?: string; ways?: string }): void {
+  const e = place.entry(k);
+  if (e && !e.off) place.record(k, { ...e, ...now });
 }
 
 /**
@@ -1057,22 +1061,36 @@ function guideGiven(d: SessionDriver, input: Input): void {
 function skill(d: SessionDriver, input: Input, io: Io): void {
   if (!/(^|:)hypha$/.test(input.skill ?? "")) return;
   io.out(d.say("skill", d.guide.main));
-  guideGiven(d, input);
+  if (input.session) given(place.key(d.name, input.session), { guide: guideMark(d) });
 }
 
 /**
- * What to tell a session that was given guidance which is no longer this program's: it was open while the
- * program was updated. Nothing for a session that was never given any (it is given the newest when it asks),
- * nor for one that is not listed. `told` marks it as said, so it is said once.
+ * What to tell a session that was given words which are no longer this program's: it was open while the program was
+ * updated, and nobody has to start it again for that. The few lines that every session gets are given again as they
+ * are now. The guidance, which is long, it is told to read again, and only if it ever had it. `now` is kept once said.
  */
-function guideChanged(d: SessionDriver, input: Input): { text: string; told: () => void } | null {
+function outdated(d: SessionDriver, input: Input): { text: string; now: { guide?: string; ways?: string } }[] {
   const had = place.entry(place.key(d.name, input.session)),
-    now = guideMark(d);
-  if (!had || had.off || !had.guide || had.guide === now) return null;
-  return {
-    text: `What Hypha tells a session to do has changed since this session read it: hypha-host has been updated (it is ${VERSION} now). Before the next thing you do in Hypha, ${d.words.reread}, and go by that in place of the earlier text.`,
-    told: () => guideGiven(d, input),
-  };
+    guide = guideMark(d);
+  if (!had || had.off) return [];
+  return [
+    ...(had.seen && had.ways !== waysMark
+      ? [
+          {
+            text: `What Hypha asks of every session has changed since this one began: hypha-host has been updated (it is ${VERSION} now). Go by this in place of the earlier text. ${coordinate}`,
+            now: { ways: waysMark },
+          },
+        ]
+      : []),
+    ...(had.guide && had.guide !== guide
+      ? [
+          {
+            text: `Hypha's guidance has changed since this session read it: hypha-host has been updated (it is ${VERSION} now). Before the next thing you do in Hypha, ${d.words.reread}, and go by that in place of the earlier text.`,
+            now: { guide },
+          },
+        ]
+      : []),
+  ];
 }
 
 // ---------- the command ----------

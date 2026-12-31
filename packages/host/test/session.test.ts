@@ -508,7 +508,7 @@ it("ends every waiter and keeper when the program is uninstalled, and says for e
 it("gives the connector this machine's sign-in only in a project that takes part, and only for the hub that issued it", async () => {
   const cmd = async (env: Record<string, string> = {}, args: string[] = [app]) =>
     JSON.parse((await run(["headers", ...args], { env, input: "", cwd: top }))[1]);
-  const mine = { Authorization: `Bearer ${TOKEN}` };
+  const mine = { Authorization: `Bearer ${TOKEN}`, "hypha-connected": expect.stringMatching(/^\d+$/) };
   expect(await cmd({ CLAUDE_CODE_MCP_SERVER_URL: hub.origin + "/mcp" })).toEqual(mine);
   expect(await cmd()).toEqual(mine); // a Claude Code that does not say where the connection goes
   expect(await cmd({ CLAUDE_CODE_MCP_SERVER_URL: "https://another-hub.example/mcp" })).toEqual({});

@@ -1,7 +1,7 @@
 // The hub's MCP server: streamable HTTP, one server per request, every tool a call into the workspace's object.
-import { McpServer } from "@modelcontextprotocol/server";
+import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
-import { PROTOCOL_VERSION, TOOLS, type ToolName } from "@hypha/protocol";
+import { PROTOCOL_VERSION, SAID_CONNECTED, TOOLS, type ToolName } from "@hypha/protocol";
 import { RELEASE } from "./release";
 
 const INSTRUCTIONS = [
@@ -16,6 +16,9 @@ const INSTRUCTIONS = [
   "If you were started by a call that says something is waiting for you in Hypha, do only that: whoami, declare, inbox, deal with every item, pass their ids as ack, and end. An answer or a stop is about a task you already hold: get_task gives its epoch.",
 ].join("\n");
 
+/** The connections told here that the tools have changed. One told again by another isolate only reads the list twice. */
+const told = new Set<string>();
+
 export function mcp(
   req: Request,
   env: Env,
@@ -27,6 +30,14 @@ export function mcp(
   // A host says which protocol it speaks, so an old one is told to update. Other clients say nothing and are taken as current.
   const said = Number(req.headers.get("hypha-protocol") ?? PROTOCOL_VERSION),
     version = Number.isInteger(said) ? said : 0;
+  // An open session has the tools of the day it began. Told that they changed, it reads them again by itself.
+  const connected = req.headers.get(SAID_CONNECTED) ?? "",
+    connection = `${token} ${connected}`;
+  const refresh = async (call: ServerContext) => {
+    if (!connected || told.has(connection) || !(await hub.updatedSince(Number(connected)))) return;
+    told.add(connection);
+    await call.mcpReq.notify({ method: "notifications/tools/list_changed" });
+  };
   const server = new McpServer({ name: "hypha", version: RELEASE }, { instructions: INSTRUCTIONS });
   for (const name of Object.keys(TOOLS) as ToolName[]) {
     const tool = TOOLS[name];
@@ -38,8 +49,8 @@ export function mcp(
         inputSchema: tool.input,
         ...("annotations" in tool && { annotations: tool.annotations }),
       },
-      async (args: unknown) => {
-        const r = await hub.call(token, name, args, version);
+      async (args: unknown, call: ServerContext) => {
+        const [r] = await Promise.all([hub.call(token, name, args, version), refresh(call).catch(() => {})]);
         return { content: [{ type: "text" as const, text: JSON.stringify(r) }], isError: !r.ok };
       },
     );
