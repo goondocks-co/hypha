@@ -700,8 +700,8 @@ export class Hub extends DurableObject<Env> {
     q: URLSearchParams,
     wrong?: mine.Wrong,
   ): Promise<pipeline.Page> {
-    if (q.get("view") === "form") {
-      const name = q.get("open") ?? "",
+    if (q.get("view") === "form" || q.get("view") === pipeline.LINK) {
+      const name = q.get("view") === pipeline.LINK ? pipeline.LINK : (q.get("open") ?? ""),
         about = name === "start" ? "" : (q.get("about") ?? "");
       if (parts.opens(name)) await this.learnForm(workspace, person, name, about);
       return this.formOf(
@@ -962,7 +962,12 @@ export class Hub extends DurableObject<Env> {
       return;
     }
     await this.acceptSlack(`action:${delivery}`, { action: payload });
-    this.ctx.waitUntil(this.drainSlack());
+    const list = action === "signin-drop" ? payload.view?.id : undefined;
+    this.ctx.waitUntil(
+      this.drainSlack().then(async () => {
+        if (user && list) await this.showForm(forms.opens(this.c, user, "signins", "")!, { view_id: list });
+      }),
+    );
   }
 
   /** "Hand to Hypha" in a message's own menu: the form to start work opens with what the message says. */
@@ -985,6 +990,14 @@ export class Hub extends DurableObject<Env> {
       await this.acceptSlack(`${view.callback_id}:${view.id ?? crypto.randomUUID()}`, { person: user, save });
       this.ctx.waitUntil(this.drainSlack());
       return null;
+    }
+    if (view.callback_id === "link") {
+      const r = await this.env.LINKS.getByName("links").approve(forms.codeOf(view), workspace, user);
+      this.ctx.storage.transactionSync(() => {
+        people.sawPerson(this.c, user);
+        slack.stale(this.c, user);
+      });
+      return this.finish(forms.linked(r));
     }
     if (view.callback_id === "bot" || view.callback_id?.startsWith("bot-")) {
       const reply = this.ctx.storage.transactionSync(() => {
@@ -1010,7 +1023,7 @@ export class Hub extends DurableObject<Env> {
     if (address && !pipeline.hubAddress(this.c)) slack.reachedAt(this.c, address);
     // Commands return a result in the original response. Leave time for the trip back to Slack.
     const signal = AbortSignal.timeout(1250);
-    await slack.beforeCommand(this.c, (method, params) => this.readSlack(method, params, signal), user, text);
+    await slack.beforeCommand(this.c, (method, params) => this.readSlack(method, params, signal), user, text, channel);
     const operators = people.operators(this.env.OPERATORS, workspace);
     const had = own.all(this.c);
     const result = this.ctx.storage.transactionSync(() =>

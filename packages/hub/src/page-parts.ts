@@ -6,7 +6,7 @@ import * as own from "./own";
 import * as people from "./people";
 
 /** The forms that open here, and the page each belongs to. The others have a place of their own (mine.ts, task-page.ts). */
-export const OPEN: Record<string, "board" | "leads" | "bots"> = {
+export const OPEN: Record<string, "board" | "leads" | "bots" | "hosts"> = {
   start: "board",
   write: "leads",
   away: "leads",
@@ -14,6 +14,8 @@ export const OPEN: Record<string, "board" | "leads" | "bots"> = {
   "bot-edit": "bots",
   "bot-paste": "bots",
   "bot-address": "bots",
+  link: "hosts",
+  signins: "hosts",
 };
 export const opens = (name: string) => Object.hasOwn(OPEN, name);
 export const href = (name: string, about = "") =>

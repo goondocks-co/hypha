@@ -1,6 +1,7 @@
 // Keeping a host going: started when its owner signs in to the machine, and started again if it stops.
 // launchd on macOS, the owner's own systemd on Linux, a task of the owner's own in Task Scheduler on Windows.
 // Nothing here needs an administrator.
+import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
 // A macOS or Linux unit is written the same whatever machine writes it.
@@ -305,4 +306,18 @@ WantedBy=default.target
     };
   }
   return null;
+}
+
+/** Does Linux keep this person's programs running while they are not signed in? */
+export const lingers = (user: string) => existsSync(join("/var/lib/systemd/linger", user));
+
+/** This port, or the first free one after it. */
+export async function openPort(from: number): Promise<number> {
+  for (let port = from; port < from + 20; port++) {
+    try {
+      await Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } }).stop(true);
+      return port;
+    } catch {}
+  }
+  return from;
 }

@@ -252,11 +252,11 @@ describe("controls", () => {
     private_metadata: about,
     state: { values: { text: { text: { value } } } },
   });
-  /** The buttons under what is listed. Four are always on Home. */
+  /** The buttons under what is listed. Five are always on Home. */
   const buttons = (blocks: any[]) =>
     blocks
       .flatMap((b) => [...(b.type === "actions" ? b.elements : []), ...(b.accessory ? [b.accessory] : [])])
-      .filter((b) => !["start", "away", "team", "bot-add"].includes(b.action_id));
+      .filter((b) => !["start", "away", "team", "bot-add", "link"].includes(b.action_id));
 
   it("shows each session on Home with what it does, and a message starts one private thread both can write in", () =>
     world(async ({ c, calls, send }) => {
@@ -614,7 +614,7 @@ describe("the Worker's Slack routes", () => {
     expect(await hub.signedIn(laptop)).toBe(false);
   });
 
-  it("opens a task from a mention, and signs a machine in from /hypha link", async () => {
+  it("opens a task from a mention, and signs a host in from /hypha link and from the form", async () => {
     const res = await signed(
       "/slack/events",
       JSON.stringify({
@@ -628,9 +628,11 @@ describe("the Worker's Slack routes", () => {
     );
     expect(res.status).toBe(200);
 
-    const link = (await (
-      await SELF.fetch("https://hub.test/link/start", { method: "POST", body: JSON.stringify({ label: "vm" }) })
-    ).json()) as any;
+    const start = async () =>
+      (await (
+        await SELF.fetch("https://hub.test/link/start", { method: "POST", body: JSON.stringify({ label: "vm" }) })
+      ).json()) as any;
+    const link = await start();
     const signIn = () =>
       signed(
         "/slack/commands",
@@ -653,6 +655,25 @@ describe("the Worker's Slack routes", () => {
       response_type: "ephemeral",
       text: "That code is not waiting. Codes last ten minutes; start again on the host.",
     });
+    // A guest cannot type a command. The form takes the code alone or the whole line, and says when it is wrong.
+    const other = await start();
+    const type = async (value: string) =>
+      (await (
+        await signed(
+          "/slack/interactive",
+          new URLSearchParams({
+            payload: JSON.stringify({
+              type: "view_submission",
+              team: { id: "T0SLACK" },
+              user: { id: "U2" },
+              view: { callback_id: "link", state: { values: { code: { code: { value } } } } },
+            }),
+          }).toString(),
+          "application/x-www-form-urlencoded",
+        )
+      ).json()) as any;
+    expect((await type("WRONG-CODE")).errors.code).toContain("not waiting");
+    expect(JSON.stringify(await type(other.say))).toContain("is signed in as you");
     await expect
       .poll(() => env.HUB.getByName("T0SLACK").call(token.split(".")[1], "get_task", { task_id: "T-1" }))
       .toMatchObject({ task: { ask: "fix the build" } });

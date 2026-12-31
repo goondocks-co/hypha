@@ -231,7 +231,12 @@ export function command(c: Ctx, user: string, channel: string, verb: string, res
         );
     } else c.sql.exec("DELETE FROM channel_projects WHERE channel = ? AND lower(project) = lower(?)", channel, name);
     const now = projects(c, channel);
-    return `${op === "add" ? `\`${name}\` is attached here.` : `\`${name}\` is no longer attached here.`} ${now.length === 1 ? `Work opened in this channel is for \`${now[0]}\` unless it says otherwise.` : now.length ? `Projects here: ${now.map((p) => `\`${p}\``).join(", ")}. With more than one, work must say which it is for.` : "No project is attached here now."}`;
+    // Slack takes the command in any channel, also where nothing said to Hypha would reach it.
+    const out =
+      op === "add" && named(c, channel)?.member === false
+        ? "\n:warning: Hypha is not in this channel yet, so work asked for here does not reach it. Type `/invite` and choose its app."
+        : "";
+    return `${op === "add" ? `\`${name}\` is attached here.` : `\`${name}\` is no longer attached here.`} ${now.length === 1 ? `Work opened in this channel is for \`${now[0]}\` unless it says otherwise.` : now.length ? `Projects here: ${now.map((p) => `\`${p}\``).join(", ")}. With more than one, work must say which it is for.` : "No project is attached here now."}${out}`;
   }
 
   const name = (words[0] ?? "").toLowerCase(),

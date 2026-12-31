@@ -65,7 +65,9 @@ export class Links extends DurableObject<Env> {
         error: "not_found",
         message: "That code is not waiting. Codes last ten minutes; start again on the host.",
       };
-    if (r.person) return { ok: false, error: "wrong_state", message: "That code has already been approved." };
+    // Slack sends a form again when its answer was slow. For the same person that changes nothing.
+    if (r.person && (r.person !== person || r.workspace !== workspace))
+      return { ok: false, error: "wrong_state", message: "That code has already been approved." };
     this.sql.exec("UPDATE links SET workspace = ?, person = ? WHERE device_hash = ?", workspace, person, r.device_hash);
     return { ok: true, label: r.label as string };
   }

@@ -123,7 +123,7 @@ await check("Permission in Slack: only my press on this message reaches this hoo
   const command = "echo <@U123> /hypha \u202E";
   const one = worker.permission("Bash", { command, description: "Print a name" });
   const two = s.permission("Bash", { command: "touch local" }, { agent_id: "helper" });
-  const long = s.permission("Bash", { command: "too-long" + "x".repeat(4000) });
+  const long = s.permission("Bash", { command: "too-long" + "x".repeat(11_000) });
   const plan = worker.permission("ExitPlanMode", { plan: "ready-plan" });
   const all = [one, two, long, plan];
   try {

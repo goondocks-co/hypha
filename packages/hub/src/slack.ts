@@ -823,6 +823,14 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
           : {
               channel: String(th.channel),
               text: escape(String(e.data.introduction ?? context)),
+              blocks: richText(
+                String(e.data.introduction ?? context)
+                  .split("\n")
+                  .map((l) => {
+                    const at = l.indexOf(" — "); // after a name, what that lead is doing
+                    return at < 0 ? l : [l.slice(0, at), l.slice(at + 1)];
+                  }),
+              ),
             }),
       meta,
     );
@@ -1101,6 +1109,7 @@ export function homeView(
         ]),
     ...(machines.length > HOME_LIST ? [section(`and ${machines.length - HOME_LIST} more`)] : []),
     ...(machines.length ? [SETTINGS] : []),
+    { type: "actions", elements: [press("Sign a host in", "link", "home")] },
   );
 
   const theirs = bots.list(c, person),
@@ -1290,7 +1299,7 @@ export function homeView(
           ),
           accessory: press("Details", "signins", "home"),
         }
-      : section("_None. Start a sign-in on a host, then approve its code with `/hypha link <code>`._"),
+      : section("_None. A host shows a code when you sign it in. Press *Sign a host in* above and type it there._"),
   );
   if (address && (!operators.length || operators.includes(person)))
     blocks.push(
@@ -1566,6 +1575,11 @@ export function onAction(c: Ctx, p: Press): boolean {
     stale(c, user);
     return false;
   }
+  if (a.action_id === "signin-drop") {
+    people.revoke(c, user, a.value);
+    stale(c, user);
+    return false;
+  }
   if (a.action_id === "own-on" || a.action_id === "own-off") {
     if (c.own) own.turn(c, user, a.action_id === "own-on" ? "on" : "off");
     stale(c, user);
@@ -1640,8 +1654,15 @@ function stopTask(c: Ctx, user: string, task: Task | undefined, why: string) {
   return tasks.stop(c, task.id, `person:${user}`, why);
 }
 
-export async function beforeCommand(c: Ctx, read: channels.Read, user: string, typed: string): Promise<void> {
+export async function beforeCommand(
+  c: Ctx,
+  read: channels.Read,
+  user: string,
+  typed: string,
+  channel: string,
+): Promise<void> {
   const [verb = "", arg = ""] = plain(typed).trim().split(/\s+/, 2);
+  if (verb.toLowerCase() === "project" && channels.isChannel(channel)) return channels.learnName(c, read, channel);
   if (!verb || verb.toLowerCase() === "forget") return directory.learn(c, read);
   if (verb.toLowerCase() !== "cancel" && verb.toLowerCase() !== "go") return;
   const task = tasks.get(c, arg.toUpperCase());

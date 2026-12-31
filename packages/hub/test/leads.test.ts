@@ -38,7 +38,11 @@ it("advances a mark in a turn only for work it told, leaving silent arrivals, en
     const { ann, poll } = await reader(w);
     await ann("declare", lead("departing"));
     await ann("declare", { ...lead("changing"), working_on: "Old work" });
+    await ann("declare", { agent: "far", available: true, card: { project: "acme/other" } });
+    const bo = await w.as("U2");
+    await bo("declare", { agent: "not-hers", available: true, card: { project: "acme/other" } });
     const initial = await poll();
+    expect(initial.body).toContain("Your person's leads on other projects: far (acme/other). ");
     await ann("declare", { agent: "departing", available: false, card: { project: PROJECT, ended: true } });
     await ann("declare", lead("newcomer"));
     expect((await poll(initial.mark, true)).body).toBe("");

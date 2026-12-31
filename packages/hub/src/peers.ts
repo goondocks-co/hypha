@@ -250,6 +250,25 @@ export async function peers(
     );
   if (initial && !turn) {
     if (!news.length && !previous) lines.push("Other leads: none.");
+    // Only that they are there. Whether it matters to its work is the reader's to judge.
+    const elsewhere = directory.leads(people.agents(c)).filter((a) => {
+      const theirs = directory.projectOf(a);
+      return (
+        a.owner === who.person &&
+        a.name !== me &&
+        !!theirs &&
+        theirs.toLowerCase() !== project.toLowerCase() &&
+        directory.state(a, c.now()) !== "quiet"
+      );
+    });
+    if (elsewhere.length)
+      lines.push(
+        `Your person's leads on other projects: ${elsewhere
+          .slice(0, LIMIT)
+          .map((a) => `${a.name} (${directory.projectOf(a)})`)
+          .join(", ")}${elsewhere.length > LIMIT ? ` and ${elsewhere.length - LIMIT} more` : ""}. ` +
+          "Call agents to see what they are doing. You can write to them with message.",
+      );
     const held = working(c, project).filter((t) => pipeline.sees(c, who.person, t));
     lines.push(held.length ? "Tasks at work:" : "Tasks at work: none.");
     for (const t of held.slice(0, LIMIT)) {

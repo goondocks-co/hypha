@@ -548,18 +548,52 @@ export const menu = (from: string, now: string, hub = ""): View =>
     context("`/hypha help` lists every command."),
   ]);
 
+/** One line for each label, since that is what is taken back: a host that signed in twice is still one host. */
 function signIns(c: Ctx, person: string): View {
-  const lines = people
-    .signIns(c, person)
-    .map(
-      (s) =>
-        `• \`${s.label}\` · ${s.usedAt ? `last used ${when(s.usedAt)}` : "not used yet"} · \`/hypha unlink ${s.label}\` takes it back`,
-    );
-  const blocks = [];
-  for (let i = 0; i < lines.length && blocks.length < 98; i += 10)
-    blocks.push(section(lines.slice(i, i + 10).join("\n")));
+  const last = new Map<string, number>();
+  for (const s of people.signIns(c, person)) last.set(s.label, Math.max(last.get(s.label) ?? 0, s.usedAt ?? 0));
+  const blocks = [...last].slice(0, 95).map(([label, at]) => ({
+    ...section(`\`${label}\` · ${at ? `last used ${when(at)}` : "not used yet"}`),
+    accessory: {
+      ...button("Take back", "signin-drop", label),
+      style: "danger",
+      confirm: {
+        title: plain("Take this sign-in back?"),
+        text: plain(TAKEN_BACK),
+        confirm: plain("Take back"),
+        deny: plain("Keep it"),
+      },
+    },
+  }));
   return modal("Your sign-ins", blocks.length ? blocks : [section("_None._")]);
 }
+export const TAKEN_BACK = "What uses it is signed out at once, and has to sign in again to work for you.";
+
+/** What `/hypha link` does, for those who cannot type a command: Slack lets no guest use one. */
+const linkForm = () =>
+  modal(
+    "Sign a host in",
+    [
+      section(
+        "On the computer that should take work for you, run `hypha-host link` with this hub's address. It shows a code.",
+      ),
+      line("code", "The code it shows", { max_length: 60, placeholder: plain("ABCD-EFGH") }),
+      context("Only type a code you see on a host of your own. That host then works as you."),
+    ],
+    { callback_id: "link", submit: plain("Sign in") },
+  );
+/** The code in a form that was sent, also when the whole command was pasted. */
+export const codeOf = (view: Shown) => (filled(view).code ?? "").split(/\s+/).at(-1)!;
+export const linked = (r: { ok: true; label: string } | { ok: false; message: string }): Reply =>
+  r.ok
+    ? {
+        response_action: "update",
+        view: note(
+          "Signed in",
+          `\`${escape(r.label)}\` is signed in as you. It goes on by itself within seconds. You can take this back at any time under *Your sign-ins*.`,
+        ),
+      }
+    : { response_action: "errors", errors: { code: r.message } };
 
 // ---------- opening, changing and taking a form ----------
 
@@ -579,6 +613,7 @@ const OPENS = new Set([
   "away",
   "team",
   "signins",
+  "link",
 ]);
 const CHANGES = new Set(["project", "place", "team-project", "routine-when", "bot-maker"]);
 const CHANGE = "Ask for changes";
@@ -952,6 +987,7 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
   if (action === "team") return team(c, person);
   if (action === "team-project" && view) return team(c, person, filled(view)["team-project"]);
   if (action === "signins") return signIns(c, person);
+  if (action === "link") return linkForm();
   if (action === "change") {
     const now = changes.finished(c, person, value);
     if (!now.ok) return note(CHANGE, now.message);

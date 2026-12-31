@@ -401,6 +401,8 @@ export const HOST_PAGE = "http://127.0.0.1:7878";
 /** Where Slack reaches this hub, once it has. */
 export const hubAddress = (c: Ctx) => String(first(c, "SELECT v FROM meta WHERE k = 'address'")?.v ?? "");
 type View = keyof typeof VIEWS;
+/** The form to sign a host in. It has an address of its own, `/link`, which a host shows beside its code. */
+export const LINK = "link";
 
 const taskNumber = (t: Card) => `<a class="id" href="/pipeline?view=task&amp;id=${esc(t.id)}">${esc(t.id)}</a>`;
 const ask = (t: Card) => esc(t.ask.length > 180 ? `${t.ask.slice(0, 180)}…` : t.ask);
@@ -734,7 +736,9 @@ export function render(
         ? `<a class="button" href="${parts.href("away")}">I’m stepping away</a>`
         : view === "bots"
           ? `<a class="button go" href="${parts.href("bot-add")}">Add a bot</a>`
-          : "";
+          : view === "hosts"
+            ? `<a class="button" href="${parts.href("signins")}">Your sign-ins</a><a class="button go" href="${parts.href(LINK)}">Sign a host in</a>`
+            : "";
   const page = (body: string) =>
     frame(
       top,
@@ -847,17 +851,19 @@ export type Identify = (
 /** The hub's pages, under `/pipeline`, and what signs a browser in to them. Null when the address is not one of these. */
 export async function web(req: Request, env: Env, url: URL, identify: Identify): Promise<Response | null> {
   const p = url.pathname;
+  if (p === "/link" && req.method === "GET")
+    return new Response(null, { status: 302, headers: { location: `/pipeline?view=${LINK}` } });
   if (p !== "/pipeline" && !p.startsWith("/pipeline/")) return null;
   // A sign-in comes back to the page it was asked for on.
   const [state, nonce, to] = p === CALLBACK ? (cookie(req, STARTED) ?? "").split(".") : [];
   const asked = to || (url.searchParams.get(p === "/pipeline" ? "view" : "to") ?? ""),
     settings = asked === "settings",
     // Only a page of the hub's own can be come back to.
-    back = Object.hasOwn(VIEWS, asked) ? asked : "";
+    back = Object.hasOwn(VIEWS, asked) || asked === LINK ? asked : "";
   const signInPage = (status: number, note = "") =>
     html(
       settings ? "This hub’s settings" : "Hypha’s hub",
-      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>${settings ? "For those who run this hub." : "Your Hypha, and the work you may see."}</p><p class="actions"><a class="button go" href="/pipeline/in${back && `?to=${back}`}">Sign in with Slack</a></p>`,
+      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>${settings ? "For those who run this hub." : asked === LINK ? "Say who you are first. Then type the code your host shows." : "Your Hypha, and the work you may see."}</p><p class="actions"><a class="button go" href="/pipeline/in${back && `?to=${back}`}">Sign in with Slack</a></p>`,
       status,
     );
 
