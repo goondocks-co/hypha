@@ -339,6 +339,7 @@ export const codex: SessionDriver = {
       cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
       ...(typeof j.turn_id === "string" && { turn: j.turn_id }),
       stop: j.hook_event_name === "Stop",
+      ...(typeof j.last_assistant_message === "string" && { last: j.last_assistant_message }),
       compacted: j.source === "compact",
       steering: j.prompt === STEER,
       typed: typeof j.prompt === "string" && j.prompt !== STEER && j.prompt !== NUDGE,

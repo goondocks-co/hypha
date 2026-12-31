@@ -13,7 +13,8 @@ const session = "0a1b2c3d-1111-2222-3333-444455556666";
 let m: ReturnType<typeof machine>, inbox: ReturnType<typeof mailbox>;
 function mailbox() {
   const calls: Record<string, string>[] = [];
-  const permissions: Record<string, string>[] = [];
+  const asked: Record<string, string>[] = [],
+    permissions: Record<string, string>[] = [];
   const box = { peers: 404, news: "", reply: (fields: Record<string, string>) => "deny", bell: false };
   const read: string[] = [];
   const pending = new Map<string, string>();
@@ -36,6 +37,10 @@ function mailbox() {
         });
       }
       const fields = Object.fromEntries(new URLSearchParams(await req.text()));
+      if (path === HOOK.asks.path) {
+        asked.push(fields);
+        return new Response("ok");
+      }
       if (path === HOOK.permission.path) {
         permissions.push(fields);
         return new Response(fields.end ? "ok" : fields.id + " " + box.reply(fields));
@@ -57,6 +62,7 @@ function mailbox() {
   writeFileSync(join(m.top, "home", "url"), server.url.origin);
   return Object.assign(box, {
     calls,
+    asked,
     permissions,
     ring: () => server.publish("ring", BELL.ring),
     read,
@@ -149,6 +155,28 @@ it("gives Claude Code the choices and words its person sent back, only for a com
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
   }
+});
+
+it("sends the closing question and clears it once, even without a local server", async () => {
+  const env = { CODEX_HOME: join(m.top, "absent") };
+  const transcript_path = join(m.top, "turn.jsonl");
+  writeFileSync(transcript_path, JSON.stringify({ type: "session_meta", payload: { source: "cli" } }));
+  await m.run(shell, codex.hooks.SessionStart[0]!.hooks[0]!.command, { transcript_path }, env);
+  const finish = (last_assistant_message: string) =>
+    m.run(
+      shell,
+      codex.hooks.Stop[0]!.hooks[0]!.command,
+      { hook_event_name: "Stop", last_assistant_message, transcript_path },
+      env,
+    );
+  const quiet = "Earlier?\n\nSee https://example.org/path? and `why? here`.";
+  await finish(quiet);
+  expect(inbox.asked).toHaveLength(0);
+  const words = "The check passed.\n\n**Ship it?** Or wait.";
+  await finish("x".repeat(1200) + "\n\n" + words + "\n\n```\nexample\n```");
+  await finish(quiet);
+  await finish(quiet);
+  expect(inbox.asked.map((a) => a.words)).toEqual([words, undefined]);
 });
 
 it("keeps the parent after Claude installs its own baggage, through resume and opting out", async () => {

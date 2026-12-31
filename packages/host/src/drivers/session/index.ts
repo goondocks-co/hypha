@@ -39,6 +39,7 @@ export interface Input {
   /** A prompt names its turn when the harness can steer that particular turn. */
   turn?: string;
   stop?: boolean;
+  last?: string;
   /** The session starts again only because its context was compacted, perhaps in the middle of a turn. */
   compacted?: boolean;
   /** A person typed this prompt. The harness has prompts of its own too, as when work in the background ends. */

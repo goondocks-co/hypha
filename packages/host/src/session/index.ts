@@ -58,6 +58,7 @@ import { behind, releaseOf } from "../hub";
 import { clearOld } from "../update";
 import { BUILT, VERSION } from "../version";
 import { exists, program, sessionProcess, session as alive } from "./alive";
+import { closing } from "./closing";
 import * as place from "./place";
 import { home, load } from "../config";
 
@@ -1324,6 +1325,29 @@ async function permission(
   }
 }
 
+/** A quiet stop costs no call unless it closes a question we sent before. */
+async function asks(d: SessionDriver, input: Input, io: Io) {
+  const { k, entry, at, holds } = listed(d, input, io);
+  if (
+    !holds ||
+    !entry ||
+    entry.off ||
+    !at ||
+    entry.kind !== "session" ||
+    input.once ||
+    input.headless === true ||
+    entry.headless === true ||
+    (input.headless === "unknown" && entry.headless !== false)
+  )
+    return;
+  const words = closing(input.last ?? "");
+  const sent = place.turn(k, "asks", place.sha(entry.as + entry.agent));
+  if ((!words && !sent.mine()) || load().askInSlack !== true) return;
+  if (words) sent.take();
+  else sent.leave();
+  await ask(at, d.name, "asks", { agent: entry.agent, session: k, ...(words && { words }) }, 2300);
+}
+
 /** Run it. Returns the code to end with. */
 export async function session(argv: string[], io: Io): Promise<number> {
   const at = argv.indexOf("--harness"),
@@ -1380,6 +1404,7 @@ export async function session(argv: string[], io: Io): Promise<number> {
     else if (what === "news") {
       if ("show" in d.wake && place.flag("news", input.session, false)) await context(d, input, io, true);
     } else if (what === "wake" || what === "rearm") {
+      const saying = input.stop && !io.env.HYPHA_SESSION_WAITER ? asks(d, input, io).catch(() => {}) : undefined;
       if (input.stop) {
         place.active(place.key(d.name, input.session), "");
         if ("show" in d.wake) place.flag("news", input.session, false);
@@ -1390,8 +1415,9 @@ export async function session(argv: string[], io: Io): Promise<number> {
       if (input.stop && input.once) return (place.turn(place.key(d.name, input.session), "wait").take(), 0);
       // Codex ends a hook after a time its person would have to allow anew. A waiter of its own has none.
       if ("nudge" in d.wake && !io.env.HYPHA_SESSION_WAITER && d.wakes(io.env))
-        return (startWaiter(d, input, io, place.key(d.name, input.session)), 0);
-      return await wake(d, input, io);
+        startWaiter(d, input, io, place.key(d.name, input.session));
+      else return (await Promise.all([wake(d, input, io), saying]))[0];
+      await saying;
     } else if (what === "keep") await keep(d, input, io, data);
     else await end(d, input, io);
   } catch {

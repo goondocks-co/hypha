@@ -56,6 +56,7 @@ export const claude: SessionDriver = {
       session: typeof j.session_id === "string" ? j.session_id : "",
       cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
       stop: j.hook_event_name === "Stop",
+      ...(typeof j.last_assistant_message === "string" && { last: j.last_assistant_message }),
       compacted: j.source === "compact",
       typed: typeof j.prompt === "string" && !/^\s*(<task-notification>|\[SYSTEM NOTIFICATION)/.test(j.prompt),
       headless: this.current(env).headless === true,
