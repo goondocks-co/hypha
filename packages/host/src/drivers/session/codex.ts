@@ -187,56 +187,95 @@ async function patch(server: ReturnType<typeof client>, p: any, known: Map<strin
   return changes;
 }
 
+/** What Codex asks its person. Its other requests are for the program that shows it. */
+const ASKS = new Set([
+  "item/commandExecution/requestApproval",
+  "item/fileChange/requestApproval",
+  "item/permissions/requestApproval",
+  "item/tool/requestUserInput",
+  "mcpServer/elicitation/request",
+]);
+const text = (v: unknown): v is string => typeof v === "string" && !!v.trim();
+
+/** One of them, for the person. What cannot be shown in full or answered from afar is announced: it waits all the same. */
 async function request(
   server: ReturnType<typeof client>,
   method: string,
   p: any,
   files: Map<string, unknown>,
   send: (result: unknown) => boolean,
-): Promise<Permission | undefined> {
-  const base = { automatic: false, ...(typeof p.reason === "string" && { reason: p.reason }) };
-  if (method === "item/tool/requestUserInput") {
-    const set = questions(p.questions, "id");
-    if (!set) return;
-    return {
-      question: { ...base, tool: "requestUserInput", input: {}, questions: set.list },
-      answer: (value) =>
-        Array.isArray(value) &&
-        send({ answers: Object.fromEntries(set.keys.map((key, i) => [key, { answers: value[i] }])) }),
-    };
-  }
-  let question: Permission["question"];
-  if (method === "item/commandExecution/requestApproval") {
-    const { command, cwd } = p;
-    if (
-      (p.kind !== undefined && p.kind !== "command") ||
-      p.networkApprovalContext ||
-      p.additionalPermissions ||
-      (p.environmentId && p.environmentId !== "local") ||
-      typeof command !== "string" ||
-      !command.trim() ||
-      typeof cwd !== "string" ||
-      !cwd.trim()
-    )
-      return;
-    question = { ...base, tool: "commandExecution", input: { command, cwd } };
-  } else if (method === "item/fileChange/requestApproval" && !p.grantRoot) {
-    const changes = await patch(server, p, files);
-    if (!changes) return;
-    question = { ...base, tool: "fileChange", input: { changes } };
-  } else return;
-  return {
-    question,
-    ...(Number.isSafeInteger(p.startedAtMs) && { started: p.startedAtMs }),
-    answer: (value) => !Array.isArray(value) && send({ decision: value === "allow" ? "accept" : "decline" }),
+): Promise<Permission> {
+  const base = {
+    automatic: false,
+    ...(text(p.reason) && { reason: p.reason }),
   };
+  const started = Number.isSafeInteger(p.startedAtMs) && { started: p.startedAtMs as number };
+  const here = (tool: string, input: Record<string, unknown>): Permission => ({
+    question: { ...base, tool, input, here: true },
+    ...started,
+    answer: () => false,
+  });
+  const decide = (tool: string, input: Record<string, unknown>, result: (allow: boolean) => unknown): Permission => ({
+    question: { ...base, tool, input },
+    ...started,
+    answer: (value) => !Array.isArray(value) && send(result(value === "allow")),
+  });
+  const decision = (allow: boolean) => ({ decision: allow ? "accept" : "decline" });
+  switch (method) {
+    case "item/tool/requestUserInput": {
+      const set = questions(p.questions, "id");
+      if (!set) return here("requestUserInput", {});
+      return {
+        question: { ...base, tool: "requestUserInput", input: {}, questions: set.list },
+        answer: (value) =>
+          Array.isArray(value) &&
+          send({ answers: Object.fromEntries(set.keys.map((key, i) => [key, { answers: value[i] }])) }),
+      };
+    }
+    case "item/commandExecution/requestApproval": {
+      const { command, cwd } = p;
+      const whole =
+        (p.kind === undefined || p.kind === "command") &&
+        !p.networkApprovalContext &&
+        !p.additionalPermissions &&
+        (!p.environmentId || p.environmentId === "local") &&
+        text(command) &&
+        text(cwd);
+      return whole
+        ? decide("commandExecution", { command, cwd }, decision)
+        : here("commandExecution", { ...(text(command) && { command }), ...(text(cwd) && { cwd }) });
+    }
+    case "item/fileChange/requestApproval": {
+      const changes = p.grantRoot ? undefined : await patch(server, p, files);
+      return changes ? decide("fileChange", { changes }, decision) : here("fileChange", {});
+    }
+    case "mcpServer/elicitation/request": {
+      const { serverName, _meta: tool, requestedSchema: form } = p;
+      // Codex asks about a connector's tool as if the connector had asked, with a form that has no fields.
+      if (
+        p.mode === "form" &&
+        tool?.codex_approval_kind === "mcp_tool_call" &&
+        text(tool.tool_name) &&
+        !Object.keys(form?.properties ?? {}).length &&
+        (!p.environmentId || p.environmentId === "local")
+      )
+        return decide(`${serverName}.${tool.tool_name}`, { ...tool.tool_params }, (allow) => ({
+          action: allow ? "accept" : "decline",
+          content: allow ? {} : null,
+          _meta: null,
+        }));
+      return here(String(serverName), { ...(text(p.message) && { message: p.message }) });
+    }
+    default:
+      return here("permissions", { permissions: p.permissions, ...(text(p.cwd) && { cwd: p.cwd }) });
+  }
 }
 
 /** Join as a second client. The terminal keeps its prompt and whoever
  * answers first closes the request for both clients. */
 const listen: NonNullable<SessionDriver["listen"]> = async (input, turn, env, current, stop, offer) => {
   const threadId = input.session;
-  const pending = new Map<number | string, { stop: AbortController; item: string }>();
+  const pending = new Map<number | string, { stop: AbortController; item?: string }>();
   const files = new Map<string, unknown>();
   const done = new AbortController();
   const server = client(env, receive);
@@ -259,7 +298,7 @@ const listen: NonNullable<SessionDriver["listen"]> = async (input, turn, env, cu
       for (const { item, stop } of pending.values()) if (item === p.itemId) stop.abort();
       files.set(p.itemId, p.changes);
     }
-    if ((typeof id !== "number" && typeof id !== "string") || pending.has(id) || !p.itemId || !live()) return;
+    if ((typeof id !== "number" && typeof id !== "string") || pending.has(id) || !ASKS.has(method) || !live()) return;
     const waiting = new AbortController();
     pending.set(id, { stop: waiting, item: p.itemId });
     const open = () => live() && !waiting.signal.aborted;
@@ -271,7 +310,7 @@ const listen: NonNullable<SessionDriver["listen"]> = async (input, turn, env, cu
           server.send({ id, result });
           return true;
         });
-        if (q && open()) await offer(q, waiting.signal);
+        if (open()) await offer(q, waiting.signal);
       })
       .catch(() => {});
   }

@@ -56,7 +56,7 @@ an exchange again, including after compaction.
 
 Your person may not be looking at this session. When you end a turn because only they can take the next step
 (a decision, an approval, something at the computer), first use `call_person`. Give each thing you ask as one of
-`questions` (up to four, each with `ask`), with `choices` (two to five short answers) where the answer is one of a
+`questions` (up to four, each with `ask`), with `choices` (two to five short answers, with `notes` where they need explaining) where the answer is one of a
 few: they become buttons. `text` holds what they need to know first. It goes on their list of what waits on them,
 and reaches them in Slack when they do not write to you within two minutes. Their answers come to you together, as
 a message. It is over once they write to you. Never use it for progress.

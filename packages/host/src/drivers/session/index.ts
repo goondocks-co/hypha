@@ -16,6 +16,8 @@ export interface Permission {
     reason?: string;
     worker?: string;
     automatic: boolean;
+    /** It can be answered only where the session runs. The person is still told that it waits. */
+    here?: boolean;
     questions?: Question[];
   };
   limit?: number;

@@ -15,6 +15,8 @@ const question = z.object({
   tool: z.string().min(1),
   input: z.custom<Record<string, unknown>>((v) => !!v && typeof v === "object" && !Array.isArray(v)),
   reason: z.string().optional(),
+  /** It can be answered only in the session, and is announced here. */
+  here: z.boolean().optional(),
   worker: z.string().optional(),
   lead: z.string().optional(),
   machine: z.string().min(1),
@@ -48,7 +50,11 @@ const LINE = 80;
 type Change = { path?: unknown; kind?: unknown; diff?: unknown };
 type Part = { name: string; text: string; language?: string };
 /** What Codex names by the parts of its protocol, as a person would say it. */
-const NAMES: Record<string, string> = { commandExecution: "a command", fileChange: "a change to files" };
+const NAMES: Record<string, string> = {
+  commandExecution: "a command",
+  fileChange: "a change to files",
+  permissions: "wider access",
+};
 /** The values, each in a box of its own under its name. */
 const boxes = (parts: Part[], coloured: (text: string) => boolean) => ({
   type: "rich_text",
@@ -67,7 +73,11 @@ function message(agent: string, id: string, q: z.infer<typeof question>) {
   const who = q.worker ? `${q.worker} (worker of ${owner})` : owner;
   const where = visible(`${who} · ${q.project} · ${q.machine}`);
   const notice =
-    q.tool === "AskUserQuestion" ? "A question for you." : q.tool === "ExitPlanMode" ? "A plan is ready." : "";
+    q.tool === "AskUserQuestion" || q.tool === "requestUserInput"
+      ? "A question for you."
+      : q.tool === "ExitPlanMode"
+        ? "A plan is ready."
+        : "";
   const title = visible(notice || `Permission for ${Object.hasOwn(NAMES, q.tool) ? NAMES[q.tool] : q.tool}`),
     shell = q.tool === "Bash" || q.tool === "commandExecution";
   // Each value under its own name, and the name outside the box: nothing in a value can pass for another one.
@@ -99,7 +109,7 @@ function message(agent: string, id: string, q: z.infer<typeof question>) {
   parts.unshift(...changed);
   const length = parts.reduce((n, p) => n + p.name.length + p.text.length, where.length + title.length);
   const full = length <= SHOWN && parts.length <= 12;
-  const buttons = !notice && full && (!shell || (typeof command === "string" && !!command.trim()));
+  const buttons = !notice && !q.here && full && (!shell || (typeof command === "string" && !!command.trim()));
   const kept: Part[] = [];
   let left = SHOWN;
   for (const { name, text, language } of parts.slice(0, 12)) {
@@ -121,7 +131,9 @@ function message(agent: string, id: string, q: z.infer<typeof question>) {
     // A plan is there to be read. It is answered in the session, so nothing in it can pass for what a button does.
     ...(plan
       ? [card.rich(markdown.slack(plan))]
-      : [boxes(kept, (text) => text.split("\n").every((l) => l.length <= LINE))]),
+      : kept.length
+        ? [boxes(kept, (text) => text.split("\n").every((l) => l.length <= LINE))]
+        : []),
     buttons
       ? {
           type: "actions",

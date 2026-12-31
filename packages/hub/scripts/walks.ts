@@ -144,7 +144,9 @@ await check("Permission in Slack: only my press on this message reaches this hoo
   const long = s.permission("Bash", { command: "too-long" + "x".repeat(11_000) });
   const plan = worker.permission("ExitPlanMode", { plan: "ready-plan" });
   // Its own question, with its choices: the answer goes back through the hook that brought it.
-  const questions = [{ question: "Which colour?", options: [{ label: "Red" }, { label: "Blue" }] }];
+  const questions = [
+    { question: "Which colour?", options: [{ label: "Red", description: "As before" }, { label: "Blue" }] },
+  ];
   const choose = worker.permission("AskUserQuestion", { questions });
   const all = [one, two, long, plan, choose];
   try {

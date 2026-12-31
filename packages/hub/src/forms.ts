@@ -1051,7 +1051,10 @@ function waits(c: Ctx, person: string, id: string): View | undefined {
     const given = asks.given[i],
       label = `${asks.questions.length > 1 ? `${i + 1}. ` : ""}${markdown.text(q.ask)}`.slice(0, 1900);
     if (!q.choices) return [words(`w${i}`, label, given, true)];
-    const options = q.choices.map((text, n) => option(text, String(n))),
+    const options = q.choices.map((text, n) => {
+        const note = q.notes?.[n];
+        return { ...option(text, String(n)), ...(note && { description: plain(short(note)) }) };
+      }),
       picked = Array.isArray(given) ? given.map((n) => options[n]!) : [];
     const list = q.several
       ? { type: "checkboxes", action_id: `q${i}`, options, ...(picked.length && { initial_options: picked }) }

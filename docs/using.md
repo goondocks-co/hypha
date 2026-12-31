@@ -182,8 +182,10 @@ the session waits, and you can still answer there. Whichever answer comes first 
 The message then folds to one line that says how it ended.
 
 When Claude Code or Codex asks you to choose between answers, those are buttons too.
+So is Codex's question whether it may use a tool of a connector.
 
-Answer in the session if the call is too long to show in full or a plan is ready.
+Answer in the session if the call is too long to show in full, a plan is ready, or Codex
+asks for wider access. The message then says that it waits there.
 A lead can also send you a short note when a worker needs you there, for example to
 review whether to trust a folder.
 

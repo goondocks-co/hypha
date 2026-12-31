@@ -19,7 +19,7 @@ const PICKS: Record<string, string> = {
 
 type Block = Record<string, any>;
 export type View = Record<string, any>;
-type Choice = { value: string; text: { text: string } };
+type Choice = { value: string; text: { text: string }; description?: { text: string } };
 const choices = (e: Block): Choice[] =>
   e.options ?? (e.option_groups ?? []).flatMap((g: { options: Choice[] }) => g.options);
 
@@ -39,7 +39,7 @@ function field(b: Block, copy: boolean, at?: forms.Shown, wrong?: string): strin
         ? [was ? was.selected_option : e.initial_option].filter(Boolean)
         : (was?.selected_options ?? e.initial_options ?? []);
     const on = new Set(now.map((o: { value: string }) => o.value));
-    return `<fieldset class="field many"><legend>${esc(b.label.text)}</legend><div>${list.map((o) => `<label><input type="${one ? "radio" : "checkbox"}" name="${name(one ? "s" : "m")}" value="${esc(o.value)}"${on.has(o.value) ? " checked" : ""}> ${esc(o.text.text)}</label>`).join("")}</div>${foot}</fieldset>`;
+    return `<fieldset class="field many"><legend>${esc(b.label.text)}</legend><div>${list.map((o) => `<label><input type="${one ? "radio" : "checkbox"}" name="${name(one ? "s" : "m")}" value="${esc(o.value)}"${on.has(o.value) ? " checked" : ""}> ${esc(o.text.text)}${o.description ? ` <span class="dim">${esc(o.description.text)}</span>` : ""}</label>`).join("")}</div>${foot}</fieldset>`;
   }
   if (e.type === "static_select") {
     const picked = was?.selected_option?.value,
