@@ -42,6 +42,8 @@ refuses an argument named here, call it in the shell, with your name as `agent` 
 
     hypha-host session tool --harness codex call_person '{"agent":"<your name>","questions":[{"ask":"<question>","choices":["<one>","<other>"]}]}'
 
+A hub that refuses `questions` is older than this. Give it all in `text`, in up to 300 characters.
+
 Use the exact agent name from the registration hook on every Hypha call. Do not pick a replacement
 or fetch messages the hook delivered. Without a registration, do not volunteer the session.
 

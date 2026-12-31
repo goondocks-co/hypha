@@ -818,7 +818,12 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
       .listen(input, turn, io.env, sameTurn, controller.signal, (q, signal) =>
         permission(d, input, io, q, { signal, current: sameTurn }),
       )
-      .catch(() => {});
+      .catch(() => {})
+      // Its connection can end within the turn, and what is asked after that is asked all the same.
+      .then(() => Bun.sleep(10_000))
+      .then(() => {
+        if (listening?.stop === controller) listening = undefined;
+      });
   }
   let next = 0;
   const check = async () => {
@@ -1359,8 +1364,9 @@ async function asks(d: SessionDriver, input: Input, io: Io) {
   const sent = place.turn(k, "asks", place.sha(entry.as + entry.agent));
   if ((!words && !sent.mine()) || load().askInSlack !== true) return;
   if (words) sent.take();
-  else sent.leave();
-  await ask(at, d.name, "asks", { agent: entry.agent, session: k, ...(words && { words }) }, 2300);
+  const r = await ask(at, d.name, "asks", { agent: entry.agent, session: k, ...(words && { words }) }, 2300);
+  // Until the hub has taken it back, the next quiet stop tries again.
+  if (!words && r?.status === 200) sent.leave();
 }
 
 /** Run it. Returns the code to end with. */

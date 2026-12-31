@@ -28,11 +28,11 @@ export function give(
   if (!w) return null;
   const { agent, asks } = w,
     now = { ...asks, given: asks.questions.map((_, i) => given.find(([q]) => q === i)?.[1] ?? asks.given[i] ?? null) };
-  waiting.give(c, id, now);
   const sent = card.complete(now);
-  if (sent && w.hook) {
-    if (!permissions.answers(c, person, w.hook, now.given as Given[])) return null;
-  } else if (sent) conversations.write(c, person, agent, letter(now));
+  // The first answers count. Until the hook has fetched them the question still stands, and can be pressed again.
+  if (sent && w.hook && !permissions.answers(c, person, w.hook, now.given as Given[])) return null;
+  waiting.give(c, id, now);
+  if (sent && !w.hook) conversations.write(c, person, agent, letter(now));
   people.stale(c, person);
   return { sent, agent };
 }

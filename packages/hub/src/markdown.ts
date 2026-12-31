@@ -32,7 +32,9 @@ const inline = (text: string): Span[] =>
         : part.split(LINK).flatMap((bit, j): Span[] => {
             if (!(j % 2)) return styled(bit);
             const [, label, to] = bit.match(/^\[(.+)\]\((.+)\)$/) ?? [, bit, bit];
-            return [{ text: label!, link: /^https?:/.test(to!) ? to! : `http://${to}` }];
+            const link = /^https?:/.test(to!) ? to! : `http://${to}`;
+            // One address that is none, and Slack refuses the whole message.
+            return URL.canParse(link) ? [{ text: label!, link }] : [{ text: bit }];
           }),
     )
     .filter((s) => s.text);
@@ -96,7 +98,11 @@ const element = ({ text, link, bold, italic, code }: Span): Element => {
     ...(Object.keys(style).length && { style }),
   };
 };
-export const words = (elements: Element[]): Element => ({ type: "rich_text_section", elements });
+/** Slack takes none that is empty, as an item of a list can be. */
+export const words = (elements: Element[]): Element => ({
+  type: "rich_text_section",
+  elements: elements.length ? elements : [{ type: "text", text: " " }],
+});
 /** Slack does not wrap code it colours: a longer line runs out of sight. */
 const LINE = 80;
 /** The colours tried in Slack. A name it does not know would have it refuse the whole message. */
