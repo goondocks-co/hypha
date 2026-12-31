@@ -307,6 +307,11 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE slack_home ADD COLUMN changes TEXT;`,
   // The clock that agent goes by, for the pages of the hub (mine.ts).
   `ALTER TABLE slack_home ADD COLUMN zone TEXT;`,
+  // Asked on every call: when a task is next due, whom to call, and what ended. Without these each went through all there ever was.
+  `CREATE INDEX tasks_stopping ON tasks (stop_by) WHERE stop_by IS NOT NULL;
+  CREATE INDEX tasks_held ON tasks (lease_expires) WHERE holder IS NOT NULL;
+  CREATE INDEX agents_called ON agents (name) WHERE wake_url IS NOT NULL;
+  CREATE INDEX events_ended ON events (id) WHERE type IN ('completed', 'failed', 'canceled', 'rejected');`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

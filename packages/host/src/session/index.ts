@@ -42,6 +42,7 @@ import {
 import { EVENTS, SESSION_DRIVERS, WOKE, type Event, type Input, type SessionDriver } from "../drivers/session";
 import { begin, take, standing as updates } from "../auto";
 import { lineFor } from "../claude-plugin";
+import { bell, type Bell } from "../bell";
 import { behind, releaseOf } from "../hub";
 import { clearOld } from "../update";
 import { BUILT, VERSION } from "../version";
@@ -766,11 +767,19 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
     if (nudged) next = Date.now() + 120_000;
   };
   const look = setInterval(() => void check().catch(() => {}), 2000);
+  let line: Bell | undefined, of: string | undefined;
   try {
     for (let s = now(); s && Date.now() < end && mine.mine() && there(); s = now()) {
       asked = s.agent;
       stop = new AbortController();
-      const a = await ask(s.at, d.name, "inbox", { agent: asked, session: k, wait: "25" }, 35_000, stop.signal);
+      // One for each name and sign-in, which can both change while this waits.
+      if (of !== (of = JSON.stringify([s.at.hub, s.at.token, asked]))) {
+        line?.close();
+        line = bell(s.at.hub, s.at.token, asked);
+      }
+      const rings = await line!.on(),
+        wait = rings ? "0" : "25";
+      const a = await ask(s.at, d.name, "inbox", { agent: asked, session: k, wait }, 35_000, stop.signal);
       if (!mine.mine() || !there()) return 0;
       // The session has gone, another waiter is its waiter now, or it goes by another name: what arrived is
       // left unread, for whoever is there.
@@ -781,11 +790,13 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
       // Refused: asking again changes nothing, and the next prompt says why.
       if (isRefusal(a)) return 0;
       if (batch(a) && Date.now() < end && (await deliver(d, input, io, k, s.at, asked, a, current))) return WOKE;
-      await Bun.sleep(2000);
+      if (rings && a?.status === 204) await line!.rung(stop.signal);
+      else await Bun.sleep(2000);
     }
     return 0;
   } finally {
     clearInterval(look);
+    line?.close();
     mine.leave();
   }
 }

@@ -67,6 +67,24 @@ export const TO_ACK = "x-hypha-ack";
 /** The opaque mark to give back on the next call of peers. */
 export const PEERS_SEEN = "x-hypha-seen";
 
+/**
+ * The bell: a WebSocket that says `ring` when something arrives for an agent (`?agent=`), and nothing else. What
+ * arrived is read with `inbox`. The hub can sleep while one is open, which it cannot under a call that waits: a
+ * hub kept awake is paid for by the hour. A hub before 0.36.0 has none, and is asked with calls that wait.
+ */
+export const BELL = {
+  path: "/hook/bell",
+  ring: "ring",
+  /** Asked to hear whether the line still stands. The answer comes without waking the hub. */
+  ask: "ping",
+  answer: "pong",
+  /**
+   * Whoever has a bell reads the inbox this often unasked, as often as one whose call waits: the hub takes a host it
+   * has not heard from for a minute as gone, and what a broken line did not say is found by it.
+   */
+  readMs: 50_000,
+} as const;
+
 /** The status of a refusal, by what was refused. Its body is one line a person can be shown as it is. */
 export const REFUSED = { signed_out: 401, not_yours: 403, renamed: 409, old_protocol: 426, other: 400 } as const;
 

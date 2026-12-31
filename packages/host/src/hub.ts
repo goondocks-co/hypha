@@ -1,6 +1,7 @@
 // The host's line to the hub: MCP over streamable HTTP, with this machine's sign-in.
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { MAX_WAIT_MS, PROTOCOL_VERSION, type Result, type ToolArgs, type ToolName } from "@hypha/protocol";
+import { bell, type Bell } from "./bell";
 import { newer } from "./update";
 import { VERSION } from "./version";
 
@@ -13,6 +14,8 @@ export interface Hub {
    * has only since a later release is sent only to a hub that lists it. Left out: it does not.
    */
   takes?(tool: ToolName, field: string): Promise<boolean>;
+  /** What rings when something arrives for this agent (bell.ts). Left out: there is none. */
+  bell?(agent: string): Bell;
   close(): Promise<void>;
 }
 
@@ -130,6 +133,7 @@ export async function connect(url: string, token: string, name: string): Promise
       const { tools } = await client.listTools();
       return field in (tools.find((t) => t.name === tool)?.inputSchema.properties ?? {});
     },
+    bell: (agent) => bell(new URL(url).origin, token, agent),
     close: () => client.close(),
   };
 }

@@ -82,7 +82,8 @@ export async function whoIs(c: Ctx, token: string): Promise<Who | null> {
     epoch: r.lease_epoch as number | null,
   };
   if (!current(c, who)) return null;
-  c.sql.exec("UPDATE tokens SET used_at = ? WHERE hash = ?", c.now(), hash);
+  if (c.now() - Number(r.used_at ?? 0) >= 60_000)
+    c.sql.exec("UPDATE tokens SET used_at = ? WHERE hash = ?", c.now(), hash);
   return who;
 }
 

@@ -47,7 +47,7 @@ function askedBy(c: Ctx, reader: string, t: Task): string {
   return agent ? `an agent of ${people.nameOf(c, person)}'s` : people.nameOf(c, person);
 }
 
-function actAs(c: Ctx, who: people.Who, name: string, heard = true): Result<{ agent: string }> {
+export function actAs(c: Ctx, who: people.Who, name: string, heard = true): Result<{ agent: string }> {
   name = name.toLowerCase();
   if (who.taskId)
     return who.agent === name ? { ok: true, agent: name } : no("not_yours", `This token acts only as ${who.agent}.`);

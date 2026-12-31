@@ -200,6 +200,12 @@ within 50 seconds at the latest, because a client such as Claude Code gives up o
 nothing for a minute.
 The caller simply calls again.
 
+A host, and the listener of an open session, wait without a call. Each keeps a WebSocket to the hub, a bell:
+it says `ring` when something arrives for that agent, and nothing of what it is. The inbox is then read with
+an ordinary call, and also every 50 seconds unasked. The hub can sleep while a bell is open, which it cannot
+under a waiting call, and Cloudflare bills the time a hub is awake. When the line does not hold, or the hub is older
+than 0.36.0, they go back to calls that wait and try the bell again every five minutes.
+
 Talk between people in a task's thread stays there. A reply in a conversation goes to its reachable agents.
 
 ### Leads and conversations
@@ -902,7 +908,7 @@ The distinction matters when a laptop sleeps or a network connection drops.
 
 A host checks in at least every 50 seconds, or every 30 seconds while it holds work.
 For reassignment the hub looks for a call in the last minute. Only a call from the host counts.
-A second inbox read at the end of a long poll doesn't establish that the host is still there.
+A second inbox read at the end of a waiting call doesn't establish that the host is still there, nor does an open bell.
 
 After a two-minute lease expires, the hub can offer the task again. It prefers the original host
 if that host is responsive and still eligible. Otherwise it looks for another eligible host.

@@ -1,6 +1,6 @@
 // One of these per Slack workspace. It holds the workspace's tasks and everything decided about them.
 import { DurableObject } from "cloudflare:workers";
-import { IDLE_CLOSE_MS, MAX_WAIT_MS, type Result } from "@hypha/protocol";
+import { BELL, IDLE_CLOSE_MS, MAX_WAIT_MS, REFUSED, type Result } from "@hypha/protocol";
 import * as api from "./api";
 import { isAdmin, type Read } from "./channels";
 import { RELEASE } from "./release";
@@ -71,12 +71,20 @@ export class Hub extends DurableObject<Env> {
         const set = this.waiting.get(key);
         this.waiting.delete(key);
         set?.forEach((wake) => wake());
+        for (const bell of ctx.getWebSockets(key))
+          try {
+            bell.send(BELL.ring);
+          } catch {
+            // It is closing. Whoever held it reads its inbox when it opens the next.
+          }
       },
     };
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(BELL.ask, BELL.answer));
     // A read: it leaves nothing behind.
     this.setUp =
-      ctx.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_migrations'").toArray()
-        .length > 0;
+      ctx.storage.sql
+        .exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_migrations' LIMIT 1")
+        .toArray().length > 0;
     if (this.setUp) ctx.blockConcurrencyWhile(() => this.lay());
   }
 
@@ -92,7 +100,16 @@ export class Hub extends DurableObject<Env> {
     this.setUp = true;
     const due = retention.nextDue(this.c),
       alarm = await this.ctx.storage.getAlarm();
-    if (alarm === null || due < alarm) await this.ctx.storage.setAlarm(Math.max(due, this.c.now()));
+    this.alarmAt = alarm;
+    if (alarm === null || due < alarm) await this.setAlarm(due);
+  }
+  /** The alarm as it is set. Each time it is set is a row written, and nearly every call would set it to what it is. */
+  private alarmAt: number | null = null;
+  private async setAlarm(due: number): Promise<void> {
+    const at = Math.max(due, this.c.now());
+    if (at === this.alarmAt) return;
+    this.alarmAt = at;
+    await this.ctx.storage.setAlarm(at);
   }
   /**
    * Before anything that only Slack, or a person Slack has vouched for in this workspace, can have asked for:
@@ -137,7 +154,7 @@ export class Hub extends DurableObject<Env> {
       show ?? Infinity,
       retention.nextDue(this.c),
     );
-    await this.ctx.storage.setAlarm(Math.max(at, this.c.now()));
+    await this.setAlarm(at);
   }
 
   private knocking = false;
@@ -390,6 +407,7 @@ export class Hub extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    this.alarmAt = null;
     if (!this.setUp) return;
     tasks.tick(this.c, routing.reoffer, this.idleMs);
     this.ctx.storage.transactionSync(() => retention.sweep(this.c, this.retainMs, this.projectingThread));
@@ -466,6 +484,20 @@ export class Hub extends DurableObject<Env> {
     // Saying what an agent is, or naming a lead, changes the list on that person's Home.
     if (r.ok && (tool === "declare" || tool === "task_token")) slack.stale(this.c, who.person);
     return this.finish(r);
+  }
+
+  /**
+   * A bell (BELL in the protocol): a line that rings when something arrives for an agent. The one thing that comes
+   * here as a request, since only a request can carry a WebSocket.
+   */
+  async fetch(req: Request): Promise<Response> {
+    const who = this.setUp ? await people.whoIs(this.c, req.headers.get("authorization") ?? "") : null;
+    if (!who) return new Response(Hub.SIGNED_OUT.message, { status: REFUSED.signed_out });
+    const as = api.actAs(this.c, who, new URL(req.url).searchParams.get("agent") ?? "");
+    if (!as.ok) return new Response(as.message, { status: REFUSED.not_yours });
+    const { 0: theirs, 1: ours } = new WebSocketPair();
+    this.ctx.acceptWebSocket(ours, [`agent:${as.agent}`]);
+    return this.finish(new Response(null, { status: 101, webSocket: theirs }));
   }
 
   private questions: permissions.Messages = new Map();

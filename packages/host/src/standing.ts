@@ -206,6 +206,7 @@ export function machineAgent(d: StandingDeps) {
     /** Deal with what arrives, one turn after another, until `signal` aborts. */
     async serve(signal: AbortSignal, sleep: (ms: number) => Promise<void>): Promise<void> {
       let ack: number[] = [];
+      const bell = d.hub.bell?.(name);
       while (!signal.aborted) {
         const driver = canAnswer(d.cfg) ? d.driver() : null;
         // Declared first: the hub has an inbox only for an agent it knows.
@@ -214,10 +215,11 @@ export function machineAgent(d: StandingDeps) {
           continue;
         }
         try {
+          const rings = await bell?.on();
           const r = await d.hub.call<"inbox", { items: InboxItem[] }>("inbox", {
             agent: name,
             ack,
-            wait_s: MAX_WAIT_MS / 1000,
+            wait_s: rings ? 0 : MAX_WAIT_MS / 1000,
           });
           if (!r.ok) {
             d.log(`inbox for ${name}: ${r.message}`);
@@ -225,6 +227,7 @@ export function machineAgent(d: StandingDeps) {
             continue;
           }
           ack = [];
+          if (rings && !r.items.length) await bell!.rung(signal);
           if (signal.aborted || !r.items.length) continue;
           busy = true;
           // Work is the machine's to take, where it has its place, its copy of the project and its own lead.
@@ -246,6 +249,7 @@ export function machineAgent(d: StandingDeps) {
           busy = false;
         }
       }
+      bell?.close();
     },
   };
 }
