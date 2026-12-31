@@ -82,7 +82,7 @@ function find() {
     link.append(section);
     results.append(link);
   }
-  if (!results.childElementCount) results.textContent = "No matches. Try a project, a tool or a shorter phrase.";
+  if (!results.childElementCount) results.textContent = "No matches. Try a project, a tool, or a shorter phrase.";
 }
 async function openSearch() {
   dialog.showModal();
