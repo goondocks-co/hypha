@@ -15,6 +15,7 @@ import {
   readRecord,
   remove,
   resize,
+  setLead,
   setProjects,
   SIZES,
   startPreparing,
@@ -53,7 +54,7 @@ export const tools = (): Tools => ({
   recordFile: cloudFile(),
 });
 
-type What = "install" | "login" | "setup" | "prepare" | "projects" | "signin" | "size" | "remove";
+type What = "install" | "login" | "setup" | "prepare" | "projects" | "signin" | "lead" | "size" | "remove";
 
 /** Work under way, as the page shows it. A sign-in the person gave is never part of it. */
 interface Job {
@@ -192,6 +193,8 @@ export function desk(t: Tools): Desk {
           const s = await stateOf(w, r);
           return { ok: true, state: s, wrongs: wrongs(s), parts: s.preparing ? await parts(w, r) : [] };
         });
+      case "lead":
+        return run("lead", async (w) => (await setLead(w, text(b.lead)), "Saved."));
       case "log":
         return asked(async (w, r) => ({ ok: true, log: await logOf(w, r) }));
       case "off":

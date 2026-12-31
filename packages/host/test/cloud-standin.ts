@@ -30,6 +30,7 @@ export function standin() {
     /** The ChatGPT sign-in the Worker was given, and whether the person signs in when OpenAI's page opens. */
     chatgpt: null as object | null,
     approves: true,
+    lead: "claude",
     prepared: 0,
     called: false,
     commands: [] as string[],
@@ -74,6 +75,7 @@ export function standin() {
       if (path === "/linked") return { linked: (is.linked = is.typed) };
       if (path === "/projects") is.projects = body as string[];
       if (path === "/chatgpt") is.chatgpt = (body as { signIn: object | null }).signIn;
+      if (path === "/lead") is.lead = (body as { lead: string }).lead;
       if (path === "/prepare") is.prepared++;
       if (path === "/called") return { ok: (is.called = is.linked && is.prepared > 0) };
       if (path === "/log") return { log: "== the machine\n== acme/shop\n== ready" };
@@ -86,6 +88,7 @@ export function standin() {
           codex: is.secrets.OPENAI_API_KEY ? "key" : is.chatgpt ? "subscription" : null,
           github: !!is.secrets.GITHUB_TOKEN,
         },
+        lead: is.lead,
         prepared: is.prepared ? { at: is.prepared, code: 0, failed: [], log: "" } : null,
       };
     },

@@ -7,6 +7,12 @@ release they lead to.
 
 ## Unreleased
 
+## v0.37.0 — 2026-12-31
+
+[Full notes](docs/releases/v0.37.0.md)
+
+- A cloud host runs Codex too, on your ChatGPT plan or an OpenAI API key. It can have Codex, Claude Code or both.
+
 ## v0.36.4 — 2026-12-31
 
 [Full notes](docs/releases/v0.36.4.md)

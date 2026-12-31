@@ -10,6 +10,7 @@
 // the machine is ready, how far setting it up has come.
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { harnessProduct } from "@hypha/protocol";
 import { holder, take } from "./auto";
 import { all, deployed, empty, needs, nodeFor, NO_WORKER, runner, wranglerAt, type Wrangler } from "./cloudflare";
 import { home, load, signedInAt, state } from "./config";
@@ -449,6 +450,8 @@ interface MachineState {
     codex?: "key" | "subscription" | "ended" | null;
     github: boolean;
   };
+  /** The one that leads a task when both are signed in. */
+  lead?: "claude" | "codex";
 }
 /** What the machine's own Worker says of it. Asking does not turn it on. */
 export async function stateOf(w: World, r: CloudRecord): Promise<MachineState> {
@@ -529,6 +532,17 @@ export const setProjects = (w: World, change: (now: string[]) => string[]): Prom
     if (more && preparing) throw new Stopped("It is being prepared. Add projects once that is done.");
     await w.call(r, "/projects", next);
     return more;
+  });
+
+/** Have one of the two lead its tasks. The other does when that one cannot. */
+export const setLead = (w: World, lead: string): Promise<void> =>
+  alone(w, async (had) => {
+    const r = ready(had);
+    if (lead !== "claude" && lead !== "codex")
+      throw new Stopped("Claude Code or Codex can lead there. Nothing was done.");
+    const now = (await stateOf(w, r)).signIns[lead];
+    if (!now || now === "ended") throw new Stopped(`${harnessProduct(lead)} is not signed in there. Nothing was done.`);
+    await w.call(r, "/lead", { lead });
   });
 
 export const logOf = async (w: World, r: CloudRecord): Promise<string> =>

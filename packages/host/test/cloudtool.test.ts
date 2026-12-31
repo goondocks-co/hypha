@@ -47,6 +47,7 @@ it("sets a machine up, keeps no sign-in on this computer, changes one, and takes
     is.approves = true;
     const prepared = is.prepared;
     expect([await run("signin codex", "chatgpt"), is.chatgpt, is.prepared]).toEqual([0, CHATGPT, prepared + 1]);
+    expect([await run("lead codex"), is.lead]).toEqual([0, "codex"]);
     expect(await run("signin codex", OPENAI)).toBe(0);
     expect([is.secrets.OPENAI_API_KEY, is.chatgpt]).toEqual([OPENAI, null]);
     is.on = true;

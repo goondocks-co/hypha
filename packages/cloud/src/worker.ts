@@ -304,6 +304,7 @@ rm -f /run/hypha-prepared
       has = await this.signIns();
     const claude = { key: { ANTHROPIC_API_KEY: CLAUDE.key }, subscription: { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE.token } };
     const harnesses = [has.claude && "claude", has.codex && has.codex !== "ended" && "codex"].filter(Boolean);
+    const lead = (await this.kept<string>("lead")) ?? "claude";
     const gpt = has.codex === "subscription" && (await this.kept<ChatGPT>("chatgpt"));
     const files: Record<string, string> = {
       ".gitconfig": `[credential "https://github.com"]
@@ -339,9 +340,9 @@ rm -f /run/hypha-prepared
           hub: HUB,
           name: NAME,
           available: true,
-          // Those that are signed in. Claude Code leads when a task names none, as on any host.
+          // Those that are signed in, and the one its person has lead.
           harnesses,
-          lead: harnesses[0] ?? "claude",
+          lead: harnesses.includes(lead) ? lead : (harnesses[0] ?? lead),
           // Projects are kept by owner, and the host looks one folder down.
           folders: [...new Set(projects.map((name) => `${HOME}/Repos/${name.split("/")[0]}`))],
           // One that was taken off the list still has its folder there.
@@ -653,10 +654,18 @@ chmod 700 ${HOME}/.config/hypha 2>/dev/null; chmod 600 ${HOME}/.config/hypha/* 2
   }
   async projects(list: string[]): Promise<void> {
     await this.keep("projects", list);
-    // The host that runs hears of it as from its own page, which cuts into no task and tells the hub.
+    await this.change({ projects: list });
+  }
+  /** Have this harness lead what is given to it from now on. */
+  async leads(lead: string): Promise<void> {
+    await this.keep("lead", lead);
+    await this.change({ lead });
+  }
+  /** The host that runs hears of a change as from its own page, which cuts into no task and tells the hub. */
+  private async change(settings: object): Promise<void> {
     if (this.box.running && !(await this.kept("preparing")))
-      await this.run(`${this.write("/run/hypha-list.json", JSON.stringify({ projects: list }))}
-curl -s -m 10 -H 'origin: http://127.0.0.1:7878' -H 'content-type: application/json' -d @/run/hypha-list.json http://127.0.0.1:7878/api/config`);
+      await this.run(`${this.write("/run/hypha-change.json", JSON.stringify(settings))}
+curl -s -m 10 -H 'origin: http://127.0.0.1:7878' -H 'content-type: application/json' -d @/run/hypha-change.json http://127.0.0.1:7878/api/config`);
   }
   async state() {
     await this.rest(); // a sign-in may have been changed since
@@ -670,6 +679,7 @@ curl -s -m 10 -H 'origin: http://127.0.0.1:7878' -H 'content-type: application/j
       trouble: (all.trouble as string | undefined) ?? null,
       projects: (all.projects as string[] | undefined) ?? [],
       signIns: await this.signIns(),
+      lead: (all.lead as string | undefined) ?? "claude",
     };
   }
   async log(): Promise<string> {
@@ -702,6 +712,9 @@ export default {
           return Response.json({});
         case "/chatgpt":
           await machine.signInChatGPT(((await req.json()) as { signIn: Given | null }).signIn);
+          return Response.json({});
+        case "/lead":
+          await machine.leads(((await req.json()) as { lead: string }).lead);
           return Response.json({});
         case "/prepare":
           await machine.start();

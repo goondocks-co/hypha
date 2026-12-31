@@ -63,7 +63,7 @@ the installer without a host, a fork, or a Workers Builds connection.
 
 The tag below pins the installer. A new hub still gets the latest stable signed release.
 
-    git clone --depth 1 --branch v0.36.4 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.37.0 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -82,7 +82,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.36.4" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.37.0" }
 
 Run the following commands from `deploy/hub`.
 
@@ -418,7 +418,8 @@ You can switch between a subscription and an API key only while the host is off.
 To add Codex to a host you already have, open **Cloud host → Sign-ins → Codex → Add**, or run
 `hypha-host cloud signin codex`. The host has a ChatGPT sign-in of its own, so the one on your computer
 stays as it is. It renews itself, and Hypha tells you in Slack if OpenAI ends it. When both are signed in,
-Claude Code leads unless you ask for Codex.
+Claude Code leads its tasks. To have Codex lead them, use **Have Codex lead** there, or
+`hypha-host cloud lead codex`.
 
 **Turn off** stops active work. **Remove** deletes the cloud host and its Cloudflare
 container application. Push any work you want to keep before removing it. Then

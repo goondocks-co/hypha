@@ -86,6 +86,7 @@ const cloudDoing = {
   prepare: "Starting it…",
   projects: "Saving its projects…",
   signin: "Giving it the sign-in…",
+  lead: "Saving who leads…",
   size: "Changing its size. This takes about a minute…",
   remove: "Deleting it from Cloudflare…",
 };
@@ -852,17 +853,23 @@ function cloudSignIns(m, s) {
     : s.signIns.claude === "key"
       ? "An API key"
       : "Your subscription" + (m.claudeEnds ? (left < 0 ? ", ended on " : ", until ") + cloudDay(m.claudeEnds) : "");
-  const row = (title, text, warn, opener) => el("div", "row", el("div", "grow", el("b", "", title), el("div", warn ? "warn" : "dim", text)), opener);
+  const row = (title, text, warn, ...openers) => el("div", "row", el("div", "grow", el("b", "", title), el("div", warn ? "warn" : "dim", text)), ...openers);
+  // With both signed in, one leads its tasks, and the other can be given that.
+  const both = s.signIns.claude && s.signIns.codex && s.signIns.codex !== "ended";
+  const leads = (which) => (both && (s.lead ?? "claude") === which ? ". Leads its tasks" : "");
+  const lead = (which, name) =>
+    both && !leads(which) ? [cloudWorker("Have " + name + " lead", () => cloudWork("lead", { lead: which }))] : [];
   return cloudCard(
     "Sign-ins",
     el(
       "div",
       "rows",
-      row("Claude Code", claude, (!s.signIns.claude && !s.signIns.codex) || (left !== null && left <= 30), cloudOpener("claude", s.signIns.claude ? "Change" : "Add", "Change its Claude Code sign-in")),
+      row("Claude Code", claude + leads("claude"), (!s.signIns.claude && !s.signIns.codex) || (left !== null && left <= 30), ...lead("claude", "Claude Code"), cloudOpener("claude", s.signIns.claude ? "Change" : "Add", "Change its Claude Code sign-in")),
       row(
         "Codex",
-        { key: "An API key", subscription: "Your ChatGPT plan", ended: "Its ChatGPT sign-in has ended" }[s.signIns.codex] ?? "Not signed in",
+        ({ key: "An API key", subscription: "Your ChatGPT plan", ended: "Its ChatGPT sign-in has ended" }[s.signIns.codex] ?? "Not signed in") + leads("codex"),
         s.signIns.codex === "ended",
+        ...lead("codex", "Codex"),
         cloudOpener("codex", s.signIns.codex ? "Change" : "Add", "Change its Codex sign-in"),
       ),
       row("GitHub", s.signIns.github ? "Signed in" : "Not signed in: public projects only, and nothing is pushed", !s.signIns.github, cloudOpener("github", s.signIns.github ? "Change" : "Add", "Change its GitHub sign-in")),

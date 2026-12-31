@@ -14,6 +14,7 @@ import {
   refresh,
   remove,
   resize,
+  setLead,
   setProjects,
   SIZES,
   stateOf,
@@ -29,6 +30,7 @@ import {
   type Tell,
   type World,
 } from "./cloud";
+import { harnessProduct } from "@hypha/protocol";
 import { accounts, ask, cloudflare, installWrangler, needs, wranglerAt, type Ask, type Say } from "./cloudflare";
 
 const YES = /^y(es)?$/i;
@@ -47,6 +49,8 @@ const USAGE = `hypha-host cloud <what>
   update         bring its Worker to this program's release; the daily update does so by itself
   signin [claude|codex|github]
                  give it another sign-in
+  lead <claude|codex>
+                 which of the two leads its tasks, when both are signed in
   size <small|medium|large>
                  change its size, from its next start
   log            the end of its log, while it is on
@@ -75,7 +79,10 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
   const had = readRecord(w.recordFile);
   try {
     if (what === "install") return await install();
-    if (!what || !["status", "projects", "prepare", "update", "signin", "size", "log", "off", "remove"].includes(what))
+    if (
+      !what ||
+      !["status", "projects", "prepare", "update", "signin", "lead", "size", "log", "off", "remove"].includes(what)
+    )
       return (say(USAGE), !what || what === "--help" || what === "-h" ? 0 : 2);
     if (!had) return (say("No cloud host was set up from this computer. To set one up: hypha-host cloud install"), 1);
     return await look(had);
@@ -121,6 +128,10 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
         );
         return 0;
       }
+      case "lead":
+        if (!args[0]) return (say(USAGE), 2);
+        await setLead(w, args[0]);
+        return (say(`${harnessProduct(args[0])} leads its tasks from now on.`), 0);
       case "size": {
         const [size] = args;
         if (!isSize(size)) return (say(USAGE), 2);
@@ -259,6 +270,7 @@ export async function cloud(rest: string[], o: Omit<World, "tell"> & { ask: Ask;
     say(`Claude Code: ${claude ?? "not signed in"}`);
     const codex = { subscription: "your ChatGPT plan", key: "an API key", ended: "its sign-in has ended" };
     say(`Codex: ${s.signIns.codex ? codex[s.signIns.codex] : "not signed in"}`);
+    if (s.signIns.claude && s.signIns.codex) say(`Leads its tasks: ${harnessProduct(s.lead ?? "claude")}`);
     say(`GitHub: ${s.signIns.github ? "signed in" : "not signed in"}`);
     if (!s.linked) say("It is not signed in to Hypha.");
     if (r.pending) throw new Stopped("It is not set up to the end yet.");
