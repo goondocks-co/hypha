@@ -64,13 +64,19 @@ import {
 } from "./stage";
 
 const ada = await machine(
-    A,
-    HOST,
-    // Without the case that starts one, no harness is needed, but a host only takes work when it finds one: so it finds
-    // a stand-in.
-    flags.includes("--no-run") ? '#!/bin/sh\necho "2.1.0 (Claude Code)"\n' : undefined,
-  ),
-  harnesses = await ada.ready();
+  A,
+  HOST,
+  // Without the case that starts one, no harness is needed, but a host only takes work when it finds one: so it finds
+  // a stand-in.
+  flags.includes("--no-run") ? '#!/bin/sh\necho "2.1.0 (Claude Code)"\n' : undefined,
+);
+// Other people's work runs only on a key lent to the project: these are made up.
+for (const [name, host] of [
+  ["ANTHROPIC_API_KEY", "api.anthropic.com"],
+  ["OPENAI_API_KEY", "api.openai.com"],
+] as const)
+  put(join(ada.home, "secrets"), { name, host, value: `made-up-${crypto.randomUUID()}`, projects: [PROJECT] });
+const harnesses = await ada.ready();
 
 /** B asks in a channel where only A's host can take the work, and A is asked. */
 async function asked(who: string, ch: string): Promise<Card> {
@@ -133,23 +139,6 @@ await check(
 );
 
 await check(
-  "The owner presses Approve with no key lent: the host is offered it and declines, saying which key it would need",
-  async () => {
-    const k = await asked(B, await channel([A, B]));
-    await press(A, k, "approve");
-    await until("the yes to show", () => said(k).includes(`<@${A}> said yes. Offered to \`${HOST}\``));
-    await until("the card to say declined", () => shows(k).includes("declined"), 30_000);
-    const why = String((await task(k.id)).task.result ?? "");
-    expect(
-      why.includes("other people's work only on a key its owner has lent") && why.includes(PROJECT),
-      `the reason reads: ${short(why)}`,
-    );
-    await until("the reason in the thread", () => said(k).includes("other people's work only on a key"));
-    return `shown: ${short(why)}`;
-  },
-);
-
-await check(
   "The owner presses Decline: the task is closed with their name, and the host never hears of it",
   async () => {
     const k = await asked(B, await channel([A, B]));
@@ -193,15 +182,6 @@ else
   await check(
     "The owner approves with a made-up key lent to the project: the host takes it, runs it in the sandbox using that key, and the provider refuses the key",
     async () => {
-      const lead = harnesses.includes("claude")
-        ? { secret: "ANTHROPIC_API_KEY", host: "api.anthropic.com" }
-        : { secret: "OPENAI_API_KEY", host: "api.openai.com" };
-      put(join(ada.home, "secrets"), {
-        name: lead.secret,
-        host: lead.host,
-        value: `made-up-${crypto.randomUUID()}`,
-        projects: [PROJECT],
-      });
       const k = await asked(B, await channel([A, B]));
       await press(A, k, "approve");
       await until("the host to take it", () => said(k).includes(`\`${HOST}\` took this`), 30_000);

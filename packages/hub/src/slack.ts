@@ -1324,7 +1324,8 @@ export function homeView(
   const asksIn = (t: Task): Record<string, unknown>[] => {
     const { id, choices } = asking(c, t.id),
       about = `${t.id} ${id}`,
-      asked = (t.question ?? "").slice(0, 1500);
+      // Who may say yes to a run on their host reads what would run, beside the buttons.
+      asked = `${t.gate ? `${preview(c, t, 600)}\n` : ""}${(t.question ?? "").slice(0, 1500)}`;
     return [
       ...(t.checkpoint
         ? richText([`${t.id} · ${STATE_WORDS[t.state]}`, asked])

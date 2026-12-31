@@ -430,6 +430,12 @@ export const stale = (c: Ctx, person: string): void => {
   c.sql.exec("UPDATE slack_home SET stale = 1, generation = generation + 1 WHERE person = ?", person);
 };
 
+/** A host that says it has no key for other people's work on this project. An older one does not say, and is asked. */
+export const lacksKey = (host: Agent, project: string): boolean => {
+  const { forOthers } = host.card;
+  return Array.isArray(forOthers) && !forOthers.some((p) => String(p).toLowerCase() === project.toLowerCase());
+};
+
 export const takesTasksOnly = (a: Agent) => a.kind === "host" || a.kind === "lead";
 /** Does it read what its person writes to it? */
 export const reachable = (a: Agent) => a.available && !takesTasksOnly(a);

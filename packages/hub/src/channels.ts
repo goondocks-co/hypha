@@ -266,5 +266,6 @@ export function command(c: Ctx, user: string, channel: string, verb: string, res
     guests ? 1 : 0,
     outside ? 1 : 0,
   );
-  return `The people in this channel can now ask \`${name}\`${guests || outside ? ` (${[guests && "guests of the workspace too", outside && "people from outside it too"].filter(Boolean).join(", ")})` : ", guests and people from outside the workspace excepted"}. Nothing runs until you say yes to each request. \`/hypha withdraw ${name}\` takes it back.`;
+  const without = projects(c, channel).filter((p) => people.lacksKey(host, p));
+  return `The people in this channel can now ask \`${name}\`${guests || outside ? ` (${[guests && "guests of the workspace too", outside && "people from outside it too"].filter(Boolean).join(", ")})` : ", guests and people from outside the workspace excepted"}. Nothing runs until you say yes to each request. \`/hypha withdraw ${name}\` takes it back.${without.length ? `\n:warning: It cannot run their work on ${without.map((p) => `\`${p}\``).join(", ")} yet: other people's work runs only on a key you lend it, never on your own sign-in. Add one under *Sandbox → Secrets* on that host's page.` : ""}`;
 }

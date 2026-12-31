@@ -466,10 +466,11 @@ bubblewrap from creating a user namespace even when it's installed. Check the
 [Ubuntu notes](https://documentation.ubuntu.com/release-notes/24.04/) and the
 `bwrap-userns-restrict` profile on Ubuntu 25.04 and later.
 
-The host takes its name from the first part of your computer name. If another agent already
-uses that name, change `name` in `~/.config/hypha/host.json` and run `hypha-host install`
-again. Use up to 30 lowercase letters, digits, or hyphens. After any open work finishes, remove
-the old names with `/hypha forget <old name> <old name>-lead`.
+The host takes its name from the first part of your computer name. If that name is already
+another person's in Hypha, the host adds a number, such as `laptop-2`, and says so in its log.
+To choose a name yourself, change `name` in `~/.config/hypha/host.json` and run
+`hypha-host install` again. Use up to 30 lowercase letters, digits, or hyphens. After any open
+work finishes, remove the old names with `/hypha forget <old name> <old name>-lead`.
 
 ### On Windows
 
@@ -800,10 +801,12 @@ from scratch.
 
 Run `/hypha offer <host>` in the channel where teammates can request your host.
 Each request waits for your approval. Use `/hypha withdraw <host>` to stop offering it.
+If the host can't run teammates' work on a project here yet, the answer says so.
 
 Teammates' tasks run in the sandbox with a model key you lend to the project.
 Under **Sandbox → Secrets**, choose the project and click **Add secret** for each key.
-A blank project list shares it with every project.
+A blank project list shares it with every project. Until a project has a key,
+Hypha turns teammates' requests for it down and doesn't ask you to approve them.
 
 | Harness | Name | Domain it is sent to |
 |---|---|---|
@@ -1286,8 +1289,9 @@ Check that the service is running. If it's missing, run `hypha-host install`.
 
 On the host page, turn on **General → Take work** and save. Then check **Overview**.
 
-- **Host not listed.** If the name belongs to someone else, change `name` in
-  `~/.config/hypha/host.json` and run `hypha-host install`.
+- **Host not listed.** Look under the name in the host's log: a host whose computer name is
+  another person's in Hypha adds a number to it. A host older than 0.36.3 doesn't, so update it
+  with `hypha-host update`.
 - **Can't sandbox tasks.** Check [the OS requirements](#on-macos-and-linux). Only
   your own unsandboxed tasks can run until you fix this. A pool host can't run any.
   Windows only supports your own unsandboxed work.

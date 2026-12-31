@@ -145,6 +145,7 @@ describe("the host's own page", () => {
   });
 
   it("changes the running host's settings, keeps them, and tells the hub", async () => {
+    told = 0;
     const r = await post("/api/config", {
       available: true,
       folders: ["/code", " "],

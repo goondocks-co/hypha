@@ -463,7 +463,9 @@ others: a person, a channel, a pool. There is no team object and no workspace-wi
   is held at a **gate**, a question to the owner in the task's thread (a button, or `yes` typed there), and
   nothing reaches the host before the yes. The yes also covers work opened under that work, and the same work
   offered to that host again. Offering is not an open pass-through. Guests of the workspace and
-  people from outside it are let in only if the owner says so when offering.
+  people from outside it are let in only if the owner says so when offering. A host says in its card on which of
+  its projects it can run other people's work (`forOthers`: a sandbox, and a key lent for a harness it has). Where
+  it can't, the hub says so to the owner who offers it and to whoever asks, and holds nothing for a yes.
 - **A pool** is shared machines on shared keys, with a budget (see "Pools and budgets"). A pool is attached
   to channels too, so one pool can serve several.
 

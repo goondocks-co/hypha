@@ -207,6 +207,13 @@ export function host(d: Deps): Host {
   const unfit = (l: Driver) =>
     l.open ? `Hypha does not start ${l.name} inside a sandbox yet` : (d.unfit?.(l.name) ?? null);
   const confinable = (l: Driver) => !unfit(l);
+  /** Is there a key kept here for this harness and lent to the project? */
+  const lentTo = (project: string) => {
+    const kept = forProject(d.secretsDir, project);
+    return (l: Driver) => kept.some((x) => x.name === l.key?.secret && x.host === l.key?.host);
+  };
+  /** What leads other people's work on a project: in the sandbox, and only on a key lent to it. */
+  const leadsOthers = (project: string) => (d.sandbox ? usable().filter(confinable).filter(lentTo(project)) : []);
   // What the machine says it leads with. While the owner's own tasks run in the sandbox every task here is, so a
   // harness that cannot start in the sandbox leads nothing; with that off it still leads the owner's own.
   const offered = () => usable().filter((l) => !(cfg.confine.on || cfg.pool) || confinable(l));
@@ -238,6 +245,8 @@ export function host(d: Deps): Host {
           ? `Takes no work now: it cannot run git (${noGit}).`
           : `Takes work on ${mine.length} project${mine.length === 1 ? "" : "s"}, led by ${leads.map((l) => l.name).join(" or ") || "nothing yet"}.${cannotPush.length ? ` Cannot push: ${cannotPush.join(", ")}.` : ""}`,
         projects: mine.map((p) => p.name),
+        // Of these, where it can run work that is not its owner's: nobody is asked for a yes that could not help.
+        forOthers: mine.map((p) => p.name).filter((name) => leadsOthers(name).length),
         harnesses: leads.map((l) => l.name),
         lead: cfg.lead,
         tasks: { limit: cfg.limits.tasks, running: busy(), waiting: queue.length, parked: parked.size },
@@ -505,8 +514,7 @@ export function host(d: Deps): Host {
       own = listed.ok && listed.agents.some((a) => `agent:${a.name}` === by && a.owner === d.owner);
     }
     const confined = cfg.confine.on || !own;
-    const kept = own && !confined ? [] : forProject(d.secretsDir, project.name);
-    const lent = (l: Driver) => kept.some((x) => x.name === l.key?.secret && x.host === l.key?.host);
+    const lent = own && !confined ? () => false : lentTo(project.name);
     // The owner's own work runs on an account of theirs that is ticked on the page, or in the sandbox on a key lent
     // to the project. A harness with neither leads none of it.
     const signedIn = (l: Driver) => !d.accounts || d.accounts(l.name).length > 0 || lent(l);
