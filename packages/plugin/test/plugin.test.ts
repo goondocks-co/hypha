@@ -87,7 +87,7 @@ describe.each(SHELLS.map((s) => [s.name, s] as const))(
       expect(hub.routes().slice(-2)).toEqual(["inbox", "ack"]);
 
       // Idle: the background hook ends with the code that wakes Claude Code, the words on stderr.
-      expect(hooks.Stop![0]!.hooks[0]).toMatchObject({ async: true, asyncRewake: true, timeout: 7500 });
+      expect(hooks.Stop![0]!.hooks[0]).toMatchObject({ async: true, asyncRewake: true, timeout: 1_728_000 });
       expect(line("SessionStart", 1)).toBe(line("Stop"));
       hub.offerId = "2";
       const woken = await m.run(shell, line("Stop"));
@@ -168,7 +168,7 @@ describe.each(CONNECTOR_SHELLS.map((s) => [s.name, s] as const))(
         m.app.replaceAll("\\", "/"),
       );
       const to = (url: string) => m.run(shell, helper, {}, { CLAUDE_CODE_MCP_SERVER_URL: url });
-      expect(JSON.parse((await to(m.hub.origin + "/mcp")).out)).toMatchObject({ Authorization: `Bearer ${TOKEN}` });
+      expect(JSON.parse((await to(m.hub.origin + "/mcp")).out)).toEqual({ Authorization: `Bearer ${TOKEN}` });
       expect(JSON.parse((await to("https://another-hub.example/mcp")).out)).toEqual({});
       expect(m.hub.calls).toEqual([]);
     }, 120_000);

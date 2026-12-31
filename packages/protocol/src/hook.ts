@@ -59,11 +59,6 @@ export type HookFields<R extends HookRoute> = Partial<Record<(typeof HOOK)[R]["f
 
 /** The header a caller says its protocol in, as on the MCP route. One that says nothing is taken as current. */
 export const SAID_PROTOCOL = "hypha-protocol";
-/**
- * The header a harness's connection to the tools says in when it was made (ms). A harness reads the list of tools
- * then, and again only when it is told that the list has changed: the hub tells one from before its last update.
- */
-export const SAID_CONNECTED = "hypha-connected";
 /** The header the hub names a session in, answering `declare`. */
 export const GIVEN_NAME = "x-hypha-agent";
 /** The header that carries the ids of what `inbox` gave, to send back with `ack`. */

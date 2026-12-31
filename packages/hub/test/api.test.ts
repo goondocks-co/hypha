@@ -3,7 +3,7 @@ import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { used } from "./used";
 import { PROJECT, shareProject } from "./sharing";
 import { describe, expect, it } from "vitest";
-import { BREAKER_COUNT, LEASE_MS, SAID_CONNECTED } from "@hypha/protocol";
+import { BREAKER_COUNT, LEASE_MS } from "@hypha/protocol";
 import root from "../../../package.json";
 import * as api from "../src/api";
 import type { Ctx } from "../src/db";
@@ -251,7 +251,7 @@ describe("the breaker", () => {
 
 // ---------- through the Worker ----------
 
-const rpc = async (token: string, method: string, params: unknown, connected?: number) => {
+const rpc = async (token: string, method: string, params: unknown) => {
   const res = await SELF.fetch("https://hub.test/mcp", {
     method: "POST",
     headers: {
@@ -259,7 +259,6 @@ const rpc = async (token: string, method: string, params: unknown, connected?: n
       accept: "application/json, text/event-stream",
       authorization: `Bearer ${token}`,
       "mcp-protocol-version": "2025-06-18",
-      ...(connected && { [SAID_CONNECTED]: String(connected) }),
     },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
@@ -302,10 +301,10 @@ describe("over HTTP", () => {
     const listed = await rpc(token, "tools/list", {});
     expect(listed.body.result.tools.map((t: any) => t.name)).toContain("create_task");
     expect(await tool(token, "whoami")).toMatchObject({ ok: true, person: "U1", sign_in: "claude-code@mac" });
-    // A session open since before the hub was updated is told once to read the tools again.
-    const call = (connected: number) => rpc(token, "tools/call", { name: "whoami", arguments: {} }, connected);
-    const relists = [await call(Date.now() + 1000), await call(1), await call(1)].map((r) => r.relist);
-    expect(relists).toEqual([false, true, false]);
+    // Each session is told once to read the tools again: it may be open since before the hub was updated.
+    const says = (agent: string) => rpc(token, "tools/call", { name: "declare", arguments: { agent } });
+    const relists = [await says("one"), await says("one"), await says("two")].map((r) => r.relist);
+    expect(relists).toEqual([true, false, true]);
 
     // The same secret in another workspace is nobody; no bearer is refused before anything runs.
     expect(await tool(token.replace("T0WS.", "T0OTHER."), "whoami")).toMatchObject({ ok: false, error: "signed_out" });

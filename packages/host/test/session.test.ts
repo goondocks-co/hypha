@@ -416,11 +416,11 @@ it.each(["claude", "codex"] as const)(
   },
 );
 
-// What waits in the background for an open session is this program, for up to two hours: so the program's
+// What waits in the background for an open session is this program, as long as it is open: so the program's
 // file is in use whenever it is updated, and on Windows a file in use can be renamed but not replaced or
 // removed. Here the program is one file of its own, as a release installs it (a copy of the runtime that runs
 // this checkout), and the update is the real one, given a release to find.
-it("is updated while a waiter and a keeper of an open session run from it, and both end so that the next are the new program", async () => {
+it("is updated while a waiter and a keeper of an open session run from it, and both go on as the new program", async () => {
   const windows = process.platform === "win32",
     bin = join(top, "bin"),
     self = join(bin, windows ? "hypha-host.exe" : "hypha-host");
@@ -454,19 +454,25 @@ it("is updated while a waiter and a keeper of an open session run from it, and b
   await Bun.sleep(500);
 
   expect(await update(release("0.0.2"))).toMatchObject({ ok: true, updated: true });
-  // Both find the program replaced and end, with nothing shown and nothing woken.
-  expect(await waiter.done).toEqual([0, "", ""]);
-  expect(await keeper.done).toEqual([0, "", ""]);
-  // The next ones are the new file, and it runs.
-  const next = start(["wake"], { program: self }),
-    asked = routes().filter((r) => r === "inbox").length;
-  await until(() => routes().filter((r) => r === "inbox").length > asked, 30_000);
+  // Both find the program replaced and go on as the new file, with nothing shown and nothing woken. Windows cannot put
+  // one program in another's place: there both end, and the next ones are the new file.
+  let next = waiter;
+  if (windows) {
+    expect(await waiter.done).toEqual([0, "", ""]);
+    expect(await keeper.done).toEqual([0, "", ""]);
+    next = start(["wake"], { program: self });
+  }
+  await Bun.sleep(3000);
+  const count = (route: string) => routes().filter((r) => r === route).length,
+    [asked, renewed] = [count("inbox"), count("renew")];
+  await until(() => count("inbox") > asked && (windows || count("renew") > renewed), 30_000);
   if (windows) expect(readdirSync(bin).sort()).toEqual(["hypha-host.exe", "hypha-host.exe.old"]);
   else expect(readdirSync(bin)).toEqual(["hypha-host"]);
 
-  hub.given = ["a session listed", "nothing waiting"];
+  hub.given = ["a session listed", "nothing waiting", "a claim held"];
   await run(["end"], { program: self });
-  await next.done;
+  expect(await next.done).toEqual([0, "", ""]);
+  expect(await keeper.done).toEqual([0, "", ""]);
   // Once nothing runs from them, what was moved aside is cleared at the next start of anything.
   stays.kill();
   await stays.exited;
@@ -508,7 +514,7 @@ it("ends every waiter and keeper when the program is uninstalled, and says for e
 it("gives the connector this machine's sign-in only in a project that takes part, and only for the hub that issued it", async () => {
   const cmd = async (env: Record<string, string> = {}, args: string[] = [app]) =>
     JSON.parse((await run(["headers", ...args], { env, input: "", cwd: top }))[1]);
-  const mine = { Authorization: `Bearer ${TOKEN}`, "hypha-connected": expect.stringMatching(/^\d+$/) };
+  const mine = { Authorization: `Bearer ${TOKEN}` };
   expect(await cmd({ CLAUDE_CODE_MCP_SERVER_URL: hub.origin + "/mcp" })).toEqual(mine);
   expect(await cmd()).toEqual(mine); // a Claude Code that does not say where the connection goes
   expect(await cmd({ CLAUDE_CODE_MCP_SERVER_URL: "https://another-hub.example/mcp" })).toEqual({});

@@ -102,19 +102,10 @@ export class Hub extends DurableObject<Env> {
   private async lay(): Promise<void> {
     migrate(this.ctx.storage);
     this.setUp = true;
-    if (!first(this.c, "SELECT 1 FROM meta WHERE k = 'release' AND json_extract(v, '$.is') = ?", RELEASE))
-      this.c.sql.exec(
-        "INSERT OR REPLACE INTO meta (k, v) VALUES ('release', ?)",
-        JSON.stringify({ is: RELEASE, at: this.c.now() }),
-      );
     const due = retention.nextDue(this.c),
       alarm = await this.ctx.storage.getAlarm();
     this.alarmAt = alarm;
     if (alarm === null || due < alarm) await this.setAlarm(due);
-  }
-  /** Whether this hub was updated after `at`. */
-  updatedSince(at: number): boolean {
-    return this.setUp && !!first(this.c, "SELECT 1 FROM meta WHERE k = 'release' AND json_extract(v, '$.at') > ?", at);
   }
   /** The alarm as it is set. Each time it is set is a row written, and nearly every call would set it to what it is. */
   private alarmAt: number | null = null;

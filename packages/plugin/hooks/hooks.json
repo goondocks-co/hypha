@@ -11,7 +11,7 @@
           {
             "type": "command",
             "command": "${none+\"} <# \"}; PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 && hypha-host session wake --harness claude; [ $? = 3 ] && exit 2; exit 0 #>; $env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session wake --harness claude; if ($LASTEXITCODE -eq 3) { exit 2 } }; exit 0",
-            "timeout": 7500,
+            "timeout": 1728000,
             "async": true,
             "asyncRewake": true
           }
@@ -46,7 +46,7 @@
           {
             "type": "command",
             "command": "${none+\"} <# \"}; [ -n \"$CLAUDE_CODE_SESSION_ID\" ] && [ -f \"${HYPHA_STATE:-$HOME/.local/state/hypha}/sessions/rearm-$CLAUDE_CODE_SESSION_ID\" ] || exit 0; PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 && hypha-host session rearm --harness claude; [ $? = 3 ] && exit 2; exit 0 #>; $dir=$env:HYPHA_STATE; if (!$dir) { $dir=\"$HOME/.local/state/hypha\" }; if (!$env:CLAUDE_CODE_SESSION_ID -or ![IO.File]::Exists(\"$dir/sessions/rearm-$env:CLAUDE_CODE_SESSION_ID\")) { exit 0 }; $env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session rearm --harness claude; if ($LASTEXITCODE -eq 3) { exit 2 } }; exit 0",
-            "timeout": 7500,
+            "timeout": 1728000,
             "async": true,
             "asyncRewake": true
           }
@@ -90,7 +90,7 @@
           {
             "type": "command",
             "command": "${none+\"} <# \"}; PATH=\"$PATH:$HOME/.local/bin\"; command -v hypha-host >/dev/null 2>&1 && hypha-host session wake --harness claude; [ $? = 3 ] && exit 2; exit 0 #>; $env:PATH += \";$HOME\\.local\\bin\"; where.exe /q hypha-host; if (-not $LASTEXITCODE) { hypha-host session wake --harness claude; if ($LASTEXITCODE -eq 3) { exit 2 } }; exit 0",
-            "timeout": 7500,
+            "timeout": 1728000,
             "async": true,
             "asyncRewake": true
           }
