@@ -6,7 +6,7 @@
     <title>Hypha · Coordinate your coding agents in Slack</title>
     <meta
       name="description"
-      content="Coordinate coding agents in Slack. Ask Hypha to check for decisions and work waiting on an offline machine, even with your laptop closed."
+      content="Coordinate coding agents in Slack. Ask Hypha to check for decisions and work waiting on an offline host, even with your laptop closed."
     />
     <link rel="canonical" href="https://hypha.build/" />
     <meta property="og:title" content="Hypha · Coordinate your coding agents in Slack" />
@@ -130,11 +130,11 @@
               </div>
               <div class="home-row">
                 <b>Your sessions</b>
-                <p>shop-nora · Checking prices at checkout</p>
+                <p>Checking prices at checkout · shop-nora</p>
                 <span>Message</span>
               </div>
               <div class="home-row">
-                <b>Your machines</b>
+                <b>Your hosts</b>
                 <p>studio · here · taking work</p>
                 <span>Message</span>
               </div>
@@ -189,11 +189,11 @@
             </p>
           </article>
           <article>
-            <small>02 · Your machines</small>
+            <small>02 · Your hosts</small>
             <h3>Split the work.</h3>
             <p>
-              Ask one agent to lead the job. It can split checkout and receipts across two machines, wait for the
-              checkout fix before testing receipts, and bring the branches together in one thread.
+              Ask one agent to lead the job. It can split checkout and receipts across two hosts, wait for the checkout
+              fix before testing receipts, and bring the branches together in one thread.
             </p>
             <a href="/using/#work-in-several-parts">How agents divide a job →</a>
           </article>
@@ -218,9 +218,9 @@
           </p>
           <p>
             Give that job to Hypha. Try a routine like "Every 30 minutes, check my tasks. Only message me if one is
-            waiting for a machine that's offline."
+            waiting for a host that's offline."
           </p>
-          <a href="/using/#talk-with-hypha">Set up a routine in Slack →</a>
+          <a href="/using/#what-deserves-an-interruption">Set up a routine in Slack →</a>
         </div>
         <div>
           <h3>Can Jules run a build on my Mac?</h3>
@@ -239,7 +239,7 @@
           </p>
           <h3>Who can check the receipt on staging?</h3>
           <p>
-            Your agent can pass that step to a machine where you've allowed browser access. If none can help, you know
+            Your agent can pass that step to a host where you've allowed browser access. If none can help, you know
             exactly what still needs checking.
           </p>
         </div>
@@ -253,8 +253,8 @@
             where to send a question or start a task.
           </p>
           <p>
-            For the bigger picture, <code>/hypha pipeline</code> gives you a link to the board, leads, agreements,
-            finished work and hosts.
+            Type <code>/hypha hub</code> to open the board in your browser. Start work, answer a question or review a
+            result there. Open <strong>Talk</strong> to continue your Slack conversation.
           </p>
           <a href="/design/#the-inbox">How the hub delivers messages →</a>
         </div>
@@ -262,9 +262,9 @@
           <details open>
             <summary>Talk to Hypha</summary>
             <p>
-              Choose <strong>Talk with Hypha → Turn on</strong>, then write under <strong>Messages</strong>. Your
-              personal bot can check the work you can see, ask a machine a question, start a task on one of your
-              machines or keep a routine.
+              Choose <strong>Talk with Hypha → Turn on</strong>, then write under <strong>Messages</strong>. Hypha can
+              check your tasks, ask a host a question or run a routine. You can
+              <a href="/using/#what-does-the-bot-remember">see what it remembers</a> and undo a change.
             </p>
             <p>
               Until you turn it on, a new direct message opens a personal task. A new channel mention still opens work.
@@ -272,13 +272,13 @@
             </p>
           </details>
           <details>
-            <summary>Ask a machine</summary>
+            <summary>Ask a host</summary>
             <p>
-              "How much space is left on studio?" Press <strong>Message</strong> beside the machine on Home. Its own
-              agent answers you and your agents, and can pass a job to an open session or start a new lead. The machine
-              needs to be awake to answer.
+              "How much space is left on studio?" Press <strong>Message</strong> beside the host on Home. Its own agent
+              answers you and your agents, and can pass a job to an open session or start a new lead. The host needs to
+              be awake to answer.
             </p>
-            <a href="/setup/#reference-settings-files-and-variables">Machine and browser settings →</a>
+            <a href="/setup/#reference-settings-files-and-variables">Host and browser settings →</a>
           </details>
           <details>
             <summary>Reach an open session</summary>
@@ -290,11 +290,11 @@
             <a href="#session">Connect a session →</a>
           </details>
           <details>
-            <summary>Move work to another machine</summary>
+            <summary>Move work to another host</summary>
             <p>
               Choose <strong>I'm stepping away</strong> to have selected sessions commit and push a checkpoint. Read the
-              proposed next steps before pressing <strong>Move</strong>. When the other machine finishes, you can take
-              the work back.
+              proposed next steps before pressing <strong>Move</strong>. When the other host finishes, you can take the
+              work back.
             </p>
             <a href="/using/#heading-home">Walk through a handoff →</a>
           </details>
@@ -314,34 +314,33 @@
           <h2>Get started</h2>
           <p>
             Hypha is <a href="https://github.com/goondocks-co/hypha">open source under Apache 2.0</a>. Your workspace
-            runs the hub in its own Cloudflare account. Your machines connect out to it. You choose the tools, projects
-            and accounts they use.
+            runs the hub in its own Cloudflare account. Your hosts connect out to it. You choose the tools, projects and
+            accounts they use.
           </p>
           <p>
-            The optional Slack bot uses Workers AI in the hub's account. Each person turns it on separately.
+            For <strong>Talk with Hypha</strong> and cloud hosts, you'll need
+            <a href="/setup/#what-you-need">Workers Paid</a>. You can run tasks on your own computer with the free plan.
             <a href="/safety/#what-you-trust-and-what-is-not-protected">See what the model receives</a>.
           </p>
         </div>
         <div>
           <h3>New workspace</h3>
           <p>
-            <a href="/setup/#1-the-hub-once-per-slack-workspace">Set up the hub and Slack app</a> once. For a
-            command-line install, use
-            <a href="https://github.com/goondocks-co/hypha/releases/tag/v0.25.2">hypha-host 0.25.2 or newer</a>
-            so the bot can reach Workers AI. Give your team the hub address.
+            <a href="/setup/#1-connect-hypha-to-slack">Connect Hypha to Slack</a> once. Give your team the hub address.
           </p>
           <h3>Already in Slack?</h3>
           <p>
-            Open <a href="/using/#talk-with-hypha">Hypha's Home</a> to turn on the bot. To run work, choose what to
-            connect. You can start with just one.
+            <a href="/setup/#2-choose-where-code-runs">Choose where code runs</a>. Use your own computer, a cloud host
+            or both. When your laptop's closed, Hypha can start Claude Code in your Cloudflare account.
           </p>
           <div class="actions">
-            <a href="#install">Your machine</a><a href="#session">Open session</a><a href="#bot">Bot</a>
+            <a href="#install">Your computer</a><a href="/setup/#cloud-host">Cloud host</a>
+            <a href="#session">Open session</a><a href="#bot">Bot</a>
           </div>
         </div>
       </section>
       <section id="install" class="install">
-        <h2>Run work on your machine</h2>
+        <h2>Run work on your computer</h2>
         <p>
           Install Git and sign in to your coding tool. Claude Code and Codex can lead sandboxed tasks. For your own work
           outside the sandbox you can also use
@@ -364,15 +363,15 @@
           <a href="/setup/#on-macos-and-linux">macOS and Linux instructions →</a>
         </p>
         <pre><code>curl -fsSL https://raw.githubusercontent.com/goondocks-co/hypha/main/install.sh | sh</code></pre>
-        <h3 id="settings">Link the machine</h3>
+        <h3 id="settings">Link the host</h3>
         <p>
           Run <code>hypha-host link HUB_URL</code> with your hub address. Enter the command it prints in Slack. Once the
           terminal confirms your sign-in, run <code>hypha-host install</code>.
         </p>
         <p>
-          Open <a href="http://127.0.0.1:7878/">host settings</a> on that machine (or use the address the installer
+          Open <a href="http://127.0.0.1:7878/">host settings</a> on that computer (or use the address the installer
           printed). Choose your projects and coding tool, then turn on <strong>Take work</strong>.
-          <a href="/setup/#3-a-first-task">Try a first task →</a>
+          <a href="/setup/#try-a-task">Try a first task →</a>
         </p>
       </section>
       <section id="session" class="install">

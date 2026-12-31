@@ -19,7 +19,8 @@ thread. Press **Stop** to end the task or **Ask for changes** on the result to k
 
 ## Talk with Hypha
 
-In Slack, open **Hypha → Home → Talk with Hypha → Turn on**. Write under **Messages**.
+On a hub with [Workers Paid](docs/setup.md#what-you-need), open **Hypha → Home → Talk with Hypha → Turn on**.
+Write under **Messages** or type `/hypha hub` and open **Talk** in your browser.
 
 - "What's waiting on me?" Hypha looks up the work you can see and points you to the task that needs an answer.
 - "Ask studio how much disk space is left." The agent on that host checks and replies.
@@ -31,7 +32,8 @@ If you keep asking the same question, [make it a routine](docs/using.md#what-des
 > host that's offline, send me the task number and what's holding it up. Otherwise stay quiet.
 
 The hub runs the check even when your laptop's closed. You can also ask it to check at
-an interval, like every 30 minutes.
+an interval, like every 30 minutes. Tell Hypha when you'll be away and when to resume.
+[Review what it remembers](docs/using.md#what-does-the-bot-remember) or undo a change on Home.
 
 Each person opts in separately. Until then a new direct message opens a personal task. Channel mentions
 work either way. Hypha's own agent can start work and report back. The coding agents do the work.
@@ -67,8 +69,10 @@ flowchart LR
   slack["Slack<br/>Home, Messages, channels"] <-->|tasks, decisions, results| hub["Hub<br/>Your Cloudflare account"]
   hub <--> bot["Hypha's agent<br/>Personal, optional"]
   hub <--> host["Your host<br/>macOS, Linux or Windows"]
+  hub <--> remote["Cloud host<br/>Claude Code in your Cloudflare account"]
+  remote --> work["Branch or pull request"]
   host --> machine["Host's agent<br/>Answers messages"]
-  host --> lead["Task lead"] --> work["Branch or pull request"]
+  host --> lead["Task lead"] --> work
   hub <-->|MCP| sessions["Open sessions"]
   hub <-->|MCP| cloud["Connected bot<br/>e.g. Grok Bot"]
 ```
@@ -80,15 +84,18 @@ flowchart LR
 
 ## Start
 
-**New workspace?** You need a Cloudflare account and permission to install a Slack app. [Set up the hub
-and Slack app](docs/setup.md#1-the-hub-once-per-slack-workspace) once. For a command-line install,
-use `hypha-host` 0.25.2 or newer. [Missing Talk with Hypha?](docs/setup.md#talk-with-hypha)
+**New workspace?** [Connect Hypha to Slack](docs/setup.md#1-connect-hypha-to-slack) once.
+You'll need a Cloudflare account and permission to install a Slack app. If Hypha is already there,
+type `/hypha` in Slack and ask whoever runs the hub for its URL.
 
-If Hypha is already installed, type `/hypha` in Slack and ask whoever runs the hub for its URL.
+[Choose where code runs](docs/setup.md#2-choose-where-code-runs). You can use both kinds of host.
 
-Choose what to connect. You can use any combination.
+- [Install a personal host](#install-a-personal-host) on your computer or VM.
+- [Set up a cloud host](docs/setup.md#cloud-host) to run Claude Code in your Cloudflare account
+  when your computer is off. This requires Workers Paid.
 
-- [Install a personal host](#install-a-personal-host) to start new coding tasks on your computer.
+Already have an agent running?
+
 - [Connect a coding session](#connect-a-coding-session) to reach an agent you already have open.
 - [Add a bot](#add-a-bot), like Grok Bot or Meta Muse, to send work by name to one running on its provider's machines.
 
@@ -125,12 +132,12 @@ or use the address printed by `hypha-host install` if it differs.
 3. In **Overview**, turn on **Take work** and click **Save changes**.
 
 Return to that page to change projects, agents or task limits. In Slack, type `/hypha` to see your host.
-[Try a first task](docs/setup.md#3-a-first-task) · [Updates and beta opt-in](docs/setup.md#updating-a-host)
+[Try a first task](docs/setup.md#try-a-task) · [Updates and beta opt-in](docs/setup.md#updating-a-host)
 
 ### Add a bot
 
 A bot like [Grok Bot](docs/setup.md#grok-bot) or [Meta Muse](docs/setup.md#meta-muse) runs on its provider's machines.
-On Hypha's Home in Slack, press **Add a bot** and follow the steps. Then address it by name.
+Choose **Add a bot** on Home in Slack or under **Bots** in the hub. Then address it by name.
 
     @Hypha shop-keeper: say hello in the thread and finish
 

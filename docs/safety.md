@@ -5,9 +5,12 @@ If you can read a private file or deploy from your terminal, assume the agent ca
 It runs commands without asking you each time. Even a file in the repository can
 influence what it does.
 
-**The host automatically pushes task branches** using the Git credentials on
-that host. That includes sandboxed work and teammates' tasks. You can't turn off
-these pushes. Review changes before merging.
+**Hosts push task branches automatically** with the Git access you give them.
+That includes sandboxed work and teammates' tasks. Review changes before merging.
+
+On a [cloud host](setup.md#cloud-host), a Worker in your Cloudflare account holds
+the Claude and GitHub credentials. Limit GitHub access to the projects it needs.
+Without a GitHub sign-in it can read public projects but can't push.
 
 ## Three kinds of task
 
@@ -102,20 +105,18 @@ hosts](setup.md#what-happens-when-work-pauses) before repeating a push or deploy
 
 ## What goes to the model?
 
-With **Talk with Hypha** on, Workers AI receives your conversation and whatever Hypha
-looks up for you. Even a quiet routine calls the model. Your coding tool's provider
+With **Talk with Hypha** on, Workers AI gets your conversation, saved memory
+and whatever Hypha looks up for you. Older messages may be summarized.
+Even a routine that stays quiet calls the model. Your coding tool's provider
 sees the work it handles.
 
-The bot can start tasks on your hosts. Check the cards it opens.
+To update memory, Hypha periodically sends Workers AI your recent messages
+from the last three weeks and the context of your replies. Only your own
+messages can establish a preference.
 
-Hypha keeps what was said, what your sessions said they were working on, and how your
-tasks ended, until you clear it on Home. That can be longer than the hub keeps the task
-itself. Its memory goes to the model with every message. After every few messages, your
-messages of the last three weeks go too, so that it can keep that memory up to date. The
-rest goes only when Hypha looks something up.
-
-The person running the hub can read stored conversations. Clearing yours on Home
-leaves Slack's copy intact.
+The hub operator can read stored conversations. Hypha can keep a record of
+how a task ended after the task itself expires. [Review or clear what Hypha
+remembers](using.md#what-does-the-bot-remember). Slack keeps its own copy.
 
 ## Revoke a sign-in
 

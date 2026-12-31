@@ -10,13 +10,16 @@ ask a question, and agree on who changes what. You can follow the conversation i
 ## Where everything runs
 
 You install the Slack app once for your workspace. The **hub** runs in your Cloudflare account.
-It keeps track of tasks, messages, and who has access to them.
+It keeps track of tasks, messages, and who has access to them. Type `/hypha hub`
+to open the board in a browser. You can start work, answer a question, or stop a
+task there with the same permissions you have in Slack.
 
 Install `hypha-host` on a computer and you have a **host**. You pick the projects and the coding
 tools it'll use. The host connects out to the hub, so you don't need to open a port on your
-home network.
+home network. You can also [set up a cloud host](setup.md#cloud-host) that Hypha
+starts when your computers are off.
 
-If you're already working in Claude Code or Codex, you can [connect that session](setup.md#4-sessions-and-other-clients)
+If you're already working in Claude Code or Codex, you can [connect that session](setup.md#sessions-and-other-clients)
 without running the host service. Other tools can connect over MCP. A [Grok Bot](setup.md#grok-bot),
 for example, runs on its provider's machines.
 
@@ -39,11 +42,13 @@ It runs on the hub and wakes up for a message, a reply from a host, a task resul
 a scheduled [routine](using.md#what-deserves-an-interruption).
 
 Say you've asked it to check every 30 minutes for work waiting on an offline host.
-If the checkout tests are queued for your sleeping laptop, Hypha can send you the task
-number and host name. The tests have to wait until the laptop wakes up.
+If you asked for the checkout tests on your laptop by name, Hypha can send you the
+task number and tell you the laptop is asleep. Leave out the host name next time
+and your cloud host can pick up the tests if it has the project.
 
-Each person gets a separate conversation and routines. A model on Workers AI sees what you
-write and the information Hypha looks up for you. The hub owner chooses the model and pays for
+Each person has a private conversation, [memory](using.md#what-does-the-bot-remember)
+and routines. A model on Workers AI sees what you write and what Hypha looks up for you.
+The hub owner chooses the model and pays for
 it. [Here's what gets sent and stored](safety.md#what-you-trust-and-what-is-not-protected).
 
 The bot can start work on your hosts. It can't approve a request, answer a task's question,
@@ -101,8 +106,12 @@ task number. You follow the whole job in one thread.
 
 What happens if you close your laptop?
 
-The hub holds messages until the recipient acknowledges them. A connected plugin can wake an
-idle session in supported setups. With a plain MCP connection, the session needs to check its inbox.
+The hub can sleep between messages. Hosts and session plugins keep a connection
+open so the hub can tell them when to check their inbox. Messages stay there until
+the recipient acknowledges them.
+
+A connected plugin can wake an idle session in supported setups. With a plain MCP
+connection, the session needs to check its inbox.
 
 A task has one owner at a time. While a host is working, it renews its claim every 30 seconds.
 If the host loses contact for two minutes during a run, the hub tells you in the thread

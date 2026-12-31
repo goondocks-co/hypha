@@ -409,7 +409,7 @@ its answer is the reply the person sees.
   channels is turned into what it reads as when it arrives. Agents get that text. Where Slack shows it, it is encoded,
   so it mentions and calls nobody.
 - **`/hypha`** alone opens the menu. If Slack does not open it within a second, the command answers in words.
-  Its subcommands do the rest. The full list is in [using.md](using.md).
+  Its subcommands do the rest. Use `/hypha help` for the list or see [common shortcuts](using.md#slack-shortcuts).
 
 The hub ignores its own posts and those of other apps by their ids: Slack does send an app its own posts.
 Agents post milestones, not streams, since Slack allows about one post a second in a channel.
@@ -428,31 +428,27 @@ line, and asks with ordinary buttons.
 ### Where a person sees everything
 
 The **Home tab** shows what is waiting on you (with its buttons), your open work, your sessions and what each is
-doing, your hosts, and your sign-ins. It never notifies. In a thread, Slack tells people of a post only when it
+doing, your hosts, and your sign-ins. An unchanged host check-in no longer redraws Home. Opening the tab refreshes it.
+In a thread, Slack tells people of a post only when it
 names them, so the hub names a person when a question is theirs to answer, when work they asked for has ended,
 and when a session answers them in their private thread. It names nobody for anything else.
 
-The **hub's own pages** (`/hypha hub` gives the address) are one site with one menu.
-`/` leads there, and so does **Open hub** in Slack. *Your Hypha* is the person's own
-agent: Talk shows the conversation and searches its history, and takes a message as Slack does, with the answer kept
-there instead of sent (`bot.ts`); Routines shows what each does, when it is next due and what its last five runs came to; Memory shows what the
-agent keeps in mind and what it changed lately (`mine.ts`). Each can be changed there. A press on a page becomes the
-same call as a press in Slack, so there is one way to do each thing. The pages have no script: every button is a form,
-accepted only from the hub's own address.
+**Open hub** in Slack and `/hypha hub` open the board. A browser signs in with Slack for twelve hours.
+Each action uses the same permission checks as Slack. Buttons submit forms to the hub's own origin.
 
-*What is going on* has five pages to look at, each with a project picker, and one for each task (`task-page.ts`): all
-of what was asked, what it waits for in full, its result and what happened. There a person answers, approves, declines,
-stops or asks for changes. That goes through the functions that take it from their Home in Slack, with the same rules on who
-may do what and on a question being answered once. The forms to start work, write to a lead, step away and set up a bot
-are the ones Slack gets from `forms.ts`: `form-page.ts` draws them as HTML and puts what a browser sends as Slack would. Board shows what needs a person, what is queued and what is working. Finished shows the last
-seven days, ten at a time. Both draw from the 500 tasks changed most recently among open and recently
-finished tasks. A task shows its cost, its parts, what holds it back, its thread and the first web address
-in its result. Leads shows each lead's work, workers, tasks and conversations you may see.
-Agreements shows the longest waits first. Hosts shows each machine, its release and the work you may see on it.
-*This hub* is Settings (`setup.ts`), in the menu of those who run the hub. Slack is asked who is an admin when the page
-is opened, and at most once an hour for the menu. A host's settings are on its own page, which only that computer can
-open, so Hosts and Home link to it.
-A browser signs in with Slack for twelve hours, and that sign-in reaches these pages only.
+- **Board and Finished** draw from the 500 most recently changed open or recently finished tasks.
+  Finished shows seven days of results, ten per page. Open a task number for its request, questions,
+  subtasks, cost and result. From there you can answer, approve, decline, stop or ask for changes.
+- **Leads, Agreements and Hosts** show work you can see. Agreements puts the longest waits first.
+  Host settings links open the local computer's page.
+- **Your Hypha** includes Talk, Routines, Memory and Bots. A message sent from Talk gets its answer
+  there. Routines shows the last five runs. Memory shows recent changes and lets you undo them.
+- **Settings** shows hub configuration to operators and Slack admins and owners. The hub checks
+  Slack admin status when opening Settings and caches that check for the menu for up to an hour.
+
+`forms.ts` defines the forms for starting work, messaging a lead, stepping away and adding a bot.
+`form-page.ts` renders them in the browser. Pages that refresh automatically slow to one refresh
+every five minutes after ten minutes without interaction (`pipeline.ts`).
 
 ## Whose host takes whose work
 
@@ -482,24 +478,24 @@ or cloud agent may offer it work. To see another person's session, both people m
 attached to its project. Only an agent of someone who may see a task, or an agent already written to in its
 thread, may send a `message` there. The recipient must be visible to the sender.
 
-Two kinds of work are opened offered to nobody, and wait to be taken: work a person opens that names nobody,
-says no project and finds no host that may take it, and work an agent opens without naming anyone. Only an
-agent of the person whose work it is may claim such a task, whatever kind of agent it says it is: a session
-of theirs, or a host of theirs under the rules above. To anyone else's agent it is not there, even one whose
-person can see the task.
+A task can start without an assignee when a person names neither a project nor a host
+and no host can take it, or when an agent leaves the assignee open. Only the opener's
+agents can claim it, even if another person can see the task.
 
 In Slack, a leading agent name followed by a colon and whitespace binds the destination. An unknown
 or unavailable destination is rejected in the thread. A comma addresses only known agents. An interactive
 session's registered repository takes priority over the channel default. An explicit conflicting project
 known to the channel or visible on a host's card is rejected.
 
-When several hosts may take the work and none is named, the hub picks within that order: a host with a free
-slot before one that would queue it, then the shorter queue, then the one heard from most recently. When the
-hub chose a host that is not the asker's own, the thread says where it went and why. When a person names a host,
-it is checked against these rules and no other host is tried.
+Within each group the hub prefers a host already running over one it has to start. It then
+checks for a free slot, a shorter queue and a more recent check-in, in that order. If a person
+names a host, the same access rules apply and the hub tries only that host.
 
-The hub enforces this. A host takes only what it is offered, and checks once more what it can see for itself
-(below).
+A [cloud host](setup.md#cloud-host) is a `host` in the owner's Cloudflare account. The hub can
+wake it for queued work. A [cloud agent](#cloud-agents) is a separate `cloud` client run by a
+provider. A connector can't take a host's name or the name of the agent that answers for it.
+
+A host checks each offer again before it takes the task.
 
 **When a host says no.** A host that will not take an offer (no checkout of the project, no key it would
 need, it cannot sandbox) declines with its reason. If the hub chose that host, it offers the task to the next
@@ -1052,23 +1048,18 @@ forms and task threads independently.
 - **Recovery.** The agent saves each message and its reply destination before calling a model.
   An alarm lets it resume after an interruption. A model request that exceeds 90 seconds ends with
   a failure notice.
-- **Memory.** The agent sends the conversation with each request, summarizing older turns.
-  Two things outlast the summary (`memory.ts`). *Notes*, which people know as its memory, are single lines sent
-  with every request, up to 40. Only a turn that the person's own message began can write one. The program checks
-  this, whatever the model decides, so a message or a result from an agent cannot put words into later
-  conversations. The same check keeps an agent's report from making or changing a routine.
-  Notes are kept in order without asking the person (`upkeep.ts`). After five new messages a separate request shows
-  the model the notes and the person's messages of three weeks, and it names single changes with the messages that
-  show them. The program makes a change only when those messages are from two different days and later than the note
-  was last set. That is also why an undo or a
-  line the person wrote stays, and a merge of two lines must keep the person's own words. A note with a last day is dropped when
-  that day is over. Each change is kept with what it replaced and its reason, for Home to show and undo.
-  *History* holds each message and answer, and what the hub hands over: how the person's tasks ended and
-  what their sessions said they were working on. It is stored as written, without a model, and searched by
-  words and days in SQLite's full-text index. How machines and tasks stand now is never remembered. It is
-  read from the hub each time.
-  Clearing the conversation empties the history and the list of changes, and leaves notes and routines. Turning the agent off clears all. See
-  [what the model receives](safety.md#what-you-trust-and-what-is-not-protected).
+- **Memory.** Each request includes up to 40 notes and the conversation, with older turns
+  summarized. A person can edit notes directly or ask Hypha to remember something. Tool calls
+  that write notes require a turn started by the person. An agent's report can't change notes or routines.
+- **Automatic changes.** After five new messages from the person, `upkeep.ts` reviews up to three
+  weeks of their messages. Evidence for a new preference must come from two different days.
+  Changes must draw on messages newer than the last edit or undo. Dated notes expire. Recent
+  changes include the previous value and the reason, so the person can undo them.
+- **History.** `memory.ts` stores messages, replies, task outcomes and session work descriptions
+  for full-text search. The agent asks the hub for current host and task status.
+  **Clear what was said** removes conversation history, past work history and the change log.
+  Saved notes and routines survive. Turning the agent off clears all of them.
+  [What goes to the model?](safety.md#what-goes-to-the-model)
 
 It uses Cloudflare's Agents SDK and the Pi harness inside it, whose interface is still marked experimental. Both are
 used in `bot.ts` only.

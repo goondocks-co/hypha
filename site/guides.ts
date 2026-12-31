@@ -7,13 +7,13 @@ export const guides = [
     slug: "setup",
     title: "Set up Hypha",
     label: "Setup",
-    description: "Install the hub and Slack app, connect machines, sessions or Grok Bot and run your first task.",
+    description: "Connect Hypha to Slack, choose a local or cloud host and run your first task.",
   },
   {
     slug: "using",
     title: "Using Hypha in Slack",
     label: "In Slack",
-    description: "Talk with Hypha, schedule routines, start work from a message and move work between machines.",
+    description: "Talk with Hypha, schedule routines, start work from a message and move work between hosts.",
   },
   {
     slug: "safety",
@@ -26,7 +26,7 @@ export const guides = [
     title: "How Hypha works",
     label: "Design",
     description:
-      "Follow messages and tasks through Slack, the hub and your machines. See how agents coordinate, recover and hand work over.",
+      "Follow messages and tasks through Slack, the hub and your hosts. See how agents coordinate, recover and hand work over.",
   },
 ];
 
@@ -131,16 +131,18 @@ ${routes.map((route) => `<url><loc>${origin}${route}</loc></url>`).join("\n")}
     "llms.txt",
     `# Hypha
 
-> Hypha coordinates coding agents in Slack. With Talk with Hypha, you can ask a routine to flag pending decisions or tasks waiting on offline machines and stay quiet otherwise. Routines run on the hub even when your laptop is offline. Channel mentions open tasks. Agents can split work, compare notes and hand work over. The workspace runs the hub in its own Cloudflare account. Apache 2.0.
+> Hypha coordinates coding agents in Slack. With Talk with Hypha, you can ask a routine to flag pending decisions or tasks waiting on offline hosts and stay quiet otherwise. Routines run on the hub even when your laptop is offline. Channel mentions open tasks. Agents can split work, compare notes and hand work over. The workspace runs the hub in its own Cloudflare account. Apache 2.0.
 
 ## Guides${preview ? " (local preview)" : ""}
 
 ${guides.map((g) => `- [${g.title}](${origin}/${g.slug}/): ${g.description}`).join("\n")}
 - [Set up a routine with Hypha](${origin}/using/#talk-with-hypha)
 - [Where a message goes](${origin}/#mail)
-- [Move work to another machine](${origin}/using/#heading-home)
+- [Move work to another host](${origin}/using/#heading-home)
 - [Configure a host in your browser](${origin}/#settings)
-- [Connect a Grok Bot](${origin}/#bot)
+- [Run work on a cloud host](${origin}/setup/#cloud-host)
+- [Review or clear memory](${origin}/using/#what-does-the-bot-remember)
+- [Connect Grok Bot or Meta Muse](${origin}/#bot)
 - [Codex plugin: registration, inbox delivery, idle wakeups and claim renewal](${origin}/#codex)
 - [Connect a session in Claude Code, Grok Build, Antigravity, OpenCode, or Pi](${origin}/#session)
 - [Source and releases](${repo})
