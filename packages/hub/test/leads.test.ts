@@ -58,9 +58,12 @@ it("advances a mark in a turn only for work it told, leaving silent arrivals, en
       );
     await bo("declare", lead("app-bo"));
     await bo("create_task", { agent: "app-bo", project: PROJECT, ask: "His" });
-    const his = briefing.text(w.c, "U1", "mac", PROJECT, tasks.get(w.c, "T-3"));
+    const his = briefing.text(w.c, "U1", "mac", PROJECT, [tasks.get(w.c, "T-3")!]);
     expect(his).toContain("app-bo");
     expect(his).not.toMatch(/far|changing/); // no channel says that he may see her work
+    // A bot reads all that waits in one go: with his among it, hers does not tell more.
+    const both = ["T-1", "T-3"].map((id) => tasks.get(w.c, id)!);
+    expect(briefing.text(w.c, "U1", "mac", PROJECT, both)).not.toMatch(/far|changing/);
     await ann("declare", { agent: "departing", available: false, card: { project: PROJECT, ended: true } });
     await ann("declare", lead("newcomer"));
     expect((await poll(initial.mark, true)).body).toBe("");

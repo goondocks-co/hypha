@@ -129,8 +129,9 @@ export function answered(c: Ctx, person: string, address: string) {
 export function end(c: Ctx, person: string, session: string, how: string): boolean {
   const over = rows(
     c,
-    "UPDATE waits SET over=?, due=? WHERE session=? AND person=? AND over IS NULL RETURNING id",
+    "UPDATE waits SET over=?, at=?, due=? WHERE session=? AND person=? AND over IS NULL RETURNING id",
     how,
+    c.now(), // from here on: when it ended
     c.now(),
     session,
     person,

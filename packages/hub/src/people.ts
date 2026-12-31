@@ -430,6 +430,26 @@ export const stale = (c: Ctx, person: string): void => {
   c.sql.exec("UPDATE slack_home SET stale = 1, generation = generation + 1 WHERE person = ?", person);
 };
 
+const PAGE_PORT = 7878;
+/**
+ * Where a person's hosts have their settings. A host's page opens only on its own computer, so one link serves all that
+ * use the same port. A host that found the usual one taken, by another person of the same computer, says which it uses.
+ */
+export function settingsOf(hosts: Agent[]): { url: string; others: { name: string; url: string }[] } {
+  const at = (port: number) => `http://127.0.0.1:${port}`,
+    port = (h: Agent) =>
+      Number.isInteger(h.card.page) && Number(h.card.page) > 0 && Number(h.card.page) < 65536
+        ? Number(h.card.page)
+        : PAGE_PORT,
+    local = hosts.filter((h) => !h.woken), // the page of one that is started by a call is on nobody's desk
+    ports = new Set(local.map(port)),
+    usual = ports.size === 1 ? [...ports][0]! : PAGE_PORT;
+  return {
+    url: at(usual),
+    others: local.filter((h) => port(h) !== usual).map((h) => ({ name: h.name, url: at(port(h)) })),
+  };
+}
+
 /** A host that says it has no key for other people's work on this project. An older one does not say, and is asked. */
 export const lacksKey = (host: Agent, project: string): boolean => {
   const { forOthers } = host.card;

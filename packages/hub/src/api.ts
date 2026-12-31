@@ -157,10 +157,11 @@ const old = (version: number) =>
   `This hub speaks protocol ${PROTOCOL_VERSION}; the caller speaks ${version}. Update it.`;
 
 /** What is told of the rest to who starts on something here (briefing.ts). What it starts on is not held up for it. */
-async function brief(c: Ctx, who: people.Who, me: string, project: string, task?: Task, read?: Read) {
+async function brief(c: Ctx, who: people.Who, me: string, project: string, work: Task[], read?: Read) {
   try {
-    if (project) await briefing.learn(c, read, who.person, project);
-    return people.current(c, who) && people.mayActAs(c, who, me) ? briefing.text(c, who.person, me, project, task) : "";
+    const projects = work.length ? work.map((t) => t.project) : [project];
+    for (const p of new Set(projects)) if (p) await briefing.learn(c, read, who.person, p);
+    return people.current(c, who) && people.mayActAs(c, who, me) ? briefing.text(c, who.person, me, project, work) : "";
   } catch {
     return "";
   }
@@ -305,8 +306,8 @@ export async function call(
       // A bot has no hook to brief it as it starts. What it finds here is what it starts on.
       const bot = items.length && !who.taskId && people.agent(c, me);
       if (!bot || bot.kind !== "cloud") return { ok: true, items };
-      const offered = items.flatMap((i) => (i.taskId ? (tasks.get(c, i.taskId) ?? []) : []))[0];
-      const about = await brief(c, who, me, offered?.project || directory.projectOf(bot), offered, read);
+      const offered = items.flatMap((i) => (i.taskId ? (tasks.get(c, i.taskId) ?? []) : []));
+      const about = await brief(c, who, me, directory.projectOf(bot), offered, read);
       return { ok: true, items, ...(about && { briefing: about }) };
     }
     case "create_task": {
@@ -370,7 +371,7 @@ export async function call(
       if (!r.ok) return r;
       // A host starts an agent for this, which no hook of a session's briefs.
       const about =
-        people.agent(c, me)?.kind === "host" && (await brief(c, who, me, r.task.project ?? "", r.task, read));
+        people.agent(c, me)?.kind === "host" && (await brief(c, who, me, r.task.project ?? "", [r.task], read));
       return { ...r, task: { ...r.task, last: tasks.last(c, r.task.id) }, ...(about && { briefing: about }) };
     }
     case "renew": {

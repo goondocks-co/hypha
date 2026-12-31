@@ -25,7 +25,7 @@ export async function settle(c: Ctx, send: Send) {
         text: `${text}\n${escape(String(r.over))}`,
         blocks: [...blocks, ...richText([[String(r.over), ""]])],
       };
-      if (await revise(c, send, id, person, said)) gone();
+      if (await revise(c, send, id, person, said, Number(r.at))) gone();
       continue;
     }
     if (!a) {

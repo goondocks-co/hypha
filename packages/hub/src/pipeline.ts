@@ -168,6 +168,8 @@ export interface Board {
       lead: string,
     ): { counts: Map<string, number>; page(filter: string, start: number, size: number): AgreementRow[] };
   };
+  /** Where the reader's own hosts have their settings. */
+  settings: ReturnType<typeof people.settingsOf>;
   hosts: {
     name: string;
     whose: string;
@@ -300,6 +302,7 @@ export function board(c: Ctx, viewer: string, workspace: string): Board {
       },
     },
     leads: roster,
+    settings: people.settingsOf(agents.filter((a) => a.kind === "host" && a.owner === viewer)),
     hosts: agents
       .filter((a) => a.kind === "host")
       .map((h) => ({
@@ -402,8 +405,6 @@ const VIEWS = {
   ...mine.VIEWS,
   settings: "Settings",
 };
-/** A host's settings are on its own page, which only that computer can open. The hub leads there, and can't show them itself. */
-export const HOST_PAGE = "http://127.0.0.1:7878";
 /** Where Slack reaches this hub, once it has. */
 export const hubAddress = (c: Ctx) => String(first(c, "SELECT v FROM meta WHERE k = 'address'")?.v ?? "");
 type View = keyof typeof VIEWS;
@@ -559,9 +560,14 @@ function history(
   return `${top}${pages}<div class="card log history"><div class="entry cap"><div>Task</div><div>Result</div><div>Request / Outcome</div><div>Project / From</div><div>Updated</div></div>${rows.join("")}</div>${pages}`;
 }
 
-function machines(hosts: Board["hosts"], held: Map<string, Card[]>, filter: string, link: (state: string) => string) {
+function machines(
+  { hosts, settings: at }: Board,
+  held: Map<string, Card[]>,
+  filter: string,
+  link: (state: string) => string,
+) {
   if (!hosts.length) return blank("No hosts yet", "Hosts will appear here when they first report to the hub.");
-  const settings = `<p class="dim">Each host keeps its own settings. <a href="${HOST_PAGE}" rel="noreferrer">Open those of the computer you are on</a></p>`;
+  const settings = `<p class="dim">Each host keeps its own settings. <a href="${esc(at.url)}" rel="noreferrer">Open those of the computer you are on</a>${at.others.map((o) => ` · <a href="${esc(o.url)}" rel="noreferrer">on ${esc(o.name)}</a>`).join("")}</p>`;
   const behind = hosts.filter((h) => h.release && older(h.release)).length;
   const top = `<p class="dim">Hub ${esc(RELEASE)}${behind ? ` · <strong class="warn">${behind} older than the hub</strong>` : ""} · Only work you can see is shown.</p>${settings}${filters(
     STATES,
@@ -796,7 +802,7 @@ export function render(
     return page(top + pages + table + pages);
   }
   if (view === "finished") return page(history(finished, b.at, filter, q.get("page") ?? "", link));
-  if (view === "hosts") return page(machines(hosts, held, filter, link));
+  if (view === "hosts") return page(machines(b, held, filter, link));
   const column = (stage: Stage, hint: string) => {
     const list = open.filter((t) => t.stage === stage);
     const full = filter === stage;

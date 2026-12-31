@@ -579,7 +579,13 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
       entry = await declare(d, input, io, pending);
       at = connection(io);
     }
-    if (!entry || entry.off || !at || entry.mode !== "reachable") break;
+    if (!entry || entry.off || !at) break;
+    const typed = !tool && input.typed && { typed: "1" };
+    if (entry.mode !== "reachable") {
+      // It is given nothing that arrives. That its person wrote to it ends what it waited for all the same.
+      if (typed) await ask(at, d.name, "inbox", { agent: entry.agent, session: k, wait: "0", ...typed }, 4000);
+      break;
+    }
     if (tool && !due(entry)) return;
     const initial = !entry.seen;
     const me = { agent: entry.agent, session: k };
@@ -587,7 +593,6 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
     // whatever news is ready in the same round of I/O. Leave the rest for later.
     const stop = new AbortController();
     const reading = peers(k, entry, at, during, stop.signal);
-    const typed = !tool && input.typed && { typed: "1" };
     const a = await ask(at, d.name, "inbox", { ...me, wait: "0", ...typed }, tool ? 1000 : holds ? 6000 : 4000);
     if (during && batch(a)) setTimeout(() => stop.abort(), 1).unref();
     const news = await reading;

@@ -226,8 +226,8 @@ export async function peers(
     );
   if (initial && !turn) {
     if (!news.length && !previous) lines.push("Other leads: none.");
-    lines.push(...briefing.elsewhere(c, who.person, project, me));
-    lines.push(...briefing.atWork(c, who.person, project));
+    lines.push(...briefing.elsewhere(c, who.person, [project], me));
+    lines.push(...briefing.atWork(c, [who.person], project));
     const open = mine(c, String(address), who.person).map(
       (t) =>
         `${t.conversation} with ${t.participants

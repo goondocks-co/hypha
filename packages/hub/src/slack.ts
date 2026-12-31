@@ -110,11 +110,17 @@ const page = (text: string, label: string, url: string) => ({
   accessory: { type: "button", text: { type: "plain_text", text: label }, action_id: "open", url },
 });
 /** A host's settings are on its own page, which only that computer can open: Home leads there, and can't show them itself. */
-const SETTINGS = page(
-  "*Settings.* Each host keeps its own: projects, harnesses, secrets, updates, and setting up a cloud host. This opens the settings of the computer you are on.",
-  "Open settings",
-  pipeline.HOST_PAGE,
-);
+const settings = (hosts: people.Agent[]) => {
+  const { url, others } = people.settingsOf(hosts);
+  return page(
+    `*Settings.* Each host keeps its own: projects, harnesses, secrets, updates, and setting up a cloud host. This opens the settings of the computer you are on.${others
+      .slice(0, HOME_LIST)
+      .map((o) => ` On \`${o.name}\` they are at ${o.url}.`)
+      .join("")}`,
+    "Open settings",
+    url,
+  );
+};
 export const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
   type: "button",
   text: { type: "plain_text", text: label },
@@ -641,6 +647,8 @@ export async function revise(
   id: string,
   person: string,
   body: { text: string; blocks: Record<string, unknown>[] },
+  /** When what it says came to be, where that can be long after it was sent: it is tried for an hour from then. */
+  since?: number,
 ): Promise<boolean> {
   const kept = first(c, "SELECT ts, at FROM slack_posts WHERE id=?", id),
     age = c.now() - Number(kept?.at ?? 0);
@@ -652,7 +660,7 @@ export async function revise(
       return r.ok || r.error === "message_not_found";
     })
     .catch(() => false);
-  return done || age >= 3_600_000;
+  return done || c.now() - (since ?? Number(kept?.at ?? 0)) >= 3_600_000;
 }
 
 export async function post(
@@ -1114,7 +1122,7 @@ export function homeView(
           ),
         ]),
     ...(machines.length > HOME_LIST ? [section(`and ${machines.length - HOME_LIST} more`)] : []),
-    ...(machines.length ? [SETTINGS] : []),
+    ...(machines.length ? [settings(machines)] : []),
     { type: "actions", elements: [press("Sign a host in", "link", "home")] },
   );
 

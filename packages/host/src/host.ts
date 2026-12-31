@@ -258,6 +258,7 @@ export function host(d: Deps): Host {
         changes: true, // goes on with finished work on the branch it is on
         checkpoint: true,
         platform: process.platform,
+        page: cfg.port,
         // What its person lets their own work use here. Work in the sandbox gets none of it, and only the harness that leads is asked.
         capabilities: cfg.browser && !cfg.pool && !cfg.confine.on && byDefault(leads)?.browser ? ["browser"] : [],
         cannotPush,

@@ -152,7 +152,7 @@ export class Hub extends DurableObject<Env> {
       output !== null && (this.showing || projectionFailed) && output <= this.c.now() ? this.c.now() + 30_000 : output;
     const at = Math.min(
       permissions.nextDue(this.c) ?? Infinity,
-      waitingMessage.nextDue(this.c) ?? Infinity,
+      (this.env.SLACK_BOT_TOKEN && waitingMessage.nextDue(this.c)) || Infinity,
       task ?? Infinity,
       call ?? Infinity,
       input ?? Infinity,
