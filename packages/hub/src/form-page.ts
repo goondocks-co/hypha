@@ -33,9 +33,13 @@ function field(b: Block, copy: boolean, at?: forms.Shown, wrong?: string): strin
     must = b.optional ? "" : " required";
   const foot = `${b.hint ? `<span class="hint">${esc(b.hint.text)}</span>` : ""}${wrong ? `<span class="wrong">${esc(wrong)}</span>` : ""}`;
   const label = `<label for="${id}">${esc(b.label.text)}</label>`;
-  if (e.type === "multi_static_select") {
-    const on = new Set((was?.selected_options ?? e.initial_options ?? []).map((o: { value: string }) => o.value));
-    return `<fieldset class="field many"><legend>${esc(b.label.text)}</legend><div>${list.map((o) => `<label><input type="checkbox" name="${name("m")}" value="${esc(o.value)}"${on.has(o.value) ? " checked" : ""}> ${esc(o.text.text)}</label>`).join("")}</div>${foot}</fieldset>`;
+  if (/^(multi_static_select|checkboxes|radio_buttons)$/.test(e.type)) {
+    const one = e.type === "radio_buttons",
+      now = one
+        ? [was ? was.selected_option : e.initial_option].filter(Boolean)
+        : (was?.selected_options ?? e.initial_options ?? []);
+    const on = new Set(now.map((o: { value: string }) => o.value));
+    return `<fieldset class="field many"><legend>${esc(b.label.text)}</legend><div>${list.map((o) => `<label><input type="${one ? "radio" : "checkbox"}" name="${name(one ? "s" : "m")}" value="${esc(o.value)}"${on.has(o.value) ? " checked" : ""}> ${esc(o.text.text)}</label>`).join("")}</div>${foot}</fieldset>`;
   }
   if (e.type === "static_select") {
     const picked = was?.selected_option?.value,
@@ -119,7 +123,8 @@ export function render(
 /** What a browser sent, as Slack sends a form. Null when it is not one of these. */
 export function read(sent: Sent): { name: string; pick?: string; at: forms.Shown } | null {
   const { do: act, open: name = "", form = "", about = "", once = "", pick } = sent;
-  if (act !== "form" || !opens(name) || !/^(start|write|away|bot|bot-paste|bot-address|link)$/.test(form)) return null;
+  if (act !== "form" || !opens(name) || !/^(start|write|wait|away|bot|bot-paste|bot-address|link)$/.test(form))
+    return null;
   // What a browser calls its fields is its own: nothing is looked up by it until it is a plain entry.
   type Field = NonNullable<NonNullable<forms.Shown["state"]>["values"]>[string][string];
   const blocks = new Map<string, Map<string, Field>>();

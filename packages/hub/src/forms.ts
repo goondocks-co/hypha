@@ -1,5 +1,6 @@
 // The forms Hypha opens in Slack. Slack gives an app three seconds from a press to open one, so a form is made
 // from what the hub already knows, and what is typed into it is checked when it comes back.
+import type { Given } from "@hypha/protocol";
 import * as bots from "./bots";
 import * as changes from "./changes";
 import * as channels from "./channels";
@@ -8,6 +9,7 @@ import { first, rows, type Ctx } from "./db";
 import * as directory from "./directory";
 import * as handoffs from "./handoffs";
 import * as leads from "./leads";
+import * as markdown from "./markdown";
 import * as own from "./own";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
@@ -16,6 +18,7 @@ import * as routing from "./routing";
 import { escape, typed as spoken, when } from "./slack-text";
 import * as tasks from "./tasks";
 import * as waiting from "./waiting";
+import { give, OVER } from "./waiting-answer";
 import * as wake from "./wake";
 
 const plain = (text: string) => ({ type: "plain_text", text, emoji: false });
@@ -139,19 +142,10 @@ const bare = (c: Ctx, text: string) =>
     .replace(/<#([A-Z0-9]+)>/g, (_, id) => (channels.named(c, id) ? `#${channels.named(c, id)!.name}` : "that channel"))
     .replaceAll("`", "");
 
-/** The question a task last asked a person, as the event that asked it. */
-export const asking = (c: Ctx, taskId: string): { id: number; choices: string[] } => {
-  const r = first(
-    c,
-    "SELECT id, data FROM events WHERE task_id = ? AND type IN ('asked', 'gate_asked') ORDER BY id DESC LIMIT 1",
-    taskId,
-  );
-  return { id: Number(r?.id ?? 0), choices: r ? (JSON.parse(String(r.data)).choices ?? []) : [] };
-};
 /** The task a form on a person's Home is about, while it still waits for that answer and is still theirs to see. */
 const waitsFor = (c: Ctx, person: string, id: string, asked: string | undefined) => {
   const t = tasks.get(c, id);
-  return t?.state === "input-required" && asking(c, id).id === Number(asked) && pipeline.sees(c, person, t)
+  return t?.state === "input-required" && waiting.asking(c, id).id === Number(asked) && pipeline.sees(c, person, t)
     ? t
     : undefined;
 };
@@ -608,6 +602,7 @@ const OPENS = new Set([
   "bot-paste",
   "bot-address",
   "write",
+  "wait",
   "answer",
   "change",
   "start",
@@ -1019,6 +1014,7 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
       "Message",
     );
   }
+  if (action === "wait") return waits(c, person, value) ?? note("Answer", OVER);
   if (action === "answer") {
     const [id = "", asked] = value.split(" "),
       t = waitsFor(c, person, id, asked);
@@ -1031,6 +1027,87 @@ export function opens(c: Ctx, person: string, action: string, value: string, vie
       "Your answer",
     );
   }
+}
+
+// ---------- Answer a session that waits ----------
+
+/** Every question it asks, with its choices and room for other words. */
+function waits(c: Ctx, person: string, id: string): View | undefined {
+  const w = waiting.open(c, person, id);
+  if (!w) return;
+  const { agent: a, asks } = w,
+    project = directory.projectOf(a);
+  const words = (block: string, label: string, given: unknown, must: boolean) => ({
+    ...input(block, label, {
+      type: "plain_text_input",
+      action_id: block,
+      multiline: true,
+      max_length: LONGEST,
+      ...(typeof given === "string" && { initial_value: given }),
+    }),
+    ...(!must && { optional: true }),
+  });
+  const fields = asks.questions.flatMap((q, i) => {
+    const given = asks.given[i],
+      label = `${asks.questions.length > 1 ? `${i + 1}. ` : ""}${markdown.text(q.ask)}`.slice(0, 1900);
+    if (!q.choices) return [words(`w${i}`, label, given, true)];
+    const options = q.choices.map((text, n) => option(text, String(n))),
+      picked = Array.isArray(given) ? given.map((n) => options[n]!) : [];
+    const list = q.several
+      ? { type: "checkboxes", action_id: `q${i}`, options, ...(picked.length && { initial_options: picked }) }
+      : { type: "radio_buttons", action_id: `q${i}`, options, ...(picked.length && { initial_option: picked[0] }) };
+    return [{ ...input(`q${i}`, label, list), optional: true }, words(`w${i}`, "Or in your own words", given, false)];
+  });
+  return modal(
+    asks.questions.length > 1 ? "Answer its questions" : "Answer",
+    [
+      section(`*${a.name}*${project ? ` · ${escape(project)}` : ""}`),
+      ...(asks.text ? [section(escape(markdown.text(asks.text)))] : []),
+      ...(fields.length ? fields : [words("w0", "Your answer", undefined, true)]),
+    ],
+    { callback_id: "wait", private_metadata: id, submit: plain("Send") },
+  );
+}
+function waited(c: Ctx, person: string, view: Shown): Reply {
+  const id = view.private_metadata ?? "",
+    w = waiting.open(c, person, id),
+    over: Reply = { response_action: "update", view: note("Answer", OVER) };
+  if (!w) return over;
+  const { questions } = w.asks,
+    values = view.state?.values ?? {};
+  const given = Array.from({ length: Math.max(1, questions.length) }, (_, i): Given | null => {
+    const own = values[`w${i}`]?.[`w${i}`]?.value?.trim(),
+      list = values[`q${i}`]?.[`q${i}`],
+      picked = (list?.selected_options ?? [list?.selected_option])
+        .flatMap((o) => (o?.value ? [Number(o.value)] : []))
+        .filter((n) => !!questions[i]?.choices?.[n]);
+    return own ? own.slice(0, LONGEST) : picked.length ? picked : null;
+  });
+  const missing = given.findIndex((g) => g === null);
+  if (missing >= 0)
+    return {
+      response_action: "errors",
+      errors: {
+        [questions[missing]?.choices ? `q${missing}` : `w${missing}`]: "Answer this one too: they go together.",
+      },
+    };
+  if (!questions.length) conversations.write(c, person, w.agent, String(given[0]));
+  else if (
+    !give(
+      c,
+      person,
+      id,
+      given.map((g, i) => [i, g!]),
+    )
+  )
+    return over;
+  return {
+    response_action: "update",
+    view: note(
+      "Answer",
+      `Sent to *${w.agent.name}*.${w.hook || w.agent.here ? "" : " It is away now and reads this when it is back."}`,
+    ),
+  };
 }
 
 /** Was this form sent, and did what it says? */
@@ -1047,6 +1124,7 @@ export function sent(c: Ctx, person: string, view: Shown): Reply {
 
 function take(c: Ctx, person: string, view: Shown): Reply {
   if (view.callback_id === "start") return start(c, person, view);
+  if (view.callback_id === "wait") return waited(c, person, view);
   if (view.callback_id === "away") return away(c, person, view);
   const about = view.private_metadata ?? "",
     { text = "" } = filled(view);

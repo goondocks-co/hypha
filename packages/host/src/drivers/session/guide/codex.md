@@ -40,7 +40,9 @@ MCP server named `hypha` must use the same Slack account and hub. Never read or 
 Codex keeps the list of tools a thread began with. If a Hypha tool named here is not offered to you, or
 refuses an argument named here, call it in the shell, with your name as `agent` as in any call:
 
-    hypha-host session tool --harness codex call_person '{"agent":"<your name>","text":"<what you need>"}'
+    hypha-host session tool --harness codex call_person '{"agent":"<your name>","questions":[{"ask":"<question>","choices":["<one>","<other>"]}]}'
+
+A hub that refuses `questions` is older than this. Give it all in `text`, in up to 300 characters.
 
 Use the exact agent name from the registration hook on every Hypha call. Do not pick a replacement
 or fetch messages the hook delivered. Without a registration, do not volunteer the session.
@@ -53,9 +55,11 @@ introduction from your person. If nothing overlaps, say nothing to them. Use `co
 an exchange again, including after compaction.
 
 Your person may not be looking at this session. When you end a turn because only they can take the next step
-(a decision, an approval, something at the computer), first use `call_person` and say what you need. It goes
-on their list of what waits on them, and reaches them in Slack when they do not write to you within two
-minutes. It is over once they write to you. Never use it for progress.
+(a decision, an approval, something at the computer), first use `call_person`. Give each thing you ask as one of
+`questions` (up to four, each with `ask`), with `choices` (two to five short answers) where the answer is one of a
+few: they become buttons. `text` holds what they need to know first. It goes on their list of what waits on them,
+and reaches them in Slack when they do not write to you within two minutes. Their answers come to you together, as
+a message. It is over once they write to you. Never use it for progress.
 
 When your person asks for a handoff, include your workers. Use `handoff` with `can_go` false and
 `why` if you cannot go. Otherwise commit unfinished work to your own branch and push it, never to

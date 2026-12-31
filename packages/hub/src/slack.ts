@@ -4,16 +4,19 @@
 //       call on the core. Agents never read Slack; they get inbox items.
 import { createHash } from "node:crypto";
 import { HARNESS_PRODUCTS, hex, isTerminal, nameOf, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
+import * as cards from "./card";
+import { press } from "./card";
 import * as channels from "./channels";
 import { first, rows, type Ctx, type Row } from "./db";
 import { cut, richText, escape, typed, when } from "./slack-text";
 import * as bots from "./bots";
 import * as changes from "./changes";
-import { asking, begin, byName } from "./forms";
+import { begin, byName } from "./forms";
 import * as handoffs from "./handoffs";
 import * as conversations from "./conversations";
 import * as directory from "./directory";
 import * as leads from "./leads";
+import * as markdown from "./markdown";
 import * as messages from "./messages";
 import * as own from "./own";
 import * as people from "./people";
@@ -25,6 +28,7 @@ import * as routing from "./routing";
 import * as tasks from "./tasks";
 import * as usage from "./usage";
 import * as waits from "./waiting";
+import * as waitingAnswer from "./waiting-answer";
 import * as wake from "./wake";
 
 export { renamed } from "@hypha/protocol/slack-manifest";
@@ -121,13 +125,6 @@ const settings = (hosts: people.Agent[]) => {
     url,
   );
 };
-export const press = (label: string, action_id: string, value: string, style?: "primary" | "danger") => ({
-  type: "button",
-  text: { type: "plain_text", text: label },
-  action_id,
-  value,
-  ...(style && { style }),
-});
 /** Slack itself asks "sure?" before it tells the hub of such a press. */
 const sure = (title: string, what: string, yes: string, no: string) => {
   const plain = (text: string) => ({ type: "plain_text", text });
@@ -142,10 +139,27 @@ const stopButton = (t: Task) => ({
     "Leave it running",
   ),
 });
-const choose = (about: string, choices: string[]) => ({
-  type: "actions",
-  elements: choices.map((text, i) => ({ ...press(text, `choose-${i}`, `${about} ${i}`) })),
-});
+/** The question a task asks, in the frame that every question has. `about` names the task and the question. */
+function question(
+  title: string,
+  where: string,
+  about: string,
+  q: { ask: string; literal: boolean; choices: string[]; yesNo: boolean; above?: string },
+  words?: string,
+): cards.Block {
+  const buttons = q.yesNo
+    ? [press("Approve", "approve", about, "primary"), press("Decline", "decline", about, "danger")]
+    : [
+        ...q.choices.map((text, i) => press(text, `choose-${i}`, `${about} ${i}`)),
+        ...(words ? [press(q.choices.length ? "Answer in words…" : "Answer…", "answer", about)] : []),
+      ];
+  return cards.frame(title, where, [
+    ...(q.above ? richText([q.above]) : []),
+    ...(q.literal ? richText([q.ask]) : [cards.rich(markdown.slack(q.ask))]),
+    ...(buttons.length ? [{ type: "actions", elements: buttons }] : []),
+    ...(words ? [cards.note(words)] : []),
+  ]);
+}
 const stoppable = (t: Task) => !isTerminal(t.state) && t.stopBy === null;
 
 /** A task's pull request, when its result names one of its own project: as its lead says it, or its host. */
@@ -232,17 +246,9 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
     sub = child ? `*${t.id}* ` : "";
   // A button answers the question it stands under and no later one: its value names that question.
   const about = `${t.id} ${e.id}`;
-  const buttons = {
-    type: "actions",
-    elements: [press("Approve", "approve", about, "primary"), press("Decline", "decline", about, "danger")],
-  };
   // Slack tells people of a thread only when it names them. This names whoever has to act, and nobody else.
   const whose = routing.asker(c, t).person,
     you = whose ? `<@${whose}> ` : "";
-  const yesNo = (text: string) => ({
-    text,
-    blocks: [{ type: "section", text: { type: "mrkdwn", text } }, buttons],
-  });
   switch (e.type) {
     // A first task has its card. One opened under it gets a line, which says what it is held back for, if anything.
     case "created":
@@ -269,27 +275,43 @@ function line(c: Ctx, e: TaskEvent, t: Task): { text: string; blocks?: Record<st
     case "message":
       return said(`${sub}${who(c, e.actor)} to \`${d.to}\`:`, String(d.text), 2900, !!t.checkpoint);
     case "asked": {
-      const choices: string[] = d.choices ?? [];
+      const choices: string[] = d.choices ?? [],
+        way = choices.length
+          ? "Press one, or answer in your own words here in the thread."
+          : "Or reply in this thread.";
       const lead = `${you}${sub}${who(c, e.actor)} ${d.approval ? "needs a yes or no" : "asks"}:`,
-        how = d.approval
-          ? ""
-          : choices.length
-            ? "\nPress one, or reply in this thread in your own words."
-            : "\nReply in this thread to answer.";
-      const row = d.approval ? buttons : choices.length ? choose(about, choices) : undefined;
-      if (t.checkpoint) {
-        const question = said(lead, d.question + how, 12000, true);
-        if (row) (question.blocks ??= []).push(row);
-        return question;
-      }
-      const text = `${lead} ${d.question}${how}`;
-      return row
-        ? { text, blocks: [{ type: "section", text: { type: "mrkdwn", text: text.slice(0, 3000) } }, row] }
-        : { text };
+        ask = String(d.question);
+      return {
+        text: `${lead} ${t.checkpoint ? escape(ask) : ask}`,
+        blocks: [
+          { type: "section", text: { type: "mrkdwn", text: lead } },
+          question(
+            d.approval ? `${t.id} needs a yes or no` : `${t.id} needs your answer`,
+            t.project ?? "",
+            about,
+            { ask, choices, literal: !!t.checkpoint || !!d.approval, yesNo: !!d.approval },
+            d.approval ? undefined : way,
+          ),
+        ],
+      };
     }
     // Whether work may run on someone's host is that person's to say: a button, or "approve" or "decline" typed here.
-    case "gate_asked":
-      return yesNo(`${sub}${d.question}`);
+    case "gate_asked": {
+      const text = `${sub}${d.question}`,
+        ask = handoffs.about(c, t).slice(0, 1500);
+      return {
+        text,
+        blocks: [
+          { type: "section", text: { type: "mrkdwn", text } },
+          question(`${t.id} needs a yes or no`, t.project ?? "", about, {
+            ask,
+            choices: [],
+            literal: true,
+            yesNo: true,
+          }),
+        ],
+      };
+    }
     case "gate_answered":
       return {
         text:
@@ -769,7 +791,7 @@ async function settle(c: Ctx, send: Send, t: Task): Promise<number | undefined> 
     under?: number;
   };
   if (under !== undefined) return under;
-  if ((t.state === "input-required" || t.state === "auth-required") && asking(c, t.id).id === asked) return;
+  if ((t.state === "input-required" || t.state === "auth-required") && waits.asking(c, t.id).id === asked) return;
   // By what settled this question, which a retry may come to only after later events.
   const e = first(
     c,
@@ -780,11 +802,20 @@ async function settle(c: Ctx, send: Send, t: Task): Promise<number | undefined> 
   );
   const d = JSON.parse(String(e?.data ?? "{}")),
     by = who(c, (e?.actor ?? "hub") as Actor);
+  const answered = e?.type === "answered" && String(d.text).slice(0, ANSWER_SHOWN),
+    person = /^person:(.+)$/.exec(String(e?.actor ?? ""))?.[1];
+  // In a frame's title nothing is marked up, so a person stands there by name.
+  const name = person ? people.nameOf(c, person) : "";
+  const folds = answered
+    ? `${name && `${name}: `}${answered}`
+    : e?.type === "gate_answered"
+      ? `${name || "Its owner"} said yes`
+      : "No longer waiting";
   const how =
     !e || e.type === "claimed"
       ? "This question no longer waits: the work was taken up again without an answer."
-      : e.type === "answered"
-        ? `${by}: ${escape(String(d.text).slice(0, ANSWER_SHOWN))}`
+      : answered
+        ? `${by}: ${escape(answered)}`
         : e.type === "gate_answered"
           ? `${by} said yes.`
           : e.type === "rejected"
@@ -794,8 +825,11 @@ async function settle(c: Ctx, send: Send, t: Task): Promise<number | undefined> 
     await call(send, "chat.update", {
       ...message,
       blocks: [
-        ...blocks.filter((b) => b.type !== "actions"),
-        { type: "context", elements: [{ type: "mrkdwn", text: how }] },
+        ...blocks
+          .filter((b) => b.type !== "actions")
+          .map((b) => (b.type === "container" ? cards.folded(b, `${t.id} · ${folds}`) : b)),
+        // A whole answer is in the frame's title, unless it is longer than fits there.
+        ...(answered && answered.length < 100 && blocks.some((b) => b.type === "container") ? [] : [cards.note(how)]),
       ],
     });
   } catch (err) {
@@ -927,7 +961,7 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
     ));
   // Kept until the question is settled, wherever that happens: here, on Home or by the task's end.
   if (t && (e.type === "asked" || e.type === "gate_asked")) {
-    if (posted && l.blocks?.some((b) => b.type === "actions"))
+    if (posted && l.blocks?.some((b) => b.type === "actions" || b.type === "container"))
       c.sql.exec(
         "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
         "asked:" + t.id,
@@ -1344,39 +1378,40 @@ export function homeView(
     type: "context",
     elements: [{ type: "mrkdwn", text: `As of ${when(c.now())}. Opening this tab again brings it up to date.` }],
   });
-  const asksIn = (t: Task): Record<string, unknown>[] => {
-    const { id, choices } = asking(c, t.id),
-      about = `${t.id} ${id}`,
-      // Who may say yes to a run on their host reads what would run, beside the buttons.
-      asked = `${t.gate ? `${preview(c, t, 600)}\n` : ""}${(t.question ?? "").slice(0, 1500)}`;
+  const asksIn = (t: Task): cards.Block[] => {
+    const { id, choices } = waits.asking(c, t.id),
+      yesNo = t.state === "auth-required",
+      ask = (t.question ?? "").slice(0, 1500),
+      stands = [opens(t), where(t)].filter(Boolean).join(" · ");
     return [
-      ...(t.checkpoint
-        ? richText([`${t.id} · ${STATE_WORDS[t.state]}`, asked])
-        : [section(`*${t.id}* · ${STATE_WORDS[t.state]}\n>${asked.replace(/\n/g, "\n>")}`)]),
-      {
-        type: "actions",
-        elements:
-          t.state === "auth-required"
-            ? [press("Approve", "approve", about, "primary"), press("Decline", "decline", about, "danger")]
-            : [
-                ...choose(about, choices).elements,
-                press(choices.length ? "Answer in words" : "Answer", "answer", about),
-              ],
-      },
-      { type: "context", elements: [{ type: "mrkdwn", text: [opens(t), where(t)].filter(Boolean).join(" · ") }] },
+      question(
+        `${t.id} needs ${yesNo ? "a yes or no" : "your answer"}`,
+        t.project ?? "",
+        `${t.id} ${id}`,
+        {
+          // Hypha's own words when it asks for a host: they name people. Who may say yes to a run on their host reads
+          // what would run, beside the buttons.
+          ask: t.gate ? ask.replace(/<@([A-Z0-9]+)>/g, (_, p) => people.nameOf(c, p)) : ask,
+          ...(t.gate && { above: handoffs.about(c, t).slice(0, 600) }),
+          literal: !!t.checkpoint || (yesNo && !t.gate),
+          choices,
+          yesNo,
+        },
+        stands,
+      ),
     ];
   };
-  const questions: Record<string, unknown>[] = [];
+  const questions: cards.Block[] = [];
   let shown = 0;
   for (const w of waiting.slice(0, HOME_LIST)) {
     const question = w.task
       ? asksIn(w.task)
-      : [
-          ...richText([[w.who, w.project && `· ${w.project}`], w.words]),
-          ...(w.write ? [{ type: "actions", elements: [press("Answer", "write", w.write)] }] : []),
-        ];
+      : w.asks
+        ? cards.asked(w.id, `${w.who} needs you`, w.project, w.asks)
+        : [cards.frame(`${w.who} needs you`, w.project, richText([w.words]))];
     // Leave room for the number left out. Keep a question, its buttons and its context together.
-    if (blocks.length + questions.length + question.length + Number(shown + 1 < waiting.length) > 100) break;
+    const inside = (all: cards.Block[]) => all.reduce((n, b) => n + 1 + (b.child_blocks?.length ?? 0), 0);
+    if (blocks.length + inside(questions) + inside(question) + Number(shown + 1 < waiting.length) > 100) break;
     questions.push(...question);
     shown++;
   }
@@ -1615,11 +1650,15 @@ export function onAction(c: Ctx, p: Press): boolean {
     people.stale(c, user);
     return false;
   }
+  if (a.action_id.startsWith("wait-choose-")) {
+    people.stale(c, user);
+    return waitingAnswer.press(c, user, a.value);
+  }
   if (a.action_id === "stop") return stopTask(c, user, tasks.get(c, a.value), `Stopped by <@${user}>.`).ok;
   const chosen = a.action_id.startsWith("choose-");
   if (a.action_id !== "approve" && a.action_id !== "decline" && !chosen) return false;
   const [id = "", asked = "", n = ""] = a.value.split(" "),
-    question = asking(c, id);
+    question = waits.asking(c, id);
   // Buttons can stay in view after they are used. Only those under the question now waiting count.
   if (question.id !== Number(asked)) return false;
   // Slack shows a thread's buttons to those who can read it. A Home may be older than what its person may see now.

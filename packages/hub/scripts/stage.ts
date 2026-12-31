@@ -243,13 +243,10 @@ export const reply = (user: string, k: Card, text: string) =>
   event({ type: "message", channel_type: "channel", user, channel: k.channel, ts: stamp(), thread_ts: k.ts, text });
 /** Press Approve or Decline under the question a card's thread last asked. */
 export async function press(user: string, k: Card, action: "approve" | "decline"): Promise<void> {
-  const asked = lines(k)
-    .filter((c) => c.params.blocks?.some((b: any) => b.type === "actions"))
-    .at(-1);
-  if (!asked) throw new Error(`${k.id} shows no buttons`);
-  const button = asked.params.blocks
-    .find((b: any) => b.type === "actions")
-    .elements.find((e: any) => e.action_id === action);
+  const button = lines(k)
+    .flatMap((c) => buttons(c.params.blocks ?? []))
+    .findLast((b) => b.action_id === action);
+  if (!button) throw new Error(`${k.id} shows no buttons`);
   await interact(user, { type: "block_actions", actions: [button] });
 }
 /** What Slack sends when someone presses a button or sends a form. Returns what the hub has Slack do with it. */
@@ -267,7 +264,9 @@ export const click = (user: string, button: any, on: "message" | "view" = "messa
   interact(user, { type: "block_actions", actions: [button], container: { type: on } });
 /** Every button in what Slack was given to show, whether in a row or beside a line. */
 export const buttons = (blocks: any[]): any[] =>
-  blocks.flatMap((x) => [...(x.type === "actions" ? x.elements : []), ...(x.accessory ? [x.accessory] : [])]);
+  blocks
+    .flatMap((b) => [b, ...(b.child_blocks ?? [])])
+    .flatMap((x) => [...(x.type === "actions" ? x.elements : []), ...(x.accessory ? [x.accessory] : [])]);
 /** The form that Slack is asked to open after something a person does. */
 export async function opens(what: string, act: () => Promise<unknown>): Promise<any> {
   const from = slack.calls.length;

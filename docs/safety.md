@@ -72,13 +72,16 @@ see your work description, message the session, and offer work.
 Run `hypha-host session join off` in a project to opt out. Use
 `hypha-host session join --every off` for projects without an explicit choice.
 
-By default, after 20 seconds a Claude Code permission question goes through
+By default, after 20 seconds a permission question from Claude Code or Codex goes through
 the hub to your Slack DMs. Tool inputs can include private file contents,
 commands, and secrets. Only your own press on that message can answer it.
-The hub keeps no copy of the tool input in its tables. To keep it local,
-turn off **Ask me in Slack when a session needs my permission** under **General**
-on that host. This setting covers the automatic hook. A session can still
-use `call_person` to write you a short note.
+The hub keeps no copy of the tool input in its tables.
+
+When a session's turn ends with a question to you, its last words go to your list and your DMs too.
+The hub keeps those, and the questions a session asks you, until they are answered.
+
+To keep all of this local, turn off **Ask me in Slack when a session needs me** under **General**
+on that host. A session can still use `call_person` to write to you.
 
 <a id="what-the-people-in-a-workspace-can-see-and-do"></a>
 

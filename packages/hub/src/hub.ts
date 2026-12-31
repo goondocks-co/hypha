@@ -12,6 +12,7 @@ import { peers } from "./peers";
 import * as mine from "./mine";
 import { slackApi } from "./oauth";
 import * as own from "./own";
+import * as permissionMessage from "./permission-message";
 import * as permissions from "./permissions";
 import * as parts from "./page-parts";
 import * as people from "./people";
@@ -417,7 +418,7 @@ export class Hub extends DurableObject<Env> {
     tasks.tick(this.c, routing.reoffer, this.idleMs);
     this.ctx.storage.transactionSync(() => retention.sweep(this.c, this.retainMs, this.projectingThread));
     this.ctx.waitUntil(this.drainSlack());
-    this.ctx.waitUntil(permissions.settle(this.c, this.direct, this.questions));
+    this.ctx.waitUntil(permissionMessage.settle(this.c, this.direct, this.questions));
     if (this.env.SLACK_BOT_TOKEN) this.ctx.waitUntil(waitingMessage.settle(this.c, this.direct));
     await this.finish(undefined);
   }
@@ -509,29 +510,44 @@ export class Hub extends DurableObject<Env> {
     return this.finish(new Response(null, { status: 101, webSocket: theirs }));
   }
 
-  private questions: permissions.Messages = new Map();
+  private questions: permissionMessage.Messages = new Map();
 
-  async permission(token: string, agent: string, session: string, id: string, question?: string, end?: string) {
+  async permission(
+    token: string,
+    agent: string,
+    session: string,
+    id: string,
+    o: { question?: string | undefined; end?: string | undefined; now?: boolean },
+  ) {
+    const { question, end } = o;
     const who = this.setUp ? await people.whoIs(this.c, token) : null;
     if (!who || who.taskId || !this.env.SLACK_BOT_TOKEN) return null;
     const { person } = who;
+    const bring = () =>
+      permissionMessage
+        .open(this.c, this.direct, person, agent, session, id, question!, this.questions)
+        .catch(() => false);
     if (end) {
+      if (question && permissions.stands(this.c, person, session, id)) await bring();
       permissions.close(this.c, person, session, end, id);
-      this.ctx.waitUntil(permissions.settle(this.c, this.direct, this.questions));
+      this.ctx.waitUntil(permissionMessage.settle(this.c, this.direct, this.questions));
       await this.schedule();
       return null;
     }
     if (!permissions.listed(this.c, person, agent, session)) return null;
     if (question) {
-      const posting = permissions
-        .open(this.c, this.direct, person, agent, session, id, question, this.questions)
-        .catch(() => false);
+      const posting = bring();
       this.ctx.waitUntil(posting);
       await this.schedule();
       if (!(await posting)) return null;
+      this.ctx.waitUntil(waitingMessage.settle(this.c, this.direct));
     }
-    const row = permissions.waiting(this.c, person, session, id);
+    const row = permissions.heard(this.c, person, session, id, !!o.now);
     if (!row) return null;
+    if (o.now) {
+      await this.finish(undefined);
+      return String(row.choice ?? "wait again");
+    }
     if (!row.choice) await this.wait(permissions.waitKey(id), MAX_WAIT_MS);
     if (!(await people.whoIs(this.c, token)) || !permissions.listed(this.c, person, agent, session)) return null;
     const result = permissions.answer(this.c, person, session, id);
@@ -541,7 +557,19 @@ export class Hub extends DurableObject<Env> {
   /** A person typed something in a session of theirs: whatever it waited for them with, they are there now. */
   async wrote(token: string, session: string): Promise<void> {
     const who = this.setUp ? await people.whoIs(this.c, token) : null;
-    if (who && !who.taskId && waiting.end(this.c, who.person, session, "Answered.")) await this.finish(undefined);
+    if (who && !who.taskId && waiting.end(this.c, who.person, session, "Answered in the session"))
+      await this.finish(undefined);
+  }
+
+  /** The turn of a session ended, with a question to its person or with none. */
+  async asks(token: string, agent: string, session: string, words?: string) {
+    const who = this.setUp ? await people.whoIs(this.c, token) : null;
+    if (!who) return Hub.SIGNED_OUT;
+    if (who.taskId || !permissions.listed(this.c, who.person, agent, session))
+      return { ok: false as const, error: "renamed" as const, message: "Declare this session again first." };
+    if (words) waiting.begin(this.c, who.person, agent, { text: words }, { guessed: true });
+    else waiting.met(this.c, who.person, agent, true);
+    return this.finish({ ok: true as const });
   }
 
   async peers(token: string, agent: string, session: string, seen: string | undefined, version: number, turn: boolean) {
@@ -558,9 +586,9 @@ export class Hub extends DurableObject<Env> {
     if (!r.ok) return this.finish(r);
     slack.heard(this.c, who.person);
     if (s.card?.ended === true) {
-      waiting.end(this.c, who.person, s.session, "The session has ended.");
+      waiting.end(this.c, who.person, s.session, "The session has ended");
       permissions.close(this.c, who.person, s.session, "gone");
-      this.ctx.waitUntil(permissions.settle(this.c, this.direct, this.questions));
+      this.ctx.waitUntil(permissionMessage.settle(this.c, this.direct, this.questions));
     }
     return this.finish({ ok: true as const, name: r.agent.name });
   }

@@ -46,8 +46,29 @@ export const HOOK = {
    * without turn, including a request to say what you are doing: at the start and the first call after it, then at most every half
    * hour, or every four hours when what you said has only grown old. */
   peers: { method: "GET", path: "/hook/peers", fields: ["agent", "session", "seen", "turn"] },
-  /** A private question. First call brings the words, subsequent waits only the id. End after writing or on cancellation. */
-  permission: { method: "POST", path: "/hook/permission", fields: ["agent", "session", "id", "question", "end"] },
+  /**
+   * A private question a harness asks its person: a permission, or questions with choices. The first call brings the words
+   * (`question`, JSON), the waits after it only the id. End after writing the answer or on cancellation.
+   * A `question` that holds `questions` (Question in ask.ts) can be answered from afar, and is answered with
+   * `<id> answers <Given[] as JSON>`, one for each question. Any other is answered `<id> allow` or `<id> deny`.
+   * `end` says how it ended: the word of the answer that was written (`allow`, `deny`, `answers`), `computer` when it was
+   * answered in the harness, `gone` for anything else.
+   * `<id> wait`: ask again, with the id alone. With `wait=0` the hub answers at once and keeps the question for
+   * PERMISSION_KEPT_MS from then, and it rings the agent's bell when something was pressed: that way it can sleep while a
+   * question stands for hours. It then answers `<id> wait again`, and from there on every call brings `question` anew, the one
+   * with `end` too: the hub keeps no words of it while it sleeps. A hub that does not know `wait` answers without `again`.
+   */
+  permission: {
+    method: "POST",
+    path: "/hook/permission",
+    fields: ["agent", "session", "id", "question", "end", "wait"],
+  },
+  /**
+   * A session's turn ended with a question to its person, which it did not say with call_person. `words`: the end of what it
+   * said, Markdown, up to ASKS_MOST characters. Without `words`: a turn ended with none, and one said here before is over.
+   * What the session said itself with call_person stands, whatever comes here. 404: a hub that does not know this.
+   */
+  asks: { method: "POST", path: "/hook/asks", fields: ["agent", "session", "words"] },
   /** Where to call an agent that runs only when called. No address takes the calling away. */
   wake: { method: "POST", path: "/hook/wake", fields: ["agent", "url", "key"] },
   /** The day (2027-01-27) a sign-in on this machine ends. The hub tells its person, once for each `left`: the days until then. */
@@ -55,6 +76,9 @@ export const HOOK = {
   /** The provider ended the sign-in of a harness (`of`) on this machine. A hub that does not know this tells of no other. */
   ended: { method: "POST", path: "/hook/ended", fields: ["agent", "day", "of"] },
 } as const satisfies Record<string, { method: "GET" | "POST"; path: string; fields: readonly string[] }>;
+
+/** How long a question asked with `wait=0` is kept after each call. A hook that lives asks again well within it. */
+export const PERMISSION_KEPT_MS = 10 * 60_000;
 
 export type HookRoute = keyof typeof HOOK;
 export type HookFields<R extends HookRoute> = Partial<Record<(typeof HOOK)[R]["fields"][number], string>>;

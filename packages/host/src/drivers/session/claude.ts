@@ -2,7 +2,9 @@
 // hook is given to the model; a background hook that ends with code 2 wakes an idle session with what it wrote
 // on stderr; and the plugin's connection to the hub's tools signs in with this machine's sign-in, which the
 // `headers` action hands it.
-import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+import { questions } from "./questions";
+import { appendFileSync, readFileSync } from "node:fs";
 import main from "./guide/claude.md" with { type: "text" };
 import tools from "./guide/claude-tools.md" with { type: "text" };
 import { either, headers } from "./hook-command";
@@ -15,6 +17,21 @@ function text(response: unknown): string | undefined {
   if (!Array.isArray(parts)) return undefined;
   return (parts as { type?: string; text?: string }[]).find((p) => p?.type === "text" && typeof p.text === "string")
     ?.text;
+}
+
+// An open session still runs the hooks of the plugin it started with.
+// Leave ten seconds to close the question before Claude Code ends the hook.
+function limit(root?: string) {
+  if (root) {
+    try {
+      const file = JSON.parse(readFileSync(join(root, "hooks", "hooks.json"), "utf8"));
+      const seconds = file.hooks.PermissionRequest[0].hooks[0].timeout;
+      if (Number.isSafeInteger(seconds) && seconds > 0) return Math.max(0, seconds - 10) * 1000;
+    } catch {
+      // The earlier plugin allowed ten minutes.
+    }
+  }
+  return 590_000;
 }
 
 export const claude: SessionDriver = {
@@ -33,12 +50,13 @@ export const claude: SessionDriver = {
 
   read(_event, stdin, env) {
     const j = JSON.parse(stdin || "{}") as Record<string, unknown>,
-      args = j.tool_input as { agent?: unknown; task_id?: unknown } | undefined,
+      args = j.tool_input as { agent?: unknown; task_id?: unknown; questions?: unknown } | undefined,
       answer = text(j.tool_response);
     const input: Input = {
       session: typeof j.session_id === "string" ? j.session_id : "",
       cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
       stop: j.hook_event_name === "Stop",
+      ...(typeof j.last_assistant_message === "string" && { last: j.last_assistant_message }),
       compacted: j.source === "compact",
       typed: typeof j.prompt === "string" && !/^\s*(<task-notification>|\[SYSTEM NOTIFICATION)/.test(j.prompt),
       headless: this.current(env).headless === true,
@@ -55,12 +73,35 @@ export const claude: SessionDriver = {
       !Array.isArray(args)
     ) {
       const reason = j.permission_reason ?? j.permission_decision_reason ?? j.decision_reason ?? j.reason;
+      const tool = j.tool_name,
+        automatic = j.permission_mode === "bypassPermissions";
+      const set = tool === "AskUserQuestion" ? questions(args.questions, "question") : undefined;
       input.permission = {
-        tool: j.tool_name,
-        input: args,
-        ...(typeof reason === "string" && { reason }),
-        ...(input.helper && { worker: String(j.agent_id) }),
-        automatic: j.permission_mode === "bypassPermissions",
+        question: {
+          tool,
+          input: args,
+          automatic,
+          ...(typeof reason === "string" && { reason }),
+          ...(input.helper && { worker: String(j.agent_id) }),
+          ...(set && { questions: set.list }),
+        },
+        limit: automatic ? 115_000 : limit(env.CLAUDE_PLUGIN_ROOT),
+        answer(value, out) {
+          if (tool === "ExitPlanMode" || (tool === "AskUserQuestion" && !set)) return false;
+          const decision = Array.isArray(value)
+            ? {
+                behavior: "allow",
+                updatedInput: {
+                  ...args,
+                  answers: Object.fromEntries(set!.keys.map((key, i) => [key, value[i]!.join(", ")])),
+                },
+              }
+            : value === "allow"
+              ? { behavior: value }
+              : { behavior: value, message: "Denied in Slack." };
+          out(JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }) + "\n");
+          return true;
+        },
       };
     }
     const skill = (j.tool_input as { skill?: unknown } | undefined)?.skill;
@@ -133,7 +174,7 @@ export const claude: SessionDriver = {
       hooks: {
         SessionStart: [{ hooks: [run("declare", { timeout: 15 }), wait] }],
         UserPromptSubmit: [{ hooks: [run("context", { timeout: 15 })] }],
-        PermissionRequest: [{ hooks: [run("permission", { timeout: 600 })] }],
+        PermissionRequest: [{ hooks: [run("permission", { timeout: days })] }],
         // A wake ends the background hook. Until then the shell alone checks for its mark.
         PreToolUse: [{ hooks: [run("rearm", { timeout: days, async: true, asyncRewake: true })] }],
         PostToolUse: [

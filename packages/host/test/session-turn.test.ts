@@ -1,9 +1,10 @@
 // Run the shipped lines against a changing inbox. Unlike a single recorded exchange,
 // the next poll can see an old item and a new one together, before an ack arrives.
-import { afterEach, beforeEach, expect, it } from "bun:test";
+import { afterEach, beforeEach, expect, it, jest } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PEERS_SEEN, GIVEN_NAME, TO_ACK, HOOK, HOOK_EXCHANGES } from "@hypha/protocol";
+import { session as run } from "../src/session";
+import { BELL, PEERS_SEEN, GIVEN_NAME, TO_ACK, HOOK, HOOK_EXCHANGES } from "@hypha/protocol";
 import { machine, SHELLS } from "./standin";
 import claude from "../../plugin/hooks/hooks.json";
 import codex from "../../codex/hooks/hooks.json";
@@ -12,13 +13,23 @@ const session = "0a1b2c3d-1111-2222-3333-444455556666";
 let m: ReturnType<typeof machine>, inbox: ReturnType<typeof mailbox>;
 function mailbox() {
   const calls: Record<string, string>[] = [];
+  const asked: Record<string, string>[] = [],
+    permissions: Record<string, string>[] = [];
+  const box = { peers: 404, news: "", reply: (fields: Record<string, string>) => "deny", bell: false };
   const read: string[] = [];
   const pending = new Map<string, string>();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    async fetch(req) {
+    websocket: {
+      message() {},
+      open(ws) {
+        ws.subscribe("ring");
+      },
+    },
+    async fetch(req, s) {
       const path = new URL(req.url).pathname;
+      if (path === BELL.path && box.bell && s.upgrade(req)) return;
       if (path === HOOK.inbox.path) {
         if (!pending.size) return new Response(null, { status: 204 });
         return new Response([...pending.values()].join("\n\n"), {
@@ -26,6 +37,14 @@ function mailbox() {
         });
       }
       const fields = Object.fromEntries(new URLSearchParams(await req.text()));
+      if (path === HOOK.asks.path) {
+        asked.push(fields);
+        return new Response("ok");
+      }
+      if (path === HOOK.permission.path) {
+        permissions.push(fields);
+        return new Response(fields.end ? "ok" : fields.id + " " + box.reply(fields));
+      }
       if (path === HOOK.ack.path) {
         read.push(fields.ids!);
         for (const id of fields.ids!.split(",")) pending.delete(id);
@@ -41,8 +60,15 @@ function mailbox() {
     },
   });
   writeFileSync(join(m.top, "home", "url"), server.url.origin);
-  const box = { peers: 404, news: "" };
-  return Object.assign(box, { calls, read, pending, stop: () => server.stop(true) });
+  return Object.assign(box, {
+    calls,
+    asked,
+    permissions,
+    ring: () => server.publish("ring", BELL.ring),
+    read,
+    pending,
+    stop: () => server.stop(true),
+  });
 }
 beforeEach(() => {
   m = machine(session);
@@ -60,6 +86,98 @@ const rearm = claude.hooks.PreToolUse[0]!.hooks[0]!.command;
 const stop = "Stop work on T-1 now and report what you have with complete. The reason given:\n> Enough.";
 const message = (n: number) =>
   `bob wrote to you in T-1. Answer with the message tool (to: "bob", task_id: "T-1"):\n> Question ${n}`;
+
+it("gives Claude Code the choices and words its person sent back, only for a complete answer", async () => {
+  await m.run(shell, declare);
+  const tool_input = {
+    questions: [
+      { question: "Which fruit?", options: [{ label: "Pear" }, { label: "Apple" }] },
+      {
+        question: "Which colors?",
+        options: [{ label: "Red", description: "Choose Red" }, { label: "Green" }],
+        multiSelect: true,
+      },
+      { question: "What else?" },
+    ],
+  };
+  const before = { HYPHA_HOME: process.env.HYPHA_HOME, HYPHA_STATE: process.env.HYPHA_STATE };
+  process.env.HYPHA_HOME = join(m.top, "home");
+  process.env.HYPHA_STATE = join(m.top, "state");
+  const ask = async (reply: string) => {
+    let out = "";
+    inbox.reply = () => reply;
+    jest.useFakeTimers();
+    const result = run(["permission", "--harness", "claude"], {
+      cwd: m.app,
+      env: {},
+      out: (text) => (out += text),
+      stdin: async () =>
+        JSON.stringify({
+          session_id: session,
+          cwd: m.app,
+          hook_event_name: "PermissionRequest",
+          tool_name: "AskUserQuestion",
+          tool_input,
+        }),
+    });
+    // Let the hook read its input and start waiting before moving the clock.
+    await Promise.resolve();
+    await Promise.resolve();
+    jest.advanceTimersByTime(20_000);
+    jest.useRealTimers();
+    await result;
+    return out;
+  };
+  try {
+    inbox.bell = true;
+    const result = ask("wait again");
+    await m.until(() => inbox.permissions.length === 1, 3000);
+    inbox.reply = () => 'answers [[0],[0,1],"A note"]';
+    inbox.ring();
+    expect(JSON.parse(await result).hookSpecificOutput.decision).toEqual({
+      behavior: "allow",
+      updatedInput: {
+        ...tool_input,
+        answers: { "Which fruit?": "Pear", "Which colors?": "Red, Green", "What else?": "A note" },
+      },
+    });
+    const [first, again, end] = inbox.permissions;
+    expect(first!.wait).toBe("0");
+    expect(JSON.parse(first!.question!).questions[1]).toMatchObject({ choices: ["Red", "Green"], several: true });
+    expect(again!.question).toBe(first!.question);
+    expect(end).toMatchObject({ question: first!.question, end: "answers" });
+    inbox.bell = false;
+    expect(await ask('answers [[2],[1],"A note"]')).toBe("");
+    expect(inbox.permissions.at(-1)!.end).toBe("gone");
+  } finally {
+    jest.useRealTimers();
+    for (const [key, value] of Object.entries(before))
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+  }
+});
+
+it("sends the closing question and clears it once, even without a local server", async () => {
+  const env = { CODEX_HOME: join(m.top, "absent") };
+  const transcript_path = join(m.top, "turn.jsonl");
+  writeFileSync(transcript_path, JSON.stringify({ type: "session_meta", payload: { source: "cli" } }));
+  await m.run(shell, codex.hooks.SessionStart[0]!.hooks[0]!.command, { transcript_path }, env);
+  const finish = (last_assistant_message: string) =>
+    m.run(
+      shell,
+      codex.hooks.Stop[0]!.hooks[0]!.command,
+      { hook_event_name: "Stop", last_assistant_message, transcript_path },
+      env,
+    );
+  const quiet = "Earlier?\n\nSee https://example.org/path? and `why? here`.";
+  await finish(quiet);
+  expect(inbox.asked).toHaveLength(0);
+  const words = "The check passed.\n\n**Ship it?** Or wait.\n\n- Ship\n- Wait";
+  await finish("x".repeat(1200) + "\n\n" + words + "\n\n```\nexample\n```");
+  await finish(quiet);
+  await finish(quiet);
+  expect(inbox.asked.map((a) => a.words)).toEqual([words, undefined]);
+});
 
 it("keeps the parent after Claude installs its own baggage, through resume and opting out", async () => {
   const envFile = join(m.top, "exports");
@@ -205,3 +323,68 @@ it.skipIf(process.platform === "win32")(
   },
   50000,
 );
+it.skipIf(process.platform === "win32")("answers only the Codex approval still open at the terminal", async () => {
+  const temp = mkdtempSync("/tmp/hypha-ask-");
+  const dir = join(temp, "app-server-control");
+  mkdirSync(dir);
+  const replies: unknown[] = [];
+  let resolve = () => {};
+  const server = Bun.serve({
+    unix: join(dir, "app-server-control.sock"),
+    fetch(req, s) {
+      s.upgrade(req);
+    },
+    websocket: {
+      message(ws, raw) {
+        const { id, method, result } = JSON.parse(String(raw));
+        const send = (msg: unknown) => ws.send(JSON.stringify(msg));
+        const thread = { id: session, cwd: m.app, status: { type: "active" } };
+        if (!method) replies.push({ id, result });
+        else if (method === "initialize") send({ id, result: {} });
+        else if (method === "thread/read") send({ id, result: { thread } });
+        else if (method === "thread/turns/list") send({ id, result: { data: [{ id: "turn", status: "inProgress" }] } });
+        else if (method === "thread/resume") {
+          send({ id, result: { thread } });
+          resolve = () => {
+            send({ method: "serverRequest/resolved", params: { threadId: session, requestId: 1 } });
+          };
+          for (const n of [0, 1, 2])
+            send({
+              method: "item/commandExecution/requestApproval",
+              id: n,
+              params: {
+                threadId: session,
+                turnId: "turn",
+                itemId: "item" + n,
+                startedAtMs: Date.now() - 21000,
+                cwd: m.app,
+                command: "echo " + n,
+                kind: n === 2 ? "writeStdin" : "command",
+              },
+            });
+        }
+      },
+    },
+  });
+  const env = { CODEX_HOME: temp };
+  try {
+    inbox.bell = true;
+    inbox.reply = (fields) => {
+      if (JSON.parse(fields.question!).input.command === "echo 1") {
+        resolve();
+        return "wait again";
+      }
+      return "allow";
+    };
+    await m.run(shell, codex.hooks.SessionStart[0]!.hooks[0]!.command, {}, env);
+    await m.run(shell, codex.hooks.UserPromptSubmit[0]!.hooks[0]!.command, { turn_id: "turn" }, env);
+    await m.until(() => inbox.permissions.filter((p) => p.end).length >= 2 && replies.length > 0, 8000);
+    expect(replies).toEqual([{ id: 0, result: { decision: "accept" } }]);
+    expect(inbox.permissions.flatMap((p) => (p.end ? [p.end] : [])).sort()).toEqual(["allow", "computer"]);
+    expect(inbox.permissions.filter((p) => !p.end)).toHaveLength(2);
+  } finally {
+    await m.run(shell, codex.hooks.SessionEnd[0]!.hooks[0]!.command, {}, env);
+    server.stop(true);
+    rmSync(temp, { recursive: true, force: true });
+  }
+});

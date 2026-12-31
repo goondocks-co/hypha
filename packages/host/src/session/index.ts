@@ -7,7 +7,7 @@
 //   wake      in the background while the session works or waits: show what arrives
 //   rearm     when showing the words ended the waiter, start another at the next tool call
 //   news      on a tool result, show work that changed during this turn
-//   permission    while Claude Code waits for a person at the terminal
+//   permission    while the harness waits for a person at the terminal
 //   keep      after the claim tool, in the background: keep the task while the session lives
 //   end       the session ends: say so
 //   skill     after the harness loaded a skill: when it is Hypha's, give the session what to do in Hypha
@@ -29,6 +29,7 @@ import { hostname } from "node:os";
 import {
   CORE_AGENT,
   MAX_WAIT_MS,
+  PERMISSION_KEPT_MS,
   GIVEN_NAME,
   PROTOCOL_VERSION,
   REFUSED,
@@ -40,7 +41,16 @@ import {
   type HookRoute,
   type ToolName,
 } from "@hypha/protocol";
-import { EVENTS, SESSION_DRIVERS, WOKE, type Event, type Input, type SessionDriver } from "../drivers/session";
+import { answers } from "../drivers/session/questions";
+import {
+  EVENTS,
+  SESSION_DRIVERS,
+  WOKE,
+  type Event,
+  type Input,
+  type Permission,
+  type SessionDriver,
+} from "../drivers/session";
 import { begin, take, standing as updates } from "../auto";
 import { lineFor } from "../claude-plugin";
 import { bell, type Bell } from "../bell";
@@ -48,6 +58,7 @@ import { behind, releaseOf } from "../hub";
 import { clearOld } from "../update";
 import { BUILT, VERSION } from "../version";
 import { exists, program, sessionProcess, session as alive } from "./alive";
+import { closing } from "./closing";
 import * as place from "./place";
 import { home, load } from "../config";
 
@@ -337,7 +348,7 @@ const ended = (k: string, entry: place.Entry & { off?: never }, harness: string,
 });
 
 const coordinate =
-  "When you begin a piece of work and when it changes, use declare with working_on. Write one line, nothing private, and leave it there while you pause or wait for your person. Read what other leads say. If their work could touch what you are about to change or decide, write to them with message before you build it and settle who does what. No introduction from your person is needed. If nothing overlaps, say nothing to them. Use conversation to read an exchange again, including after compaction. When you end a turn that only your person can move on (a decision, an approval, something at the computer), first use call_person with what you need: they may not be looking at this session.";
+  "When you begin a piece of work and when it changes, use declare with working_on. Write one line, nothing private, and leave it there while you pause or wait for your person. Read what other leads say. If their work could touch what you are about to change or decide, write to them with message before you build it and settle who does what. No introduction from your person is needed. If nothing overlaps, say nothing to them. Use conversation to read an exchange again, including after compaction. When you end a turn that only your person can move on (a decision, an approval, something at the computer), first use call_person: they may not be looking at this session. Give each thing you ask as one of its questions (up to four, each with ask), with choices (two to five short answers) where the answer is one of a few: they become buttons.";
 
 const waysMark = place.sha(coordinate).slice(0, 16);
 
@@ -599,7 +610,18 @@ async function context(d: SessionDriver, input: Input, io: Io, tool = false): Pr
     if (!entry || entry.off || !at) break;
     const typed = !tool && input.typed && { typed: "1" };
     if (entry.mode !== "reachable") {
-      // It is given nothing that arrives. That its person wrote to it ends what it waited for all the same.
+      // A listed session takes no deliveries but can have questions of its own.
+      if (
+        d.listen &&
+        input.turn &&
+        !during &&
+        entry.kind === "session" &&
+        d.wakes(io.env) &&
+        load().askInSlack === true
+      ) {
+        place.active(k, input.turn);
+        startWaiter(d, input, io, k);
+      }
       if (typed) await ask(at, d.name, "inbox", { agent: entry.agent, session: k, wait: "0", ...typed }, 4000);
       break;
     }
@@ -748,7 +770,9 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
   /** The session as it is listed now, while it may still be waited for: it can be named anew when it resumes. */
   const now = () => {
     const { entry, at, holds } = listed(d, input, io);
-    return holds && entry && !entry.off && at && entry.mode === "reachable" ? { agent: entry.agent, at } : null;
+    if (!holds || !entry || entry.off || !at) return null;
+    if (entry.mode !== "reachable" && !(d.listen && entry.kind === "session" && place.active(k))) return null;
+    return { agent: entry.agent, as: entry.as, at, mode: entry.mode };
   };
   if (!now()) return 0;
   // One waiter for a session: this one, from now. An earlier one sees that and ends without showing anything.
@@ -765,17 +789,50 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
   let asked = "",
     stop = new AbortController();
   const current = () => mine.mine() && there() && now()?.agent === asked;
-  // A call that waits is given up the moment it is no longer this waiter's to make.
-  // A long inbox read must never hold up news or wait for it. In Claude Code
-  // leave only a shell flag. In Codex the server can verify the exact turn.
+  // A turn can start and end while the inbox call still waits. Check for
+  // questions and news independently of that call and each other.
+  let listening: { turn: string; stop: AbortController; current: () => boolean } | undefined;
+  function listen(turn: string) {
+    if (!d.listen) return;
+    if (listening && (turn !== listening.turn || !listening.current())) {
+      listening.stop.abort();
+      listening = undefined;
+    }
+    if (!turn || listening || load().askInSlack !== true) return;
+    const owner = now();
+    if (!owner) return;
+    const sameTurn = () => {
+      const here = now();
+      return (
+        here?.as === owner.as &&
+        here.agent === owner.agent &&
+        mine.mine() &&
+        there() &&
+        place.active(k) === turn &&
+        load().askInSlack === true
+      );
+    };
+    const controller = new AbortController();
+    listening = { turn, stop: controller, current: sameTurn };
+    void d
+      .listen(input, turn, io.env, sameTurn, controller.signal, (q, signal) =>
+        permission(d, input, io, q, { signal, current: sameTurn }),
+      )
+      .catch(() => {})
+      // Its connection can end within the turn, and what is asked after that is asked all the same.
+      .then(() => Bun.sleep(10_000))
+      .then(() => {
+        if (listening?.stop === controller) listening = undefined;
+      });
+  }
   let next = 0;
   const check = async () => {
     if (!current()) return stop.abort();
-    if (Date.now() < next || Date.now() >= end) return;
     const active = place.active(k);
-    if (!active) return;
+    listen(active);
+    if (!active || Date.now() < next || Date.now() >= end) return;
     const { entry, at } = listed(d, input, io);
-    if (!entry || entry.off || !at || entry.kind !== "session" || !due(entry)) return;
+    if (!entry || entry.off || !at || entry.mode !== "reachable" || entry.kind !== "session" || !due(entry)) return;
     const log = place.delivery(k, at, entry.agent);
     const running = () =>
       current() && Date.now() < end && place.active(k) === active && Date.now() - log.last() >= 20_000;
@@ -799,6 +856,12 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
     for (let s = now(); s && Date.now() < end && mine.mine() && there(); s = now()) {
       asked = s.agent;
       stop = new AbortController();
+      if (s.mode === "listed") {
+        if (!io.env.HYPHA_WAKE_MIN) end = Infinity;
+        if (load().askInSlack !== true) break;
+        await Bun.sleep(2000);
+        continue;
+      }
       // One for each name and sign-in, which can both change while this waits.
       if (of !== (of = JSON.stringify([s.at.hub, s.at.token, asked]))) {
         line?.close();
@@ -825,6 +888,7 @@ async function wake(d: SessionDriver, input: Input, io: Io): Promise<number> {
     return 0;
   } finally {
     clearInterval(look);
+    listening?.stop.abort();
     line?.close();
     mine.leave();
   }
@@ -1170,15 +1234,18 @@ async function whose(d: SessionDriver, io: Io, session = "", what?: Event): Prom
   return { ...io, ...place.trusted(io.env, shared), ...(task && shared === true && { aside: task }) };
 }
 
-/** A permission hook stays beside the terminal question. Only the original sign-in, session and
- * switch can receive the answer. A press is not reported as delivered until stdout accepted it. */
-async function permission(d: SessionDriver, input: Input, io: Io) {
-  const q = input.permission;
-  if (!q || load().askInSlack !== true) return;
+/** Beside a terminal question until someone answers it. A hook is signalled
+ * when the prompt closes. A waiter hears instead from the harness's server. */
+async function permission(
+  d: SessionDriver,
+  input: Input,
+  io: Io,
+  request: Permission,
+  pending?: { signal: AbortSignal; current: () => boolean },
+) {
   const { k, entry, at, holds } = listed(d, input, io);
-  if (!holds || !entry || entry.off || !at) return;
-  const start = performance.now(),
-    limit = q.automatic ? 115_000 : 590_000;
+  if (!holds || !entry || entry.off || !at || load().askInSlack !== true) return;
+  const until = performance.now() + (request.limit ?? Infinity);
   const parent = process.ppid;
   const current = () => {
     const now = listed(d, input, io);
@@ -1188,11 +1255,15 @@ async function permission(d: SessionDriver, input: Input, io: Io) {
       !now.entry.off &&
       now.entry.agent === entry.agent &&
       now.entry.as === entry.as &&
-      load().askInSlack === true &&
-      performance.now() - start < limit
+      load().askInSlack === true
     );
   };
+  const q = request.question;
+  const question = JSON.stringify({ ...q, project: entry.project, machine: load().name, lead: entry.lead });
   const stop = new AbortController();
+  const signal = pending ? AbortSignal.any([stop.signal, pending.signal]) : stop.signal;
+  const live = () =>
+    !signal.aborted && performance.now() < until && (pending ? pending.current() : exists(parent)) && current();
   // Saving the switch replaces host.json. Watch its folder, even if it was still using defaults.
   const changes = watchFiles(home(), (_event, file) => {
     if (file && file !== "host.json") return;
@@ -1206,45 +1277,96 @@ async function permission(d: SessionDriver, input: Input, io: Io) {
   changes.on("error", () => stop.abort());
   const cancel = () => stop.abort("computer");
   const signals = ["SIGTERM", "SIGINT", "SIGHUP", "SIGPIPE"] as const;
-  for (const sig of signals) process.on(sig, cancel);
-  const id = crypto.randomUUID(),
+  if (!pending) for (const sig of signals) process.on(sig, cancel);
+  const timer = request.limit === undefined ? undefined : setTimeout(() => stop.abort(), request.limit);
+  let id = crypto.randomUUID(),
     fields = { agent: entry.agent, session: k, id };
+  const line = bell(at.hub, at.token, entry.agent, PERMISSION_KEPT_MS / 2);
+  // sent: it may have reached the hub, so its end is told. kept: the hub has it.
   let sent = false,
+    kept = false,
+    again = false,
     end = "gone";
   try {
-    await delay(20_000, undefined, { signal: stop.signal });
-    if (!current() || !exists(parent)) return;
-    const question = JSON.stringify({ ...q, project: entry.project, machine: load().name, lead: entry.lead });
-    let first = true;
-    while (!stop.signal.aborted && current()) {
+    const age = request.started ? Math.max(0, Date.now() - request.started) : 0;
+    if (age < 20_000) await delay(20_000 - age, undefined, { signal });
+    while (live()) {
+      const rings = await line.on();
+      if (!live()) return;
       sent = true;
       const r = await ask(
         at,
         d.name,
         "permission",
-        { ...fields, ...(first && { question }) },
-        Math.min(MAX_WAIT_MS + 20_000, Math.floor(limit - (performance.now() - start))),
-        stop.signal,
+        { ...fields, ...((!kept || again) && { question }), ...(rings && { wait: "0" }) },
+        MAX_WAIT_MS + 20_000,
+        signal,
       );
-      first = false;
-      if (!r || r.status !== 200 || stop.signal.aborted || !current() || !exists(parent)) return;
-      if (r.text === id + " wait") continue;
-      if (q.tool === "AskUserQuestion" || q.tool === "ExitPlanMode") return;
-      const behavior = r.text === id + " allow" ? "allow" : r.text === id + " deny" ? "deny" : null;
-      if (!behavior) return;
-      const decision = behavior === "allow" ? { behavior } : { behavior, message: "Denied in Slack." };
-      io.out(JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }) + "\n");
-      end = behavior;
-      return;
+      // A question can stand for hours. No network for a while, or a hub that starts anew, does not end it.
+      if (!r || r.status >= 500) {
+        await delay(15_000, undefined, { signal });
+        continue;
+      }
+      // The host slept, or was cut off for so long that the hub closed the question. It still stands here: ask anew.
+      if (r.status === 204 && kept) {
+        id = crypto.randomUUID();
+        fields = { ...fields, id };
+        kept = again = false;
+        continue;
+      }
+      if (r.status !== 200 || !r.text.startsWith(id + " ")) return;
+      kept = true;
+      const value = r.text.slice(id.length + 1);
+      if (value === "wait again" && rings) again = true;
+      if (!live()) return;
+      if (value === "wait") continue;
+      if (value === "wait again" && rings) await line.rung(signal);
+      else {
+        const decision = q.questions
+          ? value.startsWith("answers ") && answers(value.slice(8), q.questions)
+          : (value === "allow" || value === "deny") && value;
+        if (decision && request.answer(decision, io.out)) end = typeof decision === "string" ? decision : "answers";
+        return;
+      }
     }
   } finally {
+    clearTimeout(timer);
     changes.close();
-    if (sent) {
-      if (stop.signal.reason === "computer" && end === "gone" && current()) end = "computer";
-      await ask(at, d.name, "permission", { ...fields, end }, 1500);
+    line.close();
+    try {
+      if (sent) {
+        const same = current();
+        if (signal.reason === "computer" && end === "gone" && performance.now() < until && same) end = "computer";
+        await ask(at, d.name, "permission", { ...fields, end, ...(again && same && { question }) }, 1500);
+      }
+    } finally {
+      if (!pending) for (const sig of signals) process.off(sig, cancel);
     }
-    for (const sig of signals) process.off(sig, cancel);
   }
+}
+
+/** A quiet stop costs no call unless it closes a question we sent before. */
+async function asks(d: SessionDriver, input: Input, io: Io) {
+  const { k, entry, at, holds } = listed(d, input, io);
+  if (
+    !holds ||
+    !entry ||
+    entry.off ||
+    !at ||
+    entry.kind !== "session" ||
+    input.once ||
+    input.headless === true ||
+    entry.headless === true ||
+    (input.headless === "unknown" && entry.headless !== false)
+  )
+    return;
+  const words = closing(input.last ?? "");
+  const sent = place.turn(k, "asks", place.sha(entry.as + entry.agent));
+  if ((!words && !sent.mine()) || load().askInSlack !== true) return;
+  if (words) sent.take();
+  const r = await ask(at, d.name, "asks", { agent: entry.agent, session: k, ...(words && { words }) }, 2300);
+  // Until the hub has taken it back, the next quiet stop tries again.
+  if (!words && r?.status === 200) sent.leave();
 }
 
 /** Run it. Returns the code to end with. */
@@ -1293,13 +1415,17 @@ export async function session(argv: string[], io: Io): Promise<number> {
     io = await whose(d, io, input.session, what as Event);
     if (io.env.HYPHA_TASK_ID) return 0;
     if (what === "skill") return (skill(d, input, io), 0);
-    if (what === "permission" && input.session) return (await permission(d, input, io), 0);
+    if (what === "permission") {
+      if (input.session && input.permission) await permission(d, input, io, input.permission);
+      return 0;
+    }
     if (!input.session || input.helper) return 0;
     if (what === "declare") await declare(d, input, io);
     else if (what === "context") await context(d, input, io);
     else if (what === "news") {
       if ("show" in d.wake && place.flag("news", input.session, false)) await context(d, input, io, true);
     } else if (what === "wake" || what === "rearm") {
+      const saying = input.stop && !io.env.HYPHA_SESSION_WAITER ? asks(d, input, io).catch(() => {}) : undefined;
       if (input.stop) {
         place.active(place.key(d.name, input.session), "");
         if ("show" in d.wake) place.flag("news", input.session, false);
@@ -1310,8 +1436,9 @@ export async function session(argv: string[], io: Io): Promise<number> {
       if (input.stop && input.once) return (place.turn(place.key(d.name, input.session), "wait").take(), 0);
       // Codex ends a hook after a time its person would have to allow anew. A waiter of its own has none.
       if ("nudge" in d.wake && !io.env.HYPHA_SESSION_WAITER && d.wakes(io.env))
-        return (startWaiter(d, input, io, place.key(d.name, input.session)), 0);
-      return await wake(d, input, io);
+        startWaiter(d, input, io, place.key(d.name, input.session));
+      else return (await Promise.all([wake(d, input, io), saying]))[0];
+      await saying;
     } else if (what === "keep") await keep(d, input, io, data);
     else await end(d, input, io);
   } catch {

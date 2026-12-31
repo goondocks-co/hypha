@@ -67,8 +67,9 @@ del{color:var(--muted)}
 .task{display:grid;gap:16px;max-width:60rem}
 .task>.card{padding:16px 18px}.task h2{margin:0 0 8px}
 .prose{overflow-wrap:anywhere}.prose>:first-child{margin-top:0}.prose>:last-child{margin-bottom:0}.prose pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--well);border-radius:6px;padding:8px 10px;font-size:13px}.prose ul,.prose ol{padding-left:1.3em}
+.needs .prose{margin:8px 0 0}.needs .prose,.needs .prose p,.needs li{font-size:15px;line-height:1.45}.needs .prose p,.needs .prose ol,.needs .prose ul{margin:0 0 .4em}.needs article>ul{margin:4px 0 0;padding-left:1.3em}.needs .ask{margin-top:14px}.needs blockquote{margin:6px 0 0;padding-left:10px;border-left:3px solid var(--amber);font-weight:600}
 .task .asks{border-color:var(--amber)}
-.task .answers{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.task .answers form{margin:0}
+.answers{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.answers form{margin:0}.needs .answers{margin-top:8px}
 article .button{display:inline-block;margin:7px 0 3px}
 .task .write{margin:14px 0 0}
 .exact{white-space:pre-wrap}
@@ -76,14 +77,8 @@ article .button{display:inline-block;margin:7px 0 3px}
 @media(max-width:600px){.told{grid-template-columns:minmax(0,1fr);gap:2px}.told dd{margin-bottom:10px}}
 `;
 
-const hidden = (f: Sent) =>
-  Object.entries(f)
-    .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`)
-    .join("");
-const form = (f: Sent, inside: string, cls = "") =>
-  `<form method="post" action="/pipeline/do"${cls && ` class="${cls}"`}>${hidden(f)}${inside}</form>`;
 const press = (label: string, act: string, id: string, more = "") =>
-  form({ do: act, id }, `<button${more}>${esc(label)}</button>`);
+  parts.post({ do: act, id }, `<button${more}>${esc(label)}</button>`);
 /** Asked once more, since it cannot be had back. */
 export const sure = (label: string, question: string, act: string, id: string) =>
   `<details><summary>${label}</summary><div class="row">${esc(question)} ${press(label, act, id, ' class="danger"')}</div></details>`;
@@ -97,7 +92,7 @@ function routineForm(r: Partial<own.Entry> & { id: string }, isNew: boolean, wro
     every = v ? v.when === "minutes" : r.minutes !== undefined;
   const when = (value: string, label: string, on: boolean) =>
     `<label><input type="radio" name="when" value="${value}"${on ? " checked" : ""}> ${label}</label>`;
-  return `${wrong ? `<p class="alert">${esc(wrong.words)}</p>` : ""}${form(
+  return `${wrong ? `<p class="alert">${esc(wrong.words)}</p>` : ""}${parts.post(
     { do: isNew ? "routine-add" : "routine-edit", id: r.id },
     `<div class="field"><label for="t-${id}">Name</label><input type="text" id="t-${id}" name="title" maxlength="${own.TITLE}" value="${esc(v?.title ?? r.title ?? "")}" required></div>
 ${area(`w-${id}`, "what", "What should Hypha do?", v?.what ?? r.what ?? "", "Say when to write to you and when to stay quiet.", 3000, 3)}
@@ -110,7 +105,7 @@ ${area(`w-${id}`, "what", "What should Hypha do?", v?.what ?? r.what ?? "", "Say
   )}`;
 }
 const noteForm = (n: { id: string; words: string }, isNew: boolean, wrong?: Wrong) =>
-  `${wrong ? `<p class="alert">${esc(wrong.words)}</p>` : ""}${form(
+  `${wrong ? `<p class="alert">${esc(wrong.words)}</p>` : ""}${parts.post(
     { do: isNew ? "note-add" : "note-edit", id: n.id },
     `${area(`n-${esc(n.id)}`, "words", "What should Hypha keep in mind?", wrong?.sent.words ?? n.words, "One line that makes sense by itself. It stays word for word until you say something new about it.", own.NOTE_LENGTH, 2)}<div><button class="go">${isNew ? "Add" : "Save"}</button></div>`,
     "edit",
@@ -161,7 +156,7 @@ function talkPage(said: Said | undefined, zone: string, wrong?: Wrong): string {
     ? '<p><a class="button" href="/pipeline?view=talk">Back to now</a></p>'
     : talk.waits
       ? '<p class="lead" role="status">Hypha is on it. The answer comes here by itself.</p>'
-      : form(
+      : parts.post(
           { do: "talk-say", id: wrong?.sent.id ?? crypto.randomUUID() },
           `<textarea name="words" rows="2" maxlength="${LONGEST}" required aria-label="Write to Hypha" placeholder="Write to Hypha">${esc(wrong?.sent.words ?? "")}</textarea><button class="go">Send</button>`,
           "write",
@@ -317,7 +312,7 @@ export function pressed(
   person: string,
   sent: Sent,
 ): {
-  view: View | "form&open=signins";
+  view: View | "board" | "form&open=signins";
   does?: Press | { person: string; save: own.SaveRoutine | own.SaveNote };
   turn?: "on" | "off";
   say?: { id: string; words: string };
@@ -327,6 +322,11 @@ export function pressed(
 } | null {
   const { do: act = "", id = "" } = sent,
     view: View = act.startsWith("note-") ? "memory" : act.startsWith("routine-") ? "routines" : "talk";
+  if (/^wait-choose-\d-\d$/.test(act))
+    return {
+      view: "board",
+      act: { user: { id: person }, container: { type: "view" }, actions: [{ action_id: act, value: id }] },
+    };
   if (act === "bot-test" || act === "bot-remove" || act === "signin-drop")
     return {
       view: act === "signin-drop" ? "form&open=signins" : "bots",

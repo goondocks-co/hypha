@@ -7,6 +7,19 @@ release they lead to.
 
 ## Unreleased
 
+## v0.38.0 — 2026-12-31
+
+[Full notes](docs/releases/v0.38.0.md)
+
+- What a session needs from you comes with a button for each answer, in Slack and on the hub. You can still answer in your own words.
+- Several questions come in one message. The session gets your answers together.
+- Lists, links and code in a question look as they should. Once you have answered, the message folds to one line.
+- A session that stops with a question, and tells nobody, shows up under **Waiting on you** too.
+- Codex asks for your permission in Slack, as Claude Code does.
+- When Claude Code or Codex asks you to choose, you can choose in Slack.
+- A permission question can be answered from Slack for as long as the session waits. Before, that ended after ten minutes.
+- Claude Code gets all of Hypha's instructions again. Since 0.36.3 it was given only a part of them.
+
 ## v0.37.0 — 2026-12-31
 
 [Full notes](docs/releases/v0.37.0.md)

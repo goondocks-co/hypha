@@ -51,6 +51,8 @@ it("holds nothing of its own to run, and tells the model to call the program", (
   // And nothing of what to do with the hub's tools, which would be older than the program one day.
   for (const tool of Object.keys(TOOLS)) expect(skill).not.toContain(`\`${tool}\``);
   expect(claude.guide.main).toContain("`create_task`");
+  // Claude Code gives a model a longer one only in part.
+  expect(claude.guide.main.length).toBeLessThan(9_000);
   for (const file of files.filter((f) => f !== "hooks/hooks.json" && f !== ".mcp.json")) {
     expect(read(file)).not.toMatch(/CLAUDE_PLUGIN_ROOT|scripts\/|\bcurl\b/);
     // Where the program is when a shell does not find it, for every command that runs it.

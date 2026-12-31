@@ -2,6 +2,7 @@
 // written once, in packages/protocol/src/hook.ts, with the exchanges this file is tested to give. Each route
 // uses the same calls as the tools, with naming and peer news for sessions alone.
 import {
+  ASKS_MOST,
   BELL,
   branchOf,
   CORE_AGENT,
@@ -118,7 +119,11 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
     const id = f("id"),
       session = f("session");
     if (!agent || !session || !id || !/^[a-f0-9-]{36}$/.test(id) || version < PROTOCOL_VERSION) return text("", 400);
-    const result = await hub.permission(m[2]!, agent, session, id, f("question"), f("end"));
+    const result = await hub.permission(m[2]!, agent, session, id, {
+      question: f("question"),
+      end: f("end"),
+      now: f("wait") === "0",
+    });
     return result ? text(id + " " + result) : new Response(null, { status: 204 });
   }
   if (route === "whoami") {
@@ -192,6 +197,10 @@ export async function hook(req: Request, env: Env, url: URL): Promise<Response |
       .map(Number)
       .filter((n) => Number.isInteger(n) && n > 0);
     const r = await call("inbox", { agent, ack: ids }, f("session"));
+    return r.ok ? text("ok") : refused(r);
+  }
+  if (route === "asks") {
+    const r = await hub.asks(m[2]!, agent, f("session") ?? "", cut(f("words"), ASKS_MOST));
     return r.ok ? text("ok") : refused(r);
   }
   if (route === "wake") {

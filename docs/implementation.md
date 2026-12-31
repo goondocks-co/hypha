@@ -1228,13 +1228,19 @@ whatever happened, says once when the program is missing or too old, and only th
 session" is turned into the code that wakes Claude Code. A background hook ends with its session by watching
 the first process above it that is not a shell, since the shell that ran its line may stay between the two.
 
-### Claude Code permission questions
+### Permission questions
 
-For a listed or reachable session, `PermissionRequest` waits 20 seconds before
-posting to `/hook/permission`. The machine setting `askInSlack` defaults to true.
-Each invocation has a fresh random id. Subsequent waits carry only that id and
-the session identity. A wait lasts up to 50 seconds. Without renewal the
-workspace alarm closes the question after 85 seconds.
+For a listed or reachable session, a question the harness asks waits 20 seconds before it is
+posted to `/hook/permission`. The host setting `askInSlack` defaults to true. Each question has a
+fresh random id. With `wait=0` the hub answers at once and keeps the question for ten minutes from
+each call, so that it can sleep while one stands: the hook waits on the session's bell, which rings
+when something is pressed. The words of a question are in the hub's memory only, so the host brings them
+again with each of those calls. Without renewal the workspace alarm closes the question.
+
+Claude Code asks through its `PermissionRequest` hook. Its own multiple-choice questions (`AskUserQuestion`)
+come the same way and take the answers as the tool's input. For Codex the session's waiter joins the thread
+on the app server as a second client: the server sends an open question to every client, takes the
+first answer, and closes the prompt in the others.
 
 The hub sends the signed-in person a DM outside the task and conversation
 streams. It matches the first press against the person, DM channel, message
@@ -1247,10 +1253,22 @@ wait without a decision. An older hub or host leaves the terminal in charge.
 sessions that can go no further without them, and permissions a session asks for. Home, the hub's board, and
 Hypha's own agent read that list, so something new that waits is added there and nowhere else.
 
-A session says that it waits with `call_person`. Two minutes later its person gets a direct message with an
-**Answer** button (`waiting-message.ts`), unless it is over by then. It is over when they type in the session,
-which the prompt hook reports as `typed=1` and nothing of what they typed, when they write to it from Slack or
-the hub, or when it ends. The message then says so and loses its button.
+A session says that it waits with `call_person`, and asks with up to four questions, each with its choices.
+Two minutes later its person gets a direct message (`waiting-message.ts`), unless it is over by then. It is over
+when they type in the session, which the prompt hook reports as `typed=1` and nothing of what they typed, when
+they answer or write to it from Slack or the hub, or when it ends.
+
+A choice that is pressed is kept with the question until each has its answer. Then all of them go to the session
+as one message (`waiting-answer.ts`). A harness's own questions are in the same list and take their answers
+through the hook that brought them.
+
+A turn that ends with a question, in a session that did not say it waits, is seen on the host: the `Stop` hook
+reads the last words of the turn there. Only when they end in a question do they go to `/hook/asks`, for the
+person's own list and messages. What a session says itself always stands before such a guess.
+
+`card.ts` draws all of these, and the questions and approvals of tasks, as one Slack container: who asks, the
+words, each question with its buttons. When it is over the same container is folded behind a line with the answer.
+What agents write is read once (`markdown.ts`) and drawn as HTML or as rich text, in which nothing can mention anyone.
 
 ### The briefing
 

@@ -226,7 +226,8 @@ function dropTransient(c: Ctx, now: number, cutoff: number): boolean {
     [
       "slack_posts",
       `at < ? AND (id GLOB 'own:*' OR (id GLOB 'private:*' AND NOT EXISTS
-      (SELECT 1 FROM waits WHERE id = substr(slack_posts.id, 14))) OR (id GLOB 'root:*' AND NOT EXISTS
+      (SELECT 1 FROM waits WHERE id = substr(slack_posts.id, 14)) AND NOT EXISTS
+      (SELECT 1 FROM permissions WHERE id = substr(slack_posts.id, 9))) OR (id GLOB 'root:*' AND NOT EXISTS
       (SELECT 1 FROM tasks WHERE context_id = substr(slack_posts.id, 6)) AND NOT EXISTS
       (SELECT 1 FROM slack_outbox WHERE context_id = substr(slack_posts.id, 6)))
       OR (id GLOB 'event:*' AND NOT EXISTS

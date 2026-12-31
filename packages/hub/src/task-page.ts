@@ -10,20 +10,16 @@ import * as handoffs from "./handoffs";
 import * as markdown from "./markdown";
 import type { Sent, Wrong } from "./mine";
 import * as own from "./own";
+import { post, pressTask } from "./page-parts";
 import * as people from "./people";
 import * as pipeline from "./pipeline";
 import * as slack from "./slack";
 import * as tasks from "./tasks";
+import * as waiting from "./waiting";
 
-const form = (f: Sent, inside: string, cls = "") =>
-  `<form method="post" action="/pipeline/do"${cls && ` class="${cls}"`}>${Object.entries(f)
-    .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`)
-    .join("")}${inside}</form>`;
-const press = (label: string, action: string, value: string, cls = "") =>
-  form({ do: "task-press", press: action, about: value }, `<button${cls && ` class="${cls}"`}>${esc(label)}</button>`);
 const write = (act: string, about: string, label: string, button: string, wrong?: Wrong) => {
   const mine = wrong?.sent.do === act ? wrong.sent : undefined;
-  return form(
+  return post(
     { do: act, about, once: mine?.once ?? crypto.randomUUID() },
     `<textarea name="text" rows="2" maxlength="3000" required aria-label="${label}" placeholder="${label}">${esc(mine?.text ?? "")}</textarea><button class="go">${button}</button>`,
     "write",
@@ -64,10 +60,10 @@ export function render(c: Ctx, person: string, workspace: string, id: string, wr
       `<a href="${esc(pipeline.threadLink(workspace)(String(th.channel), String(th.thread_ts)))}" rel="noreferrer">Thread in Slack</a>`,
   ].filter(Boolean);
   const asks = t.state === "input-required" || t.state === "auth-required",
-    { id: asked, choices } = forms.asking(c, t.id),
+    { id: asked, choices } = waiting.asking(c, t.id),
     about = `${t.id} ${asked}`,
     owner = t.gate ? people.agent(c, t.gate)?.owner : undefined;
-  const yesNo = `<div class="answers">${press("Approve", "approve", about, "go")}${press("Decline", "decline", about, "danger")}</div>`;
+  const yesNo = `<div class="answers">${pressTask("Approve", "approve", about, "go")}${pressTask("Decline", "decline", about, "danger")}</div>`;
   const question = !asks
     ? ""
     : `<section class="card asks"><h2>${t.state === "auth-required" ? "Waiting for a yes or no" : "Waiting for an answer"}</h2>${exact(t.question ?? "")}${
@@ -75,7 +71,7 @@ export function render(c: Ctx, person: string, workspace: string, id: string, wr
           ? `<p class="dim">Only ${esc(owner ? people.nameOf(c, owner) : "the host’s owner")} can decide this.</p>`
           : t.state === "auth-required"
             ? yesNo
-            : `${choices.length ? `<div class="answers">${choices.map((x, i) => press(x, `choose-${i}`, `${about} ${i}`)).join("")}</div>` : ""}${write("task-answer", about, choices.length ? "Or answer in your own words" : "Your answer", "Answer", wrong)}`
+            : `${choices.length ? `<div class="answers">${choices.map((x, i) => pressTask(x, `choose-${i}`, `${about} ${i}`)).join("")}</div>` : ""}${write("task-answer", about, choices.length ? "Or answer in your own words" : "Your answer", "Answer", wrong)}`
       }</section>`;
   // Changes are asked for in the thread, whichever task of it this is. A part has none of its own.
   const now = t.parentId ? t : (tasks.current(c, t.contextId) ?? t);
@@ -83,7 +79,7 @@ export function render(c: Ctx, person: string, workspace: string, id: string, wr
     now.id === t.id ? "" : `<p>Changes to this are in ${link(now)}: ${esc(slack.stateWords(c, now))}.</p>`;
   const stop =
     !isTerminal(t.state) && t.stopBy === null
-      ? `<details><summary>Stop this task</summary><div class="answers">Its agent is told to stop and gets a minute to report. ${press("Stop it", "stop", t.id, "danger")}</div></details>`
+      ? `<details><summary>Stop this task</summary><div class="answers">Its agent is told to stop and gets a minute to report. ${pressTask("Stop it", "stop", t.id, "danger")}</div></details>`
       : "";
   const told = slack.told(c, t);
   return {

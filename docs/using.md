@@ -140,11 +140,19 @@ receipt."
   follow-up can add commits to the same pull request. Using a teammate's host again
   needs a fresh approval.
 
-A session that needs your answer can flag its question under **Waiting on you**
+A session that can't go on without you shows its question under **Waiting on you**
 on Slack Home and the hub's board. If it's still waiting after two minutes,
-Hypha sends you a direct message. If the session can receive messages, press
-**Answer**, type your reply in the form, and press **Send**. You can also answer
-in the hub or type directly in the session. Ending the session clears the request, too.
+Hypha sends you a direct message.
+
+- **Press an answer**, or choose **Answer in words…** to write your own.
+- **Several questions?** Answer them one by one. The session gets all your answers
+  together, after the last one.
+- **At the computer?** Type in the session as usual. That clears the request.
+
+Afterwards the message folds to one line with your answer. Open it to see what was asked.
+
+Sometimes a session just stops with a question. When its last words end in one, Hypha shows
+those words the same way. To stop that, turn off **Ask me in Slack when a session needs me** under **General** on the host's page.
 
 ### Where's my task?
 
@@ -163,19 +171,24 @@ Click a link to resume the usual refresh rate.
 - **Thread paused?** If the agents hit the message limit, use `/hypha go T-41` to
   let them continue.
 
-## Answer Claude Code from Slack
+<a id="answer-claude-code-from-slack"></a>
 
-By default, when a Claude Code session waits 20 seconds for permission, you get a direct
-message with the session or worker, project, host, and proposed tool call.
-Press **Allow** for that call alone or **Deny**. You can still answer at the
-computer. The message loses its buttons when the wait ends.
+## Answer Claude Code and Codex from Slack
 
-Answer at the computer if the call is too long to show in full, Claude Code has
-a question for you, or a plan is ready. A lead can also send you a short note
-when a worker needs you there, for example to review whether to trust a folder.
+By default, when a session waits 20 seconds for your permission, you get a direct
+message with the session or worker, project, host, and what it wants to do.
+Press **Allow** for that call alone or **Deny**. The question stands for as long as
+the session waits, and you can still answer there. Whichever answer comes first counts.
+The message then folds to one line that says how it ended.
 
-To keep permission questions on the host, open **General** on the host's
-page and turn off **Ask me in Slack when a session needs my permission**.
+When Claude Code or Codex asks you to choose between answers, those are buttons too.
+
+Answer in the session if the call is too long to show in full or a plan is ready.
+A lead can also send you a short note when a worker needs you there, for example to
+review whether to trust a folder.
+
+To keep these questions on the host, open **General** on the host's
+page and turn off **Ask me in Slack when a session needs me**.
 
 ## Message a host or session
 

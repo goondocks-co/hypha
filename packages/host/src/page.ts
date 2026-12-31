@@ -397,8 +397,8 @@ ${toggle("available", "Take work", "Off, this host stays listed and is given not
 <small>A task waiting for an answer gives up its place so another can run.</small></div>
 <div class="field"><label for="days">Days a failed task's branch is kept</label><input type="number" id="days" min="0" max="90">
 <small>A failed or stopped task's branch stays on the remote this long.</small></div></div></div>
-<div class="card box"><h2>Claude Code</h2>
-${toggle("askInSlack", "Ask me in Slack when a session needs my permission", "After 20 seconds, send the tool and its input to me in a direct message. Off, the question stays on this computer.")}</div>
+<div class="card box"><h2>Questions for you</h2>
+${toggle("askInSlack", "Ask me in Slack when a session needs me", "Send me a direct message when a session ends a turn with a question or waits 20 seconds for an answer or approval. Include the command, file changes or other tool input I need to review.")}</div>
 <div class="card box"><h2>Browser</h2>
 ${toggle("browser", "Let agents here use your browser", "For your own work only, through the extension Claude Code or Codex has for Chrome, Brave and Edge, signed in as you are. Your agents on other hosts see it and can pass a step here that they cannot do.")}</div>
 <div class="card box"><h2>Messages to this host</h2>
