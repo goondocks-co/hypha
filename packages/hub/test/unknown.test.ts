@@ -170,6 +170,7 @@ describe("a workspace that is in use", () => {
     await runInDurableObject(env.HUB.getByName(team), async (_obj, state) => {
       state.storage.sql.exec(`
         DROP INDEX tasks_open;
+        ALTER TABLE slack_home DROP COLUMN roster;
         DROP INDEX tasks_stopping;
         DROP INDEX tasks_held;
         DROP INDEX agents_called;
@@ -244,6 +245,7 @@ describe("words kept from before they were kept as typed", () => {
         const body = JSON.stringify({ ask: encoded, resume: false });
         s.exec("INSERT INTO inbox (agent, kind, task_id, body, at) VALUES ('x', 'offer', ?, ?, 1)", id, body);
       }
+      s.exec("ALTER TABLE slack_home DROP COLUMN roster");
       s.exec("ALTER TABLE slack_home DROP COLUMN zone");
       s.exec("ALTER TABLE slack_home DROP COLUMN changes");
       s.exec("DROP TABLE bots");

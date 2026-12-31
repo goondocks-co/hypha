@@ -320,8 +320,13 @@ export const callable = (a: Agent): boolean => {
   return !!a.woken && !a.woken.away && (s < 400 || s === 429 || s >= 500);
 };
 
-/** All that a list shows of an agent. The same as before: it only said that it is still here. */
-export const shown = (a: Agent | undefined): string => JSON.stringify({ ...a, seenAt: 0 });
+/** All that a list shows of this person's agents. The same as before: they only said that they are still here. */
+export const shown = (c: Ctx, person: string): string =>
+  JSON.stringify(
+    rows(c, "SELECT * FROM agents WHERE owner = ? ORDER BY name", person)
+      .map((r) => listed(c, r))
+      .map((a) => ({ ...a, seenAt: 0, quiet: c.now() - a.seenAt >= QUIET_MS })),
+  );
 
 export const agents = (c: Ctx): Agent[] => rows(c, "SELECT * FROM agents ORDER BY name").map((r) => listed(c, r));
 
