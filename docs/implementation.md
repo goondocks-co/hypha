@@ -1275,6 +1275,12 @@ A turn that ends with a question, in a session that did not say it waits, is see
 reads the last words of the turn there. Only when they end in a question do they go to `/hook/asks`, for the
 person's own list and messages. What a session says itself always stands before such a guess.
 
+Claude Code's auto mode refuses some calls by itself and asks nobody, so no permission question reaches the hub. Its
+`PermissionDenied` hook keeps the last one refused. If the turn then ends with words about it, the command and the
+reason go the same way as a closing question. Only the person at the computer can allow such a call: an answer from
+Slack reaches the session, but auto mode doesn't count what a hook brings as the person's words. A headless run is
+refused at once and goes on, so nothing waits there. A host starts its leads without auto mode.
+
 `card.ts` draws all of these, and the questions and approvals of tasks, as one Slack container: who asks, the
 words, each question with its buttons. When it is over the same container is folded behind a line with the answer.
 What agents write is read once (`markdown.ts`) and drawn as HTML or as rich text, in which nothing can mention anyone.

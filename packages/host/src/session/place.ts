@@ -349,6 +349,21 @@ export function active(k: string, id?: string) {
   return id;
 }
 
+/** The last call the harness's own check refused. Read once, and only for the prompt it came from. */
+export function blocked(k: string, prompt = "", call?: { call: string; why: string }) {
+  const path = join(folder(), k + ".blocked");
+  if (call) return void write(path, JSON.stringify({ prompt, ...call }));
+  const text = read(path);
+  if (!text) return;
+  rmSync(path, { force: true });
+  try {
+    const kept = JSON.parse(text) as { prompt: string; call: string; why: string };
+    return kept.prompt === prompt ? kept : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Only the shell needs the literal id. It has no way to hash it without starting a program. */
 export function flag(event: "rearm" | "news", session: string, needed: boolean): boolean {
   if (!/^[\w-]{1,128}$/.test(session)) return false;

@@ -42,6 +42,10 @@ export interface Input {
   turn?: string;
   stop?: boolean;
   last?: string;
+  /** The prompt this turn answers, where the harness numbers them. */
+  prompt?: string;
+  /** The harness's own check refused this call and asked nobody: what would have run, and why not. */
+  blocked?: { call: string; why: string };
   /** The session starts again only because its context was compacted, perhaps in the middle of a turn. */
   compacted?: boolean;
   /** A person typed this prompt. The harness has prompts of its own too, as when work in the background ends. */
@@ -55,7 +59,18 @@ export interface Input {
 }
 
 /** The events a harness's hooks call the core for. */
-export const EVENTS = ["declare", "context", "wake", "rearm", "news", "keep", "end", "skill", "permission"] as const;
+export const EVENTS = [
+  "declare",
+  "context",
+  "wake",
+  "rearm",
+  "news",
+  "keep",
+  "end",
+  "skill",
+  "permission",
+  "blocked",
+] as const;
 export type Event = (typeof EVENTS)[number];
 
 /**

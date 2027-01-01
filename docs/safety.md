@@ -78,6 +78,7 @@ commands, and secrets. Only your own press on that message can answer it.
 The hub keeps no copy of the tool input in its tables.
 
 When a session's turn ends with a question to you, its last words go to your list and your DMs too.
+So does a command that Claude Code's auto mode blocked, when the turn ends on it.
 The hub keeps those, and the questions a session asks you, until they are answered.
 
 To keep all of this local, turn off **Ask me in Slack when a session needs me** under **General**

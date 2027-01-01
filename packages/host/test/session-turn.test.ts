@@ -177,7 +177,31 @@ it("sends the closing question and clears it once, even without a local server",
   await finish(quiet);
   await finish(quiet);
   expect(inbox.asked.map((a) => a.words)).toEqual([words, undefined]);
-});
+
+  // Claude Code's own check refused a call. Its person hears of it when the turn ends on it, and not when it went on.
+  await m.run(shell, declare);
+  const refused = async (prompt_id: string, last_assistant_message: string) => {
+    const call = { tool_name: "Bash", tool_input: { command: "gh pr merge 7" }, reason: "[Merge Without Review]" };
+    await m.run(shell, claude.hooks.PermissionDenied[0]!.hooks[0]!.command, {
+      hook_event_name: "PermissionDenied",
+      prompt_id,
+      ...call,
+    });
+    return m.start(shell, claude.hooks.Stop[0]!.hooks[0]!.command, {
+      hook_event_name: "Stop",
+      prompt_id,
+      last_assistant_message,
+    });
+  };
+  const waiters = [await refused("p1", "Auto mode blocked the merge, so it is still open.")];
+  await m.until(() => inbox.asked.length === 3);
+  expect(inbox.asked[2]!.words).toMatch(/gh pr merge 7[^]*Merge Without Review[^]*in the session/);
+  waiters.push(await refused("p2", "Merged it another way. All done."));
+  await m.until(() => inbox.asked.length === 4);
+  expect(inbox.asked[3]!.words).toBeUndefined();
+  await m.run(shell, claude.hooks.SessionEnd[0]!.hooks[0]!.command);
+  await Promise.all(waiters.map((w) => w.done));
+}, 30_000);
 
 it("keeps the parent after Claude installs its own baggage, through resume and opting out", async () => {
   const envFile = join(m.top, "exports");
