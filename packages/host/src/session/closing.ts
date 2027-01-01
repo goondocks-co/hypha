@@ -2,8 +2,8 @@ import { ASKS_MOST } from "@hypha/protocol";
 
 /** Said of a harness's own check that refused something, which only a person can allow. It goes by what agents call it,
  * and by nothing a harness would have to report: where the words change, the session is only as silent as before. */
-const CHECK = "(?:auto mode|auto(?:matic)?[- ]review(?:er)?)",
-  NO = "(?:block|den(?:y|ied)|refus|reject)",
+const CHECK = "(?:auto[- ]mode|auto(?:matic)?[- ]review(?:er)?)",
+  NO = "(?:block|den(?:y|ied)|refus|reject|stopped)",
   REFUSED = new RegExp(`\\b${CHECK}\\b[^.!?]{0,80}\\b${NO}|\\b${NO}\\w*\\b[^.!?]{0,40}\\b${CHECK}\\b`, "i");
 
 /** What the turn ended on that waits for a person: a question in the last paragraph of prose, or a refusal the message
@@ -25,22 +25,25 @@ export function closing(message: string): string | undefined {
     .join("\n")
     .trim()
     .split(/\n(?:[ \t]*\n)+/);
-  if (REFUSED.test(paragraphs[0]!) || REFUSED.test(paragraphs.at(-1)!)) {
-    while (paragraphs.length > 1 && paragraphs.join("\n\n").length > ASKS_MOST) paragraphs.pop();
-    const all = paragraphs.join("\n\n");
-    return all.length > ASKS_MOST ? all.slice(0, ASKS_MOST - 1) + "…" : all;
-  }
+  const told = [...paragraphs];
   let words = paragraphs.pop()!;
   // The answers to choose from often stand below the question, in a list of their own.
   while (paragraphs.length && words.split("\n").every((line) => /^\s*(?:[-*•]|\d+[.)])\s|^\s{2,}\S/.test(line)))
     words = paragraphs.pop() + "\n\n" + words;
-  if (words.length > ASKS_MOST) return;
+  if (words.length > ASKS_MOST) return refusal(told);
   const last = words.replace(/(`+)[\s\S]*?\1|(?:\w+:\/\/|www\.)[^\s<>)]*/gi, " ");
-  if (!/\?(?=\s|["'’”»)}\]*_~]|$)/.test(last)) return;
+  if (!/\?(?=\s|["'’”»)}\]*_~]|$)/.test(last)) return refusal(told);
   while (paragraphs.length) {
     const more = paragraphs.pop() + "\n\n" + words;
     if (more.length > ASKS_MOST) break;
     words = more;
   }
   return words;
+}
+
+function refusal(told: string[]): string | undefined {
+  if (!REFUSED.test(told[0]!) && !REFUSED.test(told.at(-1)!)) return;
+  while (told.length > 1 && told.join("\n\n").length > ASKS_MOST) told.pop();
+  const all = told.join("\n\n");
+  return all.length > ASKS_MOST ? all.slice(0, ASKS_MOST - 1) + "…" : all;
 }
