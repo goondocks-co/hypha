@@ -154,9 +154,11 @@ test. The billing lead uses Myco to find the incident that prompted the test and
 explains why the event ID matters. Back in orders, the lead uses routr to have one
 agent fix the retry while another checks that customers can still request a second copy.
 
-Myco can also show which session gave a task in Hypha and which one did it. Once your Myco has
-a **Plugins** page in its settings, a Myco administrator adds
-[Hypha's plugin for Myco](https://github.com/goondocks-co/hypha/blob/main/integrations/myco.json) there. It is one file, and holds no code.
+Myco can also show which session gave a task in Hypha and which one did it, and who wrote each
+message that Hypha brought into a session. What you answered from Slack is then shown as yours.
+For this, a Myco administrator adds
+[Hypha's plugin for Myco](https://github.com/goondocks-co/hypha/blob/main/integrations/myco.json)
+under **Settings → Plugins**. It is one file, and holds no code. It needs Myco 2.0.0-beta.12 or newer.
 
 ## Under the hood
 

@@ -24,6 +24,12 @@
       "declare": "Said what it works on"
     }
   },
+  "messages": {
+    "tag": "hypha-message",
+    "person": { "attribute": "from", "is": "person" },
+    "sender": "name",
+    "question": { "tag": "hypha-question", "key": "id" }
+  },
   "lineage": {
     "handedWork": {
       "gave": [

@@ -7,6 +7,8 @@ release they lead to.
 
 ## Unreleased
 
+- Hypha's plugin for Myco tells it who wrote each message that Hypha brings into a session, so what you answered from Slack is shown as yours. It needs Myco 2.0.0-beta.12 or newer. If you added the plugin before, replace its text in Myco with [the new file](integrations/myco.json).
+
 ## v0.39.1 — 2027-01-01
 
 [Full notes](docs/releases/v0.39.1.md)
