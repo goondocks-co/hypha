@@ -446,7 +446,11 @@ await check(
       ts: made.answer.ts,
       marker: words,
     };
-    expect(k.channel === ch && cardText(k).includes(`${ch}-${ts}|a message>`), `the card reads ${short(cardText(k))}`);
+    expect(
+      k.channel === ch &&
+        cardText(k).includes(`/archives/${ch}/p${ts.replace(".", "")}?thread_ts=${ts}&cid=${ch}|a message>`),
+      `the card reads ${short(cardText(k))}`,
+    );
 
     /** Do a task as the session, and give the button that asks for changes to what it ended with. */
     const end = async (id: string, result: string) => {

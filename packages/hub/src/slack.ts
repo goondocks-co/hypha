@@ -866,7 +866,7 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
     th = first(c, "SELECT * FROM slack_threads WHERE context_id = ?", context)!;
   }
   const meta = t ? { task_id: t.id, event: e.type } : { conversation: context, event: e.type };
-  const blocks = context.startsWith("H-") && handoffs.blocks(c, context, when, pipeline.threadLink(workspace));
+  const blocks = context.startsWith("H-") && handoffs.blocks(c, context, when, pipeline.threadLink(c, workspace));
   const handoff = blocks ? { channel: String(th.channel), text: handoffs.spoken(blocks), blocks } : undefined;
   // Retire the old controls before posting another card. Slack retries this thread in order.
   // If the post was interrupted, the saved timestamp tells us which step remains.
@@ -885,7 +885,7 @@ async function show(c: Ctx, send: Send, e: TaskEvent, context: string, workspace
     return;
   }
   const [from = "", at = ""] = String(th.source ?? "").split(" "),
-    source = at && pipeline.threadLink(workspace)(from, at);
+    source = at && pipeline.threadLink(c, workspace)(from, at);
   if (!th.thread_ts) {
     // The card opens the thread. It always shows the task as it is now.
     const made = await post(
@@ -1025,11 +1025,6 @@ const partOf = (names: Set<string>) => (a: people.Agent) => {
   return a.kind === "lead" && !!host && names.has(host);
 };
 
-/** Where Slack reaches this hub, which is where a browser does: kept so that Home can lead to the hub's own page. */
-export function reachedAt(c: Ctx, address: string): void {
-  if (first(c, "SELECT v FROM meta WHERE k='address'")?.v !== address)
-    c.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES('address',?)", address);
-}
 const HOME_LIST = 15;
 const PER_PAGE = 3;
 const LISTS = { routine: "routines", note: "memories", bot: "bots" };
@@ -1073,7 +1068,7 @@ export function homeView(
   };
   const header = (text: string) => ({ type: "header", text: { type: "plain_text", text } });
   const section = (text: string) => ({ type: "section", text: { type: "mrkdwn", text: text.slice(0, 2950) } });
-  const link = pipeline.threadLink(workspace);
+  const link = pipeline.threadLink(c, workspace);
   const opens = (t: Task) => {
     const th = first(c, "SELECT channel, thread_ts FROM slack_threads WHERE context_id = ?", t.contextId);
     return th?.thread_ts ? `<${link(String(th.channel), String(th.thread_ts))}|Open its thread>` : "";
