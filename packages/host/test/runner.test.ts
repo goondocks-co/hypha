@@ -342,9 +342,7 @@ describe("a task on a host", () => {
       w = world(d, h);
     const r = run(w.settings, "T-1");
     expect((await r.done).ended).toBe("completed");
-    expect(d.prompts[1]).toContain(
-      'other-agent wrote to you in T-1. Answer with the message tool (to: "other-agent", task_id: "T-1"):\n> Mind the README.',
-    );
+    expect(d.prompts[1]).toContain('from="other" name="other-agent">\n> Mind the README.\n</hypha-message>');
   });
 
   it("stops when told to: the lead is ended, what exists is shared, and the task is reported as stopped", async () => {
@@ -831,7 +829,8 @@ describe("a wait that is written down", () => {
       "Decisions recorded:\n> Use a text file.",
       "I looked at both.",
       "And you had asked a person:\n> Tabs or spaces?",
-      "The answer to your question, from a person, U1:\n> Spaces.",
+      "a person, U1 answered your question in T-1:\n",
+      "\n> Spaces.\n",
     ])
       expect(d.prompts[2]).toContain(part);
     expect(b.of("complete")).toHaveLength(1);

@@ -11,7 +11,9 @@ import {
   STOP_GRACE_MS,
   USAGE_EVERY_MS,
   isTerminal,
+  askedWords,
   messageWords,
+  saidWords,
   quote,
   traceparent,
   type InboxItem,
@@ -1691,11 +1693,8 @@ async function runTurns(
   };
   /** `question`: the one still open that it bears on, as it was written down for a run that was cut off since. */
   const note = (m: InboxItem, question = m.body.question) => {
-    const asked = m.body.question ? `You had asked:\n${quote(String(m.body.question))}\n` : "";
-    if (m.kind === "answer")
-      return `${asked}The answer to your question, from ${m.body.name ?? String(m.body.by).replace(/^person:/, "a person, ")}:\n${quote(String(m.body.text))}`;
     if (!m.body.finishHandoff) return messageWords(m);
-    return `${asked}Your own person (verified by Slack) asks you to finish:\n${quote(String(m.body.text))}${question ? "\nYour question is still unanswered. This request gives no approval. Finish with what you can do without that answer." : ""}`;
+    return `${askedWords(m)}Your own person (verified by Slack) asks you to finish:\n${saidWords(m)}${question ? "\nYour question is still unanswered. This request gives no approval. Finish with what you can do without that answer." : ""}`;
   };
   /** The tasks opened under this one, as the hub has them now. Null from a hub that does not say (before 0.7.0). */
   const opened = async (): Promise<ThreadTask[] | null> => {

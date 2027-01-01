@@ -1269,6 +1269,11 @@ What its person writes counts in the session as if typed there, also as a go-ahe
 sign-in, and only the hub can say so: what anyone else wrote is quoted on every line (`quote.ts`) and approves nothing.
 The answer comes with what the session had asked.
 
+Each message, and the question it answers, also stands between tags: `<hypha-message>` and `<hypha-question>`, each
+alone on its line, with the same `id`. `from="person"` says that the session's own person wrote it, and `from="other"`
+names someone else. A tool that keeps what was said in a session, such as Myco, reads them to show who wrote what.
+Nobody can write one inside a message, as every line there begins with `> `.
+
 A choice that is pressed is kept with the question until each has its answer. Then all of them go to the session
 as one message (`waiting-answer.ts`). A harness's own questions are in the same list and take their answers
 through the hook that brought them.

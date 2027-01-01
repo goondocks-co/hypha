@@ -423,8 +423,9 @@ function introduction(c: Ctx, id: string, agents: people.Agent[]) {
   );
 }
 
-/** A person writes to one session of theirs from a form. The two keep one thread, in the person's own messages. */
-export function write(c: Ctx, person: string, to: people.Agent, text: string): string {
+/** A person writes to one session of theirs from a form. The two keep one thread, in the person's own messages.
+ * `read`: what the session gets in place of the text, where it has what it asked beside it. */
+export function write(c: Ctx, person: string, to: people.Agent, text: string, read?: string): string {
   const address = directory.address(c, to.name)!;
   const kept = rows(
     c,
@@ -442,6 +443,7 @@ export function write(c: Ctx, person: string, to: people.Agent, text: string): s
   }
   reply(c, id, person, text, {
     form: true,
+    ...(read && { read }),
     ...(!kept && { introduction: `${id} · You and ${to.name}. Write here and it reads it. Only you see this.` }),
   });
   return id;
@@ -454,7 +456,7 @@ export function reply(
   id: string,
   person: string,
   text: string,
-  from: { form?: true; introduction?: string } = {},
+  { read, ...from }: { form?: true; introduction?: string; read?: string } = {},
 ) {
   record(c, null, "breaker_reset", `person:${person}`, {}, id);
   record(c, null, "message", `person:${person}`, { text, ...from }, id);
@@ -472,7 +474,7 @@ export function reply(
         {
           from: people.whose(c, p.info.owner, person),
           own: mine,
-          text,
+          text: (question && read) || text,
           ...(question && { question }),
           conversation: id,
         },

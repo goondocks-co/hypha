@@ -1124,10 +1124,19 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** `workspace` is this object's own name. */
-  async slackCommand(user: string, text: string, channel = "", workspace = "", delivery?: string, address?: string) {
+  async slackCommand(
+    user: string,
+    text: string,
+    channel = "",
+    workspace = "",
+    delivery?: string,
+    address?: string,
+    app?: string,
+  ) {
     await this.begin();
     // On a new hub a command can come before the first event, which is what keeps the address right after that.
     if (address && !pipeline.hubAddress(this.c)) pipeline.keep(this.c, "address", address);
+    if (app) pipeline.keep(this.c, "app", app);
     // Commands return a result in the original response. Leave time for the trip back to Slack.
     const signal = AbortSignal.timeout(1250);
     await slack.beforeCommand(this.c, (method, params) => this.readSlack(method, params, signal), user, text, channel);
@@ -1143,7 +1152,7 @@ export class Hub extends DurableObject<Env> {
       result.menu &&
       delivery &&
       !(await this.showForm(
-        forms.menu(channel, result.menu, pipeline.hubAddress(this.c)),
+        forms.menu(channel, result.menu, pipeline.hubAddress(this.c), this.home()),
         { trigger_id: delivery },
         1_000,
       ))

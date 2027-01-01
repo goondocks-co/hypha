@@ -372,7 +372,7 @@ export const HOOK_EXCHANGES: HookExchange[] = [
     route: "inbox",
     fields: { ...mine, wait: "0" },
     status: 200,
-    body: 'app-ann-2 (yours) wrote to you in C-1. Answer with the message tool (conversation: "C-1"):\n> Shall we compare notes?',
+    body: 'app-ann-2 (yours) wrote to you in C-1. Answer with the message tool (conversation: "C-1"):\n<hypha-message id="1" conversation="C-1" from="other" name="app-ann-2">\n> Shall we compare notes?\n</hypha-message>',
     headers: { [TO_ACK]: "1" },
   },
   {
