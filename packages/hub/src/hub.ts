@@ -1143,7 +1143,7 @@ export class Hub extends DurableObject<Env> {
       result.menu &&
       delivery &&
       !(await this.showForm(
-        forms.menu(channel, result.menu, pipeline.hubAddress(this.c)),
+        forms.menu(channel, result.menu, pipeline.hubAddress(this.c), this.home()),
         { trigger_id: delivery },
         1_000,
       ))

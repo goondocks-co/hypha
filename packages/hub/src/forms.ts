@@ -541,13 +541,14 @@ export const begin = (from = "", hub = "") => ({
     ...(hub ? [{ type: "button", text: plain("Open hub"), action_id: "open", url: `${hub}/pipeline` }] : []),
   ],
 });
-/** What `/hypha` alone opens. `now` is what the command has to say: trouble showing things, and who is here. */
-export const menu = (from: string, now: string, hub = ""): View =>
+/** What `/hypha` alone opens. `now` is what the command has to say: trouble showing things, and who is here. `home` leads
+ * to Hypha's Home, which Slack's phone app has no tab for. */
+export const menu = (from: string, now: string, hub: string, home: string): View =>
   modal("Hypha", [
     begin(from, hub),
     { type: "divider" },
     section(now.length > 2900 ? `${now.slice(0, now.lastIndexOf("\n", 2900))}\n…` : now),
-    context("`/hypha help` lists every command."),
+    context(`What waits for you, your work and your sessions are on ${home}. \`/hypha help\` lists every command.`),
   ]);
 
 /** One line for each label, since that is what is taken back: a host that signed in twice is still one host. */
