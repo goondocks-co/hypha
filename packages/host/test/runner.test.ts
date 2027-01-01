@@ -829,7 +829,7 @@ describe("a wait that is written down", () => {
       "Decisions recorded:\n> Use a text file.",
       "I looked at both.",
       "And you had asked a person:\n> Tabs or spaces?",
-      "The answer to your question, from a person, U1:\n",
+      "a person, U1 answered your question in T-1:\n",
       "\n> Spaces.\n",
     ])
       expect(d.prompts[2]).toContain(part);

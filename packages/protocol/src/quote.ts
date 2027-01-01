@@ -43,6 +43,13 @@ export const saidWords = (i: InboxItem, text = String(i.body.text)) => {
 export function messageWords(i: InboxItem, text = String(i.body.text)): string {
   const b = i.body;
   if (b.agreement || b.handoff) return String(b.text);
+  if (i.kind === "answer") {
+    const from =
+      b.own === true
+        ? "Your own person (verified by Slack)"
+        : (b.name ?? String(b.by).replace(/^person:/, "a person, "));
+    return `${askedWords(i)}${from} answered your question in ${i.taskId}:\n${saidWords(i, text)}`;
+  }
   if (b.conversation) {
     const from =
       b.own === undefined

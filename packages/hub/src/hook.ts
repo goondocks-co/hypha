@@ -14,7 +14,6 @@ import {
   PROJECT,
   PEERS_SEEN,
   PROTOCOL_VERSION,
-  saidWords,
   REFUSED,
   SAID_PROTOCOL,
   TO_ACK,
@@ -39,6 +38,7 @@ export function words(i: InboxItem): string {
     quoted = (s: unknown) => quote(cut(s));
   switch (i.kind) {
     case "message":
+    case "answer":
       return messageWords(i, cut(b.text));
     case "offer": {
       // Work that builds on other tasks' work says where to begin: a session does by hand what a host does itself.
@@ -51,8 +51,6 @@ export function words(i: InboxItem): string {
         : "";
       return `You are offered ${i.taskId}${b.resume ? ", which someone began and could not finish" : ""}.${PROJECT.test(String(b.project)) ? ` It is work on ${b.project}.` : ""}${changes || builds} Take it with claim, or say no with decline and the reason:\n${quoted(b.ask)}`;
     }
-    case "answer":
-      return `${b.name ?? b.by} answered your question in ${i.taskId}:\n${saidWords(i, cut(b.text))}`;
     case "stop":
       return `Stop work on ${i.taskId} now and report what you have with complete. The reason given:\n${quoted(b.why)}`;
     case "result":

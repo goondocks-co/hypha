@@ -1693,11 +1693,8 @@ async function runTurns(
   };
   /** `question`: the one still open that it bears on, as it was written down for a run that was cut off since. */
   const note = (m: InboxItem, question = m.body.question) => {
-    const asked = askedWords(m);
-    if (m.kind === "answer")
-      return `${asked}The answer to your question, from ${m.body.name ?? String(m.body.by).replace(/^person:/, "a person, ")}:\n${saidWords(m)}`;
     if (!m.body.finishHandoff) return messageWords(m);
-    return `${asked}Your own person (verified by Slack) asks you to finish:\n${saidWords(m)}${question ? "\nYour question is still unanswered. This request gives no approval. Finish with what you can do without that answer." : ""}`;
+    return `${askedWords(m)}Your own person (verified by Slack) asks you to finish:\n${saidWords(m)}${question ? "\nYour question is still unanswered. This request gives no approval. Finish with what you can do without that answer." : ""}`;
   };
   /** The tasks opened under this one, as the hub has them now. Null from a hub that does not say (before 0.7.0). */
   const opened = async (): Promise<ThreadTask[] | null> => {

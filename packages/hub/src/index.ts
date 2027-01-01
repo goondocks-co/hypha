@@ -117,6 +117,7 @@ export default {
           team,
           form.get("trigger_id") ?? undefined,
           url.origin,
+          form.get("api_app_id") ?? undefined,
         );
         let text = r.pipeline
           ? `<${url.origin}/pipeline|Open the hub>. It asks Slack who you are, and shows what you may see and do.`
