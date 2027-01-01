@@ -14,6 +14,7 @@ release they lead to.
 - What you answer a session from Slack or the hub counts as if you had typed it there, also as your go-ahead to merge, release or use an account.
 - The session gets your answer together with the question it had asked.
 - Once sent, the form shows the words that went out.
+- A task an open session has claimed stays with it when the host updates itself at that moment.
 
 ## v0.38.1 — 2026-12-31
 

@@ -918,20 +918,21 @@ async function keep(d: SessionDriver, input: Input, io: Io, given: string): Prom
   const every = Math.max(0.05, minutes(io.env, "HYPHA_KEEP_S", 30)) * 1000,
     end = Date.now() + minutes(io.env, "HYPHA_KEEP_MIN", 120) * 60_000;
   try {
-    while (Date.now() < end) {
+    renewing: while (Date.now() < end) {
       // Between two renewals it looks every two seconds whether it is still wanted, as a waiter does.
       for (let left = every; left > 0; left -= 2000) {
         await Bun.sleep(Math.min(left, 2000));
-        if (mine.mine() && !same()) goOn("keep", d, given, io);
-        if (!mine.mine() || !there()) return;
+        if (!mine.mine() || !there()) break renewing;
       }
-      if (Date.now() >= end || !mine.mine() || !listed(d, input, io).holds || !there()) return;
+      if (Date.now() >= end || !mine.mine() || !listed(d, input, io).holds || !there()) break;
       // Which session asks is said only of a claim made under the session's own name.
       const mineToo = agent === entry.agent && { session: k };
       const a = await ask(at, d.name, "renew", { agent, ...mineToo, task, epoch: String(epoch) }, 10_000);
       if (isRenamed(a)) lose(k);
       if (isRefusal(a)) return; // unreachable is tried again; a refusal ends it
     }
+    // Asked once it has stopped for any reason: an update can come between any two looks.
+    if (!same() && mine.mine() && listed(d, input, io).holds) goOn("keep", d, given, io);
   } finally {
     mine.leave();
   }
