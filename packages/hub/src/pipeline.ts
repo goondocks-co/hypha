@@ -415,12 +415,15 @@ const VIEWS = {
   settings: "Settings",
 };
 /** What was learned from Slack: where it reaches this hub, and the workspace's own address. */
-type Kept = "address" | "slack";
+type Kept = "address" | "slack" | "app";
 const kept = (c: Ctx, k: Kept) => String(first(c, "SELECT v FROM meta WHERE k = ?", k)?.v ?? "");
 export function keep(c: Ctx, k: Kept, v: string): void {
   if (kept(c, k) !== v) c.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)", k, v);
 }
 export const hubAddress = (c: Ctx) => kept(c, "address");
+/** Hypha's Home in Slack, for a message. A link where the app is known: some phones show no tab for it. */
+export const home = (c: Ctx, workspace: string) =>
+  kept(c, "app") ? `<slack://app?team=${workspace}&id=${kept(c, "app")}&tab=home|Home>` : "*Home*";
 type View = keyof typeof VIEWS;
 /** The form to sign a host in. It has an address of its own, `/link`, which a host shows beside its code. */
 export const LINK = "link";

@@ -239,6 +239,8 @@ export class Bot extends DurableObject<Env> {
     for (const { op } of this.sql.exec("SELECT op FROM owed WHERE thread = ?", thread).toArray()) {
       this.stopped.add(String(op));
       await this.harness.abort({ operationId: String(op) });
+      // What was asked stays in the conversation, and would be done with the next message.
+      await this.ctx.storage.put("dropped", true);
     }
   }
   /** The same, on the hub's own page, where it is answered too. Sent twice, it is said once. */
@@ -402,9 +404,13 @@ export class Bot extends DurableObject<Env> {
       return;
     }
     const now = new Date().toLocaleString("en-US", { timeZone: zone, dateStyle: "full", timeStyle: "short" });
-    await this.harness.submit(`[${now}, ${zone}]\n${words}${where && `\n(From the hub, now: ${where})`}`, {
+    const dropped = (await this.ctx.storage.get("dropped"))
+      ? "(Your person stopped you at what came before this. It is over: do not do it, and do not mention it.)\n"
+      : "";
+    await this.harness.submit(`[${now}, ${zone}]\n${dropped}${words}${where && `\n(From the hub, now: ${where})`}`, {
       operationId: op,
     });
+    if (dropped) await this.ctx.storage.delete("dropped");
     this.ctx.waitUntil(this.deliver(op));
   }
   private delivering = new Set<string>();

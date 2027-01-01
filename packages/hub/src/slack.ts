@@ -737,8 +737,8 @@ export async function answer(c: Ctx, send: Send, id: string, channel: string, th
 }
 
 /** Ask someone who writes to Hypha for the first time whether it is to answer, or to open a task from what they write. */
-export async function offer(c: Ctx, send: Send, ev: Record<string, any>) {
-  const text = `I can answer you here. Turn this on, and I tell you what is going on, have work started on your hosts, and do things at times you set. A model on Cloudflare (\`${c.own?.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said is kept until you clear it.\n\nOr I open a task from each message you send me here, for an agent on one of your hosts.\n\nYou can change this on *Home* at any time.`;
+export async function offer(c: Ctx, send: Send, ev: Record<string, any>, home: string) {
+  const text = `I can answer you here. Turn this on, and I tell you what is going on, have work started on your hosts, and do things at times you set. A model on Cloudflare (\`${c.own?.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said is kept until you clear it.\n\nOr I open a task from each message you send me here, for an agent on one of your hosts.\n\nYou can change this on ${home} at any time.`;
   await post(
     c,
     send,

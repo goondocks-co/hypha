@@ -297,13 +297,14 @@ export class Hub extends DurableObject<Env> {
     }
     if ("event" in input) {
       const ev = input.event.event as Record<string, any>;
+      if (input.event.api_app_id) pipeline.keep(this.c, "app", String(input.event.api_app_id));
       if (ev?.type === "agent_session_stopped") {
         if (this.c.own && own.on(this.c, ev.user)) await this.bot(ev.user).stop(String(ev.thread_ts));
         return;
       }
       if (own.asks(this.c, ev)) {
         await this.ctx.storage.put(`first:${ev.user}`, ev);
-        return slack.offer(this.c, this.send, ev);
+        return slack.offer(this.c, this.send, ev, this.home());
       }
       if (!own.takes(this.c, ev)) return;
       // In an agent's conversation each message begins a thread, and is answered in it.
@@ -339,6 +340,7 @@ export class Hub extends DurableObject<Env> {
     }
   }
 
+  private home = () => pipeline.home(this.c, this.ctx.id.name ?? "");
   /** Someone who wrote to it for the first time said what it should do. Then that is done with what they wrote. */
   private async chosen(person: string, answers: boolean, at?: { channel_id?: string; message_ts?: string }) {
     const ev = await this.ctx.storage.get<Record<string, any>>(`first:${person}`);
@@ -352,8 +354,8 @@ export class Hub extends DurableObject<Env> {
       people.stale(this.c, person);
     }
     const text = own.on(this.c, person)
-      ? "I answer you here now. You can turn this off on *Home*."
-      : "What you write to me here opens a task. You can have me answer instead: turn on *Talk with Hypha* on *Home*.";
+      ? `I answer you here now. You can turn this off on ${this.home()}.`
+      : `What you write to me here opens a task. You can have me answer instead: turn on *Talk with Hypha* on ${this.home()}.`;
     if (at?.channel_id && at.message_ts)
       await this.send("chat.update", { channel: at.channel_id, ts: at.message_ts, text, blocks: [] }).catch(() => null);
   }
