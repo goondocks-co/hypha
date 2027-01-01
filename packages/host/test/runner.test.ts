@@ -645,13 +645,13 @@ describe("a task that starts from other tasks' branches", () => {
       ok: true,
       epoch: 1,
       resume: false,
-      task: { id: a.task_id, ask: "Bring the parts together", traceparent: "", from },
+      task: { id: a.task_id, uid: `0b5e/${a.task_id}`, ask: "Bring the parts together", traceparent: "", from },
     }),
   });
 
   it("begins where the first ended, tells the lead which to merge, and counts only its own commits in the result", async () => {
     const d = harness([
-        `git merge -q --no-edit origin/hypha/t-8 && test -e t-7.txt && ${commitAndSay("Brought together.\\nVERDICT: done")}`,
+        `test "$BAGGAGE" = hypha.task=0b5e%2FT-1 && git merge -q --no-edit origin/hypha/t-8 && test -e t-7.txt && ${commitAndSay("Brought together.\\nVERDICT: done")}`,
       ]),
       { h, of } = hub(claimed(["T-7", "T-8"])),
       w = world(d, h);

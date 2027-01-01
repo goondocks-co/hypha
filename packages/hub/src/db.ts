@@ -331,6 +331,8 @@ const MIGRATIONS: string[] = [
    ALTER TABLE waits ADD COLUMN said TEXT;
    ALTER TABLE waits ADD COLUMN guessed INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE waits ADD COLUMN hook TEXT;`,
+  // A task's name that no other hub has and nobody can guess (tasks.named).
+  `ALTER TABLE tasks ADD COLUMN uid TEXT;`,
 ];
 
 export type Row = Record<string, SqlStorageValue>;

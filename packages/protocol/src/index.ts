@@ -72,6 +72,11 @@ export interface Task {
    */
   handoff?: "open" | "over";
   id: string;
+  /**
+   * The same task, by a name no other hub has and nobody can guess: a UUID of its own, a slash, and `id`. Only who gives
+   * the task (`create_task`) and who takes it (`claim`) are told, so that a tool which sees both can tell they belong together.
+   */
+  uid?: string;
   /** A2A's contextId: the root task of the thread this task belongs to. */
   contextId: string;
   state: TaskState;

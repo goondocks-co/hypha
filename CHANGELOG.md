@@ -7,6 +7,8 @@ release they lead to.
 
 ## Unreleased
 
+- Each task has an id that no other hub uses, known only to the session that gives it and the one that takes it. Tools such as Myco can use it to show which two belong together.
+
 ## v0.38.2 — 2026-12-31
 
 [Full notes](docs/releases/v0.38.2.md)

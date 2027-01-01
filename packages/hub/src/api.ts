@@ -338,7 +338,7 @@ export async function call(
       for (const id of new Set([...from, ...after]))
         if (!(await visible(c, who, id, read))) return no("not_found", `There is no task ${id}.`);
       // Whose host may take whose work is settled as the task is opened (routing.ts).
-      return routing.open(c, {
+      const r = routing.open(c, {
         ask: d.ask,
         createdBy: `agent:${me}`,
         assignee: d.assignee?.toLowerCase() ?? null,
@@ -347,6 +347,7 @@ export async function call(
         ...(from.length ? { from } : {}),
         ...(after.length ? { after } : {}),
       });
+      return r.ok ? { ...r, task: tasks.named(c, r.task) } : r;
     }
     case "get_task":
     case "wait_task": {
@@ -375,7 +376,11 @@ export async function call(
       // A host starts an agent for this, which no hook of a session's briefs.
       const about =
         people.agent(c, me)?.kind === "host" && (await brief(c, who, me, r.task.project ?? "", [r.task], read));
-      return { ...r, task: { ...r.task, last: tasks.last(c, r.task.id) }, ...(about && { briefing: about }) };
+      return {
+        ...r,
+        task: { ...tasks.named(c, r.task), last: tasks.last(c, r.task.id) },
+        ...(about && { briefing: about }),
+      };
     }
     case "renew": {
       const d = a as ToolArgs<"renew">;
