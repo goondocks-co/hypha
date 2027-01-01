@@ -7,6 +7,12 @@ release they lead to.
 
 ## Unreleased
 
+## v0.39.2 — 2027-01-01
+
+[Full notes](docs/releases/v0.39.2.md)
+
+- **Open hub** in Slack signs you in to the hub, also on a phone. There is no second sign-in.
+- The hub's pages have their icon in the browser's tab.
 - Hypha's plugin for Myco tells it who wrote each message that Hypha brings into a session, so what you answered from Slack is shown as yours. It needs Myco 2.0.0-beta.12 or newer. If you added the plugin before, replace its text in Myco with [the new file](integrations/myco.json).
 
 ## v0.39.1 — 2027-01-01

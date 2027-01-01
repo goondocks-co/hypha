@@ -440,7 +440,12 @@ In a thread, Slack tells people of a post only when it
 names them, so the hub names a person when a question is theirs to answer, when work they asked for has ended,
 and when a session answers them in their private thread. It names nobody for anything else.
 
-**Open hub** in Slack and `/hypha hub` open the board. A browser signs in with Slack for twelve hours.
+**Open hub** in Slack and `/hypha hub` open the board and sign the browser in, for twelve hours. Slack's phone apps
+open links in a browser of their own, which is not signed in to Slack, so Slack's own sign-in would ask there every time.
+The button's link carries a secret for its person instead. It works once and for an hour. Hypha writes a new one
+whenever it shows Home or the menu and after each press, and no timer renews it. The secret stands after the `#`, which a
+browser sends to nobody, and the hub keeps only its hash. Opening the link uses it up, fetching it does not. A browser
+that is signed in already stays who it is. With an old or used link, and at any other address of the hub, a person signs in with Slack.
 Each action uses the same permission checks as Slack. Buttons submit forms to the hub's own origin.
 
 - **Board and Finished** draw from the 500 most recently changed open or recently finished tasks.

@@ -119,9 +119,7 @@ export default {
           url.origin,
           form.get("api_app_id") ?? undefined,
         );
-        let text = r.pipeline
-          ? `<${url.origin}/pipeline|Open the hub>. It asks Slack who you are, and shows what you may see and do.`
-          : r.text;
+        let text = r.text;
         if (r.link) {
           const a = await links.approve(r.link, team, user);
           text = a.ok ? `Signed in \`${a.label}\` as you. \`/hypha unlink ${a.label}\` takes it back.` : a.message;

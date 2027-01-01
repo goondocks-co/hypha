@@ -749,6 +749,13 @@ export class Hub extends DurableObject<Env> {
     if (!this.setUp) return null;
     return pipeline.signIn(this.c, person, name);
   }
+  /** By the link of a button in Slack, which only its person sees (pipeline.entryFor). */
+  webEnter(secret: string) {
+    return this.setUp ? pipeline.enter(this.c, secret) : null;
+  }
+  async webSignedIn(secret: string) {
+    return this.setUp && (await pipeline.whoIs(this.c, secret)) !== null;
+  }
   webSignOut(secret: string) {
     if (!this.setUp) return;
     return pipeline.signOut(this.c, secret);
@@ -1147,15 +1154,13 @@ export class Hub extends DurableObject<Env> {
     );
     // Taken off the list, or its person's sign-ins were all taken back: it forgets everything.
     for (const person of had.filter((p) => !own.on(this.c, p))) this.ctx.waitUntil(this.bot(person).clear(false));
+    const hub = result.menu || result.pipeline ? await pipeline.entryFor(this.c, user, workspace) : null;
+    if (result.pipeline && hub) result.text = `<${hub()}|Open the hub>. It shows what you may see and do.`;
     // The command is answered within Slack's three seconds: in words, when the menu has not opened by then.
     if (
       result.menu &&
       delivery &&
-      !(await this.showForm(
-        forms.menu(channel, result.menu, pipeline.hubAddress(this.c), this.home()),
-        { trigger_id: delivery },
-        1_000,
-      ))
+      !(await this.showForm(forms.menu(channel, result.menu, hub, this.home()), { trigger_id: delivery }, 1_000))
     )
       result.text = "";
     return this.finish(result);

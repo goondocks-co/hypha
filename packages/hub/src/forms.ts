@@ -531,19 +531,21 @@ export const byName = (a: string, b: string) => a.localeCompare(b, "en", { numer
 
 // ---------- the menu, and a person's sign-ins ----------
 
-/** What to begin with, on Home and in the menu. `from` is the channel it was asked for in, `hub` the hub's address. */
-export const begin = (from = "", hub = "") => ({
+/** Pressing a button that leads to the hub. Its link is used up then, so Home gets a new one. */
+export const OPEN_HUB = "open-hub";
+/** What to begin with, on Home and in the menu. `from` is the channel it was asked for in, `hub` leads to the hub. */
+export const begin = (from = "", hub: pipeline.Entry | null = null) => ({
   type: "actions",
   elements: [
     button("Start work", "start", from || "home", true),
     button("I’m stepping away…", "away", "home"),
     button(TEAM, "team", "home"),
-    ...(hub ? [{ type: "button", text: plain("Open hub"), action_id: "open", url: `${hub}/pipeline` }] : []),
+    ...(hub ? [{ type: "button", text: plain("Open hub"), action_id: OPEN_HUB, url: hub() }] : []),
   ],
 });
 /** What `/hypha` alone opens. `now` is what the command has to say: trouble showing things, and who is here. `home` leads
  * to Hypha's Home, which Slack's phone app has no tab for. */
-export const menu = (from: string, now: string, hub: string, home: string): View =>
+export const menu = (from: string, now: string, hub: pipeline.Entry | null, home: string): View =>
   modal("Hypha", [
     begin(from, hub),
     { type: "divider" },
