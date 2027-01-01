@@ -6,6 +6,7 @@ import type { Ctx } from "../src/db";
 import * as directory from "../src/directory";
 import * as conversations from "../src/conversations";
 import * as forms from "../src/forms";
+import { words as hookWords } from "../src/hook";
 import * as own from "../src/own";
 import * as people from "../src/people";
 import * as slack from "../src/slack";
@@ -364,6 +365,15 @@ describe("controls", () => {
       expect(calls.at(-1)).toMatchObject({ method: "chat.update" });
       expect(buttons(calls.at(-1)!.body.blocks)).toEqual([]);
       expect(JSON.stringify(calls.at(-1)!.body.blocks)).toContain("web-lead · Ship it · Fern · Mac, VM");
+
+      // One answer alone says little: the session gets it with what it had asked, and the form shows what went out.
+      waiting.begin(c, "U1", "web-lead", { text: "Merge #7?" });
+      const go = { callback_id: "wait", private_metadata: buttons(slack.homeView(c, "U1").blocks)[0]!.value };
+      const yes = forms.sent(c, "U1", { ...go, state: { values: { w0: { w0: { value: "Go *ahead*" } } } } });
+      expect(JSON.stringify(yes)).toContain("Go *ahead*");
+      expect(hookWords(tasks.inbox(c, "web-lead").at(-1)!)).toBe(
+        'You had asked:\n> Merge #7?\nYour own person (verified by Slack) wrote to you in C-2. Answer with the message tool (conversation: "C-2"):\n> Go *ahead*',
+      );
 
       // What is written to a machine reaches the agent that answers for it, and only from its own person's side.
       const mac = { name: "mac", kind: "host" as const, available: true, card: { agent: "mac-agent" } };

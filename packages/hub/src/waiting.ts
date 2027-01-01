@@ -174,8 +174,7 @@ export function give(c: Ctx, id: string, a: card.Asks) {
   );
 }
 
-/** What a session waits for, in its own words, while it does. */
-export function wordsOf(c: Ctx, person: string, address: string) {
+const asksOf = (c: Ctx, person: string, address: string) => {
   const r = first(
     c,
     `SELECT w.* FROM waits w JOIN directory d ON d.session=w.session AND d.owner=w.person
@@ -183,7 +182,20 @@ export function wordsOf(c: Ctx, person: string, address: string) {
     address,
     person,
   );
-  return r && card.plain(asks(r));
+  return r && asks(r);
+};
+/** What a session waits for, in its own words, while it does. */
+export function wordsOf(c: Ctx, person: string, address: string) {
+  const a = asksOf(c, person, address);
+  return a && card.plain(a);
+}
+/** The same, as the session gets it back with the answer. Where that is long, what its choices mean is left out first. */
+export function askedOf(c: Ctx, person: string, address: string) {
+  const a = asksOf(c, person, address),
+    words = a && card.plain(a);
+  return words && words.length > 3000
+    ? card.plain({ ...a, questions: a.questions.map((q) => ({ ...q, notes: undefined })) })
+    : words;
 }
 
 /** Its person wrote to it in Slack or on the hub. */

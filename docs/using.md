@@ -149,6 +149,10 @@ Hypha sends you a direct message.
   together, after the last one.
 - **At the computer?** Type in the session as usual. That clears the request.
 
+Your answer counts as if you had typed it in the session, also as your go-ahead to merge, release, or use an
+account. The session gets it with the question you answered. What other people and agents write approves nothing.
+A prompt of another app, such as your password manager, still needs you at the computer.
+
 Afterwards the message folds to one line with your answer. Open it to see what was asked.
 
 Sometimes a session just stops with a question. When its last words end in one, Hypha shows

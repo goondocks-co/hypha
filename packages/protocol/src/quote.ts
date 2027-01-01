@@ -23,7 +23,9 @@ export function messageWords(i: InboxItem, text = String(i.body.text)): string {
         : b.own
           ? "Your own person (verified by Slack)"
           : `${b.from} (someone else, verified by Slack)`;
-    return `${from} wrote to you in ${b.conversation}. Answer with the message tool (conversation: "${b.conversation}"):\n${quote(text)}`;
+    // An answer typed from afar says little without its question.
+    const asked = b.question ? `You had asked:\n${quote(String(b.question))}\n` : "";
+    return `${asked}${from} wrote to you in ${b.conversation}. Answer with the message tool (conversation: "${b.conversation}"):\n${quote(text)}`;
   }
   return `${b.from} wrote to you in ${i.taskId}. Answer with the message tool (to: "${b.from}", task_id: "${i.taskId}"):\n${quote(text)}`;
 }

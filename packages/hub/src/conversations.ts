@@ -460,14 +460,22 @@ export function reply(
   record(c, null, "message", `person:${person}`, { text, ...from }, id);
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
   for (const p of participants(c, id)) {
-    if (p.info.owner === person) waiting.answered(c, person, p.address, text);
+    const mine = p.info.owner === person,
+      question = mine && waiting.askedOf(c, person, p.address);
+    if (mine) waiting.answered(c, person, p.address, text);
     if (!p.info.ended && keepsMail(p))
       deliver(
         c,
         p.info.name,
         "message",
         null,
-        { from: people.whose(c, p.info.owner, person), own: person === p.info.owner, text, conversation: id },
+        {
+          from: people.whose(c, p.info.owner, person),
+          own: mine,
+          text,
+          ...(question && { question }),
+          conversation: id,
+        },
         { address: p.address, conversation: id },
       );
   }
