@@ -7,6 +7,16 @@ release they lead to.
 
 ## Unreleased
 
+## v0.39.0 — 2027-01-01
+
+[Full notes](docs/releases/v0.39.0.md)
+
+- Hypha is an agent in Slack. On a phone it opens in the conversation with you, with questions to start from. Change the Slack app once to get this.
+- Slack shows when Hypha is at work on an answer, and has a button to stop it.
+- Each message you send Hypha starts a thread, and the answer is in it.
+- The first time you write to Hypha, it asks whether to answer you or to open a task, and then does that with what you wrote.
+- Where Hypha names its Home, the word is a link to it.
+
 ## v0.38.4 — 2027-01-01
 
 [Full notes](docs/releases/v0.38.4.md)
