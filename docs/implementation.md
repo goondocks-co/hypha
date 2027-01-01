@@ -1274,6 +1274,9 @@ through the hook that brought them.
 A turn that ends with a question, in a session that did not say it waits, is seen on the host: the `Stop` hook
 reads the last words of the turn there. Only when they end in a question do they go to `/hook/asks`, for the
 person's own list and messages. What a session says itself always stands before such a guess.
+A turn that stopped at something the harness's own check refused (Claude Code's auto mode, Codex's automatic review)
+is found the same way, by the words the message begins or ends with. No harness is asked to report it. Only the person
+at the computer can allow it: an answer from Slack reaches the session, but such a check may not count it.
 
 `card.ts` draws all of these, and the questions and approvals of tasks, as one Slack container: who asks, the
 words, each question with its buttons. When it is over the same container is folded behind a line with the answer.

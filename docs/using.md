@@ -156,7 +156,8 @@ A prompt of another app, such as your password manager, still needs you at the c
 Afterwards the message folds to one line with your answer. Open it to see what was asked.
 
 Sometimes a session just stops with a question. When its last words end in one, Hypha shows
-those words the same way. To stop that, turn off **Ask me in Slack when a session needs me** under **General** on the host's page.
+those words the same way, also when it stopped because Claude Code's auto mode or Codex's automatic review
+blocked something. You can only allow that at the computer, but you can write what to do instead. To stop all of this, turn off **Ask me in Slack when a session needs me** under **General** on the host's page.
 
 ### Where's my task?
 

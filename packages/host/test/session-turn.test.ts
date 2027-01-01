@@ -176,7 +176,11 @@ it("sends the closing question and clears it once, even without a local server",
   await finish("x".repeat(1200) + "\n\n" + words + "\n\n```\nexample\n```");
   await finish(quiet);
   await finish(quiet);
-  expect(inbox.asked.map((a) => a.words)).toEqual([words, undefined]);
+  // So does a turn that stopped at what the harness itself refused, and not one that got past it.
+  const refused = "Auto mode blocked `gh pr merge 7`, so it is still open.\n\nNothing else changed.";
+  await finish(refused);
+  await finish("Merged.\n\nAuto mode blocked the first try, the second went through.\n\nAll checks are green.");
+  expect(inbox.asked.map((a) => a.words)).toEqual([words, undefined, refused, undefined]);
 });
 
 it("keeps the parent after Claude installs its own baggage, through resume and opting out", async () => {
