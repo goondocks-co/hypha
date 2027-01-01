@@ -358,14 +358,16 @@ export class Hub extends DurableObject<Env> {
     })());
   }
 
-  /** The workspace's own address at Slack, asked for once by each start of this object: links to threads are made of it. */
-  private addressed = false;
+  /** The workspace's own address at Slack, asked for once by each start of this object, and an hour
+   * after Slack gave none: links to threads are made of it, and nothing waits for it twice. */
+  private askAddress = 0;
   private async learnAddress() {
-    if (this.addressed || !this.env.SLACK_BOT_TOKEN) return;
+    if (this.c.now() < this.askAddress || !this.env.SLACK_BOT_TOKEN) return;
+    this.askAddress = this.c.now() + 60 * 60 * 1000;
     const said = await this.read("auth.test", {}).catch(() => null);
     if (!said?.ok || !URL.canParse(said.url)) return;
     pipeline.keep(this.c, "slack", new URL(said.url).origin);
-    this.addressed = true;
+    this.askAddress = Infinity;
   }
 
   private send: slack.Send = (method, body) => this.sendSlack(method, body, true);
