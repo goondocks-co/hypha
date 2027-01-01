@@ -1279,6 +1279,8 @@ sessions that can go no further without them, and permissions a session asks for
 Hypha's own agent read that list, so something new that waits is added there and nowhere else.
 
 A session says that it waits with `call_person`, and asks with up to four questions, each with its choices.
+What a person needs to decide a question is part of it (`why`) and is drawn between the question and its buttons, so
+that nobody has to look for it in the words above.
 Two minutes later its person gets a direct message (`waiting-message.ts`), unless it is over by then. It is over
 when they type in the session, which the prompt hook reports as `typed=1` and nothing of what they typed, when
 they answer or write to it from Slack or the hub, or when it ends.

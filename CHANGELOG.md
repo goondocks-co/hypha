@@ -7,6 +7,13 @@ release they lead to.
 
 ## Unreleased
 
+## v0.40.1 — 2027-01-01
+
+[Full notes](docs/releases/v0.40.1.md)
+
+- When a session waits on you, each question now has its reasons right under it, above its buttons. The question itself is bold.
+- The hub's Board shows more of a task's question, and its title stays whole on a phone.
+
 ## v0.40.0 — 2027-01-01
 
 [Full notes](docs/releases/v0.40.0.md)
