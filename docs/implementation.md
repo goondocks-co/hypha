@@ -345,6 +345,8 @@ slash, and the number. The answers of `create_task` and `claim` carry it, and a 
 `hypha.task` in W3C Baggage. A tool that sees both sessions can then tell that one gave the work the other did. No
 other answer and nothing in Slack has it: whoever knows it could pass for the one who took the task.
 
+`integrations/myco.json` tells Myco how to read these, and what to call each tool of the hub.
+
 A session that another session launched says who launched it, by W3C Baggage (`hypha.agent`) in its
 environment, and is listed as that session's worker. Workers leave the list by themselves a day after they
 were last heard from, unless a task is still offered to them or held by them. `/hypha forget <agent>` takes

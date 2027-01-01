@@ -154,6 +154,10 @@ test. The billing lead uses Myco to find the incident that prompted the test and
 explains why the event ID matters. Back in orders, the lead uses routr to have one
 agent fix the retry while another checks that customers can still request a second copy.
 
+Myco can also show which session gave a task in Hypha and which one did it. Once your Myco has
+a **Plugins** page in its settings, a Myco administrator adds
+[Hypha's plugin for Myco](../integrations/myco.json) there. It is one file, and holds no code.
+
 ## Under the hood
 
 The [implementation reference](implementation.md) covers the MCP tools, how the hub handles a
