@@ -8,11 +8,13 @@
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createRegistry, Harness, ROOT_CONVERSATION_ID, type ToolRegistration } from "@earendil-works/pi-durable";
 import { arr, int, nullable, obj, opt, str } from "@earendil-works/pi-schema";
-import { PiHarness } from "agents/harness/pi";
+import { PiHarness, skills } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import { createAI } from "agents/models/pi-ai";
 import { Scheduler } from "agents/schedules";
 import { DurableObject } from "cloudflare:workers";
+import { PLACES } from "./forms";
+import { guides } from "./guide";
 import * as memory from "./memory";
 import * as upkeep from "./upkeep";
 import {
@@ -63,6 +65,8 @@ How you work:
 - You do not write code or change files. Work on a project goes to a host with start_work, as a brief for a colleague who knows nothing of this talk. Say what your person asked for and add no requirements of your own. Never have a file changed with message.
 - Name a host for work only when your person named one. Without a name the best one that has the project is taken: one that is on, else one that is asleep and is started for it, else one that is away. Say which it is. Hosts and their projects change: go by what the hub or start_work says now, not by what was so earlier in this talk. When it is away, the work is held and begins when that host is back: say so.
 - Questions only a host can answer (what is on it, why something there failed) go to it with message. What it answers comes to you later, by itself: end your turn meanwhile, and say that you asked.
+- What you and Hypha can do, how something is set up or done, where a thing is, why it does not work: the skill hypha says it. Activate it before you answer any such question, and never say from memory that Hypha can or cannot do a thing.
+- When your person wants to open something, or the next step is theirs on a page or in a form of Hypha's, put its button under your answer with show_buttons, and still answer what they asked. "Open my hub" needs only the button and a few words.
 - When your person wants something done again and again or later, add a routine. It wakes you with its words at its time.
 - You never approve, merge, release or stop anything for your person, and you do not answer an agent's question for them. Name the task: the buttons to answer, approve and stop are in its thread, on Hypha's Home and on the hub's pages. Pull requests are merged on GitHub.
 
@@ -150,7 +154,7 @@ export class Bot extends DurableObject<Env> {
   /** What the turn under way answers: the operations of `take`. */
   private answering?: () => Promise<string[]>;
   private harness = new PiHarness({
-    harness: ({ storage, context, onWake }) => {
+    harness: async ({ storage, context, onWake }) => {
       // wait() reports only "model_error". The explanation belongs to this submission, even after a restart.
       this.failureDetail = async (op) => (await storage.submissionByRequest(ROOT_CONVERSATION_ID, op, context))?.detail;
       this.answering = async () =>
@@ -171,6 +175,7 @@ export class Bot extends DurableObject<Env> {
         ],
         tools: this.tools(),
       });
+      registry.install(await skills([guides(await this.who.hub.at())]));
       // From half of what it remembers, old talk is summarized beside the answer. The library's own number for this is
       // made for larger models: here it left so little room above what is kept that every message made a new summary.
       const compaction = {
@@ -217,10 +222,12 @@ export class Bot extends DurableObject<Env> {
   private tables() {
     memory.open(this.sql);
     this.sql.exec(TABLES);
-    // words: what was asked. run: how often it was asked again. stopped: its person stopped it.
+    // words: what was asked. run: how often it was asked again. stopped: its person stopped it. places: the buttons under it.
     if (!this.sql.exec("SELECT 1 FROM pragma_table_info('owed') WHERE name = 'words'").toArray().length)
       this.sql.exec(`ALTER TABLE owed ADD COLUMN words TEXT; ALTER TABLE owed ADD COLUMN run INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE owed ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0`);
+    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('owed') WHERE name = 'places'").toArray().length)
+      this.sql.exec("ALTER TABLE owed ADD COLUMN places TEXT");
   }
   private get who() {
     const [team, person] = this.ctx.id.name!.split(":") as [string, string];
@@ -495,7 +502,7 @@ export class Bot extends DurableObject<Env> {
       if (
         said !== NOTHING &&
         !here &&
-        !(await hub.say(person, op, String(row.channel), row.thread as string | null, said))
+        !(await hub.say(person, op, String(row.channel), row.thread as string | null, said, this.places(op, r.status)))
       )
         return await this.clear(false);
       // The page shows what is kept, and so also that it could not be done.
@@ -524,6 +531,28 @@ export class Bot extends DurableObject<Env> {
     } finally {
       this.delivering.delete(op);
     }
+  }
+
+  /** The places whose buttons stand under this answer. */
+  private places(op: string, status = "done"): string[] {
+    const kept = this.sql.exec("SELECT places FROM owed WHERE op = ?", op).toArray()[0]?.places;
+    return status === "done" && kept ? JSON.parse(String(kept)) : [];
+  }
+  /** Put buttons under the answer under way. Only under one to its person: a button to the hub signs them in for an hour,
+   * so it is for someone who reads it now, and no agent's words bring one. */
+  private async show(places: string[]): Promise<string> {
+    const now = ((await this.answering?.()) ?? []).map((op) => op.replace(/#\d+$/, ""));
+    if (!now.length || !now.every((op) => op.startsWith("said:")))
+      return "No buttons here: they stand only under an answer to your person's own message. Name the page instead.";
+    const known = [...new Set(places)].filter((p) => Object.hasOwn(PLACES, p)).slice(0, 5);
+    if (!known.length) return `There is no such place. These are: ${Object.keys(PLACES).join(", ")}.`;
+    // On the hub's own page a link does it.
+    if (now.every((op) => op.startsWith("said:web-"))) {
+      const at = await this.who.hub.at();
+      return `They read you on the hub, where a link does it. Your person has read nothing yet: write your whole answer now, with ${known.map((p) => `[${PLACES[p]!.label}](${at}/pipeline?view=${PLACES[p]!.view})`).join(" ")}`;
+    }
+    for (const op of now) this.sql.exec("UPDATE owed SET places = ? WHERE op = ?", JSON.stringify(known), op);
+    return `Under your answer now: ${known.map((p) => PLACES[p]!.label).join(", ")}. Your person has read nothing yet: write your whole answer now, without links to these.`;
   }
 
   private tools(): ToolRegistration<any>[] {
@@ -579,6 +608,13 @@ export class Bot extends DurableObject<Env> {
           const r = await this.hub("create_task", { ask: brief, project, assignee: on.host });
           return r.ok ? { task: r.task?.id, state: r.task?.state, ...on, warning: r.warning } : r.message;
         },
+      ),
+      tool(
+        "show_buttons",
+        "Put buttons under the answer you write next, which open a place in Hypha for your person, already signed in. Call it first and write the answer after it: nothing you write beside a call reaches them. Pages of the hub: hub (its start page, the Board), leads, agreements, finished, hosts, routines, memory, bots, settings (of the hub, for those who run it). Forms: start (start work), away (move open sessions to another host), link (sign a host in with its code), signins (see and take back sign-ins), routine-add, note-add, bot-add (connect a bot). One is best, three at most.",
+        obj({ places: arr(str()) }),
+        ({ places }) => this.show(places),
+        true,
       ),
       tool(
         "message",

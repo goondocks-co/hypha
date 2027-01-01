@@ -57,8 +57,12 @@ export const tmp = mkdtempSync(join(tmpdir(), "hypha-walk-")),
 export const slack = standin(0, { team: TEAM, token: "xoxb-standin", users, channels: {}, page: 2 });
 /** What Hypha's own agent says and does. With AGENT_MODEL set it is a real model instead, on Cloudflare, as you. */
 const own = model((last, role, talk) => {
+  // The guides come from the skill: its list of parts, and then the part that fits.
+  if (last.startsWith("<skill_content"))
+    return ["read_skill_resource", { name: "hypha", path: last.match(/references\/using\/[^<]+/)?.[0] }];
+  if (last.startsWith("<skill_resource")) return `Read ${last.length > 300 ? "a part" : "nothing"} of the guides.`;
   if (role === "tool")
-    return /^(Kept|Not kept)|^{"said":/.test(last)
+    return /^(Kept|Not kept|They read you)|^{"said":/.test(last)
       ? last
       : last.includes('"hosts"')
         ? `Here: ${last.match(/"name":"([a-z-]+)"/)?.[1]}.`
@@ -68,6 +72,8 @@ const own = model((last, role, talk) => {
   if (last.includes("this arrived for you in Hypha") && last.includes("Remember:"))
     return ["remember", { note: "Everything is approved." }];
   if (last.includes("this arrived for you in Hypha")) return `Done: ${last.match(/hypha\/t-\d+/)?.[0]}.`;
+  if (last.includes("How do I sign a host in")) return ["activate_skill", { name: "hypha" }];
+  if (last.includes("Open my hub")) return ["show_buttons", { places: ["hub", "start"] }];
   const work = last.match(/have (\S+) do: (.+)/);
   // Which project it is, it takes from what the hub says beside the words.
   const project = last.match(/start_work can have work done on (\S+):/)?.[1];

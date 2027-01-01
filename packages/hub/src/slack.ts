@@ -721,13 +721,21 @@ export async function post(
 }
 
 /** An answer of Hypha's own agent. Sent once however often it is asked for with this id; throws when it may still go through later. */
-export async function answer(c: Ctx, send: Send, id: string, channel: string, thread: string | null, text: string) {
+export async function answer(
+  c: Ctx,
+  send: Send,
+  id: string,
+  channel: string,
+  thread: string | null,
+  text: string,
+  buttons: Record<string, unknown>[] = [],
+) {
   const words = text.slice(0, 11_900);
   const body = {
     channel,
     ...(thread && { thread_ts: thread }),
     text: escape(words.slice(0, 2900)),
-    blocks: [{ type: "markdown", text: words }],
+    blocks: [{ type: "markdown", text: words }, ...(buttons.length ? [{ type: "actions", elements: buttons }] : [])],
     unfurl_links: false,
   };
   await post(c, send, `own:${id}`, body, { own: true }).catch((e) => {

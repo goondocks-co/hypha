@@ -271,11 +271,25 @@ export class Hub extends DurableObject<Env> {
   async where(person: string, words: string): Promise<string> {
     return this.setUp && own.on(this.c, person) ? own.where(this.c, person, words) : "";
   }
-  /** Its answer to `op`. False when its person has turned it off meanwhile. Throws when Slack may take it later. */
-  async say(person: string, op: string, channel: string, thread: string | null, text: string): Promise<boolean> {
-    const on = this.setUp && own.on(this.c, person);
-    if (on) await slack.answer(this.c, this.send, `${person}:${op}`, channel, thread, text);
-    return on;
+  /** Where this hub's own pages are, once it has been reached there. */
+  async at(): Promise<string> {
+    return this.setUp ? pipeline.hubAddress(this.c) : "";
+  }
+  /** Its answer to `op`, with buttons to these places (forms.PLACES). False when its person has turned it off meanwhile. Throws when Slack may take it later. */
+  async say(
+    person: string,
+    op: string,
+    channel: string,
+    thread: string | null,
+    text: string,
+    places: string[] = [],
+  ): Promise<boolean> {
+    if (!this.setUp || !own.on(this.c, person)) return false;
+    const hub = places.some((p) => !forms.PLACES[p]?.form)
+      ? await pipeline.entryFor(this.c, person, this.ctx.id.name ?? "")
+      : null;
+    await slack.answer(this.c, this.send, `${person}:${op}`, channel, thread, text, forms.placed(places, hub));
+    return true;
   }
   /** Tell Slack whether Hypha is at work in a thread of its conversation: Slack shows it, with a button to stop it. False
    * when Slack may take it later. An app that is not set up as an agent yet has no such sign, and that is that. */

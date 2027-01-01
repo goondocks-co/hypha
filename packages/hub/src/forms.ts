@@ -533,6 +533,34 @@ export const byName = (a: string, b: string) => a.localeCompare(b, "en", { numer
 
 /** Pressing a button that leads to the hub. Its link is used up then, so Home gets a new one. */
 export const OPEN_HUB = "open-hub";
+/** What a button under an answer of Hypha's own agent can open: a page of the hub, or the form of that name. On the hub's
+ * own page `view` is where the same is found. */
+export const PLACES: Record<string, { label: string; view: string; form?: true }> = {
+  hub: { label: "Open hub", view: "board" },
+  leads: { label: "Leads", view: "leads" },
+  agreements: { label: "Agreements", view: "agreements" },
+  finished: { label: "Finished work", view: "finished" },
+  hosts: { label: "Hosts", view: "hosts" },
+  routines: { label: "Routines", view: "routines" },
+  memory: { label: "Memory", view: "memory" },
+  bots: { label: "Bots", view: "bots" },
+  settings: { label: "Hub settings", view: "settings" },
+  start: { label: "Start work", view: "board", form: true },
+  away: { label: "I’m stepping away…", view: "leads", form: true },
+  link: { label: "Sign a host in", view: "link", form: true },
+  signins: { label: "Your sign-ins", view: "hosts", form: true },
+  "routine-add": { label: "Add routine", view: "routines", form: true },
+  "note-add": { label: "Add memory", view: "memory", form: true },
+  "bot-add": { label: "Add a bot", view: "bots", form: true },
+};
+/** The buttons to these places. Each has an action id of its own, as Slack wants within one message. */
+export const placed = (places: string[], hub: pipeline.Entry | null): Record<string, unknown>[] =>
+  places.flatMap((name): Record<string, unknown>[] => {
+    const at = PLACES[name];
+    if (!at) return [];
+    if (at.form) return [button(at.label, name, "home")];
+    return hub ? [{ type: "button", text: plain(at.label), action_id: `${OPEN_HUB}-${name}`, url: hub(at.view) }] : [];
+  });
 /** What to begin with, on Home and in the menu. `from` is the channel it was asked for in, `hub` leads to the hub. */
 export const begin = (from = "", hub: pipeline.Entry | null = null) => ({
   type: "actions",
