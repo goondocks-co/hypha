@@ -13,7 +13,7 @@
       "agent_tasks_enabled": false
     },
     "agent_view": {
-      "agent_description": "Ask what your agents and hosts are doing, have work started, and set up routines. Press Turn on in Hypha's Home first.",
+      "agent_description": "Ask what your agents and hosts are doing, have work started, and set up routines.",
       "suggested_prompts": [
         { "title": "What's waiting on me?", "message": "What's waiting on me?" },
         { "title": "Who is working on what?", "message": "Who is working on what?" },

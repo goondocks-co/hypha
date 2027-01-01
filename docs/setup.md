@@ -259,9 +259,10 @@ Use `hypha-host hub set OPERATORS none` to clear the list.
 
 ### Talk with Hypha
 
-1. In Slack, open **Hypha → Home**. Under **Talk with Hypha**, press **Turn on**. Each person chooses
-   for themselves. The model shown there runs on Workers AI at the hub owner's expense.
-2. Under **Messages**, ask "Which hosts of mine are here?" You can ask this before linking one.
+1. In Slack, open **Hypha** among your direct messages and ask "Which hosts of mine are here?" You can
+   ask this before linking one.
+2. Press **Answer me here**. Each person chooses for themselves, and can change it on Home. The model
+   named there runs on Workers AI at the hub owner's expense.
 3. Try "Every weekday at 8:30, check for tasks waiting on me. Only message me if I need
    to answer or approve something."
 4. Ask "What routines do I have?" Check the next run against your Slack time zone.

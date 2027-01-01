@@ -738,7 +738,7 @@ export async function answer(c: Ctx, send: Send, id: string, channel: string, th
 
 /** Ask someone who writes to Hypha for the first time whether it is to answer, or to open a task from what they write. */
 export async function offer(c: Ctx, send: Send, ev: Record<string, any>, home: string) {
-  const text = `I can answer you here. Turn this on, and I tell you what is going on, have work started on your hosts, and do things at times you set. A model on Cloudflare (\`${c.own?.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said is kept until you clear it.\n\nOr I open a task from each message you send me here, for an agent on one of your hosts.\n\nYou can change this on ${home} at any time.`;
+  const text = `*Should I answer you here, or open a task from what you write?*\n\nIf I answer, a model on Cloudflare (\`${c.own?.split("/").pop()}\`) reads what you write and what you may see in Hypha. You can change this on ${home}.`;
   await post(
     c,
     send,
@@ -751,7 +751,7 @@ export async function offer(c: Ctx, send: Send, ev: Record<string, any>, home: s
         { type: "section", text: { type: "mrkdwn", text } },
         {
           type: "actions",
-          elements: [press("Turn on", "first-on", "own", "primary"), press("Open a task", "first-task", "own")],
+          elements: [press("Answer me here", "first-on", "own", "primary"), press("Open a task", "first-task", "own")],
         },
       ],
     },
@@ -1246,7 +1246,7 @@ export function homeView(
       section(
         isOn
           ? "*On.* Write to Hypha under *Messages*, in your own words. It tells you what is going on, has work started on your hosts, and does things at the times you set."
-          : `*Off.* Talk with Hypha needs Cloudflare’s Workers Paid plan. A message to Hypha opens a task. Turn this on, and it is answered: ask what is going on, have work started, or be told something every morning. A model on Cloudflare (\`${c.own.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said, and what became of your tasks, is kept until you clear it.`,
+          : `*Off.* Talk with Hypha needs Cloudflare’s Workers Paid plan. A message to Hypha opens a task. Turn this on, and Hypha answers it: ask what is going on, have work started, or be told something every morning. A model on Cloudflare (\`${c.own.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said, and what became of your tasks, is kept until you clear it.`,
       ),
       {
         type: "actions",
