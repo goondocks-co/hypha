@@ -1,5 +1,8 @@
 # Working on Hypha
 
+Read the [short decision index](docs/decisions/index.md) before you design or change something. Build on what it says.
+Write down a maintainer's decision in the same session when it binds everyone who changes Hypha and would be costly to miss.
+
 [CONTRIBUTING.md](CONTRIBUTING.md) says what a change must hold to. The two rules that are broken most often:
 
 **Tests are few, fast, and about behaviour.** Don't add a test because a review found something: fix it, and look for the
