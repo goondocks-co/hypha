@@ -1487,6 +1487,10 @@ async function setUpLead(
     HYPHA_TASK_ID: taskId,
     HYPHA_TASK_TOKEN: `${s.workspace}.${token.token}`,
     TRACEPARENT: traceparent(task.traceparent),
+    // Which task this session works on, by the name no other hub has for it. An older hub gives none.
+    ...(task.uid && {
+      BAGGAGE: [s.env.BAGGAGE, `hypha.task=${encodeURIComponent(task.uid)}`].filter(Boolean).join(","),
+    }),
   };
 
   // The lead's own tools are at the hub, so a task can always reach that.
