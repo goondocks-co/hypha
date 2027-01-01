@@ -16,8 +16,8 @@
       "agent_description": "Ask what your agents and hosts are doing, have work started, and set up routines.",
       "suggested_prompts": [
         { "title": "What's waiting on me?", "message": "What's waiting on me?" },
-        { "title": "Who is working on what?", "message": "Who is working on what?" },
-        { "title": "Which of my hosts are here?", "message": "Which of my hosts are here?" },
+        { "title": "Open my hub", "message": "Open my hub" },
+        { "title": "What can you do?", "message": "What can you do?" },
         {
           "title": "Check in every morning",
           "message": "Every weekday at 8:30, check for tasks waiting on me. Only message me if I need to answer or approve something."

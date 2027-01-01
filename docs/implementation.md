@@ -1079,6 +1079,12 @@ forms, and task threads independently.
 - **Memory.** Each request includes up to 40 notes and the conversation, with older turns
   summarized. A person can edit notes directly or ask Hypha to remember something. Tool calls
   that write notes require a turn started by the person. An agent's report can't change notes or routines.
+- **What it knows of Hypha.** `guide.ts` gives it an [Agent Skill](https://agentskills.io) through the SDK's
+  `skills()` extension: `skills/hypha/SKILL.md`, an overview, and the guides in `docs/` cut at their headings.
+  Every request carries the skill's description. The model reads the rest when a question calls for it.
+- **Buttons.** With `show_buttons` it puts up to five places (`PLACES` in `forms.ts`) under the answer it writes
+  next. A page of the hub gets a link that signs its person in, and a form opens as it does from Home. Only
+  an answer to the person's own message can have them. On the hub's own page they are links.
 - **Automatic changes.** After five new messages from the person, `upkeep.ts` reviews up to three
   weeks of their messages. Evidence for a new preference must come from two different days.
   Changes must draw on messages newer than the last edit or undo. Dated notes expire. Recent

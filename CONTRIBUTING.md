@@ -52,6 +52,8 @@ one for majors, and one a month for the GitHub Actions the checks use.
 
 Edit the Markdown in `docs/`. The [setup](docs/setup.md), [Slack and the hub](docs/using.md),
 [safety](docs/safety.md), and [design](docs/design.md) guides also appear on hypha.build.
+Hypha's own agent answers from these four guides too, so what is missing there it does not know. When Hypha
+gains something new, add it to the overview in `packages/hub/skills/hypha/SKILL.md` as well.
 Keep protocol details in the [implementation reference](docs/implementation.md) on GitHub.
 The site publishes the Markdown from `main` as soon as your guide changes merge.
 Describe the workflow a reader can use. Include a version only when it changes what

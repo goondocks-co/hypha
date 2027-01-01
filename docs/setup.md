@@ -64,7 +64,7 @@ the installer without a host, a fork, or a Workers Builds connection.
 
 The tag below pins the installer. A new hub still gets the latest stable signed release.
 
-    git clone --depth 1 --branch v0.39.2 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.40.0 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -83,7 +83,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.39.2" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.40.0" }
 
 Run the following commands from `deploy/hub`.
 
@@ -207,6 +207,7 @@ You can also run `hypha-host hub manifest` with CLI 0.39.0 or later.
 2. When Slack says **Changes saved**, open **Install App** in the left menu.
    Choose **Reinstall to &lt;workspace&gt;**. For the 0.39.0 upgrade, check that
    `assistant:write` is the only new permission, then choose **Allow**.
+   Coming from 0.39.0 or later, there is no new permission.
 3. Reload Slack on your computer or quit and reopen it on your phone. Open **Hypha**
    in your direct messages. On a phone, you'll see the conversation with suggested questions.
 

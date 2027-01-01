@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+## v0.40.0 — 2027-01-01
+
+[Full notes](docs/releases/v0.40.0.md)
+
+- Ask Hypha about Hypha: what it can do, how to set something up, where a thing is, why it does not work. It reads its own guides before it answers.
+- Ask for a page or a form, like "Open my hub", and its button stands under the answer.
+- The suggested questions now include **Open my hub** and **What can you do?** For this, [update the Slack app once](docs/setup.md#slack-agent).
+
 ## v0.39.2 — 2027-01-01
 
 [Full notes](docs/releases/v0.39.2.md)

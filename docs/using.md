@@ -35,6 +35,10 @@ conversation. Hypha answers where you wrote. Routine reports still go to Slack.
   Hypha brings you the answer.
 - **"Fix the rounding error at checkout in acme/shop."** Look for **Opened by Hypha**
   on the task card. Hypha lets you know when the work is done.
+- **"What can you do?"** or **"How do I connect a Grok bot?"** Hypha reads these guides
+  before it answers.
+- **"Open my hub."** The button stands under the answer and signs you in. Ask for other pages
+  and forms the same way, like "Add a routine" or "I want to sign in a host".
 
 Slack shows when Hypha is working on an answer. **Stop** ends the reply in that thread.
 To stop a task it already opened, [use the task card](#follow-it).

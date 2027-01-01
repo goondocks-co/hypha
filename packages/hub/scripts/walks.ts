@@ -515,6 +515,13 @@ await check(
     await under(long, /^I stopped/);
     await under(next, /^Here: (desk|laptop)/);
     await until("the end of both", () => signs(long).endsWith("active") && signs(next).endsWith("active"));
+    // What it knows of Hypha are the guides, and it puts the buttons to a page and to a form under its answer.
+    await say("How do I sign a host in?", /^The guide says: Only enter a code you see on your own host\./);
+    const asked = slack.calls.length;
+    await say("Open my hub", /^Asked/);
+    const [hub, start] = slack.calls.slice(asked).flatMap((x) => buttons(x.params.blocks ?? []));
+    expect(/\/pipeline\/open\?to=board#\w+\.hyl_/.test(hub?.url), `no way into the hub: ${JSON.stringify(hub)}`);
+    await opens("the form to start work", () => click(A, start!, "message"));
     const from = slack.calls.length;
     await say("In App, have anyone do: Play greet", /^Asked/);
     const branch = await until("the result", () => heard(from).find((x) => /^Done: hypha/.test(x)), 60_000);
@@ -644,6 +651,10 @@ await check(
       return /<p>Kept as N-/.test(html) && html;
     });
     expect(answered.split("Use &#60;b&#62; sparingly.").length === 2, "what was typed is not there once");
+    await page.press({ do: "talk-say", id: crypto.randomUUID(), words: "Open my hub" });
+    await until("a link in place of a button", async () =>
+      /<a href="[^"]+\/pipeline\?view=board"/.test(await page.see("talk")),
+    );
     expect(!heard(quiet).length, "an answer for the page went to Slack");
     expect((await page.see("talk&q=sparingly")).includes("Found for"), "the search does not find it");
     const [, kept = ""] = (await page.see("memory")).match(/Use &#60;b&#62;[^]*?value="(N-\w+)"/) ?? [];
