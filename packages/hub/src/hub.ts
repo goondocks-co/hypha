@@ -301,6 +301,10 @@ export class Hub extends DurableObject<Env> {
         if (this.c.own && own.on(this.c, ev.user)) await this.bot(ev.user).stop(String(ev.thread_ts));
         return;
       }
+      if (own.asks(this.c, ev)) {
+        await this.ctx.storage.put(`first:${ev.user}`, ev);
+        return slack.offer(this.c, this.send, ev);
+      }
       if (!own.takes(this.c, ev)) return;
       // In an agent's conversation each message begins a thread, and is answered in it.
       const begun = String(ev.thread_ts ?? ev.ts),
@@ -315,6 +319,8 @@ export class Hub extends DurableObject<Env> {
     }
     const action = input.action.actions?.[0]?.action_id,
       user = input.action.user?.id;
+    if (user && this.c.own && (action === "first-on" || action === "first-task"))
+      return this.chosen(user, action === "first-on", input.action.container);
     if (user && action?.startsWith("routine-") && this.c.own && own.on(this.c, user)) {
       const id = input.action.actions?.[0]?.value;
       const verb = action.slice("routine-".length);
@@ -331,6 +337,25 @@ export class Hub extends DurableObject<Env> {
       if (action === "own-clear") own.clear(this.c, user);
       await this.bot(user).clear(action === "own-clear");
     }
+  }
+
+  /** Someone who wrote to it for the first time said what it should do. Then that is done with what they wrote. */
+  private async chosen(person: string, answers: boolean, at?: { channel_id?: string; message_ts?: string }) {
+    const ev = await this.ctx.storage.get<Record<string, any>>(`first:${person}`);
+    if (ev) {
+      own.turn(this.c, person, "on");
+      if (!answers) own.turn(this.c, person, "off"); // on first, so that it is known that they chose
+      const event = { event_id: `first:${ev.channel}:${ev.ts}`, event: ev };
+      if (answers) await this.toOwn({ event }, event.event_id);
+      else slack.onEvent(this.c, event);
+      await this.ctx.storage.delete(`first:${person}`);
+      people.stale(this.c, person);
+    }
+    const text = own.on(this.c, person)
+      ? "I answer you here now. You can turn this off on *Home*."
+      : "What you write to me here opens a task. You can have me answer instead: turn on *Talk with Hypha* on *Home*.";
+    if (at?.channel_id && at.message_ts)
+      await this.send("chat.update", { channel: at.channel_id, ts: at.message_ts, text, blocks: [] }).catch(() => null);
   }
 
   private showing: Promise<void> | null = null;

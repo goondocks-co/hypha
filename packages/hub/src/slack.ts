@@ -736,6 +736,29 @@ export async function answer(c: Ctx, send: Send, id: string, channel: string, th
   });
 }
 
+/** Ask someone who writes to Hypha for the first time whether it is to answer, or to open a task from what they write. */
+export async function offer(c: Ctx, send: Send, ev: Record<string, any>) {
+  const text = `I can answer you here. Turn this on, and I tell you what is going on, have work started on your hosts, and do things at times you set. A model on Cloudflare (\`${c.own?.split("/").pop()}\`) then reads what you write and what you may see in Hypha. What was said is kept until you clear it.\n\nOr I open a task from each message you send me here, for an agent on one of your hosts.\n\nYou can change this on *Home* at any time.`;
+  await post(
+    c,
+    send,
+    `offer:${ev.channel}:${ev.ts}`,
+    {
+      channel: ev.channel,
+      thread_ts: ev.thread_ts ?? ev.ts,
+      text: "Should I answer you here, or open a task?",
+      blocks: [
+        { type: "section", text: { type: "mrkdwn", text } },
+        {
+          type: "actions",
+          elements: [press("Turn on", "first-on", "own", "primary"), press("Open a task", "first-task", "own")],
+        },
+      ],
+    },
+    { offer: true },
+  );
+}
+
 /** Tell a person that Claude Code's sign-in on their cloud machine ends, or has. */
 export async function signInEnds(
   c: Ctx,
@@ -1490,7 +1513,7 @@ export function onEvent(
   people.sawPerson(c, ev.user);
   if ((ev.channel_type === "im" || ev.type === "app_home_opened") && typeof ev.channel === "string")
     rememberDM(c, ev.user, ev.channel);
-  if (own.takes(c, ev)) return; // Hypha's own agent has it (hub.ts)
+  if (own.takes(c, ev) || own.asks(c, ev)) return; // Hypha's own agent has it (hub.ts)
 
   if (ev.type === "app_home_opened") {
     // Opening the tab is what asks for it: from now on this person's Home is kept up to date.

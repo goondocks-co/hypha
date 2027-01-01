@@ -477,9 +477,17 @@ await check(
       await event({ type: "message", channel_type: "im", user: A, channel: dm, ts: stamp(), text });
       return until(`${want} after "${text}"`, () => heard(from).find((x) => want.test(x)), 15_000);
     };
-    await press("own-on");
-    await until("it to be on", () => buttons(homeOf(A)).some((x) => x.action_id === "own-off"));
-    await say("What is going on?", /^Here: (desk|laptop)/);
+    // Written to for the first time, it asks whether it is to answer, and then answers what was asked.
+    await event({ type: "message", channel_type: "im", user: A, channel: dm, ts: stamp(), text: "What is going on?" });
+    const offer = await until("the question whether to turn it on", () =>
+      slack.calls.find((x) => buttons(x.params.blocks ?? []).some((b) => b.action_id === "first-on")),
+    );
+    await click(
+      A,
+      buttons(offer.params.blocks).find((b) => b.action_id === "first-on")!,
+      "message",
+    );
+    await until("the answer", () => heard(0).find((x) => /^Here: (desk|laptop)/.test(x)), 15_000);
     // Slack is told that it is at work on those words, gets the answer under them, and is told that it is done.
     const sessions = () => slack.calls.filter((x) => x.method === "agents.sessions.setStatus").map((x) => x.params);
     await until("the end of its work", () => sessions().at(-1)?.status === "active");

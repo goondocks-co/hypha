@@ -68,8 +68,8 @@ export function turn(c: Ctx, person: string, to: "on" | "off"): void {
   if (r.ok) c.sql.exec("UPDATE agents SET wake_url = ?, wake_status = NULL, wake_due = NULL WHERE name = ?", OWN, name);
 }
 
-/** Is this for it? What a person writes to Hypha itself is, unless it answers in the thread of a task or a conversation. */
-export const takes = (c: Ctx, ev: Record<string, any> | undefined): boolean =>
+/** Did a person write this to Hypha itself, and not in the thread of a task or a conversation? */
+const toHypha = (c: Ctx, ev: Record<string, any> | undefined): boolean =>
   !!c.own &&
   ev?.type === "message" &&
   ev.channel_type === "im" &&
@@ -80,8 +80,12 @@ export const takes = (c: Ctx, ev: Record<string, any> | undefined): boolean =>
   !(
     ev.thread_ts &&
     first(c, "SELECT 1 FROM slack_threads WHERE channel = ? AND thread_ts = ?", ev.channel, ev.thread_ts)
-  ) &&
-  on(c, ev.user);
+  );
+/** Is this for it? */
+export const takes = (c: Ctx, ev: Record<string, any> | undefined): boolean => toHypha(c, ev) && on(c, ev!.user);
+/** Is this from someone who has never turned it on or off? They are asked which it should be. */
+export const asks = (c: Ctx, ev: Record<string, any> | undefined): boolean =>
+  toHypha(c, ev) && !first(c, "SELECT 1 FROM agents WHERE name = ?", nameFor(ev!.user));
 
 /** How many finished tasks it is shown. It can look any other up by its number. */
 const FINISHED = 15;
