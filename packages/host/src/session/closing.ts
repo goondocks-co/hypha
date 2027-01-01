@@ -11,61 +11,68 @@ type Part = { text: string; code?: boolean };
 /** Code is there for what a person is asked to run or paste. A longer block would push out the words it belongs to. */
 const CODE_MOST = 400;
 
+/** The message in parts, with code in the one form of fence the hub draws, whatever the agent wrote. */
 function parts(message: string): Part[] {
   const all: Part[] = [];
   let lines: string[] = [],
-    fence = "";
-  const end = (code?: boolean) => {
-    const text = lines.join("\n");
-    if (text.trim() && !(code && text.length > CODE_MOST)) all.push(code ? { text, code } : { text: text.trimEnd() });
+    fence = "",
+    language = "",
+    indent = 0;
+  const end = () => {
+    const text = lines.join("\n").trimEnd();
+    if (text.trim() && !fence) all.push({ text });
+    else if (text.trim() && text.length <= CODE_MOST && !text.includes("```"))
+      all.push({ text: `\`\`\`${language}\n${text}\n\`\`\``, code: true });
     lines = [];
   };
   for (const line of message.split(/\r?\n/)) {
+    const mark = line.trim();
     if (fence) {
-      lines.push(line);
-      const mark = line.trim();
       if (mark.startsWith(fence) && [...mark].every((c) => c === fence[0])) {
-        end(true);
+        end();
         fence = "";
-      }
+      } else lines.push(line.slice(Math.min(indent, line.search(/\S|$/))));
       continue;
     }
-    const opens = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (opens || !line.trim() || /^(?:    |\t)/.test(line)) end();
-    if (opens) {
-      fence = opens;
-      lines = [line];
-    } else if (line.trim() && !/^(?:    |\t)/.test(line)) lines.push(line);
+    const opens = /^(\s*)(`{3,}|~{3,})\s*([\w+#-]*)/.exec(line),
+      prose = !opens && mark && !/^(?:    |\t)/.test(line);
+    if (prose) lines.push(line);
+    else end();
+    if (opens) [indent, fence, language] = [opens[1]!.length, opens[2]!, opens[3]!];
   }
-  end(!!fence);
+  end();
   return all;
 }
 
 const join = (some: Part[]) => some.map((p) => p.text).join("\n\n");
+const fits = (some: Part[]) => join(some).length <= ASKS_MOST;
+const asks = ({ text }: Part) =>
+  /\?(?=\s|["'’”»)}\]*_~]|$)/.test(text.replace(/(`+)[\s\S]*?\1|(?:\w+:\/\/|www\.)[^\s<>)]*/gi, " "));
+const isList = ({ text }: Part) => text.split("\n").every((line) => /^\s*(?:[-*•]|\d+[.)])\s|^\s{2,}\S/.test(line));
 
 /** What the turn ended on that waits for a person: a question in the last paragraph of prose, or a refusal the message
- * begins or ends with. One told in the middle was got past. Only prose is looked at. What is sent keeps the code between
- * and after it, the paragraphs leading up to a question whole, and those following a refusal. */
+ * begins or ends with. One told in the middle was got past. Only prose is looked at. What is sent keeps short code where
+ * it stood, the paragraphs leading up to a question whole, and those following a refusal. */
 export function closing(message: string): string | undefined {
   const all = parts(message),
     prose = all.filter((p) => !p.code);
   if (!prose.length) return;
   let from = prose.length - 1;
-  // The answers to choose from often stand right below the question, in a list of their own.
-  if (from && prose[from]!.text.split("\n").every((line) => /^\s*(?:[-*•]|\d+[.)])\s|^\s{2,}\S/.test(line))) from--;
-  const last = join(prose.slice(from)).replace(/(`+)[\s\S]*?\1|(?:\w+:\/\/|www\.)[^\s<>)]*/gi, " ");
-  if (/\?(?=\s|["'’”»)}\]*_~]|$)/.test(last)) {
-    const fits = (some: Part[]) => join(some).length <= ASKS_MOST;
-    // Where the code after the question leaves no room for it, the question goes alone.
-    const room = fits(all.slice(all.indexOf(prose[from]!))) ? all : prose;
-    let at = room.indexOf(prose[from]!);
-    if (fits(room.slice(at))) {
-      while (at && fits(room.slice(at - 1))) at--;
-      return join(room.slice(at));
+  // The answers to choose from often stand below the question, in lists of their own.
+  while (from && !asks(prose[from]!) && isList(prose[from]!)) from--;
+  const question = prose[from]!;
+  if (asks(question)) {
+    // Where the code leaves no room for the words, the words go alone.
+    const some = fits(all.slice(all.indexOf(question))) ? all : prose;
+    let at = some.indexOf(question);
+    if (fits(some.slice(at))) {
+      while (at && fits(some.slice(at - 1))) at--;
+      return join(some.slice(at));
     }
   }
   if (!REFUSED.test(prose[0]!.text) && !REFUSED.test(prose.at(-1)!.text)) return;
-  while (all.length > 1 && join(all).length > ASKS_MOST) all.pop();
-  const told = join(all);
-  return told.length > ASKS_MOST ? told.slice(0, ASKS_MOST - 1) + "…" : told;
+  const told = fits(all) ? all : prose;
+  while (told.length > 1 && !fits(told)) told.pop();
+  const text = join(told);
+  return text.length > ASKS_MOST ? text.slice(0, ASKS_MOST - 1) + "…" : text;
 }

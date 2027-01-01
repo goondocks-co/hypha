@@ -172,8 +172,10 @@ it("sends the closing question and clears it once, even without a local server",
   const quiet = "Earlier?\n\nSee https://example.org/path? and `why? here`.";
   await finish(quiet);
   expect(inbox.asked).toHaveLength(0);
-  const words = "The check passed. Paste this:\n\n```sh\nmake ship\n```\n\n**Ship it?** Or wait.\n\n- Ship\n- Wait";
-  await finish("x".repeat(1200) + "\n\n" + words + "\n\n```\n" + "a long log?\n".repeat(50) + "```");
+  const words = "The check passed. Paste this:\n\n```sh\nmake ship\n```\n\n**Ship it?** Or wait.\n\n- Ship\n\n- Wait";
+  await finish(
+    "x".repeat(1200) + "\n\n" + words.replace(/^```/gm, "  ~~~") + "\n\n```\n" + "a long log?\n".repeat(50) + "```",
+  );
   await finish(quiet);
   await finish(quiet);
   // So does a turn that stopped at what the harness itself refused, and not one that got past it.
