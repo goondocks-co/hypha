@@ -58,7 +58,7 @@ import { behind, releaseOf } from "../hub";
 import { clearOld } from "../update";
 import { BUILT, VERSION } from "../version";
 import { exists, program, sessionProcess, session as alive } from "./alive";
-import { closing, refusal } from "./closing";
+import { closing } from "./closing";
 import * as place from "./place";
 import { home, load } from "../config";
 
@@ -1363,8 +1363,7 @@ async function asks(d: SessionDriver, input: Input, io: Io) {
     (input.headless === "unknown" && entry.headless !== false)
   )
     return;
-  const blocked = place.blocked(k, input.prompt),
-    words = (blocked && refusal(blocked, input.last ?? "")) || closing(input.last ?? "");
+  const words = closing(input.last ?? "");
   const sent = place.turn(k, "asks", place.sha(entry.as + entry.agent));
   if ((!words && !sent.mine()) || load().askInSlack !== true) return;
   if (words) sent.take();
@@ -1424,11 +1423,6 @@ export async function session(argv: string[], io: Io): Promise<number> {
       return 0;
     }
     if (!input.session || input.helper) return 0;
-    if (what === "blocked") {
-      const { k, holds } = listed(d, input, io);
-      if (holds && input.blocked) place.blocked(k, input.prompt, input.blocked);
-      return 0;
-    }
     if (what === "declare") await declare(d, input, io);
     else if (what === "context") await context(d, input, io);
     else if (what === "news") {

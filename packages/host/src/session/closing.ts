@@ -1,18 +1,14 @@
 import { ASKS_MOST } from "@hypha/protocol";
 
-/** What a person is told of a call that the harness's own check refused, when the turn ended on it. An agent that found
- * another way says nothing of it at the end, and then neither do we. */
-export function refusal(blocked: { call: string; why: string }, last: string): string | undefined {
-  if (!/\bauto mode\b|\bblock(?:ed|s)?\b|\bden(?:ied|ies|y)\b|\brefus|\bpermission|\bapprov/i.test(last)) return;
-  const cut = (text: string, most: number) => (text.length > most ? text.slice(0, most - 1) + "…" : text);
-  // Inside the fence nothing may end it early.
-  const call = cut(blocked.call.replace(/`{3,}/g, "``"), 500),
-    why = cut(blocked.why.replace(/\s+/g, " ").trim(), 300);
-  return `Auto mode blocked this, and only you can allow it, at the computer:\n\n\`\`\`\n${call}\n\`\`\`\n\n${why && `Its reason: ${why}\n\n`}Allow it in the session (\`/permissions\`, Recently blocked), or write here what to do instead.`;
-}
+/** Said of a harness's own check that refused something, which only a person can allow. It goes by what agents call it,
+ * and by nothing a harness would have to report: where the words change, the session is only as silent as before. */
+const CHECK = "(?:auto mode|auto(?:matic)?[- ]review(?:er)?)",
+  NO = "(?:block|den(?:y|ied)|refus|reject)",
+  REFUSED = new RegExp(`\\b${CHECK}\\b[^.!?]{0,80}\\b${NO}|\\b${NO}\\w*\\b[^.!?]{0,40}\\b${CHECK}\\b`, "i");
 
-/** A question in the last paragraph of prose. Keep the paragraphs leading
- * up to it whole, leaving fenced code out of both the test and the message. */
+/** What the turn ended on that waits for a person: a question in the last paragraph of prose, or a refusal the message
+ * begins or ends with. One told in the middle was got past. Keep the paragraphs leading up to a question whole, and those
+ * following a refusal, leaving fenced code out of both the test and the message. */
 export function closing(message: string): string | undefined {
   const prose: string[] = [];
   let fence = "";
@@ -29,6 +25,11 @@ export function closing(message: string): string | undefined {
     .join("\n")
     .trim()
     .split(/\n(?:[ \t]*\n)+/);
+  if (REFUSED.test(paragraphs[0]!) || REFUSED.test(paragraphs.at(-1)!)) {
+    while (paragraphs.length > 1 && paragraphs.join("\n\n").length > ASKS_MOST) paragraphs.pop();
+    const all = paragraphs.join("\n\n");
+    return all.length > ASKS_MOST ? all.slice(0, ASKS_MOST - 1) + "…" : all;
+  }
   let words = paragraphs.pop()!;
   // The answers to choose from often stand below the question, in a list of their own.
   while (paragraphs.length && words.split("\n").every((line) => /^\s*(?:[-*•]|\d+[.)])\s|^\s{2,}\S/.test(line)))

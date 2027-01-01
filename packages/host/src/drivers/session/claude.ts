@@ -57,7 +57,6 @@ export const claude: SessionDriver = {
       cwd: typeof j.cwd === "string" && j.cwd ? j.cwd : process.cwd(),
       stop: j.hook_event_name === "Stop",
       ...(typeof j.last_assistant_message === "string" && { last: j.last_assistant_message }),
-      ...(typeof j.prompt_id === "string" && { prompt: j.prompt_id }),
       compacted: j.source === "compact",
       typed: typeof j.prompt === "string" && !/^\s*(<task-notification>|\[SYSTEM NOTIFICATION)/.test(j.prompt),
       headless: this.current(env).headless === true,
@@ -103,13 +102,6 @@ export const claude: SessionDriver = {
           out(JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }) + "\n");
           return true;
         },
-      };
-    }
-    if (j.hook_event_name === "PermissionDenied" && typeof j.tool_name === "string") {
-      const does = j.tool_input as { command?: unknown } | undefined;
-      input.blocked = {
-        call: typeof does?.command === "string" ? does.command : `${j.tool_name} ${JSON.stringify(does ?? {})}`,
-        why: typeof j.reason === "string" ? j.reason : "",
       };
     }
     const skill = (j.tool_input as { skill?: unknown } | undefined)?.skill;
@@ -183,7 +175,6 @@ export const claude: SessionDriver = {
         SessionStart: [{ hooks: [run("declare", { timeout: 15 }), wait] }],
         UserPromptSubmit: [{ hooks: [run("context", { timeout: 15 })] }],
         PermissionRequest: [{ hooks: [run("permission", { timeout: days })] }],
-        PermissionDenied: [{ hooks: [run("blocked", { timeout: 10 })] }],
         // A wake ends the background hook. Until then the shell alone checks for its mark.
         PreToolUse: [{ hooks: [run("rearm", { timeout: days, async: true, asyncRewake: true })] }],
         PostToolUse: [
