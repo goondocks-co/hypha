@@ -15,6 +15,7 @@ release they lead to.
 - **Write to Hypha** on Home opens your conversation with it. Slack opens the app at Home, where the way to **Messages** is easy to miss on a phone.
 - When a session ends with a question, what it shows in Slack keeps short code blocks, such as a command to paste.
 - A question followed by a longer list is noticed too.
+- Grok Build, which also runs the plugins of Claude Code, no longer hangs at the end of a turn because of Hypha's.
 
 ## v0.38.3 — 2026-12-31
 

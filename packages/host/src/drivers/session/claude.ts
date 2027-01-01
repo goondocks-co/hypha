@@ -133,7 +133,9 @@ export const claude: SessionDriver = {
     );
   },
 
-  wakes: () => true,
+  // Grok Build runs the hooks of Claude Code's plugins too, but none in the background: a turn there would wait for
+  // the waiter, and never end.
+  wakes: (env) => !env.GROK_HOOK_EVENT,
 
   // The words go on stderr, and the hook line ends with 2 when the program says it woke the session: that is
   // what wakes Claude Code, and shows it what the hook wrote.
