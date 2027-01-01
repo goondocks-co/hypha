@@ -7,6 +7,8 @@ release they lead to.
 
 ## Unreleased
 
+- When a session ends with a question, what it shows in Slack keeps short code blocks, such as a command to paste.
+
 ## v0.38.3 — 2026-12-31
 
 [Full notes](docs/releases/v0.38.3.md)
