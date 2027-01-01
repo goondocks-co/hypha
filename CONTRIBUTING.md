@@ -32,6 +32,11 @@ leaves it alone. `scripts/build-host.sh <version> <outfile>` compiles the one fi
     request.
 - **Standards before inventions.** Agents reach the hub by MCP over HTTP with OAuth, people by Slack, and
   work travels as git branches. A new mechanism needs a reason the existing ones cannot carry.
+  - **On a platform, build what the platform recommends.** Slack, Cloudflare and each harness document a way to do most
+    things. Read it before you design, and link it in the pull request.
+  - **A fix that works around something is a sign of a wrong setup.** Look for the standard one and change to it.
+  - **A deviation is agreed first.** Put the standard, the reason it does not fit and what you would do instead to the
+    maintainer before you build it. Say so in the pull request too.
 - **Small.** Say in the pull request what the change is for and how you checked it. One subject per pull
   request.
 
