@@ -52,11 +52,12 @@ describe("who may do what", () => {
         bob = await as("U2");
       await ann("declare", { agent: "ann-s", kind: "session", available: true });
       const given = await ann("create_task", { agent: "ann-s", ask: "One Ann holds", assignee: "ann-s" });
-      await ann("create_task", { agent: "ann-s", ask: "One offered to Ann", assignee: "ann-s" });
+      const next = await ann("create_task", { agent: "ann-s", ask: "One offered to Ann", assignee: "ann-s" });
       const { epoch, task } = await ann("claim", { agent: "ann-s", task_id: "T-1" });
       // The name no other hub has for it is told to who gives it and who takes it, and to no one who only reads it.
       expect(task.uid).toMatch(/^[0-9a-f-]{36}\/T-1$/);
       expect(given.task.uid).toBe(task.uid);
+      expect(next.task.uid.split("/")[0]).not.toBe(task.uid.split("/")[0]); // one says nothing of another
       expect(JSON.stringify(await ann("get_task", { task_id: "T-1" }))).not.toContain(task.uid);
 
       // Bob guesses the ids, and even the epoch. Every answer is the one for a task that is not there.

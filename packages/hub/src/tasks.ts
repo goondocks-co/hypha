@@ -481,10 +481,13 @@ export function last(c: Ctx, taskId: string): NonNullable<Task["last"]> | null {
  * an interruption, as the lapse it stands in for would have: a task that ends its host each time it is taken
  * up is not taken up forever. Without `again`, a claim on a task the caller holds is refused as it always was.
  */
-/** With the name no other hub has for it (Task.uid). For who gives the task and who takes it, and nobody else. */
+/**
+ * With the name no other hub has for it (Task.uid), for who gives the task and who takes it. Each has an id of its own:
+ * who knows the name of one task cannot tell that of another.
+ */
 export function named(c: Ctx, t: Task): Task {
-  c.sql.exec("INSERT OR IGNORE INTO meta (k, v) VALUES ('hub_id', ?)", crypto.randomUUID());
-  return { ...t, uid: `${first(c, "SELECT v FROM meta WHERE k = 'hub_id'")!.v}/${t.id}` };
+  c.sql.exec("UPDATE tasks SET uid = ? WHERE id = ? AND uid IS NULL", `${crypto.randomUUID()}/${t.id}`, t.id);
+  return { ...t, uid: String(first(c, "SELECT uid FROM tasks WHERE id = ?", t.id)!.uid) };
 }
 
 export function claim(
