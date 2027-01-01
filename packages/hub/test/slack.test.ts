@@ -369,10 +369,10 @@ describe("controls", () => {
       // One answer alone says little: the session gets it with what it had asked, and the form shows what went out.
       waiting.begin(c, "U1", "web-lead", { text: "Merge #7?" });
       const go = { callback_id: "wait", private_metadata: buttons(slack.homeView(c, "U1").blocks)[0]!.value };
-      const yes = forms.sent(c, "U1", { ...go, state: { values: { w0: { w0: { value: "Go ahead" } } } } });
-      expect(JSON.stringify(yes)).toContain("Go ahead");
+      const yes = forms.sent(c, "U1", { ...go, state: { values: { w0: { w0: { value: "Go *ahead*" } } } } });
+      expect(JSON.stringify(yes)).toContain("Go *ahead*");
       expect(hookWords(tasks.inbox(c, "web-lead").at(-1)!)).toBe(
-        'You had asked:\n> Merge #7?\nYour own person (verified by Slack) wrote to you in C-2. Answer with the message tool (conversation: "C-2"):\n> Go ahead',
+        'You had asked:\n> Merge #7?\nYour own person (verified by Slack) wrote to you in C-2. Answer with the message tool (conversation: "C-2"):\n> Go *ahead*',
       );
 
       // What is written to a machine reaches the agent that answers for it, and only from its own person's side.

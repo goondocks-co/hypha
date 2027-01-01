@@ -78,6 +78,8 @@ export function render(
   const page = OPEN[name];
   if (!view || !page) return NONE;
   const blocks = (view.blocks as Block[]).map((b) => {
+    if (b.type === "section" && b.text.type === "plain_text")
+      return `<p>${esc(b.text.text).replaceAll("\n", "<br>")}</p>`;
     if (b.type === "section") {
       const words = `<p>${marks(c, person, b.text.text)}</p>`,
         drop = b.accessory?.action_id === "signin-drop" && b.accessory;

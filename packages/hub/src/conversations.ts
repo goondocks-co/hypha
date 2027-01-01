@@ -423,9 +423,8 @@ function introduction(c: Ctx, id: string, agents: people.Agent[]) {
   );
 }
 
-/** A person writes to one session of theirs from a form. The two keep one thread, in the person's own messages.
- * `whole`: the words say themselves what they answer. */
-export function write(c: Ctx, person: string, to: people.Agent, text: string, whole = false): string {
+/** A person writes to one session of theirs from a form. The two keep one thread, in the person's own messages. */
+export function write(c: Ctx, person: string, to: people.Agent, text: string): string {
   const address = directory.address(c, to.name)!;
   const kept = rows(
     c,
@@ -441,17 +440,10 @@ export function write(c: Ctx, person: string, to: people.Agent, text: string, wh
     join(c, id, to);
     c.sql.exec("INSERT INTO slack_threads(context_id,channel) VALUES(?,?)", id, person);
   }
-  reply(
-    c,
-    id,
-    person,
-    text,
-    {
-      form: true,
-      ...(!kept && { introduction: `${id} · You and ${to.name}. Write here and it reads it. Only you see this.` }),
-    },
-    whole,
-  );
+  reply(c, id, person, text, {
+    form: true,
+    ...(!kept && { introduction: `${id} · You and ${to.name}. Write here and it reads it. Only you see this.` }),
+  });
   return id;
 }
 
@@ -463,14 +455,13 @@ export function reply(
   person: string,
   text: string,
   from: { form?: true; introduction?: string } = {},
-  whole = false,
 ) {
   record(c, null, "breaker_reset", `person:${person}`, {}, id);
   record(c, null, "message", `person:${person}`, { text, ...from }, id);
   c.sql.exec("UPDATE conversations SET last_at=? WHERE id=?", c.now(), id);
   for (const p of participants(c, id)) {
     const mine = p.info.owner === person,
-      question = mine && !whole && waiting.askedOf(c, person, p.address);
+      question = mine && waiting.askedOf(c, person, p.address);
     if (mine) waiting.answered(c, person, p.address, text);
     if (!p.info.ended && keepsMail(p))
       deliver(

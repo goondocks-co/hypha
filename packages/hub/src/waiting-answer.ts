@@ -32,7 +32,7 @@ export function give(
   // The first answers count. Until the hook has fetched them the question still stands, and can be pressed again.
   if (sent && w.hook && !permissions.answers(c, person, w.hook, now.given as Given[])) return null;
   waiting.give(c, id, now);
-  if (sent && !w.hook) conversations.write(c, person, agent, letter(now), asks.questions.length > 1);
+  if (sent && !w.hook) conversations.write(c, person, agent, letter(now));
   people.stale(c, person);
   return { sent, agent };
 }
