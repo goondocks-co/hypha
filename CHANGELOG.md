@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+## v0.38.2 — 2026-12-31
+
+[Full notes](docs/releases/v0.38.2.md)
+
+- What you answer a session from Slack or the hub counts as if you had typed it there, also as your go-ahead to merge, release or use an account.
+- The session gets your answer together with the question it had asked.
+- Once sent, the form shows the words that went out.
+
 ## v0.38.1 — 2026-12-31
 
 [Full notes](docs/releases/v0.38.1.md)

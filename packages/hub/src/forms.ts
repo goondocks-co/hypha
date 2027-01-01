@@ -128,6 +128,12 @@ const modal = (title: string, blocks: object[], more: View = {}): View => ({
 const form = (callback_id: string, about: string, title: string, intro: string, label: string): View =>
   modal(title, [section(intro), writing(label)], { callback_id, private_metadata: about, submit: plain("Send") });
 const note = (title: string, text: string): View => modal(title, [section(text)]);
+/** That it went out, with the words as they came: what a form lost on the way is seen at once. */
+const gone = (title: string, a: people.Agent, said: string, more = "", away = !a.here): View =>
+  modal(title, [
+    section(`Sent to *${a.name}*.${away ? " It is away now and reads this when it is back." : ""}${more}`),
+    section(escape(short(said, 2000))),
+  ]);
 
 /** What stands in a form's fields, by the name of the field. */
 const filled = (view: Shown): Record<string, string> =>
@@ -1114,9 +1120,12 @@ function waited(c: Ctx, person: string, view: Shown): Reply {
     return over;
   return {
     response_action: "update",
-    view: note(
+    view: gone(
       "Answer",
-      `Sent to *${w.agent.name}*.${w.hook || w.agent.here ? "" : " It is away now and reads this when it is back."}`,
+      w.agent,
+      given.map((g, i) => (questions[i] ? card.answer(questions[i], g!) : String(g))).join("\n"),
+      "",
+      !w.hook && !w.agent.here,
     ),
   };
 }
@@ -1152,10 +1161,7 @@ function take(c: Ctx, person: string, view: Shown): Reply {
     conversations.write(c, person, a, text);
     return {
       response_action: "update",
-      view: note(
-        "Message a session",
-        `Sent to *${a.name}*.${a.here ? "" : " It is away now and reads this when it is back."} The answer comes in your messages with Hypha.`,
-      ),
+      view: gone("Message a session", a, text, " The answer comes in your messages with Hypha."),
     };
   }
   if (view.callback_id === "answer") {

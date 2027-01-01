@@ -185,6 +185,11 @@ export function wordsOf(c: Ctx, person: string, address: string) {
   );
   return r && card.plain(asks(r));
 }
+/** The same for the session, which gets it back with the answer: no longer than it takes to know it again. */
+export function askedOf(c: Ctx, person: string, address: string) {
+  const words = wordsOf(c, person, address);
+  return words && words.length > 1500 ? `${words.slice(0, 1499)}…` : words;
+}
 
 /** Its person wrote to it in Slack or on the hub. */
 export function answered(c: Ctx, person: string, address: string, said: string) {
