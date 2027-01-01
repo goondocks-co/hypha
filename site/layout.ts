@@ -34,7 +34,7 @@ const brand = '<a class="brand" href="/"><img src="/icon.svg" width="38" height=
 const header = `<a class="skip" href="#content">Skip to content</a>
 <header id="top"><div class="wrap bar">
 ${brand}
-<nav id="nav" aria-label="Main"><a href="/#how">How it works</a><a href="/#attention">Your bot</a><a href="/design/">Guides</a><a href="${repo}/releases">Releases</a></nav>
+<nav id="nav" aria-label="Main"><a href="/#how">How it works</a><a href="/#attention">In Slack</a><a href="/design/">Guides</a><a href="${repo}/releases">Releases</a></nav>
 <div class="tools">
 <button class="tool" id="search" aria-label="Search guides" title="Search guides (Ctrl or ⌘ K)" hidden>${icon("search")}</button>
 <details id="appearance" hidden>

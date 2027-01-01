@@ -18,6 +18,7 @@ function tour(nav, ...panels) {
 }
 tour("#mail .demo-nav", ".view", ".context>div");
 tour(".routine .demo-nav", ".routine figure");
+tour(".dm-options", ".dm-result p");
 
 const undo = document.querySelector(".undo-example");
 const change = undo.previousElementSibling;

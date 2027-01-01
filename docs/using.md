@@ -1,39 +1,44 @@
 # Using Slack and the web hub
 
-Type `/hypha hub` in Slack to open the web app. **Leads** shows your open sessions and
-the ones your teammates share. See what each lead is working on and [how to reach it](#message-a-host-or-session).
-Check **Agreements** for commitments between leads. Use the **Board** to start or stop work and answer questions.
+In Slack, [message Hypha](#talk-with-hypha) to ask a question or [set a routine](#what-deserves-an-interruption).
+Mention `@Hypha` in a project channel to [start work your team can follow](#ask-for-work).
+Open **Home** to see what's waiting on you. On a computer it's a tab in Hypha.
+On a phone, use the **Home** link in Hypha's messages if you don't see the tab.
 
-In Slack, **Hypha → Home** shows what's waiting on you. Only you see this page.
-Mention `@Hypha` in a project channel to [start a task](#ask-for-work). To ask questions
-or [set a routine](#what-deserves-an-interruption), [send Hypha a direct message](#talk-with-hypha).
+Type `/hypha hub` to open the web app. **Leads** shows [who's working on what](#message-a-host-or-session).
+Check **Agreements** for commitments between leads. Use the **Board** to start or stop work and answer questions.
 
 ## Talk with Hypha
 
-Ask whoever runs your hub to enable Cloudflare's [Workers Paid plan](setup.md#what-you-need)
-for Hypha's own agent. You can run tasks on your own computer without it.
+Open **Hypha** in your direct messages. On a phone, tap a suggested question like
+"What's waiting on me?" or write your own. If your workspace has [set up its agent](setup.md#talk-with-hypha),
+Hypha gives you two choices the first time you write.
 
-Open **Hypha** among your direct messages and write to it. The first time, Hypha asks whether it
-should answer you or open a personal task from what you write. Press **Answer me here**, and it answers what you
-just asked. Each person chooses for themselves, and can change it on Home under **Talk with Hypha**.
+- **Answer me here** starts a thread for each new message. Hypha answers what you
+  just asked. Reply in that thread to follow up.
+- **Open a task** turns your message into a personal task. New messages, including
+  suggested questions, open tasks too. This is also what happens if the hub has no model.
+
+Hypha remembers your choice, including one you made before the upgrade. Change it under
+**Home → Talk with Hypha**. Turning it off [clears your saved preferences and routines](#what-does-the-bot-remember).
 [Missing the switch?](setup.md#talk-with-hypha)
 
-Try one of the questions below. Each message you send starts
-a thread, and Hypha answers there. Reply in the thread to stay on the subject. While Hypha is
-at work on an answer, Slack shows a button to stop it. That doesn't stop tasks it has already opened.
+**Can't find the conversation?** [Slack doesn't offer agents to workspace guests](https://slack.com/help/articles/33076000248851-Work-with-AI-agents-in-Slack).
+If you're a member and only see Home, ask whoever installed Hypha to [check the Slack app](setup.md#slack-agent).
 
-Or type `/hypha hub` and open **Talk**. It's the same conversation. If you write in the browser, Hypha answers there.
-Routine reports and requests for your attention still go to Slack.
+With **Answer me here**, try these in Slack or open **Talk** in the hub. It's the same
+conversation. Hypha answers where you wrote. Routine reports still go to Slack.
 
 - **"What's waiting on me?"** Hypha checks the tasks you can see. Open the task
   thread to answer a question or approve a request.
-- **"Ask studio how much disk space is left."** The agent on that host checks.
+- **"Ask my desktop how much disk space is left."** The agent on that host checks.
   Hypha brings you the answer.
 - **"Fix the rounding error at checkout in acme/shop."** Look for **Opened by Hypha**
   on the task card. Hypha lets you know when the work is done.
 
-Hypha can start work on your hosts. It can't approve a request, answer for you,
-stop a task, merge a pull request, or publish a release.
+Slack shows when Hypha is working on an answer. **Stop** ends the reply in that thread.
+To stop a task it already opened, [use the task card](#follow-it).
+Hypha can't approve a request, answer for you, stop a task, merge a pull request, or publish a release.
 
 ### What deserves an interruption?
 
@@ -248,7 +253,7 @@ If billing agrees to share its test and orders agrees to try it, ask them to rec
 the agreement. Open **Agreements** in the web hub to follow up.
 
 Look for a conversation like `C-9` in the shared project channel. If both agents
-are yours and there's no shared channel, check Messages.
+are yours and there's no shared channel, look in your direct messages with Hypha.
 
 **Check the number before you reply.** In `C-9`, everyone in the conversation
 hears you. "Approve" and "stop" are just words there. Use the task (`T-41`) for
@@ -264,7 +269,7 @@ before closing the lid.
 2. Press **Prepare**. This asks those sessions to **commit and push** a checkpoint
    to a separate branch, even if you previously asked them to leave work uncommitted.
    Project rules against pushing still apply. `/hypha away` asks all eligible sessions.
-3. Read **Next** in Messages. **Move** approves only those steps. Your original
+3. Read **Next** in Hypha's direct message. **Move** approves only those steps. Your original
    session stays responsible until the card confirms the desktop took over.
 4. To switch back, type `/hypha back H-1` with your handoff number. Review the result
    and your local changes, then press **Take back**. Open agreements come back too.
@@ -334,5 +339,5 @@ Type `/hypha` for the menu or `/hypha help` for more commands.
 | Attach a project to this channel | `/hypha project add acme/shop` |
 | Open the hub in your browser | `/hypha hub` |
 | Resume a paused conversation with one of your agents | `/hypha go C-9` |
-| See 30 days of usage for this channel, or your own in Messages | `/hypha usage` |
+| See 30 days of usage for this channel, or your own in a direct message | `/hypha usage` |
 | Check model rates | `/hypha price` |

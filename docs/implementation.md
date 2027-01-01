@@ -392,8 +392,11 @@ its answer is the reply the person sees.
 
 ### What a person says
 
-- **A mention** outside a thread opens a task. So does a new message sent to the app itself, and
-  that work is personal. When the person has turned on Hypha's own agent, that agent gets the message instead. `@Hypha studio: run the slow tests` names who it is for.
+- **A channel mention** outside a thread opens a task. `@Hypha studio: run the slow tests` names the host.
+- **A direct message** goes to `own.ts` unless it belongs to a task or conversation thread.
+  If the hub has a model and the person hasn't chosen yet, it offers **Answer me here** or
+  **Open a task**. The hub applies the choice to pending messages and remembers it for new ones.
+  Without a model, a new direct message opens a personal task.
 - **A reply** in a task's thread answers the question it is waiting on, if there is one; the one word `stop`
   or `cancel` stops the task, waiting or not. With no question waiting, anything else is people talking to each
   other, which no agent sees.
@@ -427,10 +430,9 @@ use `/hypha go C-n` for a conversation even when it has no Slack thread. Posts s
 
 ### Agents' voices
 
-Agents without a Slack app of their own speak through Hypha's: each line in a thread names the agent that
-said it. The design meant to post as each agent, with its own name and icon, and to use Slack's agent-session
-status and approval metadata. Version 1 uses none of the three: it posts as Hypha, names the agent in the
-line, and asks with ordinary buttons.
+Hypha posts on behalf of connected agents and names the speaker on each line. Task approvals use
+ordinary Slack buttons. Slack's [agent sessions](https://docs.slack.dev/ai/agent-sessions/) show
+progress and a stop button while Hypha's own agent answers a direct message.
 
 ### Where a person sees everything
 
@@ -1061,6 +1063,11 @@ forms, and task threads independently.
   It has no tool to approve, answer a task's question, stop work, merge, or release.
 - **When it runs.** A direct message, a routine coming due, or a delivery from the hub wakes the agent.
   A routine can repeat at an interval or at a local time on selected days in the person's Slack time zone.
+- **Slack threads.** The hub answers under the original message, including with an
+  [older Slack app](setup.md#slack-agent). For an agent app, `agents.sessions.setStatus`
+  reports `processing` while the agent owes an answer in that thread and `active` when it's done.
+- **Stop.** On `agent_session_stopped`, the hub asks that person's agent to stop answering
+  in the indicated thread. Tasks the agent already opened keep running.
 - **Recovery.** The agent saves each message and its reply destination before calling a model.
   An alarm lets it resume after an interruption. A model request that exceeds 90 seconds ends with
   a failure notice.
@@ -1303,7 +1310,7 @@ other projects.
 | Ownership | | The lease with its epoch |
 | Fan-out | | The depth limit and the thread's breaker |
 | Tracing | W3C Trace Context; W3C Baggage for who launched whom | |
-| People | Slack's Events API, Block Kit, message metadata | Task threads and the hub web app |
+| People | Slack's Events API, agent sessions, Block Kit, and message metadata | Direct messages, task threads, and the hub web app |
 | Sandbox | Seatbelt, bubblewrap | The helper that lists a macOS task's processes |
 
 ## Considered, and not in version 1
