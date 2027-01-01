@@ -39,6 +39,8 @@ const ANSWER_MS = 90_000;
 const RETRY_MS = 30_000;
 const MAX_RETRY_MS = 15 * 60_000;
 const TRIES = 90;
+/** How often Slack is told again how a thread stands. It drops the sign by itself after an hour. */
+const MARKS = 7;
 /** Its memory is put in order this long after a message. */
 const TIDY_MS = 60_000;
 /** In place of a channel of Slack: the hub's own page. */
@@ -85,6 +87,8 @@ function unfinished(reason?: string, detail?: unknown, routine?: Routine) {
     : `I could not finish this ${why} Ask me again.`;
 }
 
+/** The library's name for what was asked. One that is asked again is another to it. */
+const asked = (op: string, run: number) => (run ? `${op}#${run}` : op);
 const STOPPED = "I stopped. Tasks I already opened go on: stop those in their own threads.";
 
 const MIN_MS = 60_000;
@@ -130,7 +134,9 @@ export class Bot extends DurableObject<Env> {
   // Cloudflare's gateway would keep a copy of every request in a log of its own.
   private ai = createAI({
     binding: this.env.AI_API
-      ? ({ run: (_model: string, body: unknown) => post(this.env.AI_API!, body) } as unknown as Ai)
+      ? ({
+          run: (_model: string, body: unknown, o?: { signal?: AbortSignal }) => post(this.env.AI_API!, body, o?.signal),
+        } as unknown as Ai)
       : this.env.AI,
     collectLog: false,
   });
@@ -182,6 +188,7 @@ export class Bot extends DurableObject<Env> {
       deliver: ({ op }: { op: string }) => this.deliver(op),
       tidy: () => this.tidy(),
       over: (_: { at: number }) => this.watch(),
+      mark: (p: { channel: string; thread: string; tries: number }) => this.mark(p.channel, p.thread, p.tries),
     },
   });
   private lifecycle = Lifecycle.install(this).use(this.harness).use(this.scheduler);
@@ -210,6 +217,10 @@ export class Bot extends DurableObject<Env> {
   private tables() {
     memory.open(this.sql);
     this.sql.exec(TABLES);
+    // words: what was asked. run: how often it was asked again. stopped: its person stopped it.
+    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('owed') WHERE name = 'words'").toArray().length)
+      this.sql.exec(`ALTER TABLE owed ADD COLUMN words TEXT; ALTER TABLE owed ADD COLUMN run INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE owed ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0`);
   }
   private get who() {
     const [team, person] = this.ctx.id.name!.split(":") as [string, string];
@@ -236,12 +247,31 @@ export class Bot extends DurableObject<Env> {
   /** Its person pressed Stop in this thread: what it is doing there ends, and it says so as its answer. */
   async stop(thread: string): Promise<void> {
     await this.lifecycle.start();
-    for (const { op } of this.sql.exec("SELECT op FROM owed WHERE thread = ?", thread).toArray()) {
-      this.stopped.add(String(op));
-      await this.harness.abort({ operationId: String(op) });
-      // What was asked stays in the conversation, and would be done with the next message.
-      await this.ctx.storage.put("dropped", true);
+    for (const r of this.sql.exec("SELECT op, run, words FROM owed WHERE thread = ?", thread).toArray()) {
+      // What was asked stays in the talk, and would be done with the next message.
+      const over = (await this.ctx.storage.get<string[]>("dropped")) ?? [];
+      await this.ctx.storage.put("dropped", [...over, String(r.words).slice(0, 300)]);
+      this.sql.exec("UPDATE owed SET stopped = 1 WHERE op = ?", r.op!);
+      await this.harness.abort({ operationId: asked(String(r.op), Number(r.run)) });
     }
+  }
+  private marking: Promise<void> = Promise.resolve();
+  /** Have Slack show whether it is at work in a thread, with its button to stop: it is for as long as it owes an answer
+   * there. One at a time, so that the last one told is how it stands. */
+  private mark(channel: string, thread: string | null, tries = 0): Promise<void> {
+    if (!thread || channel === HERE) return Promise.resolve();
+    return (this.marking = this.marking.then(async () => {
+      const owes = this.sql.exec("SELECT 1 FROM owed WHERE channel = ? AND thread = ?", channel, thread).toArray();
+      const told = await this.who.hub
+        .session(channel, thread, owes.length ? "processing" : "active")
+        .catch(() => false);
+      if (!told && tries < MARKS)
+        await this.scheduler.set(new Date(Date.now() + RETRY_MS * 2 ** tries), "mark", {
+          channel,
+          thread,
+          tries: tries + 1,
+        });
+    }));
   }
   /** The same, on the hub's own page, where it is answered too. Sent twice, it is said once. */
   async write(id: string, words: string, zone?: string): Promise<void> {
@@ -325,6 +355,8 @@ export class Bot extends DurableObject<Env> {
     const zone = await this.zone(),
       kept = some ? this.sql.exec("SELECT id, routine FROM routines").toArray() : [],
       notes = some ? memory.notes(this.sql) : [];
+    for (const r of this.sql.exec("SELECT DISTINCT channel, thread FROM owed WHERE thread IS NOT NULL").toArray())
+      await this.who.hub.session(String(r.channel), String(r.thread), "active").catch(() => false);
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     if (kept.length || notes.length) {
@@ -388,14 +420,23 @@ export class Bot extends DurableObject<Env> {
     thread: string | null = null,
     current?: () => boolean,
   ) {
-    const zone = await this.zone();
     // What was said stays with the model it was said to, until it is told of another.
     const used = await this.ctx.storage.get<string>("model");
     if (used && used !== this.model.id) await this.harness.session().setModel(this.model);
     if (used !== this.model.id) await this.ctx.storage.put("model", this.model.id);
-    this.sql.exec("INSERT OR IGNORE INTO owed (op, channel, thread) VALUES (?, ?, ?)", op, channel, thread);
+    this.sql.exec(
+      "INSERT OR IGNORE INTO owed (op, channel, thread, words) VALUES (?, ?, ?, ?)",
+      ...[op, channel, thread, words],
+    );
+    this.ctx.waitUntil(this.mark(channel, thread));
     // Should this object stop before the answer is out, its alarm brings it back to deliver.
     await this.scheduler.set(new Date(Date.now() + ANSWER_MS + RETRY_MS), "deliver", { op });
+    await this.ask(op, words, 0, current);
+    this.ctx.waitUntil(this.deliver(op));
+  }
+  /** Put it to the model, which answers one after the other. */
+  private async ask(op: string, words: string, run: number, current?: () => boolean): Promise<void> {
+    const zone = await this.zone();
     // With what its person asks, and not with what others report.
     const where = op.startsWith("in:") ? "" : await this.who.hub.where(this.who.person, words);
     // A press or a tool may have changed it while the session was starting.
@@ -404,17 +445,19 @@ export class Bot extends DurableObject<Env> {
       return;
     }
     const now = new Date().toLocaleString("en-US", { timeZone: zone, dateStyle: "full", timeStyle: "short" });
-    const dropped = (await this.ctx.storage.get("dropped"))
-      ? "(Your person stopped you at what came before this. It is over: do not do it, and do not mention it.)\n"
+    const over = await this.ctx.storage.get<string[]>("dropped");
+    const dropped = over
+      ? `(Your person stopped you at this: ${JSON.stringify(over)}. It is over: do not do it, and do not mention it.)\n`
       : "";
     await this.harness.submit(`[${now}, ${zone}]\n${dropped}${words}${where && `\n(From the hub, now: ${where})`}`, {
-      operationId: op,
+      operationId: asked(op, run),
     });
-    if (dropped) await this.ctx.storage.delete("dropped");
-    this.ctx.waitUntil(this.deliver(op));
+    // Stopped while it was being asked.
+    if (this.stopped(op)) await this.harness.abort({ operationId: asked(op, run) });
   }
+  private stopped = (op: string) =>
+    !!this.sql.exec("SELECT 1 FROM owed WHERE op = ? AND stopped = 1", op).toArray().length;
   private delivering = new Set<string>();
-  private stopped = new Set<string>();
   /** Wait for an answer and send it. What Slack does not take now is tried again. */
   private async deliver(op: string): Promise<void> {
     const row = this.sql.exec("SELECT * FROM owed WHERE op = ?", op).toArray()[0];
@@ -422,12 +465,31 @@ export class Bot extends DurableObject<Env> {
     this.delivering.add(op);
     try {
       await this.lifecycle.start();
-      const late = setTimeout(() => void this.harness.abort({ operationId: op }), ANSWER_MS);
-      const r = await this.harness.wait(op).finally(() => clearTimeout(late));
+      let run = Number(row.run),
+        late = false;
+      const answer = () => {
+        const timer = setTimeout(() => {
+          late = true;
+          void this.harness.abort({ operationId: asked(op, run) });
+        }, ANSWER_MS);
+        return this.harness.wait(asked(op, run)).finally(() => clearTimeout(timer));
+      };
+      let r = await answer();
+      // Ending one answer also takes back what waits behind it, of other threads too. That is asked again.
+      while (r.status !== "done" && r.reason === "aborted" && !late && !this.stopped(op) && row.words && run < TRIES) {
+        await this.ask(op, String(row.words), ++run);
+        this.sql.exec("UPDATE owed SET run = ? WHERE op = ?", run, op);
+        r = await answer();
+      }
+      if (r.status === "done") await this.ctx.storage.delete("dropped");
       const said =
         (r.status === "done" && r.text?.trim()) ||
-        (this.stopped.has(op) && STOPPED) ||
-        unfinished(r.reason, r.reason === "model_error" ? await this.failureDetail?.(op) : undefined, this.ofRun(op));
+        (this.stopped(op) && STOPPED) ||
+        unfinished(
+          r.reason,
+          r.reason === "model_error" ? await this.failureDetail?.(asked(op, run)) : undefined,
+          this.ofRun(op),
+        );
       const { hub, person } = this.who;
       const here = row.channel === HERE;
       if (
@@ -440,6 +502,7 @@ export class Bot extends DurableObject<Env> {
       if ((r.status === "done" || here) && said !== NOTHING)
         this.keep([{ key: `answer:${op}`, at: Date.now(), who: "you", words: said }]);
       this.sql.exec("DELETE FROM owed WHERE op = ?", op);
+      this.ctx.waitUntil(this.mark(String(row.channel), row.thread as string | null));
       const did = said === NOTHING ? "Nothing to tell you." : said.length > 300 ? `${said.slice(0, 299)}…` : said;
       if (this.sql.exec("UPDATE runs SET did = ? WHERE op = ? RETURNING op", did, op).toArray().length)
         await this.publish();
@@ -455,11 +518,11 @@ export class Bot extends DurableObject<Env> {
         );
       } else {
         this.sql.exec("DELETE FROM owed WHERE op = ?", op);
+        this.ctx.waitUntil(this.mark(String(row.channel), row.thread as string | null));
         this.sql.exec("UPDATE runs SET did = 'What came of it could not be sent to you.' WHERE op = ?", op);
       }
     } finally {
       this.delivering.delete(op);
-      this.stopped.delete(op);
     }
   }
 
@@ -723,5 +786,5 @@ export class Bot extends DurableObject<Env> {
 }
 
 /** A model that answers at an address: a stand-in, for trying the hub out without Cloudflare's models. */
-const post = (url: string, body: unknown) =>
-  fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const post = (url: string, body: unknown, signal: AbortSignal | null = null) =>
+  fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
