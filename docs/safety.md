@@ -108,7 +108,8 @@ hosts](setup.md#what-happens-when-work-pauses) before repeating a push or deploy
 
 ## What goes to the model?
 
-With **Talk with Hypha** on, Workers AI gets your conversation, saved memory,
+Choosing **Answer me here** turns on [Talk with Hypha](using.md#talk-with-hypha).
+While it's on, Workers AI gets your conversation, saved memory,
 and whatever Hypha looks up for you. Older messages may be summarized.
 Even a routine that stays quiet calls the model. Your coding tool's provider
 sees the work it handles.

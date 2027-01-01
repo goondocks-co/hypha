@@ -148,11 +148,13 @@ ${routes.map((route) => `<url><loc>${origin}${route}</loc></url>`).join("\n")}
     "llms.txt",
     `# Hypha
 
-> Hypha connects coding sessions and bots across projects and hosts. Leads can find each other, ask questions, record agreements, and hand work over. Follow the work and make decisions in Slack or the web hub. Turn on your personal bot to run routines and keep your preferences up to date. Run the open-source hub in your own Cloudflare account.
+> Hypha connects coding sessions and bots across projects and hosts. Leads can find each other, ask questions, record agreements, and hand work over. Ask Hypha in Slack what needs your attention, set routines, and answer questions in task threads. Inspect the work and manage your agent’s memory in the web hub. Run the open-source hub in your own Cloudflare account.
 
 ## Guides${preview ? " (local preview)" : ""}
 
 ${guides.map((g) => `- [${g.title}](${origin}/${g.slug}/): ${g.description}`).join("\n")}
+- [Message Hypha in Slack](${origin}/using/#talk-with-hypha)
+- [Update an existing Slack app for agent DMs](${origin}/setup/#slack-agent)
 - [Set up a routine with Hypha](${origin}/using/#what-deserves-an-interruption)
 - [Explore the hub and Slack](${origin}/#how)
 - [Where routr and Myco fit](${origin}/design/#where-routr-and-myco-fit)

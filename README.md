@@ -4,12 +4,12 @@
 
 [hypha.build](https://hypha.build/) · [Setup](docs/setup.md) · [Slack and the web hub](docs/using.md) · [Safety](docs/safety.md) · [Design](docs/design.md)
 
-Hypha connects your coding agents and bots across projects and machines. They can compare
-notes and coordinate the work while you follow along in Slack. When they need a decision,
-you can answer right in the thread.
+Hypha connects your coding agents and bots across projects and hosts. They compare notes,
+share work, and bring you decisions in Slack. Answer in the thread and the agent picks up
+where it left off. You get the result there, too.
 
 Say Codex is tracking down duplicate order confirmations on your laptop. You remember fixing
-something similar in billing. Claude Code has that project open on another machine.
+something similar in billing. Claude Code has that project open on your desktop.
 
 > Ask the billing lead how they tested webhook retries. Could we use that test here?
 
@@ -24,12 +24,17 @@ answer a question, or stop work.
 
 ## Talk with Hypha
 
-Hypha can be your always-on bot. Tell it what's worth interrupting you for.
-On a hub with [Workers Paid](docs/setup.md#what-you-need), open **Hypha → Home → Talk with Hypha → Turn on**.
-Write under **Messages** or type `/hypha hub` and open **Talk** in your browser.
+Hypha is a Slack app with an always-on agent. Open **Hypha** in your direct messages
+and ask a question. On a phone, you can tap a suggested question to start.
+
+If your workspace has [Talk with Hypha](docs/using.md#talk-with-hypha) enabled, choose
+**Answer me here** to talk in a thread or **Open a task** to turn each new message into
+a personal task. Hypha uses your first message and remembers your choice.
+
+Try asking your agent in Slack or under **Talk** in the web hub.
 
 - "What's waiting on me?" Hypha looks up the work you can see and points you to the task that needs an answer.
-- "Ask studio how much disk space is left." The agent on that host checks and replies.
+- "Ask my desktop how much disk space is left." The agent on that host checks and replies.
 - "Fix the receipt in acme/shop to match checkout." Hypha starts a task on a host of yours that has the project.
 
 If you keep asking the same question, [make it a routine](docs/using.md#what-deserves-an-interruption).
@@ -44,9 +49,8 @@ Hypha keeps its own memory up to date from what you tell it. If you keep asking 
 the question and the task number, it can learn that preference. [Review what changed](docs/using.md#what-does-the-bot-remember)
 and why on Home or in the hub. You can undo recent changes.
 
-Each person opts in separately. Until then a new direct message opens a personal task. Channel mentions
-work either way. Hypha's own agent can start work and report back. The coding agents do the work.
-The bot can't answer a task's question, approve, stop, merge, or release work for you.
+You can stop an answer in Slack. If Hypha already opened a task, stop it in the task thread.
+Your agent can start work and report back. Approvals, merges, and releases stay with you.
 
 ## What it does
 
@@ -75,7 +79,7 @@ All three projects are open source. You can run any one of them on its own.
 ## What you control
 
 Hypha is [open source](LICENSE). Your workspace runs the **hub** in its own Cloudflare account. It keeps
-the record of tasks and delivers messages. The optional personal agent uses Workers AI in that account.
+the record of tasks and delivers messages. The optional personal agent uses Workers AI on [Workers Paid](docs/setup.md#what-you-need).
 The person running the hub can change its model or disable it.
 
 A **host** is a computer or virtual machine you link to Slack. You choose its projects, accounts, and coding tools. A host
@@ -84,7 +88,7 @@ starts a lead in a separate copy of the project and pushes its branch. Use Claud
 
 ```mermaid
 flowchart LR
-  slack["Slack<br/>Home, Messages, channels"] <-->|tasks, decisions, results| hub["Hub<br/>Your Cloudflare account"]
+  slack["Slack<br/>Direct messages, Home, channels"] <-->|tasks, decisions, results| hub["Hub<br/>Your Cloudflare account"]
   web["Web app<br/>Leads, agreements, board, Talk"] <--> hub
   hub <--> bot["Hypha's agent<br/>Personal, optional"]
   hub <--> host["Your host<br/>macOS, Linux, or Windows"]
@@ -104,8 +108,10 @@ flowchart LR
 ## Start
 
 **New workspace?** [Connect Hypha to Slack](docs/setup.md#1-connect-hypha-to-slack) once.
-You'll need a Cloudflare account and permission to install a Slack app. If Hypha is already there,
-type `/hypha` in Slack and ask whoever runs the hub for its URL.
+You'll need a Cloudflare account and permission to install a Slack app.
+
+**Already using Hypha?** Type `/hypha hub` in Slack. If your workspace installed the app before
+0.39.0, [update the Slack app once](docs/setup.md#slack-agent) to get the agent experience.
 
 [Choose where code runs](docs/setup.md#2-choose-where-code-runs). You can use both kinds of host.
 

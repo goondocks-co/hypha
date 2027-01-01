@@ -1,7 +1,8 @@
 # Set up Hypha
 
 1. [Connect Hypha to Slack](#1-connect-hypha-to-slack) once for your workspace.
-   Already have Hypha? Open Hypha's **Home** tab in Slack and ask whoever set it up for the hub address.
+   Already connected? Type `/hypha hub` in Slack. If you installed the app before 0.39.0,
+   [update the Slack app once](#slack-agent).
 2. Choose how to join. [Connect an open session](#sessions-and-other-clients), [add a bot](#grok-bot),
    or [set up a local or cloud host](#2-choose-where-code-runs) and [try a task](#try-a-task).
 
@@ -27,8 +28,8 @@ but haven't tried that combination.
   A **lease** is the lead's temporary claim on the task.
 - A **pool** is a group of shared hosts with a budget and a list of people who can use them.
 
-[How Hypha works](design.md) explains the difference between the bot in Slack, the agent
-on a host, and the lead working on your code.
+[How Hypha works](design.md) explains the difference between your Slack agent, the agent on a host,
+and the lead working on your code.
 
 ## What you need
 
@@ -189,23 +190,36 @@ manifest leaves events out.
 **Check the bot token even if commands work.** Without it, the hub drops thread updates.
 Adding the token later won't bring those messages back.
 
-<a id="add-hand-to-hypha"></a>
-
 <a id="slack-agent"></a>
 
-**Installed the app before 0.39.0?** Slack treats an older Hypha as an ordinary app. On a phone
-that means you get its Home and no conversation. Update the hub to 0.39.0, then change the app once:
+### Update an existing Slack app
 
-1. Repeat step 4 with the new manifest. Keep any custom app or command name when you paste.
-2. Slack asks you to reinstall the app, as it has one new permission (`assistant:write`).
-   Reinstall it. The bot token stays the same.
-3. Reload Slack on a computer. On a phone, close Slack completely and open it again.
+**Installed Hypha before 0.39.0?** Update the hub to 0.39.0 or later **first**.
+Hypha starts answering in threads as soon as the hub updates.
 
-Until you do this, Hypha works as before, except that it already answers you in the thread of your message.
+New installations can skip this step. For an existing app, copy the full manifest from
+the web hub under [Settings](#the-hubs-settings) → **Slack app → The app’s manifest**.
+You can also run `hypha-host hub manifest` with CLI 0.39.0 or later.
 
-**Missing "Hand to Hypha"?** If you installed the app before 0.23.0, update the hub to
-at least that version and repeat step 4. Keep any custom app or command name when you paste.
-The shortcut needs no new permissions. Look under **Connect to apps** on a message.
+1. In [Slack's app settings](https://api.slack.com/apps), select your existing app.
+   Open **Features → App Manifest** and switch to JSON. Save a copy of the old manifest,
+   paste the new one, keep any custom app and command names, and choose **Save Changes**.
+2. When Slack says **Changes saved**, open **Install App** in the left menu.
+   Choose **Reinstall to &lt;workspace&gt;**. For the 0.39.0 upgrade, check that
+   `assistant:write` is the only new permission, then choose **Allow**.
+3. Reload Slack on your computer or quit and reopen it on your phone. Open **Hypha**
+   in your direct messages. On a phone, you'll see the conversation with suggested questions.
+
+Slack now shows when Hypha is working on an answer and lets you stop it.
+You keep your message history and your choice of answers or tasks. The hub keeps the same bot token.
+
+To undo the change, restore the old manifest in full. Slack checks the agent settings
+and event subscriptions together.
+
+<a id="add-hand-to-hypha"></a>
+
+**Missing "Hand to Hypha"?** Look under **Connect to apps** on a message.
+The same manifest update adds this shortcut to apps installed before 0.23.0.
 
 ### Optional hub settings
 
@@ -260,11 +274,11 @@ Use `hypha-host hub set OPERATORS none` to clear the list.
 
 ### Talk with Hypha
 
-1. In Slack, open **Hypha** among your direct messages and ask "Which hosts of mine are here?" You can
-   ask this before linking one.
-2. Press **Answer me here**. Each person chooses for themselves. The model named there runs on
-   Workers AI at the hub owner's expense. If you chose before, Hypha doesn't ask again: change it on
-   **Home → Talk with Hypha** with **Turn on** or **Turn off**.
+1. If you previously chose tasks or turned off the agent, open **Home → Talk with Hypha**
+   and press **Turn on**. Each person chooses for themselves. The model shown on Home
+   runs on Workers AI at the hub owner's expense.
+2. Open **Hypha** in your direct messages and ask "Which of my hosts are here?"
+   You can ask before linking one. If Hypha asks how to handle your message, choose **Answer me here**.
 3. Try "Every weekday at 8:30, check for tasks waiting on me. Only message me if I need
    to answer or approve something."
 4. Ask "What routines do I have?" Check the next run against your Slack time zone.
