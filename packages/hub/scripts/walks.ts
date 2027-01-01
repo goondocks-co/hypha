@@ -480,6 +480,19 @@ await check(
     await press("own-on");
     await until("it to be on", () => buttons(homeOf(A)).some((x) => x.action_id === "own-off"));
     await say("What is going on?", /^Here: (desk|laptop)/);
+    // Slack is told that it is at work on those words, gets the answer under them, and is told that it is done.
+    const sessions = () => slack.calls.filter((x) => x.method === "agents.sessions.setStatus").map((x) => x.params);
+    await until("the end of its work", () => sessions().at(-1)?.status === "active");
+    const under = slack.calls.findLast((x) => x.params.metadata?.event_payload?.own)!.params.thread_ts;
+    expect(
+      under &&
+        JSON.stringify(sessions().map((x) => [x.status, x.thread_ts])) ===
+          JSON.stringify([
+            ["processing", under],
+            ["active", under],
+          ]),
+      `answered under ${under}: ${JSON.stringify(sessions())}`,
+    );
     const from = slack.calls.length;
     await say("In App, have anyone do: Play greet", /^Asked/);
     const branch = await until("the result", () => heard(from).find((x) => /^Done: hypha/.test(x)), 60_000);

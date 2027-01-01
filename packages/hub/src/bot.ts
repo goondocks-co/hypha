@@ -231,6 +231,12 @@ export class Bot extends DurableObject<Env> {
     if (upkeep.waiting(this.ctx.storage))
       await this.scheduler.set(new Date(Date.now() + TIDY_MS), "tidy", {}, { idempotent: true });
   }
+  /** Its person pressed Stop in this thread: what it is doing there ends, and it says so as its answer. */
+  async stop(thread: string): Promise<void> {
+    await this.lifecycle.start();
+    for (const { op } of this.sql.exec("SELECT op FROM owed WHERE thread = ?", thread).toArray())
+      await this.harness.abort({ operationId: String(op) });
+  }
   /** The same, on the hub's own page, where it is answered too. Sent twice, it is said once. */
   async write(id: string, words: string, zone?: string): Promise<void> {
     await this.said(words, `web-${id}`, HERE, null, zone);

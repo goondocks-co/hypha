@@ -271,9 +271,16 @@ export class Hub extends DurableObject<Env> {
   }
   /** Its answer to `op`. False when its person has turned it off meanwhile. Throws when Slack may take it later. */
   async say(person: string, op: string, channel: string, thread: string | null, text: string): Promise<boolean> {
-    if (!this.setUp || !own.on(this.c, person)) return false;
-    await slack.answer(this.c, this.send, `${person}:${op}`, channel, thread, text);
-    return true;
+    const on = this.setUp && own.on(this.c, person);
+    if (on) await slack.answer(this.c, this.send, `${person}:${op}`, channel, thread, text);
+    if (thread) await this.session(channel, thread, "active");
+    return on;
+  }
+  /** Tell Slack whether Hypha is at work in a thread of its conversation: Slack shows it, with a button to stop it. False
+   * where the Slack app is not set up as an agent yet, or Slack does not answer. */
+  private async session(channel: string, thread: string, status: "processing" | "active"): Promise<boolean> {
+    const at = { channel_id: channel, thread_ts: thread, status };
+    return !!(await this.read("agents.sessions.setStatus", at).catch(() => null))?.ok;
   }
   /** What a person wrote to it, or pressed about it. Done again when it fails, and once however often it is done. */
   private async toOwn(input: SlackInput, delivery: string): Promise<void> {
@@ -290,13 +297,20 @@ export class Hub extends DurableObject<Env> {
     }
     if ("event" in input) {
       const ev = input.event.event as Record<string, any>;
+      if (ev?.type === "agent_session_stopped") {
+        if (this.c.own && own.on(this.c, ev.user)) await this.bot(ev.user).stop(String(ev.thread_ts));
+        return;
+      }
       if (!own.takes(this.c, ev)) return;
+      // In an agent's conversation each message begins a thread, and is answered in it.
+      const begun = String(ev.thread_ts ?? ev.ts),
+        thread = (await this.session(String(ev.channel), begun, "processing")) ? begun : (ev.thread_ts ?? null);
       const r = await this.read("users.info", { user: ev.user }).catch(() => null);
       const user = (r?.user ?? {}) as { tz?: string; real_name?: string; profile?: { display_name?: string } };
       const name = user.profile?.display_name || user.real_name;
       if (name) people.sawPerson(this.c, ev.user, name);
       const words = slack.plainWords(this.c, String(ev.text));
-      await this.bot(ev.user).said(words, String(ev.ts), String(ev.channel), ev.thread_ts ?? null, user.tz || "UTC");
+      await this.bot(ev.user).said(words, String(ev.ts), String(ev.channel), thread, user.tz || "UTC");
       return;
     }
     const action = input.action.actions?.[0]?.action_id,

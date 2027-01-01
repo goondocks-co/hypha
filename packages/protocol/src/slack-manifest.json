@@ -9,7 +9,20 @@
     "app_home": {
       "home_tab_enabled": true,
       "messages_tab_enabled": true,
-      "messages_tab_read_only_enabled": false
+      "messages_tab_read_only_enabled": false,
+      "agent_tasks_enabled": false
+    },
+    "agent_view": {
+      "agent_description": "Ask what your agents and hosts are doing, have work started, and set up routines. Press Turn on in Hypha's Home first.",
+      "suggested_prompts": [
+        { "title": "What's waiting on me?", "message": "What's waiting on me?" },
+        { "title": "Who is working on what?", "message": "Who is working on what?" },
+        { "title": "Which of my hosts are here?", "message": "Which of my hosts are here?" },
+        {
+          "title": "Check in every morning",
+          "message": "Every weekday at 8:30, check for tasks waiting on me. Only message me if I need to answer or approve something."
+        }
+      ]
     },
     "bot_user": {
       "display_name": "Hypha",
@@ -38,6 +51,7 @@
     "scopes": {
       "bot": [
         "app_mentions:read",
+        "assistant:write",
         "channels:history",
         "channels:read",
         "chat:write",
@@ -52,7 +66,16 @@
   "settings": {
     "event_subscriptions": {
       "request_url": "https://YOUR-HUB-ADDRESS/slack/events",
-      "bot_events": ["app_home_opened", "app_mention", "message.channels", "message.groups", "message.im"]
+      "bot_events": [
+        "agent_session_stopped",
+        "agent_session_title_changed",
+        "app_context_changed",
+        "app_home_opened",
+        "app_mention",
+        "message.channels",
+        "message.groups",
+        "message.im"
+      ]
     },
     "interactivity": {
       "is_enabled": true,
