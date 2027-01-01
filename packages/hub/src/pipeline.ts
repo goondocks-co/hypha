@@ -414,18 +414,13 @@ const VIEWS = {
   ...mine.VIEWS,
   settings: "Settings",
 };
-/** What was learned from Slack: where it reaches this hub, the workspace's own address, and the app's id. */
-type Kept = "address" | "slack" | "app";
+/** What was learned from Slack: where it reaches this hub, and the workspace's own address. */
+type Kept = "address" | "slack";
 const kept = (c: Ctx, k: Kept) => String(first(c, "SELECT v FROM meta WHERE k = ?", k)?.v ?? "");
 export function keep(c: Ctx, k: Kept, v: string): void {
   if (kept(c, k) !== v) c.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)", k, v);
 }
 export const hubAddress = (c: Ctx) => kept(c, "address");
-/** Opens what a person and Hypha wrote to each other. Slack itself opens the app at its Home. */
-export const messagesLink = (c: Ctx, workspace: string) => {
-  const app = kept(c, "app");
-  return app && workspace && `slack://app?team=${workspace}&id=${app}&tab=messages`;
-};
 type View = keyof typeof VIEWS;
 /** The form to sign a host in. It has an address of its own, `/link`, which a host shows beside its code. */
 export const LINK = "link";

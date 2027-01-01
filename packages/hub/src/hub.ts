@@ -898,7 +898,6 @@ export class Hub extends DurableObject<Env> {
     if (!envelope.event_id) return;
     await this.begin();
     if (address) pipeline.keep(this.c, "address", address);
-    if (envelope.api_app_id) pipeline.keep(this.c, "app", envelope.api_app_id);
     await this.acceptSlack(`event:${envelope.event_id}`, { event: envelope });
     const work = this.drainSlack();
     if (wait) await work;

@@ -1076,10 +1076,7 @@ export function homeView(
 
   const waiting = waits.list(c, person, pipeline.sees);
   const address = pipeline.hubAddress(c);
-  const blocks: Record<string, any>[] = [
-    begin("", address, pipeline.messagesLink(c, workspace)),
-    header("Waiting on you"),
-  ];
+  const blocks: Record<string, any>[] = [begin("", address), header("Waiting on you")];
   if (!waiting.length) blocks.push(section("_Nothing is waiting on you._"));
   let afterWaiting = blocks.length;
 
