@@ -727,7 +727,8 @@ export function answer(c: Ctx, taskId: string, by: Actor, text: string, inThread
     heard(c, t, t.lease.holder);
     // An agent is told a name: what Slack calls a person is a string of letters and digits.
     const name = by.startsWith("person:") ? nameOf(c, by.slice(7)) : undefined;
-    deliver(c, t.lease.holder, "answer", taskId, { question: t.question, text, by, ...(name && { name }) });
+    const own = by === `person:${first(c, "SELECT owner FROM agents WHERE name = ?", t.lease.holder)?.owner}`;
+    deliver(c, t.lease.holder, "answer", taskId, { question: t.question, text, by, own, ...(name && { name }) });
   }
   return { ok: true, task };
 }

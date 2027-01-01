@@ -11,7 +11,9 @@ import * as waiting from "./waiting";
 
 export const OVER = "That is no longer waiting for you. It was answered, or the session has ended.";
 
-/** As the session reads it: one answer by itself, several each with its question. */
+/** As it stands in the talk: one answer by itself, several each with its question. */
+/** As the session reads it, which has the questions beside it: several have their numbers. */
+const numbered = (a: card.Asks) => a.questions.map((q, i) => `${i + 1}. ${card.answer(q, a.given[i]!)}`).join("\n");
 const letter = (a: card.Asks) =>
   a.questions.length === 1
     ? card.answer(a.questions[0]!, a.given[0]!)
@@ -32,7 +34,8 @@ export function give(
   // The first answers count. Until the hook has fetched them the question still stands, and can be pressed again.
   if (sent && w.hook && !permissions.answers(c, person, w.hook, now.given as Given[])) return null;
   waiting.give(c, id, now);
-  if (sent && !w.hook) conversations.write(c, person, agent, letter(now));
+  if (sent && !w.hook)
+    conversations.write(c, person, agent, letter(now), asks.questions.length > 1 ? numbered(now) : undefined);
   people.stale(c, person);
   return { sent, agent };
 }

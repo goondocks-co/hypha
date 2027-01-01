@@ -7,6 +7,8 @@ release they lead to.
 
 ## Unreleased
 
+- A message that Hypha brings into a session says who wrote it in a form that tools can read. Tools such as Myco can then show what you answered from Slack as yours.
+
 ## v0.39.0 — 2027-01-01
 
 [Full notes](docs/releases/v0.39.0.md)

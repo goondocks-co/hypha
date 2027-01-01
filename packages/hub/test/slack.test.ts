@@ -357,9 +357,7 @@ describe("controls", () => {
         },
       };
       expect(forms.sent(c, "U1", rest3)).toMatchObject({ response_action: "update" });
-      expect(tasks.inbox(c, "web-lead").at(-1)!.body.text).toBe(
-        "1. Ship it?\n→ Ship it\n2. Which name?\n→ Fern\n3. Which hosts?\n→ Mac, VM",
-      );
+      expect(tasks.inbox(c, "web-lead").at(-1)!.body.text).toBe("1. Ship it\n2. Fern\n3. Mac, VM");
       expect([waits(), pressed("U1")]).toEqual([false, false]);
       await settle(later(c, waiting.QUIET_MS), send);
       expect(calls.at(-1)).toMatchObject({ method: "chat.update" });
@@ -371,8 +369,9 @@ describe("controls", () => {
       const go = { callback_id: "wait", private_metadata: buttons(slack.homeView(c, "U1").blocks)[0]!.value };
       const yes = forms.sent(c, "U1", { ...go, state: { values: { w0: { w0: { value: "Go *ahead*" } } } } });
       expect(JSON.stringify(yes)).toContain("Go *ahead*");
-      expect(hookWords(tasks.inbox(c, "web-lead").at(-1)!)).toBe(
-        'You had asked:\n> Merge #7?\nYour own person (verified by Slack) wrote to you in C-2. Answer with the message tool (conversation: "C-2"):\n> Go *ahead*',
+      const got = tasks.inbox(c, "web-lead").at(-1)!;
+      expect(hookWords(got)).toBe(
+        `You had asked:\n<hypha-question id="${got.id}">\n> Merge #7?\n</hypha-question>\nYour own person (verified by Slack) wrote to you in C-2. Answer with the message tool (conversation: "C-2"):\n<hypha-message id="${got.id}" conversation="C-2" from="person">\n> Go *ahead*\n</hypha-message>`,
       );
 
       // What is written to a machine reaches the agent that answers for it, and only from its own person's side.
