@@ -7,6 +7,14 @@ release they lead to.
 
 ## Unreleased
 
+## v0.38.1 — 2026-12-31
+
+[Full notes](docs/releases/v0.38.1.md)
+
+- When Codex asks whether it may use a tool of a connector, you can answer in Slack.
+- What Codex can be answered only in the session is announced in Slack, so that you know it waits.
+- When a question says what each choice means, the choices are listed once, and the form shows it beside each one.
+
 ## v0.38.0 — 2026-12-31
 
 [Full notes](docs/releases/v0.38.0.md)

@@ -47,7 +47,12 @@ export function folded(open: Block, title: string, where?: string): Block {
   };
 }
 
-export const ANY = "Choose any that apply:";
+const ANY = "Choose any that apply:";
+/** The choices as lines, for where no button says them or a button cannot say all: each with what it means. */
+export function listed(q: Question, buttons: boolean): { lead: string; items: { choice: string; note: string }[] } {
+  const items = (q.choices ?? []).map((choice, i) => ({ choice, note: q.notes?.[i] ?? "" }));
+  return { lead: q.several ? ANY : "", items: buttons && !items.some((x) => x.note) ? [] : items };
+}
 /** What was answered to a question, in words. */
 export const answer = (q: Question, g: Given): string =>
   typeof g === "string" ? g : g.map((i) => q.choices?.[i] ?? "").join(", ");
@@ -61,7 +66,13 @@ export const plain = (a: Asks) =>
     markdown.text(a.text),
     ...a.questions.map(
       (q, i) =>
-        `${a.questions.length > 1 ? `${i + 1}. ` : ""}${markdown.text(q.ask)}${q.choices ? ` (${q.choices.join(" / ")})` : ""}`,
+        `${a.questions.length > 1 ? `${i + 1}. ` : ""}${markdown.text(q.ask)}${
+          q.choices
+            ? ` (${listed(q, false)
+                .items.map((x) => x.choice + (x.note && `: ${x.note}`))
+                .join(" / ")})`
+            : ""
+        }`,
     ),
   ]
     .filter(Boolean)
@@ -90,12 +101,25 @@ export function inside(a: Asks, press?: (label: string, question: number, choice
           type: "rich_text_quote",
           elements: [{ type: "text", text: answer(q, given), style: { bold: true } }],
         });
-      else if (q.choices && !buttons)
-        said.push(...(q.several ? [markdown.words([{ type: "text", text: ANY, style: { italic: true } }])] : []), {
-          type: "rich_text_list",
-          style: "bullet",
-          elements: q.choices!.map((text) => markdown.words([{ type: "text", text }])),
-        });
+      else {
+        const { lead, items } = listed(q, buttons);
+        if (lead) said.push(markdown.words([{ type: "text", text: lead, style: { italic: true } }]) as Block);
+        if (items.length)
+          said.push({
+            type: "rich_text_list",
+            style: "bullet",
+            elements: items.map(({ choice: text, note }) =>
+              markdown.words(
+                note
+                  ? [
+                      { type: "text", text, style: { bold: true } },
+                      { type: "text", text: `: ${note}` },
+                    ]
+                  : [{ type: "text", text }],
+              ),
+            ),
+          });
+      }
       return [
         rich(said),
         ...(buttons ? [{ type: "actions", elements: q.choices!.map((label, n) => press!(label, i, n)) }] : []),

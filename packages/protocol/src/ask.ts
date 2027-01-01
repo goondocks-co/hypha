@@ -17,6 +17,11 @@ export const Question = z.object({
     .max(5)
     .optional()
     .describe("Two to five short answers, each saying by itself what it means. The person presses one"),
+  notes: z
+    .array(z.string().trim().max(500))
+    .max(5)
+    .optional()
+    .describe("What each choice means, in their order, where its few words do not say it"),
   several: z.boolean().optional().describe("True when more than one choice can be given"),
 });
 export type Question = z.infer<typeof Question>;

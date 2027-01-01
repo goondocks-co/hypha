@@ -3,6 +3,7 @@
 import type { Given } from "@hypha/protocol";
 import * as bots from "./bots";
 import * as changes from "./changes";
+import * as card from "./card";
 import * as channels from "./channels";
 import * as conversations from "./conversations";
 import { first, rows, type Ctx } from "./db";
@@ -1051,12 +1052,22 @@ function waits(c: Ctx, person: string, id: string): View | undefined {
     const given = asks.given[i],
       label = `${asks.questions.length > 1 ? `${i + 1}. ` : ""}${markdown.text(q.ask)}`.slice(0, 1900);
     if (!q.choices) return [words(`w${i}`, label, given, true)];
-    const options = q.choices.map((text, n) => option(text, String(n))),
+    const options = q.choices.map((text, n) => {
+        const note = q.notes?.[n];
+        return { ...option(text, String(n)), ...(note && { description: plain(short(note)) }) };
+      }),
       picked = Array.isArray(given) ? given.map((n) => options[n]!) : [];
     const list = q.several
       ? { type: "checkboxes", action_id: `q${i}`, options, ...(picked.length && { initial_options: picked }) }
       : { type: "radio_buttons", action_id: `q${i}`, options, ...(picked.length && { initial_option: picked[0] }) };
-    return [{ ...input(`q${i}`, label, list), optional: true }, words(`w${i}`, "Or in your own words", given, false)];
+    // Slack cuts what stands beside a choice. What is cut there is above it in full.
+    const long = (q.notes ?? []).some((note) => note !== short(note));
+    const all = card.listed(q, false).items.map((x) => `• *${escape(x.choice)}*${x.note && `: ${escape(x.note)}`}`);
+    return [
+      ...(long ? [section(all.join("\n"))] : []),
+      { ...input(`q${i}`, label, list), optional: true },
+      words(`w${i}`, "Or in your own words", given, false),
+    ];
   });
   return modal(
     asks.questions.length > 1 ? "Answer its questions" : "Answer",

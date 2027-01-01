@@ -834,9 +834,12 @@ export function render(
                 const [act, id] = questions.choice(w.id!, i, n);
                 return parts.post({ do: act, id }, `<button>${esc(x)}</button>`);
               };
-              return w.id && !q.several
-                ? asked + row((q.choices ?? []).map(press))
-                : `${asked}${q.choices && q.several ? `<p class="dim">${questions.ANY}</p>` : ""}${q.choices ? `<ul>${q.choices.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}`;
+              const buttons = !!w.id && !q.several,
+                { lead, items } = questions.listed(q, buttons);
+              const list = items.map((x) =>
+                x.note ? `<li><strong>${esc(x.choice)}</strong>: ${esc(x.note)}</li>` : `<li>${esc(x.choice)}</li>`,
+              );
+              return `${asked}${lead ? `<p class="dim">${lead}</p>` : ""}${list.length ? `<ul>${list.join("")}</ul>` : ""}${buttons ? row((q.choices ?? []).map(press)) : ""}`;
             })
             .join("")}`;
       return `<article class="card"><div class="row"><strong>${esc(w.who)}</strong>${w.project ? `<span class="dim">${esc(w.project)}</span>` : ""}${Number.isFinite(w.at) ? `<time>${ago(b.at, w.at)}</time>` : ""}</div>${words}${to ? `<p><a class="button" href="${to}">${a ? questions.toForm(a) : w.choices?.length ? "Answer in words…" : "Answer…"}</a></p>` : ""}</article>`;

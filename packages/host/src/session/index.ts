@@ -1259,7 +1259,9 @@ async function permission(
     );
   };
   const q = request.question;
-  const question = JSON.stringify({ ...q, project: entry.project, machine: load().name, lead: entry.lead });
+  // Named by `here` alone, it is refused by a hub that knows no such question, and would show buttons that do nothing.
+  const what = q.here ? { ...q, here: q.tool, tool: undefined } : q;
+  const question = JSON.stringify({ ...what, project: entry.project, machine: load().name, lead: entry.lead });
   const stop = new AbortController();
   const signal = pending ? AbortSignal.any([stop.signal, pending.signal]) : stop.signal;
   const live = () =>

@@ -1,5 +1,5 @@
 // Both harnesses offer labels to choose from. Keep the exact labels and the keys
-// the harness expects back, even when the words shown include descriptions.
+// the harness expects back.
 import { Given, Question, QUESTIONS_MOST } from "@hypha/protocol";
 import { z } from "zod";
 
@@ -23,10 +23,11 @@ export function questions(raw: unknown, key: "question" | "id") {
   if (keys.some((k) => !k?.trim()) || new Set(keys).size !== keys.length) return;
   const list: Question[] = [];
   for (const { question, options, multiSelect } of p.data) {
-    const notes = options?.flatMap((o) => (o.description ? [`- **${o.label}** — ${o.description}`] : [])) ?? [];
+    const notes = options?.map((o) => (o.description ?? "").trim().slice(0, 500));
     const parsed = Question.safeParse({
-      ask: notes.length ? question + "\n\n" + notes.join("\n") : question,
+      ask: question,
       choices: options?.map((o) => o.label),
+      ...(notes?.some(Boolean) && { notes }),
       several: multiSelect,
     });
     if (!parsed.success) return;

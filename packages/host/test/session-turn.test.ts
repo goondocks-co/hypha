@@ -362,6 +362,19 @@ it.skipIf(process.platform === "win32")("answers only the Codex approval still o
                 kind: n === 2 ? "writeStdin" : "command",
               },
             });
+          send({
+            method: "mcpServer/elicitation/request",
+            id: 3,
+            params: {
+              threadId: session,
+              turnId: "turn",
+              serverName: "trial",
+              mode: "form",
+              message: "Allow it?",
+              requestedSchema: { type: "object", properties: {} },
+              _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "paint", tool_params: { colour: "red" } },
+            },
+          });
         }
       },
     },
@@ -370,18 +383,21 @@ it.skipIf(process.platform === "win32")("answers only the Codex approval still o
   try {
     inbox.bell = true;
     inbox.reply = (fields) => {
-      if (JSON.parse(fields.question!).input.command === "echo 1") {
-        resolve();
-        return "wait again";
-      }
-      return "allow";
+      const { input, tool, here } = JSON.parse(fields.question!);
+      if (input.command === "echo 1") resolve();
+      else if (!here) return tool === "trial.paint" ? "deny" : "allow";
+      return "wait again";
     };
     await m.run(shell, codex.hooks.SessionStart[0]!.hooks[0]!.command, {}, env);
     await m.run(shell, codex.hooks.UserPromptSubmit[0]!.hooks[0]!.command, { turn_id: "turn" }, env);
-    await m.until(() => inbox.permissions.filter((p) => p.end).length >= 2 && replies.length > 0, 8000);
-    expect(replies).toEqual([{ id: 0, result: { decision: "accept" } }]);
-    expect(inbox.permissions.flatMap((p) => (p.end ? [p.end] : [])).sort()).toEqual(["allow", "computer"]);
-    expect(inbox.permissions.filter((p) => !p.end)).toHaveLength(2);
+    await m.until(() => inbox.permissions.filter((p) => p.end).length >= 3 && replies.length > 1, 30_000);
+    expect(replies).toEqual([
+      { id: 0, result: { decision: "accept" } },
+      { id: 3, result: { action: "decline", content: null, _meta: null } },
+    ]);
+    expect(inbox.permissions.flatMap((p) => (p.end ? [p.end] : [])).sort()).toEqual(["allow", "computer", "deny"]);
+    // The one that only the terminal can answer is announced all the same.
+    expect(inbox.permissions.filter((p) => !p.end)).toHaveLength(4);
   } finally {
     await m.run(shell, codex.hooks.SessionEnd[0]!.hooks[0]!.command, {}, env);
     server.stop(true);
