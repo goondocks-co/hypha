@@ -783,7 +783,7 @@ describe("the hub's own calls to Slack", () => {
     });
     await hub.slackEvent({
       event_id: "Ev1",
-      event: { type: "message", channel_type: "im", channel: "D1", user: "U1", ts: "1.0", text: "paint the shed" },
+      event: { type: "app_mention", channel: "C1", user: "U1", ts: "1.0", text: "paint the shed" },
     });
     await expect.poll(() => asked).toContain("chat.postMessage refused");
     await expect.poll(() => runInDurableObject(hub, (_o, state) => state.storage.getAlarm())).toBe(now + 90_000);

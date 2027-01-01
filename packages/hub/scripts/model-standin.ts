@@ -6,7 +6,8 @@ interface Message {
   content?: unknown;
 }
 /** What it does with a talk that ends this way: words, or a tool to call. */
-export type Script = (last: string, role: string, talk: Message[]) => string | [tool: string, args: object];
+export type Does = string | [tool: string, args: object];
+export type Script = (last: string, role: string, talk: Message[]) => Does | Promise<Does>;
 
 const words = (m: Message): string =>
   typeof m.content === "string"
@@ -22,7 +23,7 @@ export const model = (script: Script) =>
     async fetch(req) {
       const { messages } = (await req.json()) as { messages: Message[] };
       const last = messages.at(-1)!,
-        does = script(words(last), last.role, messages);
+        does = await script(words(last), last.role, messages);
       const id = crypto.randomUUID().slice(0, 8);
       const chunk = (delta: object, finish_reason: string | null = null) =>
         `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: 1, model: "standin", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;

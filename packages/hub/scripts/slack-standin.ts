@@ -135,6 +135,10 @@ export function standin(port: number, world: World) {
         messages.set(`${at.channel}:${message.ts}`, message);
         return { ok: true, channel: at.channel, ts: message.ts, message };
       }
+      // The app is an agent's: each message of a person begins a thread, where it is answered.
+      case "agents.sessions.setStatus":
+        messages.set(`${p.channel_id}:${p.thread_ts}`, messages.get(`${p.channel_id}:${p.thread_ts}`) ?? {});
+        return { ok: true };
       case "chat.postEphemeral":
         return world.users[p.user] ? { ok: true, message_ts: ts() } : no("user_not_found");
       case "chat.update": {

@@ -31,6 +31,8 @@ type SlackEvent = Parameters<typeof slack.onEvent>[1] & { team_id?: string };
 type SlackAction = Parameters<typeof slack.onAction>[1] & { trigger_id?: string; view?: forms.Shown };
 type SlackInput =
   { event: SlackEvent } | { action: SlackAction } | { person: string; save: own.SaveRoutine | own.SaveNote };
+/** What someone wrote before they chose whether it answers, and the message that asks them. */
+type First = { ev: Record<string, any>; at?: slack.Posted };
 const INGRESS_RETRY_MS = 30_000;
 const HOUR_MS = 3_600_000;
 
@@ -271,9 +273,18 @@ export class Hub extends DurableObject<Env> {
   }
   /** Its answer to `op`. False when its person has turned it off meanwhile. Throws when Slack may take it later. */
   async say(person: string, op: string, channel: string, thread: string | null, text: string): Promise<boolean> {
-    if (!this.setUp || !own.on(this.c, person)) return false;
-    await slack.answer(this.c, this.send, `${person}:${op}`, channel, thread, text);
-    return true;
+    const on = this.setUp && own.on(this.c, person);
+    if (on) await slack.answer(this.c, this.send, `${person}:${op}`, channel, thread, text);
+    return on;
+  }
+  /** Tell Slack whether Hypha is at work in a thread of its conversation: Slack shows it, with a button to stop it. False
+   * when Slack may take it later. An app that is not set up as an agent yet has no such sign, and that is that. */
+  async session(channel: string, thread: string, status: "processing" | "active"): Promise<boolean> {
+    const at = { channel_id: channel, thread_ts: thread, status };
+    const r = await this.read("agents.sessions.setStatus", at).catch(() => null);
+    return (
+      !!r && (r.ok || !/^(ratelimited|internal_error|fatal_error|service_unavailable|request_timeout)$/.test(r.error))
+    );
   }
   /** What a person wrote to it, or pressed about it. Done again when it fails, and once however often it is done. */
   private async toOwn(input: SlackInput, delivery: string): Promise<void> {
@@ -290,17 +301,34 @@ export class Hub extends DurableObject<Env> {
     }
     if ("event" in input) {
       const ev = input.event.event as Record<string, any>;
+      if (input.event.api_app_id) pipeline.keep(this.c, "app", String(input.event.api_app_id));
+      if (ev?.type === "agent_session_stopped") {
+        if (this.c.own && own.on(this.c, ev.user)) await this.bot(ev.user).stop(String(ev.thread_ts));
+        return;
+      }
+      if (own.asks(this.c, ev)) {
+        const key = `first:${ev.user}:${ev.ts}`;
+        await this.ctx.storage.put<First>(key, { ev });
+        const at = await slack.offer(this.c, this.send, ev, this.home());
+        // Unless they chose meanwhile.
+        if (await this.ctx.storage.get(key)) await this.ctx.storage.put<First>(key, { ev, at });
+        return;
+      }
       if (!own.takes(this.c, ev)) return;
+      // In an agent's conversation each message begins a thread, and is answered in it.
+      const thread = String(ev.thread_ts ?? ev.ts);
       const r = await this.read("users.info", { user: ev.user }).catch(() => null);
       const user = (r?.user ?? {}) as { tz?: string; real_name?: string; profile?: { display_name?: string } };
       const name = user.profile?.display_name || user.real_name;
       if (name) people.sawPerson(this.c, ev.user, name);
       const words = slack.plainWords(this.c, String(ev.text));
-      await this.bot(ev.user).said(words, String(ev.ts), String(ev.channel), ev.thread_ts ?? null, user.tz || "UTC");
+      await this.bot(ev.user).said(words, String(ev.ts), String(ev.channel), thread, user.tz || "UTC");
       return;
     }
     const action = input.action.actions?.[0]?.action_id,
       user = input.action.user?.id;
+    if (user && this.c.own && (action === "first-on" || action === "first-task" || action === "own-on"))
+      return this.chosen(user, action !== "first-task", input.action.container);
     if (user && action?.startsWith("routine-") && this.c.own && own.on(this.c, user)) {
       const id = input.action.actions?.[0]?.value;
       const verb = action.slice("routine-".length);
@@ -317,6 +345,31 @@ export class Hub extends DurableObject<Env> {
       if (action === "own-clear") own.clear(this.c, user);
       await this.bot(user).clear(action === "own-clear");
     }
+  }
+
+  private home = () => pipeline.home(this.c, this.ctx.id.name ?? "");
+  /** Someone who wrote to it for the first time said what it should do. Then that is done with all they wrote till then. */
+  private async chosen(person: string, answers: boolean, pressed?: { channel_id?: string; message_ts?: string }) {
+    const waiting = await this.ctx.storage.list<First>({ prefix: `first:${person}:` });
+    if (waiting.size) {
+      own.turn(this.c, person, "on");
+      if (!answers) own.turn(this.c, person, "off"); // on first, so that it is known that they chose
+      people.stale(this.c, person);
+    }
+    const offers = new Map<string, slack.Posted>();
+    if (pressed?.channel_id && pressed.message_ts)
+      offers.set(pressed.message_ts, { channel: pressed.channel_id, ts: pressed.message_ts });
+    for (const [key, { ev, at }] of waiting) {
+      const event = { event_id: `first:${ev.channel}:${ev.ts}`, event: ev };
+      if (answers) await this.toOwn({ event }, event.event_id);
+      else slack.onEvent(this.c, event);
+      if (at) offers.set(at.ts, at);
+      await this.ctx.storage.delete(key);
+    }
+    const text = own.on(this.c, person)
+      ? `I answer you here now. You can turn this off on ${this.home()}.`
+      : `What you write to me here opens a task. You can have me answer instead: turn on *Talk with Hypha* on ${this.home()}.`;
+    for (const at of offers.values()) await this.send("chat.update", { ...at, text, blocks: [] }).catch(() => null);
   }
 
   private showing: Promise<void> | null = null;

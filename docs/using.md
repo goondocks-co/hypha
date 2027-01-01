@@ -6,19 +6,23 @@ Check **Agreements** for commitments between leads. Use the **Board** to start o
 
 In Slack, **Hypha → Home** shows what's waiting on you. Only you see this page.
 Mention `@Hypha` in a project channel to [start a task](#ask-for-work). To ask questions
-or [set a routine](#what-deserves-an-interruption), turn on **Talk with Hypha** first.
-Otherwise a new direct message opens a personal task.
+or [set a routine](#what-deserves-an-interruption), [send Hypha a direct message](#talk-with-hypha).
 
 ## Talk with Hypha
 
 Ask whoever runs your hub to enable Cloudflare's [Workers Paid plan](setup.md#what-you-need)
 for Hypha's own agent. You can run tasks on your own computer without it.
 
-On Home, find **Talk with Hypha** and press **Turn on**. Each person chooses for
-themselves. [Missing the switch?](setup.md#talk-with-hypha)
+Open **Hypha** among your direct messages and write to it. The first time, Hypha asks whether it
+should answer you or open a personal task from what you write. Press **Answer me here**, and it answers what you
+just asked. Each person chooses for themselves, and can change it on Home under **Talk with Hypha**.
+[Missing the switch?](setup.md#talk-with-hypha)
 
-Open **Messages** and try one of these. Or type `/hypha hub` and open **Talk**.
-It's the same conversation. If you write in the browser, Hypha answers there.
+Try one of the questions below. Each message you send starts
+a thread, and Hypha answers there. Reply in the thread to stay on the subject. While Hypha is
+at work on an answer, Slack shows a button to stop it. That doesn't stop tasks it has already opened.
+
+Or type `/hypha hub` and open **Talk**. It's the same conversation. If you write in the browser, Hypha answers there.
 Routine reports and requests for your attention still go to Slack.
 
 - **"What's waiting on me?"** Hypha checks the tasks you can see. Open the task

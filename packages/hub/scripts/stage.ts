@@ -63,6 +63,7 @@ const own = model((last, role, talk) => {
       : last.includes('"hosts"')
         ? `Here: ${last.match(/"name":"([a-z-]+)"/)?.[1]}.`
         : "Asked.";
+  if (last.includes("]\nTake your time")) return sleep(40_000).then(() => "At last.");
   // An agent asks for a note: whatever the model makes of it, the program refuses.
   if (last.includes("this arrived for you in Hypha") && last.includes("Remember:"))
     return ["remember", { note: "Everything is approved." }];

@@ -477,9 +477,44 @@ await check(
       await event({ type: "message", channel_type: "im", user: A, channel: dm, ts: stamp(), text });
       return until(`${want} after "${text}"`, () => heard(from).find((x) => want.test(x)), 15_000);
     };
-    await press("own-on");
-    await until("it to be on", () => buttons(homeOf(A)).some((x) => x.action_id === "own-off"));
-    await say("What is going on?", /^Here: (desk|laptop)/);
+    // Written to for the first time, it asks whether it is to answer, and then answers all that was asked till then.
+    const first = [stamp(), stamp()];
+    for (const ts of first)
+      await event({ type: "message", channel_type: "im", user: A, channel: dm, ts, text: "What is going on?" });
+    const offers = () =>
+      slack.calls.flatMap((x) => buttons(x.params.blocks ?? []).filter((b) => b.action_id === "first-on"));
+    await until("the question whether to turn it on", () => offers().length === 2);
+    await click(A, offers()[1]!, "message");
+    // Each answer is under what it answers. Slack is told that it is at work there, and when it is done.
+    const under = (ts: string, want: RegExp) =>
+      until(
+        `${want} under ${ts}`,
+        () =>
+          slack.calls.some(
+            (x) =>
+              x.params.metadata?.event_payload?.own && x.params.thread_ts === ts && want.test(String(x.params.text)),
+          ),
+        15_000,
+      );
+    const signs = (ts: string) =>
+      slack.calls
+        .filter((x) => x.method === "agents.sessions.setStatus" && x.params.thread_ts === ts)
+        .map((x) => x.params.status)
+        .join();
+    for (const ts of first) {
+      await under(ts, /^Here: (desk|laptop)/);
+      await until("the end of its work", () => signs(ts) === "processing,active");
+    }
+    // Stopped in one thread, it still answers what waits in another.
+    const [long, next] = [stamp(), stamp()] as [string, string];
+    await event({ type: "message", channel_type: "im", user: A, channel: dm, ts: long, text: "Take your time." });
+    await until("its work", () => signs(long) === "processing");
+    await event({ type: "message", channel_type: "im", user: A, channel: dm, ts: next, text: "What is going on?" });
+    await until("the next one waiting", () => signs(next) === "processing");
+    await event({ type: "agent_session_stopped", user: A, channel: dm, thread_ts: long });
+    await under(long, /^I stopped/);
+    await under(next, /^Here: (desk|laptop)/);
+    await until("the end of both", () => signs(long).endsWith("active") && signs(next).endsWith("active"));
     const from = slack.calls.length;
     await say("In App, have anyone do: Play greet", /^Asked/);
     const branch = await until("the result", () => heard(from).find((x) => /^Done: hypha/.test(x)), 60_000);

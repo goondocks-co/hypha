@@ -35,7 +35,7 @@ That depends on where you send the message.
 | If you... | Here's what happens |
 |---|---|
 | Mention `@Hypha` in a project channel | The hub opens a task and posts a card. Your team can follow along in the thread. |
-| Send Hypha a direct message | By default, you open a personal task. Turn on **Talk with Hypha** and your own agent answers instead. |
+| Send Hypha a direct message | The first time, you choose: your own agent answers you, or each message opens a personal task. |
 | Press **Message** beside a host on Home | The agent on that host answers. Try asking how much disk space is left. |
 | Press **Message** beside an open session | Your message goes to the session that already has the context. |
 
