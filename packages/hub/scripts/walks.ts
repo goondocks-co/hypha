@@ -516,7 +516,7 @@ await check(
     await under(next, /^Here: (desk|laptop)/);
     await until("the end of both", () => signs(long).endsWith("active") && signs(next).endsWith("active"));
     // What it knows of Hypha are the guides, and it puts the buttons to a page and to a form under its answer.
-    await say("How do I sign a host in?", /^The guide says: Only enter a code you see on your own host\./);
+    await say("How do I sign a host in?", /^Read a part of the guides/);
     const asked = slack.calls.length;
     await say("Open my hub", /^Asked/);
     const [hub, start] = slack.calls.slice(asked).flatMap((x) => buttons(x.params.blocks ?? []));

@@ -59,8 +59,8 @@ export const slack = standin(0, { team: TEAM, token: "xoxb-standin", users, chan
 const own = model((last, role, talk) => {
   // The guides come from the skill: its list of parts, and then the part that fits.
   if (last.startsWith("<skill_content"))
-    return ["read_skill_resource", { name: "hypha", path: last.match(/references\S*sign-ins\.md/)?.[0] }];
-  if (last.startsWith("<skill_resource")) return `The guide says: ${last.match(/Only enter a code[^.]+\./)?.[0]}`;
+    return ["read_skill_resource", { name: "hypha", path: last.match(/references\/using\/[^<]+/)?.[0] }];
+  if (last.startsWith("<skill_resource")) return `Read ${last.length > 300 ? "a part" : "nothing"} of the guides.`;
   if (role === "tool")
     return /^(Kept|Not kept|They read you)|^{"said":/.test(last)
       ? last
