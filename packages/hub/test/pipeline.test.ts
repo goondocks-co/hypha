@@ -209,10 +209,12 @@ describe("a browser", () => {
     expect(await (await get("/pipeline", jar(opened))).text()).toContain("Signed in as <strong>Pat");
     expect((await open(his)).status).toBe(401);
     expect(jar(await open(hers, s.cookie), s.cookie)).toBe(s.cookie);
-    // A link is not itself a sign-in, and goes when its person's sign-ins are all taken back.
-    expect((await get("/pipeline", `__Host-hy_s=${hers.hash.slice(1)}`)).status).toBe(401);
-    await hub.slackCommand("UOTHER", "unlink");
     expect((await open(hers)).status).toBe(401);
+    // A link is not itself a sign-in, and goes when its person's sign-ins are all taken back.
+    const unused = await link("UOTHER");
+    expect((await get("/pipeline", `__Host-hy_s=${unused.hash.slice(1)}`)).status).toBe(401);
+    await hub.slackCommand("UOTHER", "unlink");
+    expect((await open(unused)).status).toBe(401);
 
     expect((await get("/pipeline?view=constructor&project=%FF&state=%&page=--", s.cookie)).status).toBe(200);
     // Left open, it is loaded again often at first and seldom after a while.

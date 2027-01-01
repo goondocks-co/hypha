@@ -88,15 +88,15 @@ export async function entryFor(c: Ctx, person: string, workspace: string): Promi
   );
   return (view) => `${hub}${OPEN}${view ? `?to=${view}` : ""}#${workspace}.${secret}`;
 }
-/** Sign a browser in by the secret of such an address. Null when it was used before or is too old. */
-export async function enter(c: Ctx, secret: string): Promise<string | null> {
+/** Use up the secret of such an address: whose it was. Null when it was used before or is too old. */
+export async function useEntry(c: Ctx, secret: string): Promise<string | null> {
   const r = first(
     c,
     "DELETE FROM web_sessions WHERE hash = ? AND expires > ? RETURNING person",
     await people.sha256(secret),
     c.now(),
   );
-  return r ? signIn(c, r.person as string) : null;
+  return (r?.person as string | undefined) ?? null;
 }
 
 /** Every browser of a person's is signed out: what `/hypha unlink` with no label does to their other sign-ins too. */
@@ -1017,9 +1017,9 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     if (req.headers.get("origin") !== url.origin) return new Response("Not allowed", { status: 403 });
     const own = cookie(req, SESSION)?.match(OWN),
       code = String((await req.formData()).get("code")).match(ENTRY);
-    // A browser that is signed in stays who it is: nobody's link can make it someone else.
+    // A browser that is signed in stays who it is: nobody's link can make it someone else. The link is used up all the same.
     const here = own ? await env.HUB.getByName(own[1]!).webSignedIn(own[2]!) : false,
-      secret = !here && code ? await env.HUB.getByName(code[1]!).webEnter(code[2]!) : null;
+      secret = code ? await env.HUB.getByName(code[1]!).webEnter(code[2]!, here) : null;
     if (!here && !secret) return signInPage(401, "This link was used before or is too old.");
     return new Response(null, {
       status: 303,

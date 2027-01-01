@@ -749,9 +749,11 @@ export class Hub extends DurableObject<Env> {
     if (!this.setUp) return null;
     return pipeline.signIn(this.c, person, name);
   }
-  /** By the link of a button in Slack, which only its person sees (pipeline.entryFor). */
-  webEnter(secret: string) {
-    return this.setUp ? pipeline.enter(this.c, secret) : null;
+  /** By the link of a button in Slack, which only its person sees (pipeline.entryFor). `here`: the browser is signed in
+   * already, and the link is only used up. */
+  async webEnter(secret: string, here: boolean) {
+    const person = this.setUp ? await pipeline.useEntry(this.c, secret) : null;
+    return person && !here ? pipeline.signIn(this.c, person) : null;
   }
   async webSignedIn(secret: string) {
     return this.setUp && (await pipeline.whoIs(this.c, secret)) !== null;
