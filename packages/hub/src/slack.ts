@@ -736,10 +736,11 @@ export async function answer(c: Ctx, send: Send, id: string, channel: string, th
   });
 }
 
+export type Posted = { channel: string; ts: string };
 /** Ask someone who writes to Hypha for the first time whether it is to answer, or to open a task from what they write. */
-export async function offer(c: Ctx, send: Send, ev: Record<string, any>, home: string) {
+export async function offer(c: Ctx, send: Send, ev: Record<string, any>, home: string): Promise<Posted> {
   const text = `*Should I answer you here, or open a task from what you write?*\n\nIf I answer, a model on Cloudflare (\`${c.own?.split("/").pop()}\`) reads what you write and what you may see in Hypha. You can change this on ${home}.`;
-  await post(
+  return post(
     c,
     send,
     `offer:${ev.channel}:${ev.ts}`,

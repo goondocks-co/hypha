@@ -170,15 +170,16 @@ manifest leaves events out.
 3. Open **App Settings**. Run `hypha-host hub secrets` and paste each value at the prompt.
    The CLI hides your input and sends all four to Cloudflare together.
 
-   | Prompt | Where to find it in Slack |
-   |---|---|
+   | Prompt                 | Where to find it in Slack                            |
+   | ---------------------- | ---------------------------------------------------- |
    | `SLACK_SIGNING_SECRET` | Basic Information → App Credentials → Signing Secret |
-   | `SLACK_CLIENT_ID` | Basic Information → App Credentials → Client ID |
-   | `SLACK_CLIENT_SECRET` | Basic Information → App Credentials → Client Secret |
-   | `SLACK_BOT_TOKEN` | Install App → Bot User OAuth Token |
+   | `SLACK_CLIENT_ID`      | Basic Information → App Credentials → Client ID      |
+   | `SLACK_CLIENT_SECRET`  | Basic Information → App Credentials → Client Secret  |
+   | `SLACK_BOT_TOKEN`      | Install App → Bot User OAuth Token                   |
 
    Missing the token? Select **Install to Workspace** under **Install App**. Run the command
    again for any missing values. Use `--all` to replace all four.
+
 4. Run `hypha-host hub manifest`. Under **Features → App Manifest**, replace the first
    manifest with this one and save. If Slack flags the events URL, choose **Click here to
    verify**. The hub can now answer Slack's challenge at `/slack/events`. Still seeing the
@@ -196,20 +197,24 @@ Adding the token later won't bring those messages back.
 **Installed Hypha before 0.39.0?** Update the hub to 0.39.0 or later **first**.
 Hypha starts answering in threads as soon as the hub updates.
 
-To open directly in the conversation on a phone, see suggested questions, and stop an
-answer in progress, update the Slack app once. Even if your hub updates automatically,
-whoever manages the app needs to do this part. New installations can skip it.
+New installations can skip this step. For an existing app, copy the full manifest from
+the web hub under [Settings](#the-hubs-settings) → **Slack app → The app’s manifest**.
+You can also run `hypha-host hub manifest` with CLI 0.39.0 or later.
 
-1. In the web hub, open [Settings](#the-hubs-settings) → **Slack app → The app’s manifest**.
-   Copy the full manifest. You can also run `hypha-host hub manifest` with CLI 0.39.0 or later.
-2. In [Slack's app settings](https://api.slack.com/apps), select your existing app.
-   Open **Features → App Manifest**, switch to JSON, and paste the manifest.
-   Keep any custom app and command names, then choose **Save Changes**.
-3. Reinstall the app when Slack asks. This grants `assistant:write`. The bot token stays the same.
-4. Reload Slack. On a phone, quit and reopen it. Open Hypha in your direct messages.
+1. In [Slack's app settings](https://api.slack.com/apps), select your existing app.
+   Open **Features → App Manifest** and switch to JSON. Save a copy of the old manifest,
+   paste the new one, keep any custom app and command names, and choose **Save Changes**.
+2. When Slack says **Changes saved**, open **Install App** in the left menu.
+   Choose **Reinstall to &lt;workspace&gt;**. For the 0.39.0 upgrade, check that
+   `assistant:write` is the only new permission, then choose **Allow**.
+3. Reload Slack on your computer or quit and reopen it on your phone. Open **Hypha**
+   in your direct messages. On a phone, you'll see the conversation with suggested questions.
 
-Slack now shows when Hypha is working on an answer. If you already chose answers or tasks,
-Hypha keeps that choice.
+Slack now shows when Hypha is working on an answer and lets you stop it.
+You keep your message history and your choice of answers or tasks. The hub keeps the same bot token.
+
+To undo the change, restore the old manifest in full. Slack checks the agent settings
+and event subscriptions together.
 
 <a id="add-hand-to-hypha"></a>
 
@@ -223,12 +228,12 @@ keeps finished work for 30 days. The Worker keeps these settings across deploys.
 Changing one of the following settings redeploys the hub at your CLI's version. The CLI
 warns you if that would upgrade the hub.
 
-| Setting | Default | What it changes |
-|---|---|---|
-| `CLOSE_AFTER_HOURS` | 24 | Hours an unclaimed task waits for approval or an agent. Choose 1 to 720. A claimed task waiting for an answer stays open. |
-| `RETAIN_DAYS` | 90 | Days to keep a finished task, events, and inbox items after its last change. Choose 1 to 720. Usage stays at least 30 days. Slack has its own retention settings. |
-| `SLASH_COMMAND` | `/hypha` | The Slack command for this app. Each app needs a distinct command. |
-| `AGENT_MODEL` | DeepSeek V4.1 Flash | The model for [Talk with Hypha](using.md#talk-with-hypha). Set it to `off` to disable the feature for everyone. |
+| Setting             | Default             | What it changes                                                                                                                                                   |
+| ------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CLOSE_AFTER_HOURS` | 24                  | Hours an unclaimed task waits for approval or an agent. Choose 1 to 720. A claimed task waiting for an answer stays open.                                         |
+| `RETAIN_DAYS`       | 90                  | Days to keep a finished task, events, and inbox items after its last change. Choose 1 to 720. Usage stays at least 30 days. Slack has its own retention settings. |
+| `SLASH_COMMAND`     | `/hypha`            | The Slack command for this app. Each app needs a distinct command.                                                                                                |
+| `AGENT_MODEL`       | DeepSeek V4.1 Flash | The model for [Talk with Hypha](using.md#talk-with-hypha). Set it to `off` to disable the feature for everyone.                                                   |
 
 For a second app, set `SLASH_COMMAND` before creating it. You can also add it in Cloudflare
 under **Settings → Variables and secrets → Add variable** with **Secret** off. Use both
@@ -589,13 +594,13 @@ For your own tasks outside the sandbox, you can also use the tools below. Instal
 and choose it under **Harnesses > Default harness**. You can pick a model and, where supported,
 the effort level. The host approves tool calls while you're away.
 
-| Tool | Required command | Sign-in check | Usage | Resume | Delete |
-|---|---|---|---|---|---|
-| OpenCode | `opencode` is on `PATH` | not asked: it works with no sign-in | tokens, cost | `opencode --session <id>` | `opencode session delete <id>` |
-| Antigravity | `agy` is on `PATH` and signed in | `agy login --status` | tokens | `agy --conversation <id>` | `agy conversations clean <id>` |
-| Kiro | `kiro-cli` is on `PATH` and signed in | `kiro-cli whoami` | credits, in the host's log | `kiro-cli chat --resume-id <id>` | `kiro-cli chat --delete-session <id>` |
-| Grok Build | `grok` is on `PATH` and signed in | `grok whoami --format json` | tokens | `grok --resume <id>` | `grok sessions delete <id>` |
-| Pi | `pi` is on `PATH` and lists a model it can use | `pi --list-models` | tokens, cost | `pi --session <id>` | in the list `pi --resume` shows |
+| Tool        | Required command                               | Sign-in check                       | Usage                      | Resume                           | Delete                                |
+| ----------- | ---------------------------------------------- | ----------------------------------- | -------------------------- | -------------------------------- | ------------------------------------- |
+| OpenCode    | `opencode` is on `PATH`                        | not asked: it works with no sign-in | tokens, cost               | `opencode --session <id>`        | `opencode session delete <id>`        |
+| Antigravity | `agy` is on `PATH` and signed in               | `agy login --status`                | tokens                     | `agy --conversation <id>`        | `agy conversations clean <id>`        |
+| Kiro        | `kiro-cli` is on `PATH` and signed in          | `kiro-cli whoami`                   | credits, in the host's log | `kiro-cli chat --resume-id <id>` | `kiro-cli chat --delete-session <id>` |
+| Grok Build  | `grok` is on `PATH` and signed in              | `grok whoami --format json`         | tokens                     | `grok --resume <id>`             | `grok sessions delete <id>`           |
+| Pi          | `pi` is on `PATH` and lists a model it can use | `pi --list-models`                  | tokens, cost               | `pi --session <id>`              | in the list `pi --resume` shows       |
 
 The host checks at startup, hourly, and when you save settings. If a tool reports you're signed
 out, sign in again and save. Pi lists the models available through your providers. Pick one
@@ -693,12 +698,12 @@ with unreleased versions. For a source checkout, [update with Git](../CONTRIBUTI
 
 **Choose a release channel** under **General → Releases to follow** or use the CLI.
 
-| Command | What happens |
-|---|---|
-| `hypha-host update --channel beta` | Include betas and release candidates. |
+| Command                              | What happens                                                                        |
+| ------------------------------------ | ----------------------------------------------------------------------------------- |
+| `hypha-host update --channel beta`   | Include betas and release candidates.                                               |
 | `hypha-host update --channel stable` | Follow stable releases. An installed beta stays until a newer stable version ships. |
-| `hypha-host update --force` | Install the latest release on the selected channel now. |
-| `hypha-host update --auto off` | Stop automatic updates. Use `--auto on` to resume. |
+| `hypha-host update --force`          | Install the latest release on the selected channel now.                             |
+| `hypha-host update --auto off`       | Stop automatic updates. Use `--auto on` to resume.                                  |
 
 The channel lives in `~/.config/hypha/host.json`. To stay on a specific release, turn
 off **Keep hypha-host current by itself** under **General** and put the version before
@@ -852,10 +857,10 @@ A blank project list shares it with every project.
 If the project has no key, Hypha warns you when you offer the host and declines requests
 without asking for approval. Once the host can take the work, you approve each request.
 
-| Harness | Name | Domain it is sent to |
-|---|---|---|
-| Claude Code | `ANTHROPIC_API_KEY` | `api.anthropic.com` |
-| Codex | `OPENAI_API_KEY` | `api.openai.com` |
+| Harness     | Name                | Domain it is sent to |
+| ----------- | ------------------- | -------------------- |
+| Claude Code | `ANTHROPIC_API_KEY` | `api.anthropic.com`  |
+| Codex       | `OPENAI_API_KEY`    | `api.openai.com`     |
 
 Leave **Scope** at "Any request to that domain". Without a matching key, the host
 declines the task and explains why in the thread. Your own sandboxed tasks for that
@@ -940,12 +945,12 @@ you share. Your own agents can see all your participating sessions.
 
 Claude Code and Codex share these choices across worktrees on this computer.
 
-| In Claude Code | What it changes |
-|---|---|
-| `/hypha:join` | Show the project setting and host default. |
-| `/hypha:join reachable` | List the session and deliver messages. |
-| `/hypha:join listed` | Show the session without delivering messages. |
-| `/hypha:join off` | Stop sharing session information from the hooks in this project. |
+| In Claude Code            | What it changes                                                                         |
+| ------------------------- | --------------------------------------------------------------------------------------- |
+| `/hypha:join`             | Show the project setting and host default.                                              |
+| `/hypha:join reachable`   | List the session and deliver messages.                                                  |
+| `/hypha:join listed`      | Show the session without delivering messages.                                           |
+| `/hypha:join off`         | Stop sharing session information from the hooks in this project.                        |
 | `/hypha:join --every off` | Turn off projects without an explicit choice. You can also use `listed` or `reachable`. |
 
 In a terminal, use `hypha-host session join --every off` to change the default. Start a
@@ -1006,6 +1011,7 @@ Use the plugin for interactive sessions. Hosts already manage `codex exec` tasks
    for a local callback. Over SSH, forward the port first with
    `ssh -L 38721:127.0.0.1:38721 <host>`. On the remote host, run
    `codex -c mcp_oauth_callback_port=38721 mcp login hypha` and open the link locally.
+
 2. Open Codex in a trusted Git checkout with an `origin` remote. Review and trust Hypha's
    hooks with `/hooks`. Keep your usual tool approvals.
 
@@ -1120,6 +1126,7 @@ In Slack, open Hypha's **Home** and press **Add a bot** under **Your bots**. The
    Add a custom connector → Remote HTTPS** and set **Server URL** to `<hub>/mcp`. Sign in with Slack in the
    browser. On the connector page, choose **Always allow** for Hypha's tools, so that a run nobody watches
    can use them. Home shows a new sign-in, which may have the connector maker's name.
+
 3. **Let Hypha call it.** In the bot's desktop app, open its routine **Hypha**. The **Webhook** section shows
    an address ("POST to") and a key. The phone apps don't show them. Enter both in Slack. The hub keeps the
    key and sends it only to that address. No agent can read it.
@@ -1188,6 +1195,7 @@ Remove the parts you installed in this order so a running process can't put them
    removal in settings. Codex can leave `~/.codex/plugins/cache/hypha` and hook trust
    entries beginning with `[hooks.state."hypha@hypha:` in `~/.codex/config.toml`.
    You can remove the caches and Codex trust entries.
+
 2. **Run `hypha-host uninstall`.** This stops the host, background listeners, and any
    running updater. It tells the hub the sessions have left and removes the launchd
    file, systemd service, or Windows scheduled task.
@@ -1216,27 +1224,27 @@ change **Take work** on either **Overview** or **General**.
 **Secrets change immediately.** For other edits, **Discard** resets all five pages.
 **Save changes** applies to new offers. Running and waiting tasks keep their settings.
 
-| Setting | Default | |
-|---|---|---|
-| Take work | off | Unticked, the host is listed and given nothing: Hypha does not pick it, and work that names it is refused |
-| Projects → Folders | none | Add each path. The host looks there and one level down. A folder it cannot read is listed with the reason. `~/` means your home folder |
-| Projects → Take work on | Every project found | Choose **Only the ones I pick** to add or remove projects by name |
-| Harnesses → Lead tasks | all installed | Open a harness to turn it off. Choose another default first if needed |
-| Harnesses → Model | Its own default | **Change** asks the harness for models. Search by name. **Use as typed** appears only if the harness accepts other names |
-| Harnesses → Effort | Its own default | **Change** lists the levels for the model above. With no model picked, it lists all levels the harness reports |
-| Days a failed task's branch is kept | 7 | From 0 to 90 days on the remote, also for stopped tasks |
-| Releases to follow | Stable | In **General**, choose whether to include betas and release candidates. The update command can also set the channel |
-| Default harness | `claude` | Choose an installed harness. Another is used if it is not installed, cannot start inside the sandbox (the page says so, and why) or, for other people's tasks, has no lent key |
-| Accounts | each harness's default account | See "Accounts". One box for each account found signed in. It is `accounts` in `host.json`: for each harness, `"default"` or an account's folder |
-| Tasks at once | 2 | Choose 1 to 16. Overview shows extra tasks under **Waiting**. **Parked** tasks don't count. |
-| This is a pool's host | off | [Pool tasks](#pools) always use the sandbox and a lent key. |
-| Let agents here use your browser | off | Advertise `browser` to your agents. Connect the extension first. [Check how Claude Code and Codex differ](#messages-and-browser-access). |
-| Messages to this host | on | The host's agent answers you and your agents in one persistent session. [Choose its model or turn it off](#messages-and-browser-access) with `agent.model` and `agent.on`. |
-| Keep hypha-host current by itself | on | [Automatic updates](#updating-a-host) also apply to sessions without a running host. The setting is `autoUpdate`. |
-| Sandbox my own tasks too | off | [Limit your own tasks](safety.md#three-kinds-of-task) on macOS or Linux. Enabling this on Windows blocks all tasks. |
-| Network access | none | Add each required destination, such as `registry.npmjs.org`, `*.example.com` or `host:port` for ports other than 443. |
-| Filesystem access | none added | Add folders under **Read only** or **Read and write** |
-| Secrets | none | Under **Sandbox**, open **Add a secret**. Name, Domain it is sent to, Value, Projects, Scope. Values are never shown again |
+| Setting                             | Default                        |                                                                                                                                                                                |
+| ----------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Take work                           | off                            | Unticked, the host is listed and given nothing: Hypha does not pick it, and work that names it is refused                                                                      |
+| Projects → Folders                  | none                           | Add each path. The host looks there and one level down. A folder it cannot read is listed with the reason. `~/` means your home folder                                         |
+| Projects → Take work on             | Every project found            | Choose **Only the ones I pick** to add or remove projects by name                                                                                                              |
+| Harnesses → Lead tasks              | all installed                  | Open a harness to turn it off. Choose another default first if needed                                                                                                          |
+| Harnesses → Model                   | Its own default                | **Change** asks the harness for models. Search by name. **Use as typed** appears only if the harness accepts other names                                                       |
+| Harnesses → Effort                  | Its own default                | **Change** lists the levels for the model above. With no model picked, it lists all levels the harness reports                                                                 |
+| Days a failed task's branch is kept | 7                              | From 0 to 90 days on the remote, also for stopped tasks                                                                                                                        |
+| Releases to follow                  | Stable                         | In **General**, choose whether to include betas and release candidates. The update command can also set the channel                                                            |
+| Default harness                     | `claude`                       | Choose an installed harness. Another is used if it is not installed, cannot start inside the sandbox (the page says so, and why) or, for other people's tasks, has no lent key |
+| Accounts                            | each harness's default account | See "Accounts". One box for each account found signed in. It is `accounts` in `host.json`: for each harness, `"default"` or an account's folder                                |
+| Tasks at once                       | 2                              | Choose 1 to 16. Overview shows extra tasks under **Waiting**. **Parked** tasks don't count.                                                                                    |
+| This is a pool's host               | off                            | [Pool tasks](#pools) always use the sandbox and a lent key.                                                                                                                    |
+| Let agents here use your browser    | off                            | Advertise `browser` to your agents. Connect the extension first. [Check how Claude Code and Codex differ](#messages-and-browser-access).                                       |
+| Messages to this host               | on                             | The host's agent answers you and your agents in one persistent session. [Choose its model or turn it off](#messages-and-browser-access) with `agent.model` and `agent.on`.     |
+| Keep hypha-host current by itself   | on                             | [Automatic updates](#updating-a-host) also apply to sessions without a running host. The setting is `autoUpdate`.                                                              |
+| Sandbox my own tasks too            | off                            | [Limit your own tasks](safety.md#three-kinds-of-task) on macOS or Linux. Enabling this on Windows blocks all tasks.                                                            |
+| Network access                      | none                           | Add each required destination, such as `registry.npmjs.org`, `*.example.com` or `host:port` for ports other than 443.                                                          |
+| Filesystem access                   | none added                     | Add folders under **Read only** or **Read and write**                                                                                                                          |
+| Secrets                             | none                           | Under **Sandbox**, open **Add a secret**. Name, Domain it is sent to, Value, Projects, Scope. Values are never shown again                                                     |
 
 ### What happens when work pauses?
 
@@ -1284,25 +1292,25 @@ the command includes `CLAUDE_CONFIG_DIR`. Agents can read the same session detai
 Edit these settings in `~/.config/hypha/host.json`. Use `~/` for your home folder.
 Restart with `hypha-host install` after editing.
 
-| Key | Default | |
-|---|---|---|
-| `name` | the computer's name | The host's name |
-| `port` | 7878 | The page's port, on this computer only |
-| `confine.sockets` | none | Folders of local sockets a task may connect to (on Linux, bound into the task read-write) |
+| Key               | Default             |                                                                                           |
+| ----------------- | ------------------- | ----------------------------------------------------------------------------------------- |
+| `name`            | the computer's name | The host's name                                                                           |
+| `port`            | 7878                | The page's port, on this computer only                                                    |
+| `confine.sockets` | none                | Folders of local sockets a task may connect to (on Linux, bound into the task read-write) |
 
 `hub` and `format` are the host's own: leave them.
 
 **Environment variables**, each of which is optional:
 
-| Variable | Used by | Default |
-|---|---|---|
-| `HYPHA_HOME` | host, sessions | `~/.config/hypha`: settings, sign-in, secrets, each project's choice. For a second host also set `HYPHA_STATE` and `port` |
-| `HYPHA_STATE` | host, sessions | `~/.local/state/hypha`: the log and task folders, and a small record of each open session. One host runs per folder: a second `hypha-host run` there is refused |
-| `HYPHA_BIN` | the install script | `~/.local/bin`: where the `hypha-host` command is written |
-| `HYPHA_VERSION` | the install script | The newest release: a version to install instead, such as `0.2.0-beta.1` |
-| `HYPHA_AGENT` | sessions | The session name. Left unset, the hub names a session after the project and your user name (`api-jules`, then `api-jules-2`). Workers get `<name>-w-<id>` |
-| `HYPHA_MODE` | sessions | `reachable`, `listed`, or `off` for one session, over the project choice. In Codex it only limits that choice |
-| `HYPHA_WAKE_MIN`, `HYPHA_KEEP_MIN`, `HYPHA_KEEP_S` | sessions | no limit, 120, 30: see "Claude Code" and "Codex" |
+| Variable                                           | Used by            | Default                                                                                                                                                         |
+| -------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HYPHA_HOME`                                       | host, sessions     | `~/.config/hypha`: settings, sign-in, secrets, each project's choice. For a second host also set `HYPHA_STATE` and `port`                                       |
+| `HYPHA_STATE`                                      | host, sessions     | `~/.local/state/hypha`: the log and task folders, and a small record of each open session. One host runs per folder: a second `hypha-host run` there is refused |
+| `HYPHA_BIN`                                        | the install script | `~/.local/bin`: where the `hypha-host` command is written                                                                                                       |
+| `HYPHA_VERSION`                                    | the install script | The newest release: a version to install instead, such as `0.2.0-beta.1`                                                                                        |
+| `HYPHA_AGENT`                                      | sessions           | The session name. Left unset, the hub names a session after the project and your user name (`api-jules`, then `api-jules-2`). Workers get `<name>-w-<id>`       |
+| `HYPHA_MODE`                                       | sessions           | `reachable`, `listed`, or `off` for one session, over the project choice. In Codex it only limits that choice                                                   |
+| `HYPHA_WAKE_MIN`, `HYPHA_KEEP_MIN`, `HYPHA_KEEP_S` | sessions           | no limit, 120, 30: see "Claude Code" and "Codex"                                                                                                                |
 
 Sessions use the hub you linked with `hypha-host link`. Updates come from this
 repository's GitHub releases. Environment variables can't change either source.
@@ -1328,11 +1336,11 @@ host, run `hypha-host settings`, open **Overview**, and check
 
 Check that the service is running. If it's missing, run `hypha-host install`.
 
-| OS | Check the service |
-|---|---|
-| macOS | `launchctl print gui/$(id -u)/hypha-host` |
-| Linux | `systemctl --user status hypha-host` |
-| Windows | `schtasks /Query /TN hypha-host` |
+| OS      | Check the service                         |
+| ------- | ----------------------------------------- |
+| macOS   | `launchctl print gui/$(id -u)/hypha-host` |
+| Linux   | `systemctl --user status hypha-host`      |
+| Windows | `schtasks /Query /TN hypha-host`          |
 
 On the host page, turn on **General → Take work** and save. Then check **Overview**.
 
