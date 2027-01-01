@@ -17,8 +17,11 @@ for Hypha's own agent. You can run tasks on your own computer without it.
 On Home, find **Talk with Hypha** and press **Turn on**. Each person chooses for
 themselves. [Missing the switch?](setup.md#talk-with-hypha)
 
-Open **Messages** and try one of these. Or type `/hypha hub` and open **Talk**.
-It's the same conversation. If you write in the browser, Hypha answers there.
+Open **Hypha** among your direct messages and try one of these. Each message you send starts
+a thread, and Hypha answers there. Reply in the thread to stay on the subject. While Hypha is
+at work on an answer, Slack shows a button to stop it. That doesn't stop tasks it has already opened.
+
+Or type `/hypha hub` and open **Talk**. It's the same conversation. If you write in the browser, Hypha answers there.
 Routine reports and requests for your attention still go to Slack.
 
 - **"What's waiting on me?"** Hypha checks the tasks you can see. Open the task

@@ -190,6 +190,18 @@ Adding the token later won't bring those messages back.
 
 <a id="add-hand-to-hypha"></a>
 
+<a id="slack-agent"></a>
+
+**Installed the app before 0.39.0?** Slack treats an older Hypha as an ordinary app. On a phone
+that means you get its Home and no conversation. Update the hub to 0.39.0, then change the app once:
+
+1. Repeat step 4 with the new manifest. Keep any custom app or command name when you paste.
+2. Slack asks you to reinstall the app, as it has one new permission (`assistant:write`).
+   Reinstall it. The bot token stays the same.
+3. Reload Slack on a computer. On a phone, close Slack completely and open it again.
+
+Until you do this, everything keeps working as it did.
+
 **Missing "Hand to Hypha"?** If you installed the app before 0.23.0, update the hub to
 at least that version and repeat step 4. Keep any custom app or command name when you paste.
 The shortcut needs no new permissions. Look under **Connect to apps** on a message.

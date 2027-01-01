@@ -132,7 +132,7 @@ export async function settings(
   <h2>Slack app</h2>
   <p>${await verified(env, url)}</p>
   <details><summary>The app’s manifest</summary>
-    <p>When a release asks for it: in the <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">Slack app’s settings</a>, open <strong>Features → App Manifest</strong>, switch to JSON, put this in place of what is there, and select <strong>Save Changes</strong>.</p>
+    <p>When a release asks for it: in the <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">Slack app’s settings</a>, open <strong>Features → App Manifest</strong>, switch to JSON, put this in place of what is there, and select <strong>Save Changes</strong>. If Slack then asks you to reinstall the app, do: that approves a new permission.</p>
     <textarea aria-label="Slack manifest" readonly rows="9" spellcheck="false">${esc(slackManifest(url.href, false, env.SLASH_COMMAND))}</textarea>
   </details>
 </section>

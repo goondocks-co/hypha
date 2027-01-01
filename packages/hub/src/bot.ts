@@ -85,6 +85,8 @@ function unfinished(reason?: string, detail?: unknown, routine?: Routine) {
     : `I could not finish this ${why} Ask me again.`;
 }
 
+const STOPPED = "I stopped. Tasks I already opened go on: stop those in their own threads.";
+
 const MIN_MS = 60_000;
 /**
  * The next time a routine comes round. It goes by its person's clock, once on each of its days: at a time that the clocks
@@ -234,8 +236,10 @@ export class Bot extends DurableObject<Env> {
   /** Its person pressed Stop in this thread: what it is doing there ends, and it says so as its answer. */
   async stop(thread: string): Promise<void> {
     await this.lifecycle.start();
-    for (const { op } of this.sql.exec("SELECT op FROM owed WHERE thread = ?", thread).toArray())
+    for (const { op } of this.sql.exec("SELECT op FROM owed WHERE thread = ?", thread).toArray()) {
+      this.stopped.add(String(op));
       await this.harness.abort({ operationId: String(op) });
+    }
   }
   /** The same, on the hub's own page, where it is answered too. Sent twice, it is said once. */
   async write(id: string, words: string, zone?: string): Promise<void> {
@@ -404,6 +408,7 @@ export class Bot extends DurableObject<Env> {
     this.ctx.waitUntil(this.deliver(op));
   }
   private delivering = new Set<string>();
+  private stopped = new Set<string>();
   /** Wait for an answer and send it. What Slack does not take now is tried again. */
   private async deliver(op: string): Promise<void> {
     const row = this.sql.exec("SELECT * FROM owed WHERE op = ?", op).toArray()[0];
@@ -415,6 +420,7 @@ export class Bot extends DurableObject<Env> {
       const r = await this.harness.wait(op).finally(() => clearTimeout(late));
       const said =
         (r.status === "done" && r.text?.trim()) ||
+        (this.stopped.has(op) && STOPPED) ||
         unfinished(r.reason, r.reason === "model_error" ? await this.failureDetail?.(op) : undefined, this.ofRun(op));
       const { hub, person } = this.who;
       const here = row.channel === HERE;
@@ -447,6 +453,7 @@ export class Bot extends DurableObject<Env> {
       }
     } finally {
       this.delivering.delete(op);
+      this.stopped.delete(op);
     }
   }
 
