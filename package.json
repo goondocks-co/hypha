@@ -9,7 +9,7 @@
     "packages/*"
   ],
   "scripts": {
-    "check": "bun run --filter '*' check && tsc -p scripts && bun scripts/check-cycles.ts",
+    "check": "bun run --filter '*' check && tsc -p scripts && bun scripts/check-cycles.ts && bun scripts/decisions.ts check",
     "test": "bun run --filter '*' test",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

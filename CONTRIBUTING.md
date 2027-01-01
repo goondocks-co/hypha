@@ -20,6 +20,8 @@ leaves it alone. `scripts/build-host.sh <version> <outfile>` compiles the one fi
 
 ## What a change should hold to
 
+- **Read the [short decision index](docs/decisions/index.md).** Use the [record guide](docs/decisions/README.md)
+  when the maintainer makes a decision that binds everyone who changes Hypha and would be costly to miss.
 - **Keep the guides current.** When behaviour changes, update the [documentation](#documentation)
   in the same pull request.
 - **Tests are few and fast, and follow what people do.** They cover the flows Hypha stands on: work starts, asks,
