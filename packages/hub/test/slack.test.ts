@@ -9,6 +9,7 @@ import * as forms from "../src/forms";
 import { words as hookWords } from "../src/hook";
 import * as own from "../src/own";
 import * as people from "../src/people";
+import * as pipeline from "../src/pipeline";
 import * as slack from "../src/slack";
 import * as tasks from "../src/tasks";
 import * as waiting from "../src/waiting";
@@ -503,6 +504,18 @@ describe("out: a person's Home", () => {
       const shown = text(published(calls, "U1")[0]!.body.view);
       for (const part of ["*T-1*", "`host-a`", "`mac`"]) expect(shown).toContain(part);
       for (const part of ["T-2", "Someone else", "host-b"]) expect(shown).not.toContain(part);
+
+      // Pressing the button that leads to the hub uses its link up, so Home gets another.
+      pipeline.keep(c, "address", "https://hub.example");
+      const link = async () => {
+        await slack.project(c, send, undefined, [], "T1");
+        return JSON.stringify(published(calls, "U1").at(-1)!.body.view).match(/#T1\.hyl_\w+/)?.[0];
+      };
+      slack.onEvent(c, opened("E3", "U1"));
+      const one = await link();
+      slack.onAction(c, { user: { id: "U1" }, actions: [{ action_id: "open-hub" }] });
+      const two = await link();
+      expect([!!one, !!two, one === two]).toEqual([true, true, false]);
     }));
 
   it("lets an operator, and nobody else, take back another person's sign-ins, and tells that person who did", () =>

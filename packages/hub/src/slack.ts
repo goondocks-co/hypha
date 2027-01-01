@@ -11,7 +11,7 @@ import { first, rows, type Ctx, type Row } from "./db";
 import { cut, richText, escape, typed, when } from "./slack-text";
 import * as bots from "./bots";
 import * as changes from "./changes";
-import { begin, byName } from "./forms";
+import { begin, byName, OPEN_HUB } from "./forms";
 import * as handoffs from "./handoffs";
 import * as conversations from "./conversations";
 import * as directory from "./directory";
@@ -108,10 +108,10 @@ const runs = (a: people.Agent): string => {
 const preview = (c: Ctx, t: Task, length: number) => escape(handoffs.about(c, t).slice(0, length));
 
 /** Something said on Home, with a page in the browser beside it. */
-const page = (text: string, label: string, url: string) => ({
+const page = (text: string, label: string, url: string, action = "open") => ({
   type: "section",
   text: { type: "mrkdwn", text },
-  accessory: { type: "button", text: { type: "plain_text", text: label }, action_id: "open", url },
+  accessory: { type: "button", text: { type: "plain_text", text: label }, action_id: action, url },
 });
 /** A host's settings are on its own page, which only that computer can open: Home leads there, and can't show them itself. */
 const settings = (hosts: people.Agent[]) => {
@@ -1077,6 +1077,7 @@ export function homeView(
   person: string,
   operators: string[] = [],
   workspace = "",
+  hub = pipeline.entry(c),
 ): { type: "home"; blocks: Record<string, any>[] } {
   const names = new Set(people.agentsOf(c, person));
   const mine = (a: string | null | undefined) =>
@@ -1099,8 +1100,7 @@ export function homeView(
   };
 
   const waiting = waits.list(c, person, pipeline.sees);
-  const address = pipeline.hubAddress(c);
-  const blocks: Record<string, any>[] = [begin("", address), header("Waiting on you")];
+  const blocks: Record<string, any>[] = [begin("", hub), header("Waiting on you")];
   if (!waiting.length) blocks.push(section("_Nothing is waiting on you._"));
   let afterWaiting = blocks.length;
 
@@ -1276,12 +1276,13 @@ export function homeView(
       },
     );
     if (isOn) {
-      if (address)
+      if (hub)
         blocks.push(
           page(
             "The hub has all of this too: the whole talk with a search, what came of each run, and its memory.",
             "Open in the hub",
-            `${address}/pipeline?view=talk`,
+            hub("talk"),
+            OPEN_HUB,
           ),
         );
       const list = own.routines(c, person);
@@ -1383,14 +1384,15 @@ export function homeView(
         }
       : section("_None. A host shows a code when you sign it in. Press *Sign a host in* above and type it there._"),
   );
-  if (address && (!operators.length || operators.includes(person)))
+  if (hub && (!operators.length || operators.includes(person)))
     blocks.push(
       { type: "divider" },
       header("This hub"),
       page(
         `It runs Hypha \`${RELEASE}\`. Settings there shows its updates, how it is set up and the Slack app's manifest, to those who run it.`,
         "Hub settings",
-        `${address}/pipeline?view=settings`,
+        hub("settings"),
+        OPEN_HUB,
       ),
     );
   blocks.push({
@@ -1450,8 +1452,9 @@ async function homes(c: Ctx, send: Send, operators: string[], workspace: string)
     )!;
     let hold = 0;
     const list = roster(c, person);
+    const hub = await pipeline.entryFor(c, person, workspace);
     try {
-      await call(send, "views.publish", { user_id: person, view: homeView(c, person, operators, workspace) });
+      await call(send, "views.publish", { user_id: person, view: homeView(c, person, operators, workspace, hub) });
     } catch (err) {
       const next = retry(c, current, err);
       if (next) {
@@ -1645,6 +1648,7 @@ export async function beforeAction(c: Ctx, read: channels.Read, p: Press): Promi
 export function onAction(c: Ctx, p: Press): boolean {
   const a = p.actions?.[0],
     user = p.user?.id;
+  if (user && a?.action_id === OPEN_HUB) people.stale(c, user);
   if (!user || !a?.value || !a.action_id) return false;
   handoffs.press(c, user, a.action_id, a.value, p.state);
   const list = /^(routine|note|bot)-(?:back|next)$/.exec(a.action_id)?.[1];
@@ -1890,7 +1894,7 @@ export function onCommand(
       return { text: usage.priceCommand(c, user, rest, pools.mayPrice(c, user)) };
     case "hub":
     case "pipeline":
-      return { text: "", pipeline: true }; // the Worker knows the page's address
+      return { text: "", pipeline: true }; // the hub writes the link (hub.ts)
     default:
       return { text: help(user, operators) };
   }

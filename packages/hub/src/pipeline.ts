@@ -33,6 +33,9 @@ import * as waiting from "./waiting";
 
 /** A browser stays signed in this long. */
 export const SESSION_MS = 12 * 60 * 60 * 1000;
+/** A link from Slack signs a browser in for this long, and once. Hypha writes a new one whenever it shows the button
+ * and after each press, so nothing has to wake the hub to renew one. */
+export const ENTRY_MS = 60 * 60 * 1000;
 /** Finished tasks stay on the page this long. */
 export const FINISHED_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -62,6 +65,38 @@ export async function whoIs(c: Ctx, secret: string): Promise<string | null> {
 
 export async function signOut(c: Ctx, secret: string): Promise<void> {
   c.sql.exec("DELETE FROM web_sessions WHERE hash = ?", await people.sha256(secret));
+}
+
+/** The hub's address for what one person is shown in Slack, for the page named. */
+export type Entry = (view?: string) => string;
+/** The same address for anyone: who opens it signs in with Slack. Null while the hub's address is not known. */
+export const entry = (c: Ctx): Entry | null => {
+  const hub = hubAddress(c);
+  return hub ? (view) => `${hub}/pipeline${view ? `?view=${view}` : ""}` : null;
+};
+/** An address that signs its person in, for a place in Slack that only they see. The secret stands after the `#`,
+ * which a browser sends to nobody, so it is in no log. It is kept like a browser's sign-in, and ends with them. */
+export async function entryFor(c: Ctx, person: string, workspace: string): Promise<Entry | null> {
+  const hub = hubAddress(c);
+  if (!hub || !workspace) return entry(c);
+  const secret = people.secret("hyl");
+  c.sql.exec(
+    "INSERT INTO web_sessions (hash, person, expires) VALUES (?, ?, ?)",
+    await people.sha256(secret),
+    person,
+    c.now() + ENTRY_MS,
+  );
+  return (view) => `${hub}${OPEN}${view ? `?to=${view}` : ""}#${workspace}.${secret}`;
+}
+/** Use up the secret of such an address: whose it was. Null when it was used before or is too old. */
+export async function useEntry(c: Ctx, secret: string): Promise<string | null> {
+  const r = first(
+    c,
+    "DELETE FROM web_sessions WHERE hash = ? AND expires > ? RETURNING person",
+    await people.sha256(secret),
+    c.now(),
+  );
+  return (r?.person as string | undefined) ?? null;
 }
 
 /** Every browser of a person's is signed out: what `/hypha unlink` with no label does to their other sign-ins too. */
@@ -373,7 +408,7 @@ const HEADERS = {
   "x-content-type-options": "nosniff",
   // No script runs on these pages, and nothing loads from anywhere else.
   "content-security-policy":
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 /** A page left open is loaded again as often as it asks for LIVE_S. Then only every REST_S: nobody may be looking, and each load wakes the hub. */
 const LIVE_S = 600,
@@ -870,7 +905,11 @@ ${open.length ? "" : blank("Nothing in flight", `<a href="${esc(address("finishe
 
 const SESSION = "__Host-hy_s",
   STARTED = "__Host-hy_in",
-  CALLBACK = "/pipeline/callback";
+  /** The workspace this browser signed in to last. Slack asks less when it is told which one is meant. */
+  TEAM = "__Host-hy_t",
+  CALLBACK = "/pipeline/callback",
+  /** Where a button in Slack leads (entryFor). */
+  OPEN = "/pipeline/open";
 const cookie = (req: Request, name: string): string | null =>
   (req.headers.get("cookie") ?? "")
     .split(/;\s*/)
@@ -882,8 +921,18 @@ const set = (name: string, value: string, seconds: number): [string, string] => 
   "set-cookie",
   `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${seconds}`,
 ];
-/** `<workspace>.<secret>`, as the cookie carries it. */
-export function slackAuthorize(clientId: string, state: string, nonce: string, redirect: string): string {
+/** What a browser keeps once it is signed in: `<workspace>.<secret>`, and for longer which workspace it was. */
+const signedIn = (workspace: string, secret: string): [string, string][] => [
+  set(SESSION, `${workspace}.${secret}`, SESSION_MS / 1000),
+  set(TEAM, workspace, 365 * 24 * 60 * 60),
+];
+export function slackAuthorize(
+  clientId: string,
+  state: string,
+  nonce: string,
+  redirect: string,
+  team?: string | null,
+): string {
   const to = new URL("https://slack.com/openid/connect/authorize");
   to.search = new URLSearchParams({
     response_type: "code",
@@ -892,11 +941,26 @@ export function slackAuthorize(clientId: string, state: string, nonce: string, r
     state,
     nonce,
     redirect_uri: redirect,
+    ...(team && { team }),
   }).toString();
   return to.toString();
 }
 
-const OWN = /^([A-Z0-9]+)\.(hyw_[0-9a-f]{64})$/;
+// A browser's sign-in and a link's secret are kept in one table. Each is taken only where it belongs.
+const OWN = /^([A-Z0-9]+)\.(hyw_[0-9a-f]{64})$/,
+  ENTRY = /^([A-Z0-9]+)\.(hyl_[0-9a-f]{64})$/;
+
+/** The page a button in Slack leads to. It sends on what stands after the `#`, which only a script can read. Sending
+ * it uses it up, so a program that merely fetches the address does not. */
+function opening(action: string, otherwise: string): Response {
+  const nonce = crypto.randomUUID(),
+    headers = new Headers(HEADERS);
+  headers.set("content-security-policy", `${HEADERS["content-security-policy"]}; script-src 'nonce-${nonce}'`);
+  const body = `<form method="post" action="${esc(action)}"><input type="hidden" name="code"></form><noscript>${otherwise}</noscript><script nonce="${nonce}">const f=document.forms[0];f.code.value=location.hash.slice(1);history.replaceState(null,"",location.pathname+location.search);f.submit()</script>`;
+  return new Response(doc("Opening Hypha", notice(header("Hub", "Sign-in"), "Opening Hypha’s hub…", body, "")), {
+    headers,
+  });
+}
 
 /** Who Slack says signed in. The hub's sign-in for MCP clients reads Slack's answer the same way (oauth.ts). */
 export type Identify = (
@@ -917,10 +981,11 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     settings = asked === "settings",
     // Only a page of the hub's own can be come back to.
     back = Object.hasOwn(VIEWS, asked) || asked === LINK ? asked : "";
+  const withSlack = `<p class="actions"><a class="button go" href="/pipeline/in${back && `?to=${back}`}">Sign in with Slack</a></p>`;
   const signInPage = (status: number, note = "") =>
     html(
       settings ? "This hub’s settings" : "Hypha’s hub",
-      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>${settings ? "For those who run this hub." : asked === LINK ? "Say who you are first. Then type the code your host shows." : "Your Hypha, and the work you may see."}</p><p class="actions"><a class="button go" href="/pipeline/in${back && `?to=${back}`}">Sign in with Slack</a></p>`,
+      `${note ? `<p class="alert">${esc(note)}</p>` : ""}<p>${settings ? "For those who run this hub." : asked === LINK ? "Say who you are first. Then type the code your host shows." : "Your Hypha, and the work you may see."}</p>${withSlack}`,
       status,
     );
 
@@ -939,6 +1004,31 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     return location
       ? new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } })
       : signInPage(401);
+  }
+
+  if (p === OPEN && req.method === "GET") {
+    // A browser keeps what stands after the `#` when it is sent on.
+    const location = await elsewhere(env, url);
+    return location
+      ? new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } })
+      : opening(`${OPEN}${back && `?to=${back}`}`, withSlack);
+  }
+  if (p === OPEN && req.method === "POST") {
+    if (req.headers.get("origin") !== url.origin) return new Response("Not allowed", { status: 403 });
+    const own = cookie(req, SESSION)?.match(OWN),
+      code = String((await req.formData()).get("code")).match(ENTRY);
+    // A browser that is signed in stays who it is: nobody's link can make it someone else. The link is used up all the same.
+    const here = own ? await env.HUB.getByName(own[1]!).webSignedIn(own[2]!) : false,
+      secret = code ? await env.HUB.getByName(code[1]!).webEnter(code[2]!, here) : null;
+    if (!here && !secret) return signInPage(401, "This link was used before or is too old.");
+    return new Response(null, {
+      status: 303,
+      headers: new Headers([
+        ["location", back ? `/pipeline?view=${back}` : "/pipeline"],
+        ["cache-control", "no-store"],
+        ...(secret ? signedIn(code![1]!, secret) : []),
+      ]),
+    });
   }
 
   if (p === "/pipeline/do" && req.method === "POST") {
@@ -967,7 +1057,16 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     return new Response(null, {
       status: 302,
       headers: new Headers([
-        ["location", slackAuthorize(env.SLACK_CLIENT_ID, state, nonce, `${url.origin}${CALLBACK}`)],
+        [
+          "location",
+          slackAuthorize(
+            env.SLACK_CLIENT_ID,
+            state,
+            nonce,
+            `${url.origin}${CALLBACK}`,
+            cookie(req, TEAM)?.match(/^[A-Z0-9]+$/)?.[0],
+          ),
+        ],
         ["cache-control", "no-store"],
         set(STARTED, `${state}.${nonce}${back && `.${back}`}`, 600),
       ]),
@@ -1000,7 +1099,7 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
         ["location", back ? `/pipeline?view=${back}` : "/pipeline"],
         ["cache-control", "no-store"],
         done,
-        set(SESSION, `${who.workspace}.${secret}`, SESSION_MS / 1000),
+        ...signedIn(who.workspace, secret),
       ]),
     });
   }
@@ -1010,7 +1109,10 @@ export async function web(req: Request, env: Env, url: URL, identify: Identify):
     if (req.headers.get("origin") !== url.origin) return new Response("Not allowed", { status: 403 });
     const m = cookie(req, SESSION)?.match(OWN);
     if (m) await env.HUB.getByName(m[1]!).webSignOut(m[2]!);
-    return new Response(null, { status: 303, headers: new Headers([["location", "/pipeline"], set(SESSION, "", 0)]) });
+    return new Response(null, {
+      status: 303,
+      headers: new Headers([["location", "/pipeline"], set(SESSION, "", 0), set(TEAM, "", 0)]),
+    });
   }
   return new Response("Not found", { status: 404 });
 }

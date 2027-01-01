@@ -86,11 +86,14 @@ export default {
             // Home is a view as well. Only a form that is open can be changed by what is pressed in it.
             // What stands in it comes in the view, and in a newer payload beside it.
             values = { ...p.view?.state?.values, ...state?.values },
-            view = p.view?.type === "modal" ? { ...p.view, state: { values } } : undefined;
+            // A press can be kept until it is dealt with. What the form showed is left out of it: the menu shows a link
+            // that signs its person in.
+            { id, hash, type, callback_id, private_metadata } = p.view ?? {},
+            view = type === "modal" ? { id, hash, type, callback_id, private_metadata, state: { values } } : undefined;
           await env.HUB.getByName(p.team.id).slackAction(
             {
               user,
-              actions,
+              actions: actions?.map((a: { url?: string }) => ({ ...a, url: undefined })),
               state,
               trigger_id,
               container: {
@@ -119,9 +122,7 @@ export default {
           url.origin,
           form.get("api_app_id") ?? undefined,
         );
-        let text = r.pipeline
-          ? `<${url.origin}/pipeline|Open the hub>. It asks Slack who you are, and shows what you may see and do.`
-          : r.text;
+        let text = r.text;
         if (r.link) {
           const a = await links.approve(r.link, team, user);
           text = a.ok ? `Signed in \`${a.label}\` as you. \`/hypha unlink ${a.label}\` takes it back.` : a.message;

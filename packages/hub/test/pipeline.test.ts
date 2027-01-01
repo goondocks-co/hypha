@@ -186,6 +186,36 @@ describe("a browser", () => {
     expect(page.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(html).toContain("Signed in as <strong>Pat");
     expect(html).toContain("paint the shed");
+
+    // A link from Slack signs a browser in without asking Slack: once, and not one that is someone's already.
+    const link = async (person: string) => {
+      const { text } = await hub.slackCommand(person, "hub", "", "TPIPE", undefined, HUB);
+      return new URL(text.match(/<([^|]+)\|/)![1]!);
+    };
+    const open = (at: URL, cookie = "", origin = HUB) =>
+      SELF.fetch(`${HUB}${at.pathname}?to=leads`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { cookie, origin },
+        body: new URLSearchParams({ code: at.hash.slice(1) }),
+      });
+    const his = await link("UPIPE"),
+      hers = await link("UOTHER");
+    expect(his.search).toBe(""); // the secret is only where a browser keeps it to itself
+    expect((await get(his.pathname)).status).toBe(200); // fetching the address does not use it up
+    expect((await open(his, "", "https://elsewhere.example")).status).toBe(403);
+    const opened = await open(his);
+    expect([opened.status, opened.headers.get("location")]).toEqual([303, "/pipeline?view=leads"]);
+    expect(await (await get("/pipeline", jar(opened))).text()).toContain("Signed in as <strong>Pat");
+    expect((await open(his)).status).toBe(401);
+    expect(jar(await open(hers, s.cookie), s.cookie)).toBe(s.cookie);
+    expect((await open(hers)).status).toBe(401);
+    // A link is not itself a sign-in, and goes when its person's sign-ins are all taken back.
+    const unused = await link("UOTHER");
+    expect((await get("/pipeline", `__Host-hy_s=${unused.hash.slice(1)}`)).status).toBe(401);
+    await hub.slackCommand("UOTHER", "unlink");
+    expect((await open(unused)).status).toBe(401);
+
     expect((await get("/pipeline?view=constructor&project=%FF&state=%&page=--", s.cookie)).status).toBe(200);
     // Left open, it is loaded again often at first and seldom after a while.
     const next = async (left: string) =>

@@ -165,7 +165,8 @@ blocked something. You can only allow that at the computer, but you can write wh
 
 ### Where's my task?
 
-Press **Open hub** on Home or type `/hypha hub`. Open a task number on the
+Press **Open hub** on Home or type `/hypha hub`. Either signs you in. Keep that link
+to yourself: until it is used, it opens the hub as you, for up to an hour. Open a task number on the
 **Board** to read the full question, answer it, approve a request, or stop the
 work. **Finished** covers the last seven days.
 
