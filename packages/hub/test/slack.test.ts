@@ -318,7 +318,10 @@ describe("controls", () => {
       const waits = () => JSON.stringify(slack.homeView(c, "U1").blocks).includes("Approve the <prompt>");
       expect(waiting.begin(c, "U2", "web-lead", { text: "Not theirs" })).toBe(false);
       const questions = [
-        { ask: "Ship **it**?", why: "- The <check> is red\n- I built it here", choices: ["Ship it", "Wait"] },
+        {
+          ask: "Ship **it**?\n- The <check> is red\n- See [the run](https://example.com/run)",
+          choices: ["Ship it", "Wait"],
+        },
         { ask: "Which name?" },
         { ask: "Which hosts?", choices: ["Mac", "VM"], several: true },
       ];

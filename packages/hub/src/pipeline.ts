@@ -878,7 +878,8 @@ export function render(
         : `${a.text ? `<div class="prose">${markdown.html(a.text)}</div>` : ""}${a.questions
             .map((q, i) => {
               const given = a.given[i],
-                asked = `<div class="prose ask">${markdown.html(`${a.questions.length > 1 ? `**${i + 1}.** ` : ""}${q.ask}`)}</div>${q.why ? `<div class="prose">${markdown.html(q.why)}</div>` : ""}`;
+                { question, reasons } = questions.parts(q),
+                asked = `<div class="prose ask">${markdown.html(`${a.questions.length > 1 ? `**${i + 1}.** ` : ""}${question}`)}</div>${reasons ? `<div class="prose">${markdown.html(reasons)}</div>` : ""}`;
               if (given != null) return `${asked}<blockquote>${esc(questions.answer(q, given))}</blockquote>`;
               const press = (x: string, n: number) => {
                 const [act, id] = questions.choice(w.id!, i, n);

@@ -1088,14 +1088,10 @@ function waits(c: Ctx, person: string, id: string): View | undefined {
   const fields = asks.questions.flatMap((q, i) => {
     const given = asks.given[i],
       number = asks.questions.length > 1 ? `${i + 1}. ` : "",
+      { question, reasons } = card.parts(q),
       // With its reasons the question stands above them, and the field under them only says whose answer it is.
-      label = q.why ? `${number}Your answer` : `${number}${markdown.text(q.ask)}`.slice(0, 1900),
-      why = q.why
-        ? [
-            section(`${number && `*${number.trim()}* `}${escape(markdown.text(q.ask))}`),
-            section(escape(markdown.text(q.why))),
-          ]
-        : [];
+      label = reasons ? `${number}Your answer` : `${number}${markdown.text(question)}`.slice(0, 1900),
+      why = reasons ? [card.rich(card.stated(q, asks.questions.length > 1 ? i + 1 : undefined))] : [];
     if (!q.choices) return [...why, words(`w${i}`, label, given, true)];
     const options = q.choices.map((text, n) => {
         const note = q.notes?.[n];
@@ -1119,7 +1115,7 @@ function waits(c: Ctx, person: string, id: string): View | undefined {
     asks.questions.length > 1 ? "Answer its questions" : "Answer",
     [
       section(`*${a.name}*${project ? ` · ${escape(project)}` : ""}`),
-      ...(asks.text ? [section(escape(markdown.text(asks.text)))] : []),
+      ...(asks.text ? [card.rich(markdown.slack(asks.text))] : []),
       ...(fields.length ? fields : [words("w0", "Your answer", undefined, true)]),
     ],
     { callback_id: "wait", private_metadata: id, submit: plain("Send") },

@@ -194,7 +194,7 @@ export function askedOf(c: Ctx, person: string, address: string) {
   const a = asksOf(c, person, address),
     words = a && card.plain(a);
   return words && words.length > 3000
-    ? card.plain({ ...a, questions: a.questions.map((q) => ({ ...q, why: undefined, notes: undefined })) })
+    ? card.plain({ ...a, questions: a.questions.map((q) => ({ ...q, ask: card.parts(q).question, notes: undefined })) })
     : words;
 }
 

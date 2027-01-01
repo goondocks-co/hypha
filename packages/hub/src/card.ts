@@ -60,17 +60,34 @@ export const complete = (a: Asks) => a.questions.length > 0 && a.questions.every
 /** All of what was answered, as short as it goes. */
 export const answers = (a: Asks) =>
   a.questions.flatMap((q, i) => (a.given[i] == null ? [] : [answer(q, a.given[i])])).join(" · ");
-/** What is asked stands out from its reasons, which come right under it. */
+/** What is asked, and its reasons: the first line and what stands under it. */
+export function parts(q: Question): { question: string; reasons: string } {
+  const end = q.ask.startsWith("```") ? -1 : q.ask.indexOf("\n");
+  return end < 0
+    ? { question: q.ask, reasons: "" }
+    : { question: q.ask.slice(0, end), reasons: q.ask.slice(end).trim() };
+}
 const strong = (e: markdown.Element): markdown.Element =>
   e.type === "rich_text_section"
     ? { ...e, elements: (e.elements as Block[]).map((x) => ({ ...x, style: { ...x.style, bold: true } })) }
     : e;
+/** The question by its number, where there are several, and then its reasons. */
+export function stated(q: Question, number?: number): Block[] {
+  const { question, reasons } = parts(q),
+    said = markdown.slack(question).map(strong) as Block[];
+  if (number) {
+    const first = { type: "text", text: `${number}. `, style: { bold: true } };
+    if (said[0]?.type === "rich_text_section") said[0] = { ...said[0], elements: [first, ...said[0].elements] };
+    else said.unshift(markdown.words([first]) as Block);
+  }
+  return [...said, ...(reasons ? (markdown.slack(reasons) as Block[]) : [])];
+}
 /** All of it in words alone: for a notification, a screen reader and Hypha's own agent. */
 export const plain = (a: Asks) =>
   [
     markdown.text(a.text),
     ...a.questions.map((q, i) =>
-      `${a.questions.length > 1 ? `${i + 1}. ` : ""}${markdown.text(q.ask)}${q.why ? `\n${markdown.text(q.why)}\n` : " "}${
+      `${a.questions.length > 1 ? `${i + 1}. ` : ""}${markdown.text(q.ask)}${parts(q).reasons ? "\n" : " "}${
         q.choices
           ? `(${listed(q, false)
               .items.map((x) => x.choice + (x.note && `: ${x.note}`))
@@ -92,13 +109,7 @@ export function inside(a: Asks, press?: (label: string, question: number, choice
   const text = a.text ? [rich(markdown.slack(a.text))] : [];
   const questions = a.questions.map((q, i) => {
     const given = a.given[i],
-      said = markdown.slack(q.ask).map((e, n) => (n ? e : strong(e))) as Block[];
-    if (many) {
-      const number = { type: "text", text: `${i + 1}. `, style: { bold: true } };
-      if (said[0]?.type === "rich_text_section") said[0] = { ...said[0], elements: [number, ...said[0].elements] };
-      else said.unshift(markdown.words([number]) as Block);
-    }
-    if (q.why) said.push(...(markdown.slack(q.why) as Block[]));
+      said = stated(q, many ? i + 1 : undefined);
     const buttons = row(q, given);
     if (given != null)
       said.push({
