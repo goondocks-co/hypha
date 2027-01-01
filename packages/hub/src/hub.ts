@@ -337,6 +337,7 @@ export class Hub extends DurableObject<Env> {
         const operators = people.operators(this.env.OPERATORS, workspace);
         do {
           this.more = false;
+          await this.learnAddress();
           await slack.project(
             this.c,
             this.send,
@@ -355,6 +356,16 @@ export class Hub extends DurableObject<Env> {
         await this.schedule(failed);
       }
     })());
+  }
+
+  /** The workspace's own address at Slack, asked for once by each start of this object: links to threads are made of it. */
+  private addressed = false;
+  private async learnAddress() {
+    if (this.addressed || !this.env.SLACK_BOT_TOKEN) return;
+    const said = await this.read("auth.test", {}).catch(() => null);
+    if (!said?.ok || !URL.canParse(said.url)) return;
+    pipeline.keep(this.c, "slack", new URL(said.url).origin);
+    this.addressed = true;
   }
 
   private send: slack.Send = (method, body) => this.sendSlack(method, body, true);
@@ -884,7 +895,8 @@ export class Hub extends DurableObject<Env> {
   async slackEvent(envelope: SlackEvent, wait = true, address?: string) {
     if (!envelope.event_id) return;
     await this.begin();
-    if (address) slack.reachedAt(this.c, address);
+    if (address) pipeline.keep(this.c, "address", address);
+    if (envelope.api_app_id) pipeline.keep(this.c, "app", envelope.api_app_id);
     await this.acceptSlack(`event:${envelope.event_id}`, { event: envelope });
     const work = this.drainSlack();
     if (wait) await work;
@@ -1061,7 +1073,7 @@ export class Hub extends DurableObject<Env> {
   async slackCommand(user: string, text: string, channel = "", workspace = "", delivery?: string, address?: string) {
     await this.begin();
     // On a new hub a command can come before the first event, which is what keeps the address right after that.
-    if (address && !pipeline.hubAddress(this.c)) slack.reachedAt(this.c, address);
+    if (address && !pipeline.hubAddress(this.c)) pipeline.keep(this.c, "address", address);
     // Commands return a result in the original response. Leave time for the trip back to Slack.
     const signal = AbortSignal.timeout(1250);
     await slack.beforeCommand(this.c, (method, params) => this.readSlack(method, params, signal), user, text, channel);

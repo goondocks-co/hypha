@@ -17,7 +17,7 @@ for Hypha's own agent. You can run tasks on your own computer without it.
 On Home, find **Talk with Hypha** and press **Turn on**. Each person chooses for
 themselves. [Missing the switch?](setup.md#talk-with-hypha)
 
-Open **Messages** and try one of these. Or type `/hypha hub` and open **Talk**.
+Press **Write to Hypha** on Home, or open **Messages** beside it, and try one of these. Or type `/hypha hub` and open **Talk**.
 It's the same conversation. If you write in the browser, Hypha answers there.
 Routine reports and requests for your attention still go to Slack.
 

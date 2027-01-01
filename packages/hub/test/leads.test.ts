@@ -5,7 +5,7 @@ import * as briefing from "../src/briefing";
 import * as people from "../src/people";
 import * as tasks from "../src/tasks";
 import { peers } from "../src/peers";
-import { board, render } from "../src/pipeline";
+import { board, keep, render } from "../src/pipeline";
 import { world, PROJECT, type World } from "./sharing";
 
 const lead = (agent: string) => ({ agent, available: true, card: { project: PROJECT } });
@@ -96,17 +96,18 @@ it("shows leads, workers, tasks and thread links only in the viewer's own scope"
     await ann("claim", { agent: "alpha", task_id: "T-1" });
     await ann("message", { agent: "alpha", to: "beta", text: "Private conversation" });
     await w.shown();
+    keep(w.c, "slack", "https://acme.slack.com");
     const mine = page(w, "U1");
     expect(mine).toContain("1 worker");
     expect(mine).not.toContain("helper");
     expect(mine).toContain("A &#60;change&#62;");
     expect(mine).toContain("T-1");
-    expect(mine).toContain("thread/U1-");
+    expect(mine).toMatch(/https:\/\/acme\.slack\.com\/archives\/U1\/p\d+\?thread_ts=/);
     expect(page(w, "U2")).toContain("No leads yet");
     await bob("declare", { agent: "solo", card: { project: "another/repo" } });
     const alone = page(w, "U2");
     expect(alone).toContain("solo");
-    expect(alone).not.toMatch(/alpha|beta|acme|worker|T-1|thread\/U1/);
+    expect(alone).not.toMatch(/alpha|beta|acme|worker|T-1|archives\/U1/);
     w.cmd("U1", "C1", "project add acme/app");
     w.slackSays.members.C1 = ["U1", "U2"];
     await w.learn("C1", "U2");
@@ -117,5 +118,5 @@ it("shows leads, workers, tasks and thread links only in the viewer's own scope"
     await ann("declare", lead("gamma"));
     await ann("message", { agent: "alpha", to: "gamma", text: "Shared" });
     await w.shown();
-    expect(page(w, "U2")).toMatch(/thread\/C1-.*?gamma<\/a>/);
+    expect(page(w, "U2")).toMatch(/archives\/C1\/p.*?gamma<\/a>/);
   }));

@@ -202,13 +202,20 @@ const plain = (c: Ctx, s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-export const threadLink = (workspace: string) => (channel: string, ts: string) =>
-  `https://app.slack.com/client/${workspace}/${channel}/thread/${channel}-${ts}`;
+/** A thread by the address Slack's own links have. Slack's phone app opens only those itself. Until the workspace's
+ * address is known, the link leads to Slack in a browser. */
+export const threadLink = (c: Ctx, workspace: string) => {
+  const at = kept(c, "slack");
+  return (channel: string, ts: string) =>
+    at
+      ? `${at}/archives/${channel}/p${ts.replace(".", "")}?thread_ts=${ts}&cid=${channel}`
+      : `https://app.slack.com/client/${workspace}/${channel}/thread/${channel}-${ts}`;
+};
 
 /** Everything this person may see, as the page shows it. `workspace` makes the links to Slack. */
 export function board(c: Ctx, viewer: string, workspace: string): Board {
   const agents = directory.visible(c, viewer);
-  const thread = threadLink(workspace);
+  const thread = threadLink(c, workspace);
   const answering = (h: people.Agent) => {
     const by = directory.answers(c, h);
     return by?.available ? { write: directory.address(c, by.name)! } : {};
@@ -407,8 +414,18 @@ const VIEWS = {
   ...mine.VIEWS,
   settings: "Settings",
 };
-/** Where Slack reaches this hub, once it has. */
-export const hubAddress = (c: Ctx) => String(first(c, "SELECT v FROM meta WHERE k = 'address'")?.v ?? "");
+/** What was learned from Slack: where it reaches this hub, the workspace's own address, and the app's id. */
+type Kept = "address" | "slack" | "app";
+const kept = (c: Ctx, k: Kept) => String(first(c, "SELECT v FROM meta WHERE k = ?", k)?.v ?? "");
+export function keep(c: Ctx, k: Kept, v: string): void {
+  if (kept(c, k) !== v) c.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)", k, v);
+}
+export const hubAddress = (c: Ctx) => kept(c, "address");
+/** Opens what a person and Hypha wrote to each other. Slack itself opens the app at its Home. */
+export const messagesLink = (c: Ctx, workspace: string) => {
+  const app = kept(c, "app");
+  return app && workspace && `slack://app?team=${workspace}&id=${app}&tab=messages`;
+};
 type View = keyof typeof VIEWS;
 /** The form to sign a host in. It has an address of its own, `/link`, which a host shows beside its code. */
 export const LINK = "link";

@@ -531,11 +531,13 @@ export const byName = (a: string, b: string) => a.localeCompare(b, "en", { numer
 
 // ---------- the menu, and a person's sign-ins ----------
 
-/** What to begin with, on Home and in the menu. `from` is the channel it was asked for in, `hub` the hub's address. */
-export const begin = (from = "", hub = "") => ({
+/** What to begin with, on Home and in the menu. `from` is the channel it was asked for in, `hub` the hub's address, and
+ * `messages` opens the conversation with Hypha: on a phone it is easily missed beside Home. */
+export const begin = (from = "", hub = "", messages = "") => ({
   type: "actions",
   elements: [
     button("Start work", "start", from || "home", true),
+    ...(messages ? [{ type: "button", text: plain("Write to Hypha"), action_id: "open:messages", url: messages }] : []),
     button("I’m stepping away…", "away", "home"),
     button(TEAM, "team", "home"),
     ...(hub ? [{ type: "button", text: plain("Open hub"), action_id: "open", url: `${hub}/pipeline` }] : []),

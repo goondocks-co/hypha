@@ -5,6 +5,7 @@ import * as channels from "../src/channels";
 import type { Ctx } from "../src/db";
 import * as forms from "../src/forms";
 import * as people from "../src/people";
+import * as pipeline from "../src/pipeline";
 import * as slack from "../src/slack";
 import * as tasks from "../src/tasks";
 import { used } from "./used";
@@ -327,7 +328,7 @@ describe("over the wire", () => {
       o.env = { ...o.env, SLACK_BOT_TOKEN: "xoxb-made-up", SLACK_API: "https://slack.test/api" };
       const c = { sql: state.storage.sql, now: Date.now };
       host(c, "studio", ["acme/app"]);
-      slack.reachedAt(c, "https://hub.test");
+      pipeline.keep(c, "address", "https://hub.test");
     });
     const calls: (string | null)[] = [];
     let status = 401;

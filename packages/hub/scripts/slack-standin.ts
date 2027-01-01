@@ -71,6 +71,8 @@ export function standin(port: number, world: World) {
 
   function answer(method: string, p: Record<string, any>): Record<string, any> {
     switch (method) {
+      case "auth.test":
+        return { ok: true, url: "https://standin.slack.com/", team_id: world.team };
       case "conversations.members": {
         const ch = world.channels[p.channel];
         if (!ch || (ch.private && !ch.app)) return no("channel_not_found");

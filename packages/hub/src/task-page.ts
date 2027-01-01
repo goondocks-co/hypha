@@ -57,7 +57,7 @@ export function render(c: Ctx, person: string, workspace: string, id: string, wr
     t.lease || t.assignee ? `on ${esc(t.lease?.holder ?? t.assignee!)}` : isTerminal(t.state) ? "" : "no host yet",
     parent && `part of ${link(parent)}`,
     th?.thread_ts &&
-      `<a href="${esc(pipeline.threadLink(workspace)(String(th.channel), String(th.thread_ts)))}" rel="noreferrer">Thread in Slack</a>`,
+      `<a href="${esc(pipeline.threadLink(c, workspace)(String(th.channel), String(th.thread_ts)))}" rel="noreferrer">Thread in Slack</a>`,
   ].filter(Boolean);
   const asks = t.state === "input-required" || t.state === "auth-required",
     { id: asked, choices } = waiting.asking(c, t.id),
