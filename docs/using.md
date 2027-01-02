@@ -195,11 +195,13 @@ Click a link to resume the usual refresh rate.
 
 ## Answer Claude Code and Codex from Slack
 
-By default, when a session waits 20 seconds for your permission, you get a direct
-message with the session or worker, project, host, and what it wants to do.
-Press **Allow** for that call alone or **Deny**. The question stands for as long as
+By default, when a session waits 20 seconds for your permission, the question stands under
+**Waiting on you** on Slack Home and the hub's board, and comes as a direct message. Each shows
+the session or worker, project, host, and all of what it wants to do.
+Press **Allow** for that call alone or **Deny**, in any of them. The question stands for as long as
 the session waits, and you can still answer there. Whichever answer comes first counts.
-The message then folds to one line that says how it ended.
+It then leaves the list, and the message folds to one line that says how it ended.
+Claude Code itself refuses a few dangerous deletions when nobody has answered within about two minutes.
 
 When Claude Code or Codex asks you to choose between answers, those are buttons too.
 So is Codex's question whether it may use a tool of a connector.

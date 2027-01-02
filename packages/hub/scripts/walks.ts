@@ -117,7 +117,7 @@ async function session(m: typeof desk, env: Record<string, string> = {}, cwd = m
 }
 const openHome = () => event({ type: "app_home_opened", user: A, tab: "home", channel: `D${A.slice(1)}` });
 
-await check("Permission in Slack: only my press on this message reaches this hook", async () => {
+await check("Permission: it waits on Home, the hub and in a message, and only my press reaches this hook", async () => {
   const s = await session(desk);
   const worker = await session(desk, { BAGGAGE: `hypha.agent=${s.name}` });
   // It is on Home until its person types there. They sit before it, so Slack is left alone.
@@ -174,43 +174,29 @@ await check("Permission in Slack: only my press on this message reaches this hoo
       !buttons(now(containing("too-long")[0]!)).length && !buttons(now(containing("ready-plan")[0]!)).length,
       "a question that needs the computer has buttons",
     );
-    const action = (user: string, post: typeof first, button: any) =>
-      interact(user, {
-        type: "block_actions",
-        actions: [button],
-        container: { type: "message", channel_id: dm, message_ts: post.answer.ts },
-      });
-    const [allow, deny] = buttons(now(first)),
-      old = buttons(now(second))[0];
-    const refused = async (user: string, post: typeof first, button: any) => {
-      const from = slack.calls.length;
-      await action(user, post, button);
-      await until(
-        "an inactive button",
-        () => slack.calls.slice(from).some((c) => c.method === "chat.postEphemeral" && c.params.user === user),
-        3000,
-      );
-    };
-    await refused(B, first, deny);
-    await refused(A, second, deny);
+    // Waiting on you holds all of it: the command to the letter, with its own buttons, on Home and on the hub.
+    const card = (words: string) => homeOf(A).filter((b) => JSON.stringify(b).includes(words)),
+      board = await (await browser(A)).see("board");
+    await until("both on Home", () => card("Print a name").length && card("touch local").length);
+    expect(board.includes("/hypha \\u{202E}") && board.includes(">Allow</button>"), "the hub does not show it");
+    const [allow, deny] = buttons(card("Print a name"));
+    await click(B, deny);
     two.kill("SIGTERM");
     expect(!(await new Response(two.stdout).text()), "a hook answered after it ended");
-    await until("the terminal answer", () => !buttons(now(second)).length);
-    await refused(A, second, old);
-    await action(A, first, allow);
+    await until("the terminal answer", () => !buttons(now(second)).length && !card("touch local").length);
+    await click(A, allow, "view");
     const out = await new Response(one.stdout).text();
     expect(JSON.parse(out).hookSpecificOutput.decision.behavior === "allow", "the wrong decision reached the hook");
-    await until("the decision", () => !buttons(now(first)).length);
+    await until("the decision", () => now(first)[0]?.title.text === "Allowed · Permission for Bash");
+    await until("it gone from Home", () => !card("Print a name").length);
     const which = await until("its own question", () => containing("Which colour?")[0]);
-    await action(
+    await click(
       A,
-      which,
       buttons(now(which)).find((b) => b.text.text === "Blue"),
     );
     const { decision } = JSON.parse(await new Response(choose.stdout).text()).hookSpecificOutput;
     expect(decision.updatedInput.answers["Which colour?"] === "Blue", `the answer that reached it: ${decision}`);
     await until("it folded with its answer", () => now(which)[0]?.title.text.endsWith("· Blue"));
-    await refused(A, first, deny);
     await worker.close();
     const ts = containing("ready-plan")[0]!.answer.ts;
     await until(

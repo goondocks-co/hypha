@@ -1259,19 +1259,19 @@ For a listed or reachable session, a question the harness asks waits 20 seconds 
 posted to `/hook/permission`. The host setting `askInSlack` defaults to true. Each question has a
 fresh random id. With `wait=0` the hub answers at once and keeps the question for ten minutes from
 each call, so that it can sleep while one stands: the hook waits on the session's bell, which rings
-when something is pressed. The words of a question are in the hub's memory only, so the host brings them
-again with each of those calls. Without renewal the workspace alarm closes the question.
+when something is pressed. Without renewal the workspace alarm closes the question.
 
 Claude Code asks through its `PermissionRequest` hook. Its own multiple-choice questions (`AskUserQuestion`)
 come the same way and take the answers as the tool's input. For Codex the session's waiter joins the thread
 on the app server as a second client: the server sends an open question to every client, takes the
 first answer, and closes the prompt in the others.
 
-The hub sends the signed-in person a DM outside the task and conversation
-streams. It matches the first press against the person, DM channel, message
-timestamp, and question id. The hook checks participation and the switch again
-before writing a decision, then reports the outcome. A signal can end the
-wait without a decision. An older hub or host leaves the terminal in charge.
+The question is one entry of what waits on a person (next section), under the hook's id, so Home, the hub's
+board, and the direct message show the same card with the same buttons. `permission-message.ts` puts what would be
+done into words, to the letter. The first press of that person counts. The hook checks participation and the
+switch again before writing a decision, then reports the outcome, which deletes the question from the hub. A signal
+can end the wait without a decision. An older hub or host leaves the terminal in charge.
+
 ### What waits on a person
 
 `packages/hub/src/waiting.ts` keeps one list of what waits on a person: questions and approvals in tasks,

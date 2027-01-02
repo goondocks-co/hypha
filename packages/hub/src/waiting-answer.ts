@@ -32,7 +32,13 @@ export function give(
     now = { ...asks, given: asks.questions.map((_, i) => given.find(([q]) => q === i)?.[1] ?? asks.given[i] ?? null) };
   const sent = card.complete(now);
   // The first answers count. Until the hook has fetched them the question still stands, and can be pressed again.
-  if (sent && w.hook && !permissions.answers(c, person, w.hook, now.given as Given[])) return null;
+  if (sent && w.hook) {
+    const [first] = now.given,
+      choice = !asks.exact
+        ? "answers " + JSON.stringify(now.given)
+        : Array.isArray(first) && ["allow", "deny"][first[0]!];
+    if (!choice || !permissions.answer(c, person, w.hook, choice)) return null;
+  }
   waiting.give(c, id, now);
   if (sent && !w.hook)
     conversations.write(c, person, agent, letter(now), asks.questions.length > 1 ? numbered(now) : undefined);

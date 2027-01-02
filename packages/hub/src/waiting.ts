@@ -9,6 +9,8 @@ import * as directory from "./directory";
 import * as people from "./people";
 import * as tasks from "./tasks";
 
+/** Under which id the message about it is kept. */
+export const receipt = (id: string) => `private:wait:${id}`;
 /** How long a session has waited before its person is written to: whoever sits before it has answered by then. */
 export const QUIET_MS = 2 * 60_000;
 
@@ -25,7 +27,6 @@ export type Wait = {
   /** A task's: the question it stands at, and its choices. */
   about?: string;
   choices?: string[];
-  permission?: true;
 };
 
 /** The question a task last asked a person, as the event that asked it. */
@@ -48,8 +49,8 @@ export function running(c: Ctx, person: string, session: unknown) {
 }
 
 export const asks = (r: Row): card.Asks => {
-  const { questions = [], given = [] } = JSON.parse(String(r.asks ?? "{}")) as Partial<card.Asks>;
-  return { text: String(r.words), questions, given };
+  const { questions = [], given = [], exact } = JSON.parse(String(r.asks ?? "{}")) as Partial<card.Asks>;
+  return { text: String(r.words), questions, given, ...(exact && { exact }) };
 };
 /** A harness's question takes its answer from its hook, a message reaches only a session that takes them. */
 const answerable = (r: Row, a: people.Agent) => !!r.hook || people.reachable(a);
@@ -85,38 +86,30 @@ export function list(c: Ctx, person: string, sees: (c: Ctx, person: string, t: T
             at: Number(r.at),
             who: a.name,
             project: directory.projectOf(a),
-            words: card.plain(asked),
+            // What it would do is for its person alone to read, where they can allow it.
+            words: asked.exact
+              ? `${asked.exact.title}. ${asked.exact.how || "It is allowed or denied under Waiting on you, on Home or the hub, which show what it is."}`
+              : card.plain(asked),
             asks: asked,
             ...(answerable(r, a) && { id: String(r.id) }),
           },
         ]
       : [];
   });
-  // Its words are only in the message it was asked with: none are kept.
-  const permissions = rows(
-    c,
-    `SELECT session FROM permissions p WHERE person=? AND outcome IS NULL
-    AND NOT EXISTS (SELECT 1 FROM waits w WHERE w.hook=p.id)`,
-    person,
-  ).flatMap((r): Wait[] => {
-    const a = running(c, person, r.session);
-    const words = "Asks for your permission. The question is in your messages with Hypha.";
-    return a ? [{ at: Infinity, who: a.name, project: directory.projectOf(a), words, permission: true }] : [];
-  });
-  return [...questions, ...sessions, ...permissions].sort((a, b) => (a.at === b.at ? 0 : a.at - b.at));
+  return [...questions, ...sessions].sort((a, b) => a.at - b.at);
 }
 
 const sessionOf = (c: Ctx, person: string, agent: string) =>
   first(c, "SELECT session FROM agents WHERE owner=? AND name=?", person, agent.toLowerCase())?.session as
     string | null | undefined;
-type Asked = { text: string; questions?: Question[] | undefined };
+type Asked = { text: string; questions?: Question[] | undefined; exact?: card.Exact };
 type How = { guessed?: boolean; hook?: string };
 
 /** A session waits for its person. False: there is no such session of theirs. */
 export function begin(c: Ctx, person: string, agent: string, asked: Asked, how: How = {}): boolean {
   const session = sessionOf(c, person, agent);
   if (!session || !running(c, person, session)) return false;
-  const { text, questions = [] } = asked,
+  const { text, questions = [], exact } = asked,
     kept = JSON.stringify(questions);
   if (!how.hook) {
     const now = first(
@@ -131,12 +124,12 @@ export function begin(c: Ctx, person: string, agent: string, asked: Asked, how: 
   }
   c.sql.exec(
     "INSERT INTO waits(id,person,agent,session,words,asks,guessed,hook,at,due) VALUES(?,?,?,?,?,?,?,?,?,?)",
-    crypto.randomUUID(),
+    how.hook ?? crypto.randomUUID(),
     person,
     agent.toLowerCase(),
     session,
     text,
-    JSON.stringify({ questions, given: questions.map(() => null) }),
+    JSON.stringify({ questions, given: questions.map(() => null), exact }),
     Number(!!how.guessed),
     how.hook ?? null,
     c.now(),
@@ -164,11 +157,11 @@ export function open(c: Ctx, person: string, id: string) {
 }
 /** Keep what was given to its questions so far. The message about it is drawn anew. */
 export function give(c: Ctx, id: string, a: card.Asks) {
-  const { questions, given } = a;
+  const { questions, given, exact } = a;
   c.sql.exec(
     // One that was not written about yet is written about when that is due, with what was given.
     "UPDATE waits SET asks=?, due=CASE WHEN EXISTS (SELECT 1 FROM slack_posts WHERE id='private:wait:'||waits.id) THEN ? ELSE due END WHERE id=?",
-    JSON.stringify({ questions, given }),
+    JSON.stringify({ questions, given, exact }),
     c.now(),
     id,
   );
@@ -208,6 +201,8 @@ export function answered(c: Ctx, person: string, address: string, said: string) 
 export function end(c: Ctx, person: string, session: string, how: string, said?: string): boolean {
   return close(c, person, how, "session=? AND hook IS NULL", session, said);
 }
+/** The question this hook brought is on the list. */
+export const hooked = (c: Ctx, hook: string) => !!first(c, "SELECT 1 FROM waits WHERE hook=?", hook);
 /** A harness's question is over: as its hook says, or because it is not heard from. */
 export const hookEnds = (c: Ctx, person: string, hook: string, how: string) => close(c, person, how, "hook=?", hook);
 

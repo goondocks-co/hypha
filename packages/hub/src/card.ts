@@ -5,7 +5,11 @@ import type { Given, Question } from "@hypha/protocol";
 import * as markdown from "./markdown";
 
 export type Block = Record<string, any>;
-export type Asks = { text: string; questions: Question[]; given: (Given | null)[] };
+/** A value under its own name, to the letter. */
+export type Part = { name: string; text: string; language?: string };
+/** What a harness wants to do, as its person has to see it to allow it. `how`: why it has no buttons. */
+export type Exact = { title: string; where: string; parts: Part[]; plan?: string; how: string };
+export type Asks = { text: string; questions: Question[]; given: (Given | null)[]; exact?: Exact };
 
 /** Slack's own limits: a frame's title and the line under it, and what a frame holds. */
 const TITLE = 150,
@@ -83,19 +87,22 @@ export function stated(q: Question, number?: number): Block[] {
   return [...said, ...(reasons ? (markdown.slack(reasons) as Block[]) : [])];
 }
 /** All of it in words alone: for a notification, a screen reader and Hypha's own agent. */
-export const plain = (a: Asks) =>
-  [
-    markdown.text(a.text),
-    ...a.questions.map((q, i) =>
-      `${a.questions.length > 1 ? `${i + 1}. ` : ""}${markdown.text(q.ask)}${parts(q).reasons ? "\n" : " "}${
-        q.choices
-          ? `(${listed(q, false)
-              .items.map((x) => x.choice + (x.note && `: ${x.note}`))
-              .join(" / ")})`
-          : ""
-      }`.trim(),
-    ),
-  ]
+export const plain = (a: Asks): string =>
+  (a.exact
+    ? [a.exact.title, a.exact.where, ...a.exact.parts.map((p) => `${p.name}: ${p.text}`), a.exact.how]
+    : [
+        markdown.text(a.text),
+        ...a.questions.map((q, i) =>
+          `${a.questions.length > 1 ? `${i + 1}. ` : ""}${markdown.text(q.ask)}${parts(q).reasons ? "\n" : " "}${
+            q.choices
+              ? `(${listed(q, false)
+                  .items.map((x) => x.choice + (x.note && `: ${x.note}`))
+                  .join(" / ")})`
+              : ""
+          }`.trim(),
+        ),
+      ]
+  )
     .filter(Boolean)
     .join("\n");
 
@@ -154,8 +161,41 @@ const count = (n: number) => ["none", "one", "two", "three", "four"][n] ?? Strin
 /** Every question has its buttons, and the form is only for other words. Else it is the way to answer. */
 const buttonsDo = (a: Asks) => a.questions.length > 0 && a.questions.every((q) => q.choices && !q.several);
 export const toForm = (a: Asks) => (buttonsDo(a) ? "Answer in words…" : "Answer…");
+/** Slack does not wrap code it colours: a longer line runs out of sight. What someone is asked to allow is all in sight. */
+const LINE = 80;
+/** The values, each in a box of its own under its name: nothing in one can pass for another. */
+const boxes = (parts: Part[]): Block =>
+  rich(
+    parts.flatMap(({ name, text, language }) => [
+      ...(name ? [{ type: "rich_text_section", elements: [{ type: "text", text: name }] }] : []),
+      {
+        type: "rich_text_preformatted",
+        ...(language && text.split("\n").every((l) => l.length <= LINE) && { language }),
+        elements: [{ type: "text", text: text || " " }],
+      },
+    ]),
+  );
+function exactly(id: string | undefined, a: Asks, { title, where, parts, plan, how }: Exact): Block {
+  const given = a.given[0],
+    choices = a.questions[0]?.choices;
+  return frame(title, where, [
+    // The line under the title is cut where it is long, and who asks has to be read in full.
+    ...(where.length > 140 ? [rich([{ type: "rich_text_section", elements: [{ type: "text", text: where }] }])] : []),
+    // A plan is there to be read. It is answered in the session, so nothing in it can pass for what a button does.
+    ...(plan ? [rich(markdown.slack(plan))] : parts.length ? [boxes(parts)] : []),
+    given != null
+      ? note(`You answered *${answers(a)}*. The session is being told.`)
+      : id && choices
+        ? {
+            type: "actions",
+            elements: choices.map((label, n) => press(label, ...choice(id, 0, n), n ? "danger" : "primary")),
+          }
+        : note(how || "Answer in the session."),
+  ]);
+}
 /** What it asks, with the buttons to answer it, here or on Home. */
 export function asked(id: string | undefined, title: string, where: string, a: Asks): Block[] {
+  if (a.exact) return [exactly(id, a, a.exact)];
   const many = a.questions.length > 1,
     done = a.given.filter((g) => g != null).length;
   const shown = inside(a, id ? (label, q, n) => press(label, ...choice(id, q, n)) : undefined);

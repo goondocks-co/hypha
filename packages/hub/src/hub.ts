@@ -459,7 +459,7 @@ export class Hub extends DurableObject<Env> {
         : {
             method: "POST",
             headers: { ...headers, "content-type": "application/json; charset=utf-8" },
-            body: rename ? slack.renamed(JSON.stringify(body), this.env.SLASH_COMMAND) : JSON.stringify(body),
+            body: JSON.stringify(rename ? slack.outgoing(body, this.env.SLASH_COMMAND) : body),
             signal,
           },
     );
@@ -498,7 +498,7 @@ export class Hub extends DurableObject<Env> {
     tasks.tick(this.c, routing.reoffer, this.idleMs);
     this.ctx.storage.transactionSync(() => retention.sweep(this.c, this.retainMs, this.projectingThread));
     this.ctx.waitUntil(this.drainSlack());
-    this.ctx.waitUntil(permissionMessage.settle(this.c, this.direct, this.questions));
+    permissions.expire(this.c);
     if (this.env.SLACK_BOT_TOKEN) this.ctx.waitUntil(waitingMessage.settle(this.c, this.direct));
     await this.finish(undefined);
   }
@@ -590,8 +590,6 @@ export class Hub extends DurableObject<Env> {
     return this.finish(new Response(null, { status: 101, webSocket: theirs }));
   }
 
-  private questions: permissionMessage.Messages = new Map();
-
   async permission(
     token: string,
     agent: string,
@@ -603,24 +601,19 @@ export class Hub extends DurableObject<Env> {
     const who = this.setUp ? await people.whoIs(this.c, token) : null;
     if (!who || who.taskId || !this.env.SLACK_BOT_TOKEN) return null;
     const { person } = who;
-    const bring = () =>
-      permissionMessage
-        .open(this.c, this.direct, person, agent, session, id, question!, this.questions)
-        .catch(() => false);
     if (end) {
-      if (question && permissions.stands(this.c, person, session, id)) await bring();
       permissions.close(this.c, person, session, end, id);
-      this.ctx.waitUntil(permissionMessage.settle(this.c, this.direct, this.questions));
-      await this.schedule();
+      await this.finish(undefined);
       return null;
     }
     if (!permissions.listed(this.c, person, agent, session)) return null;
     if (question) {
-      const posting = bring();
-      this.ctx.waitUntil(posting);
-      await this.schedule();
-      if (!(await posting)) return null;
-      this.ctx.waitUntil(waitingMessage.settle(this.c, this.direct));
+      try {
+        if (!permissionMessage.open(this.c, person, agent, session, id, question)) return null;
+      } catch {
+        return null; // a question this hub cannot read stays in the session
+      }
+      await this.finish(undefined);
     }
     const row = permissions.heard(this.c, person, session, id, !!o.now);
     if (!row) return null;
@@ -630,7 +623,7 @@ export class Hub extends DurableObject<Env> {
     }
     if (!row.choice) await this.wait(permissions.waitKey(id), MAX_WAIT_MS);
     if (!(await people.whoIs(this.c, token)) || !permissions.listed(this.c, person, agent, session)) return null;
-    const result = permissions.answer(this.c, person, session, id);
+    const result = permissions.pressed(this.c, person, session, id);
     return result ? String(result.choice ?? "wait") : null;
   }
 
@@ -668,7 +661,6 @@ export class Hub extends DurableObject<Env> {
     if (s.card?.ended === true) {
       waiting.end(this.c, who.person, s.session, "The session has ended");
       permissions.close(this.c, who.person, s.session, "gone");
-      this.ctx.waitUntil(permissionMessage.settle(this.c, this.direct, this.questions));
     }
     return this.finish({ ok: true as const, name: r.agent.name });
   }
@@ -1045,28 +1037,6 @@ export class Hub extends DurableObject<Env> {
     const [a] = payload.actions ?? [],
       user = payload.user?.id,
       action = a?.action_id ?? "";
-    if (action.startsWith("permission-")) {
-      const at = payload.container;
-      const channel = at?.channel_id;
-      if (!user || at?.type !== "message" || !channel || !/^D[A-Z0-9]+$/.test(channel)) return;
-      if (
-        !permissions.choose(
-          this.c,
-          user,
-          channel,
-          at.message_ts ?? "",
-          a?.value ?? "",
-          action.slice("permission-".length),
-        )
-      ) {
-        this.ctx.waitUntil(
-          this.direct("chat.postEphemeral", { channel, user, text: "That button is no longer active." }).catch(
-            () => null,
-          ),
-        );
-      }
-      return;
-    }
     if (user && forms.isForm(action)) {
       const at = payload.view;
       const form = async () => {
