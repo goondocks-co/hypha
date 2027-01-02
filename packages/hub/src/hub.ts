@@ -459,7 +459,7 @@ export class Hub extends DurableObject<Env> {
         : {
             method: "POST",
             headers: { ...headers, "content-type": "application/json; charset=utf-8" },
-            body: rename ? slack.renamed(JSON.stringify(body), this.env.SLASH_COMMAND) : JSON.stringify(body),
+            body: JSON.stringify(rename ? slack.outgoing(body, this.env.SLASH_COMMAND) : body),
             signal,
           },
     );

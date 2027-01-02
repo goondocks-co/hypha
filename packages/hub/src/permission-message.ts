@@ -120,9 +120,10 @@ function exact(agent: string, q: z.infer<typeof question>): Asks {
 /** It waits on its person from now on. False: nobody is asked. The hook brings the words again with its later calls. */
 export function open(c: Ctx, person: string, agent: string, session: string, id: string, raw: string): boolean {
   const q = question.parse(JSON.parse(raw));
-  if (permissions.stands(c, person, session, id)) return true;
+  if (!permissions.stands(c, person, session, id) && !permissions.reserve(c, person, agent, session, id)) return false;
+  // One that a hub before 0.40.2 took has no entry on the list yet: it gets one with the next call of its hook.
   return (
-    permissions.reserve(c, person, agent, session, id) &&
+    waiting.hooked(c, id) ||
     waiting.begin(c, person, agent, q.questions ? { text: "", questions: q.questions } : exact(agent, q), { hook: id })
   );
 }

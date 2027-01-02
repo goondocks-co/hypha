@@ -201,6 +201,8 @@ export function answered(c: Ctx, person: string, address: string, said: string) 
 export function end(c: Ctx, person: string, session: string, how: string, said?: string): boolean {
   return close(c, person, how, "session=? AND hook IS NULL", session, said);
 }
+/** The question this hook brought is on the list. */
+export const hooked = (c: Ctx, hook: string) => !!first(c, "SELECT 1 FROM waits WHERE hook=?", hook);
 /** A harness's question is over: as its hook says, or because it is not heard from. */
 export const hookEnds = (c: Ctx, person: string, hook: string, how: string) => close(c, person, how, "hook=?", hook);
 

@@ -10,12 +10,12 @@ import * as waiting from "./waiting";
 export const nextDue = (c: Ctx) => first(c, "SELECT MIN(due) AS at FROM waits")?.at as number | null;
 
 /** Folded: who asked, and what was answered or how else it ended. */
-function over(r: Row, open: card.Block, where: string) {
+function over(r: Row, where: string) {
   const a = waiting.asks(r);
-  if (a.exact) return [card.folded(open, `${r.over} · ${a.exact.title}`, a.exact.where)];
-  const // A harness has its answer once its hook says so. Until then what was pressed did not arrive.
-    said = r.over !== "Answered" ? "" : card.complete(a) ? card.answers(a) : String(r.said ?? "");
-  return [card.folded(open, `${r.agent} · ${said || r.over}`, said ? `${where} · You answered` : where)];
+  if (a.exact) return { title: `${r.over} · ${a.exact.title}`, where: a.exact.where };
+  // A harness has its answer once its hook says so. Until then what was pressed did not arrive.
+  const said = r.over !== "Answered" ? "" : card.complete(a) ? card.answers(a) : String(r.said ?? "");
+  return { title: `${r.agent} · ${said || r.over}`, where: said ? `${where} · You answered` : where };
 }
 
 /** Write to who has not answered, and close the messages of what is over. */
@@ -30,10 +30,13 @@ export async function settle(c: Ctx, send: Send) {
       where = [a && directory.projectOf(a), a?.card.description].filter(Boolean).join(" · "),
       can = r.hook || (a && people.reachable(a));
     const blocks = card.asked(can ? String(r.id) : undefined, title, where, asks),
-      text = escape(`${title}: ${card.plain(asks)}`).slice(0, 2900);
+      says = (head: string) => escape(`${head}: ${card.plain(asks)}`).slice(0, 2900),
+      text = says(title);
     const gone = () => c.sql.exec("DELETE FROM waits WHERE id=?", r.id!);
     if (r.over) {
-      if (await revise(c, send, id, person, { text, blocks: over(r, blocks[0]!, where) }, Number(r.at))) gone();
+      const end = over(r, where),
+        folded = { text: says(end.title), blocks: [card.folded(blocks[0]!, end.title, end.where)] };
+      if (await revise(c, send, id, person, folded, Number(r.at))) gone();
       continue;
     }
     if (!a) {

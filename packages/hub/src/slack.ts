@@ -2,6 +2,7 @@
 //  out: what happened to a task is shown in its thread, from the event log, in order, each event once;
 //  in:  what a person says to Hypha (a mention, a reply in a task's thread, a command, a button) becomes a
 //       call on the core. Agents never read Slack; they get inbox items.
+import { renamed } from "@hypha/protocol/slack-manifest";
 import { createHash } from "node:crypto";
 import { HARNESS_PRODUCTS, hex, isTerminal, nameOf, type Actor, type Task, type TaskEvent } from "@hypha/protocol";
 import * as cards from "./card";
@@ -31,7 +32,16 @@ import * as waits from "./waiting";
 import * as waitingAnswer from "./waiting-answer";
 import * as wake from "./wake";
 
-export { renamed } from "@hypha/protocol/slack-manifest";
+export { renamed };
+/** The same for all that is sent, but for what stands in a box to the letter: a command someone is asked to allow. */
+export const outgoing = (x: unknown, command?: string): unknown =>
+  typeof x === "string"
+    ? renamed(x, command)
+    : Array.isArray(x)
+      ? x.map((y) => outgoing(y, command))
+      : x && typeof x === "object" && (x as Record<string, unknown>).type !== "rich_text_preformatted"
+        ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, outgoing(y, command)]))
+        : x;
 
 type SlackReply = {
   ok: boolean;
@@ -1443,7 +1453,7 @@ export function homeView(
     // Leave room for the number left out. Keep a question, its buttons and its context together.
     const inside = (all: cards.Block[]) => all.reduce((n, b) => n + 1 + (b.child_blocks?.length ?? 0), 0);
     if (blocks.length + inside(questions) + inside(question) + Number(shown + 1 < waiting.length) > 100) break;
-    if (JSON.stringify([blocks, questions, question]).length > HOME_SIZE) break;
+    if (new TextEncoder().encode(JSON.stringify([blocks, questions, question])).length > HOME_SIZE) break;
     questions.push(...question);
     shown++;
   }
