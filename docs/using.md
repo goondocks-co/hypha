@@ -157,6 +157,7 @@ A session that can't go on without you shows its question under **Waiting on you
 on Slack Home and the hub's board. If it's still waiting after two minutes,
 Hypha sends you a direct message.
 
+- **Read the reasons** under each question: why it asks, what it checked, and what it recommends.
 - **Press an answer**, or choose **Answer in words…** to write your own.
 - **Several questions?** Answer them one by one. The session gets all your answers
   together, after the last one.

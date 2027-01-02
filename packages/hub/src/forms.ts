@@ -1087,8 +1087,12 @@ function waits(c: Ctx, person: string, id: string): View | undefined {
   });
   const fields = asks.questions.flatMap((q, i) => {
     const given = asks.given[i],
-      label = `${asks.questions.length > 1 ? `${i + 1}. ` : ""}${markdown.text(q.ask)}`.slice(0, 1900);
-    if (!q.choices) return [words(`w${i}`, label, given, true)];
+      number = asks.questions.length > 1 ? `${i + 1}. ` : "",
+      { question, reasons } = card.parts(q),
+      // With its reasons the question stands above them, and the field under them only says whose answer it is.
+      label = reasons ? `${number}Your answer` : `${number}${markdown.text(question)}`.slice(0, 1900),
+      why = reasons ? [card.rich(card.stated(q, asks.questions.length > 1 ? i + 1 : undefined))] : [];
+    if (!q.choices) return [...why, words(`w${i}`, label, given, true)];
     const options = q.choices.map((text, n) => {
         const note = q.notes?.[n];
         return { ...option(text, String(n)), ...(note && { description: plain(short(note)) }) };
@@ -1101,6 +1105,7 @@ function waits(c: Ctx, person: string, id: string): View | undefined {
     const long = (q.notes ?? []).some((note) => note !== short(note));
     const all = card.listed(q, false).items.map((x) => `• *${escape(x.choice)}*${x.note && `: ${escape(x.note)}`}`);
     return [
+      ...why,
       ...(long ? [section(all.join("\n"))] : []),
       { ...input(`q${i}`, label, list), optional: true },
       words(`w${i}`, "Or in your own words", given, false),
@@ -1110,7 +1115,7 @@ function waits(c: Ctx, person: string, id: string): View | undefined {
     asks.questions.length > 1 ? "Answer its questions" : "Answer",
     [
       section(`*${a.name}*${project ? ` · ${escape(project)}` : ""}`),
-      ...(asks.text ? [section(escape(markdown.text(asks.text)))] : []),
+      ...(asks.text ? [card.rich(markdown.slack(asks.text))] : []),
       ...(fields.length ? fields : [words("w0", "Your answer", undefined, true)]),
     ],
     { callback_id: "wait", private_metadata: id, submit: plain("Send") },

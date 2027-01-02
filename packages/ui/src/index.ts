@@ -36,7 +36,7 @@ nav a:hover,.filters a:hover,.choices a:hover{background:var(--well)}
 body a[aria-current=page],body a[aria-current=page]:hover{background:var(--go);color:var(--primary);font-weight:800;box-shadow:inset 0 -3px var(--mint)}
 nav svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7}
 main{padding-top:20px}
-.top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}.top>.row{margin-left:auto}
 h1{font:bold 32px/1.3 Georgia,serif}
 .picker{position:relative}
 .picker>summary{display:flex;align-items:center;gap:14px;justify-content:space-between;min-width:190px}

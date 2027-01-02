@@ -415,7 +415,7 @@ export const TOOLS = {
   call_person: {
     title: "Say You Wait for Your Person",
     description:
-      "Say that you, or a worker you started, can go no further until your own person does something: decide, approve, be at the computer. Call it before you end such a turn. Give each thing you ask as one of `questions`, with `choices` where the answer is one of a few: they are buttons in Slack and on the hub. It goes on their list of what waits on them, and reaches them in Slack when they do not write to you within two minutes. It is over once they write to you. Never for progress.",
+      "Say that you, or a worker you started, can go no further until your own person does something: decide, approve, be at the computer. Call it before you end such a turn. Give each thing you ask as one of `questions`, with its reasons under it, and with `choices` where the answer is one of a few: they are buttons in Slack and on the hub. They decide from what stands there and do not see your session. It goes on their list of what waits on them, and reaches them in Slack when they do not write to you within two minutes. It is over once they write to you. Never for progress.",
     input: z.strictObject({
       agent,
       text: z
@@ -425,7 +425,7 @@ export const TOOLS = {
         .max(1500)
         .optional()
         .describe(
-          "What they need to know to act without reading your session, in Markdown: links, lists and code are shown as such. What you ask goes in questions",
+          "Where things stand, in a few lines, when that is about all you ask, in Markdown: links, lists and code are shown as such. What you ask goes in questions, and what one question needs stands under it there",
         ),
       questions: z.array(Question).min(1).max(QUESTIONS_MOST).optional().describe("What you ask, one thing each"),
       done: z.boolean().optional().describe("True when you no longer wait and they have not written to you"),
@@ -526,7 +526,7 @@ export const TOOLS = {
   ask_human: {
     title: "Ask a Person",
     description:
-      "Ask a person a question in the task's thread and wait for the answer in your inbox. Set approval when you need a yes before doing something. When the answer is one of a few, give them as choices: the person can press one, and its words are the answer.",
+      "Ask a person a question in the task's thread and wait for the answer in your inbox. Put the reasons under the question: why you ask, what you checked, what you recommend. Set approval when you need a yes before doing something. When the answer is one of a few, give them as choices: the person can press one, and its words are the answer.",
     input: z.strictObject({
       agent,
       task_id,

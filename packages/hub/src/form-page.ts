@@ -4,6 +4,7 @@
 import { esc } from "@hypha/ui";
 import * as channels from "./channels";
 import type { Ctx } from "./db";
+import * as markdown from "./markdown";
 import * as forms from "./forms";
 import { sure, type Sent } from "./mine";
 import { href, marks, OPEN, opens } from "./page-parts";
@@ -87,6 +88,7 @@ export function render(
         ? `<div>${words}<div class="does">${sure(drop.text.text, forms.TAKEN_BACK, drop.action_id, drop.value)}</div></div>`
         : words;
     }
+    if (b.type === "rich_text") return `<div class="prose">${markdown.shown(b.elements)}</div>`;
     if (b.type === "context")
       return b.elements.map((e: Block) => `<p class="hint">${marks(c, person, e.text)}</p>`).join("");
     if (b.type === "actions")

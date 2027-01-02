@@ -67,7 +67,7 @@ del{color:var(--muted)}
 .task{display:grid;gap:16px;max-width:60rem}
 .task>.card{padding:16px 18px}.task h2{margin:0 0 8px}
 .prose{overflow-wrap:anywhere}.prose>:first-child{margin-top:0}.prose>:last-child{margin-bottom:0}.prose pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--well);border-radius:6px;padding:8px 10px;font-size:13px}.prose ul,.prose ol{padding-left:1.3em}
-.needs .prose{margin:8px 0 0}.needs .prose,.needs .prose p,.needs li{font-size:15px;line-height:1.45}.needs .prose p,.needs .prose ol,.needs .prose ul{margin:0 0 .4em}.needs article>ul{margin:4px 0 0;padding-left:1.3em}.needs .ask{margin-top:14px}.needs blockquote{margin:6px 0 0;padding-left:10px;border-left:3px solid var(--amber);font-weight:600}
+.needs .prose{margin:8px 0 0}.needs .prose,.needs .prose p,.needs li{font-size:15px;line-height:1.45}.needs .prose p,.needs .prose ol,.needs .prose ul{margin:0 0 .4em}.needs article>ul{margin:4px 0 0;padding-left:1.3em}.needs .ask{margin-top:14px}.needs .ask{font-weight:600}.needs blockquote{margin:6px 0 0;padding-left:10px;border-left:3px solid var(--amber);font-weight:600}
 .task .asks{border-color:var(--amber)}
 .answers{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.answers form{margin:0}.needs .answers{margin-top:8px}
 article .button{display:inline-block;margin:7px 0 3px}

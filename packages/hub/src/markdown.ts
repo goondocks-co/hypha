@@ -150,6 +150,24 @@ export const slack = (text: string): Element[] =>
       };
     });
   });
+/** What `slack` made, as HTML: a form is made once, for Slack, and the hub's own page shows the same one. */
+export const shown = (elements: Element[]): string => {
+  type Piece = { type: string; style?: string; elements: Piece[]; text?: string };
+  const spans = (e: Piece) =>
+    (e.elements as unknown as { text: string; url?: string; style?: object }[])
+      .map((x) => tag({ ...x.style, text: x.text, ...(x.url && { link: x.url }) }))
+      .join("")
+      .trim()
+      .replaceAll("\n", "<br>");
+  return (elements as unknown as Piece[])
+    .map((e) => {
+      if (e.type === "rich_text_preformatted") return `<pre>${spans(e)}</pre>`;
+      if (e.type !== "rich_text_list") return `<p>${spans(e)}</p>`;
+      const list = e.style === "ordered" ? "ol" : "ul";
+      return `<${list}>${e.elements.map((x) => `<li>${spans(x)}</li>`).join("")}</${list}>`;
+    })
+    .join("");
+};
 /** Its words alone, for a notification or the label of a field. */
 export const text = (s: string): string => {
   const words = (spans: Span[]) => spans.map((x) => x.text).join("");

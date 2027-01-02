@@ -874,11 +874,12 @@ export function render(
         a = w.asks;
       const row = (all: string[]) => (all.length ? `<div class="answers">${all.join("")}</div>` : "");
       const words = !a
-        ? `<h3>${esc(w.words.slice(0, 300))}</h3>${row((w.choices ?? []).map((x, i) => parts.pressTask(x, `choose-${i}`, `${w.about} ${i}`)))}`
+        ? `<p class="exact">${esc(w.words.length > 1500 ? `${w.words.slice(0, 1500)}…` : w.words)}</p>${row((w.choices ?? []).map((x, i) => parts.pressTask(x, `choose-${i}`, `${w.about} ${i}`)))}`
         : `${a.text ? `<div class="prose">${markdown.html(a.text)}</div>` : ""}${a.questions
             .map((q, i) => {
               const given = a.given[i],
-                asked = `<div class="prose ask">${markdown.html(`${a.questions.length > 1 ? `**${i + 1}.** ` : ""}${q.ask}`)}</div>`;
+                { question, reasons } = questions.parts(q),
+                asked = `<div class="prose ask">${markdown.html(`${a.questions.length > 1 ? `**${i + 1}.** ` : ""}${question}`)}</div>${reasons ? `<div class="prose">${markdown.html(reasons)}</div>` : ""}`;
               if (given != null) return `${asked}<blockquote>${esc(questions.answer(q, given))}</blockquote>`;
               const press = (x: string, n: number) => {
                 const [act, id] = questions.choice(w.id!, i, n);

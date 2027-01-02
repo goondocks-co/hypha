@@ -318,7 +318,10 @@ describe("controls", () => {
       const waits = () => JSON.stringify(slack.homeView(c, "U1").blocks).includes("Approve the <prompt>");
       expect(waiting.begin(c, "U2", "web-lead", { text: "Not theirs" })).toBe(false);
       const questions = [
-        { ask: "Ship **it**?", choices: ["Ship it", "Wait"] },
+        {
+          ask: "Ship **it**?\n- The <check> is red\n- See [the run](https://example.com/run)",
+          choices: ["Ship it", "Wait"],
+        },
         { ask: "Which name?" },
         { ask: "Which hosts?", choices: ["Mac", "VM"], several: true },
       ];
@@ -334,6 +337,11 @@ describe("controls", () => {
       const [ship, wait, words] = buttons(calls.at(-1)!.body.blocks);
       expect([ship, wait, words].map((b) => b!.action_id)).toEqual(["wait-choose-0-0", "wait-choose-0-1", "wait"]);
       expect(JSON.stringify(calls.at(-1)!.body.blocks)).toContain('"url":"http://localhost:8080"');
+      // What a question needs to be decided stands between it and its buttons.
+      const drawn = JSON.stringify(calls.at(-1)!.body.blocks),
+        order = ["Ship ", "The <check> is red", "wait-choose-0-0", "Which name?"].map((x) => drawn.indexOf(x));
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(order).not.toContain(-1);
       const pressed = (user: string) =>
         slack.onAction(c, {
           user: { id: user },

@@ -8,9 +8,19 @@ export const QUESTIONS_MOST = 4;
 /** The most of a session's last words that is sent when they end in a question. */
 export const ASKS_MOST = 1200;
 
-/** One question. `several`: more than one of the choices can be given. */
+/**
+ * One question: its first line, and under that the reasons that belong to it. They are one text, so that a hub and a host
+ * of different releases lose none of it. `several`: more than one of the choices can be given.
+ */
 export const Question = z.object({
-  ask: z.string().trim().min(1).max(1000).describe("One question, Markdown"),
+  ask: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2000)
+    .describe(
+      "The question alone on its first line, short. Under it, best as a list, what they need to know to decide it: why you ask, what you checked, what each way leads to, what you recommend, a link to what they would look at. Markdown. Its buttons stand right below",
+    ),
   choices: z
     .array(CHOICE)
     .min(2)

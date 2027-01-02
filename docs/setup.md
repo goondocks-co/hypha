@@ -64,7 +64,7 @@ the installer without a host, a fork, or a Workers Builds connection.
 
 The tag below pins the installer. A new hub still gets the latest stable signed release.
 
-    git clone --depth 1 --branch v0.40.0 https://github.com/goondocks-co/hypha.git
+    git clone --depth 1 --branch v0.40.1 https://github.com/goondocks-co/hypha.git
     cd hypha/deploy/hub
     npm ci
     npx wrangler login
@@ -83,7 +83,7 @@ Copy `example.json` to `hub.json`. Set `name` to the exact Worker name. **Changi
 a different Worker** and can create a second hub. You can keep one file per installation in version
 control and pass its path to both commands.
 
-    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.40.0" }
+    { "name": "hypha-hub", "automatic": true, "minimumRelease": "0.40.1" }
 
 Run the following commands from `deploy/hub`.
 

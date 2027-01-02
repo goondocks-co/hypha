@@ -189,12 +189,12 @@ export function wordsOf(c: Ctx, person: string, address: string) {
   const a = asksOf(c, person, address);
   return a && card.plain(a);
 }
-/** The same, as the session gets it back with the answer. Where that is long, what its choices mean is left out first. */
+/** The same, as the session gets it back with the answer. Where that is long, the reasons and what its choices mean are left out first. */
 export function askedOf(c: Ctx, person: string, address: string) {
   const a = asksOf(c, person, address),
     words = a && card.plain(a);
   return words && words.length > 3000
-    ? card.plain({ ...a, questions: a.questions.map((q) => ({ ...q, notes: undefined })) })
+    ? card.plain({ ...a, questions: a.questions.map((q) => ({ ...q, ask: card.parts(q).question, notes: undefined })) })
     : words;
 }
 

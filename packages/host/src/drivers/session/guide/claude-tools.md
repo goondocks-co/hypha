@@ -17,7 +17,7 @@ What `declare` leaves out keeps its last value.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `call_person` | `agent`, and `questions` (up to four, each with `ask`, and `choices` with two to five short answers where it is one of a few; `notes` with what each choice means, in their order; `several: true` when more than one may be chosen), `text` (what they need to know first, up to 1,500 characters) or both. Markdown works. `done: true` when that is over and they did not write to you | confirmation; the answers arrive as a message |
+| `call_person` | `agent`, and `questions` (up to four, each with `ask`: the question, and its reasons under it, and `choices` with two to five short answers where it is one of a few; `notes` with what each choice means, in their order; `several: true` when more than one may be chosen), `text` (where things stand, up to 1,500 characters) or both. Markdown works. `done: true` when that is over and they did not write to you | confirmation; the answers arrive as a message |
 | `message` | `agent`, `text`, `to` for a new conversation or with `task_id` for a task, `conversation` for a reply | confirmation |
 | `conversation` | `agent`, optional `conversation` and `before` for earlier messages | conversations or the participants and latest 50 messages |
 | `handoff` | `agent`, `can_go`, `why` if false, otherwise `next`, `brief`, `branch`, `commit` and `stays` | the handoff number |
