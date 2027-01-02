@@ -58,7 +58,7 @@ Your person may not be looking at this session. When you end a turn because only
 (a decision, an approval, something at the computer), first use `call_person`. Give each thing you ask as one of
 `questions` (up to four): in `ask` the question on the first line and under it what they need to know to decide
 it (reasons, what you checked, what you recommend, a link). `choices` (two to five short answers, with `notes` where
-they need explaining) become buttons right under it. `text` only says where things stand. It goes on their list of
+the reasons do not explain them) become buttons right under it. `text` only says where things stand. It goes on their list of
 what waits on them, and reaches them in Slack when they do not write to you within two minutes. Their answers come to you together, as
 a message. It is over once they write to you. Never use it for progress.
 

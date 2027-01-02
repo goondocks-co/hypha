@@ -95,10 +95,10 @@ export function work(c: Ctx, person: string, b: Board) {
   return {
     person: b.viewer,
     note: "This is what your person may see. Work of other people that is not shared with them is not in it, so say 'nothing I can see' of others, never 'nothing'.",
-    waitingOnYourPerson: b.waiting.map(({ who, project, words, at, permission }) => ({
+    waitingOnYourPerson: b.waiting.map(({ who, project, words, at }) => ({
       who,
       project,
-      ...(permission ? { permission } : { since: new Date(at).toISOString() }),
+      since: new Date(at).toISOString(),
       words,
     })),
     hosts: b.hosts.map((h) => {

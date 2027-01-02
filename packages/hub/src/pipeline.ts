@@ -870,30 +870,44 @@ export function render(
   const yours = b.waiting
     .map((w) => {
       const task = `/pipeline?view=task&id=${encodeURIComponent(w.who)}`,
-        to = w.permission ? "" : w.id ? parts.href("wait", w.id) : w.about ? esc(task) : "",
+        to = w.asks?.exact ? "" : w.id ? parts.href("wait", w.id) : w.about ? esc(task) : "",
         a = w.asks;
       const row = (all: string[]) => (all.length ? `<div class="answers">${all.join("")}</div>` : "");
-      const words = !a
-        ? `<p class="exact">${esc(w.words.length > 1500 ? `${w.words.slice(0, 1500)}…` : w.words)}</p>${row((w.choices ?? []).map((x, i) => parts.pressTask(x, `choose-${i}`, `${w.about} ${i}`)))}`
-        : `${a.text ? `<div class="prose">${markdown.html(a.text)}</div>` : ""}${a.questions
-            .map((q, i) => {
-              const given = a.given[i],
-                { question, reasons } = questions.parts(q),
-                asked = `<div class="prose ask">${markdown.html(`${a.questions.length > 1 ? `**${i + 1}.** ` : ""}${question}`)}</div>${reasons ? `<div class="prose">${markdown.html(reasons)}</div>` : ""}`;
-              if (given != null) return `${asked}<blockquote>${esc(questions.answer(q, given))}</blockquote>`;
-              const press = (x: string, n: number) => {
-                const [act, id] = questions.choice(w.id!, i, n);
-                return parts.post({ do: act, id }, `<button>${esc(x)}</button>`);
-              };
-              const buttons = !!w.id && !q.several,
-                { lead, items } = questions.listed(q, buttons);
-              const list = items.map((x) =>
-                x.note ? `<li><strong>${esc(x.choice)}</strong>: ${esc(x.note)}</li>` : `<li>${esc(x.choice)}</li>`,
-              );
-              return `${asked}${lead ? `<p class="dim">${lead}</p>` : ""}${list.length ? `<ul>${list.join("")}</ul>` : ""}${buttons ? row((q.choices ?? []).map(press)) : ""}`;
-            })
-            .join("")}`;
-      return `<article class="card"><div class="row"><strong>${esc(w.who)}</strong>${w.project ? `<span class="dim">${esc(w.project)}</span>` : ""}${Number.isFinite(w.at) ? `<time>${ago(b.at, w.at)}</time>` : ""}</div>${words}${to ? `<p><a class="button" href="${to}">${a ? questions.toForm(a) : w.choices?.length ? "Answer in words…" : "Answer…"}</a></p>` : ""}</article>`;
+      const choose = (i: number) => (x: string, n: number) => {
+        const [act, id] = questions.choice(w.id!, i, n);
+        return parts.post({ do: act, id }, `<button>${esc(x)}</button>`);
+      };
+      const exact = ({ title, where, parts: all, plan, how }: questions.Exact) =>
+        `<div class="prose ask"><p>${esc(title)}</p></div><p class="dim">${esc(where)}</p><div class="prose">${
+          plan
+            ? markdown.html(plan)
+            : all.map((x) => `${x.name ? `<p>${esc(x.name)}</p>` : ""}<pre>${esc(x.text)}</pre>`).join("")
+        }</div>${
+          a!.given[0] != null
+            ? `<blockquote>${esc(questions.answers(a!))}</blockquote>`
+            : how
+              ? `<p class="dim">${esc(how)}</p>`
+              : row((a!.questions[0]?.choices ?? []).map(choose(0)))
+        }`;
+      const words = a?.exact
+        ? exact(a.exact)
+        : !a
+          ? `<p class="exact">${esc(w.words.length > 1500 ? `${w.words.slice(0, 1500)}…` : w.words)}</p>${row((w.choices ?? []).map((x, i) => parts.pressTask(x, `choose-${i}`, `${w.about} ${i}`)))}`
+          : `${a.text ? `<div class="prose">${markdown.html(a.text)}</div>` : ""}${a.questions
+              .map((q, i) => {
+                const given = a.given[i],
+                  { question, reasons } = questions.parts(q),
+                  asked = `<div class="prose ask">${markdown.html(`${a.questions.length > 1 ? `**${i + 1}.** ` : ""}${question}`)}</div>${reasons ? `<div class="prose">${markdown.html(reasons)}</div>` : ""}`;
+                if (given != null) return `${asked}<blockquote>${esc(questions.answer(q, given))}</blockquote>`;
+                const buttons = !!w.id && !q.several,
+                  { lead, items } = questions.listed(q, buttons);
+                const list = items.map((x) =>
+                  x.note ? `<li><strong>${esc(x.choice)}</strong>: ${esc(x.note)}</li>` : `<li>${esc(x.choice)}</li>`,
+                );
+                return `${asked}${lead ? `<p class="dim">${lead}</p>` : ""}${list.length ? `<ul>${list.join("")}</ul>` : ""}${buttons ? row((q.choices ?? []).map(choose(i))) : ""}`;
+              })
+              .join("")}`;
+      return `<article class="card"><div class="row"><strong>${esc(w.who)}</strong>${w.project ? `<span class="dim">${esc(w.project)}</span>` : ""}<time>${ago(b.at, w.at)}</time></div>${words}${to ? `<p><a class="button" href="${to}">${a ? questions.toForm(a) : w.choices?.length ? "Answer in words…" : "Answer…"}</a></p>` : ""}</article>`;
     })
     .join("");
   return page(`${yours ? `<section class="needs"><h2>Waiting on you <span class="count">${b.waiting.length}</span></h2>${yours}</section>` : ""}<p><a href="${esc(address("hosts"))}">${summary} →</a></p>

@@ -287,7 +287,7 @@ const MIGRATIONS: string[] = [
   `,
   `ALTER TABLE slack_home ADD COLUMN routines TEXT;
    ALTER TABLE slack_home ADD COLUMN routine_page INTEGER NOT NULL DEFAULT 0;`,
-  // No command or other tool input. The Slack delivery receipt outlives the wait, for retries.
+  // The hook that asks (permissions.ts). What it asks stands in `waits` until it is answered.
   `CREATE TABLE permissions (
     id TEXT PRIMARY KEY, person TEXT NOT NULL, agent TEXT NOT NULL, session TEXT NOT NULL,
     buttons INTEGER NOT NULL, choice TEXT, outcome TEXT, due INTEGER NOT NULL

@@ -1,11 +1,9 @@
-// A permission belongs to one hook, never a task, an inbox or the directory. Only its receipt and
-// state survive a restart. The hook renews the wait with its random id, and what was pressed is kept for it here.
-// permission-message.ts draws the question and sends it.
-import { MAX_WAIT_MS, PERMISSION_KEPT_MS, type Given } from "@hypha/protocol";
+// The hook that brings a question of its harness: it renews the wait with its random id, and what was pressed is kept for
+// it here. The question itself waits on its person like any other (waiting.ts), under the same id.
+import { MAX_WAIT_MS, PERMISSION_KEPT_MS } from "@hypha/protocol";
 import { first, rows, type Ctx } from "./db";
-import * as people from "./people";
+import * as waiting from "./waiting";
 
-export const receipt = (id: string) => "private:" + id;
 export const waitKey = (id: string) => "permission:" + id;
 export const lease = MAX_WAIT_MS + 35_000;
 
@@ -13,37 +11,31 @@ export function nextDue(c: Ctx) {
   return first(c, "SELECT MIN(due) AS at FROM permissions")?.at as number | null;
 }
 
-// Only the first press on the actual DM counts. The hook, not the press, confirms the outcome.
-export function choose(c: Ctx, person: string, channel: string, ts: string, id: string, choice: string) {
-  if (!ts || (choice !== "allow" && choice !== "deny")) return false;
-  const taken = first(
+/** A hook asks once. What was written about its question stays known after it ended, so that a late call opens none anew. */
+export const reserve = (c: Ctx, person: string, agent: string, session: string, id: string) =>
+  !first(c, "SELECT 1 FROM slack_posts WHERE id=?", waiting.receipt(id)) &&
+  !!first(
     c,
-    `UPDATE permissions SET choice=? WHERE id=? AND person=? AND buttons=1
-    AND choice IS NULL AND outcome IS NULL AND due>? AND EXISTS (
-      SELECT 1 FROM slack_posts WHERE id=? AND channel=? AND ts=?) RETURNING id`,
-    choice,
+    "INSERT OR IGNORE INTO permissions(id,person,agent,session,buttons,due) VALUES(?,?,?,?,1,?) RETURNING id",
     id,
     person,
-    c.now(),
-    receipt(id),
-    channel,
-    ts,
+    agent,
+    session,
+    c.now() + lease,
   );
-  if (taken) ring(c, id);
-  return !!taken;
-}
+
 /** The hook that asks waits in a call, or on the bell of its session. */
 function ring(c: Ctx, id: string) {
   c.notify?.(waitKey(id));
   const agent = first(c, "SELECT agent FROM permissions WHERE id=?", id)?.agent;
   if (agent) c.notify?.(`agent:${agent}`);
 }
-/** What was given to a harness's own questions, all of them. The hook takes it from here. */
-export function answers(c: Ctx, person: string, id: string, given: Given[]) {
+/** What its person answered. Only the first counts. The hook takes it from here, and says what came of it. */
+export function answer(c: Ctx, person: string, id: string, choice: string) {
   const taken = first(
     c,
     "UPDATE permissions SET choice=? WHERE id=? AND person=? AND choice IS NULL AND outcome IS NULL AND due>? RETURNING id",
-    "answers " + JSON.stringify(given),
+    choice,
     id,
     person,
     c.now(),
@@ -52,23 +44,35 @@ export function answers(c: Ctx, person: string, id: string, given: Given[]) {
   return !!taken;
 }
 
+const OUTCOMES: Record<string, string> = {
+  allow: "Allowed",
+  deny: "Denied",
+  answers: "Answered",
+  computer: "Answered in the session",
+};
+/** The hook says how it ended, or its session did. What was pressed counts only when the hook says that it arrived. */
 export function close(c: Ctx, person: string, session: string, end: string, id?: string) {
-  const closed = rows(
+  for (const r of rows(
     c,
-    `UPDATE permissions SET outcome=CASE WHEN choice=? THEN choice WHEN ?='computer' THEN 'computer'
-    WHEN ?='answers' AND choice LIKE 'answers %' THEN 'answers' ELSE 'gone' END, due=?
-    WHERE person=? AND session=? AND (? IS NULL OR id=?) AND outcome IS NULL RETURNING id`,
-    end,
-    end,
-    end,
-    c.now(),
+    "DELETE FROM permissions WHERE person=? AND session=? AND (? IS NULL OR id=?) RETURNING id,choice",
     person,
     session,
     id ?? null,
     id ?? null,
-  );
-  for (const r of closed) c.notify?.(waitKey(String(r.id)));
-  if (closed.length) people.stale(c, person);
+  )) {
+    const arrived = end === "computer" || String(r.choice ?? "").split(" ")[0] === end;
+    over(c, person, String(r.id), (arrived && OUTCOMES[end]) || GONE);
+  }
+}
+/** A hook that is not heard from any more asks nothing. */
+export function expire(c: Ctx) {
+  for (const r of rows(c, "DELETE FROM permissions WHERE due<=? RETURNING id,person", c.now()))
+    over(c, String(r.person), String(r.id), GONE);
+}
+const GONE = "No longer waiting";
+function over(c: Ctx, person: string, id: string, how: string) {
+  c.notify?.(waitKey(id));
+  waiting.hookEnds(c, person, id, how);
 }
 
 export function listed(c: Ctx, person: string, agent: string, session?: string) {
@@ -106,7 +110,7 @@ export const stands = (c: Ctx, person: string, session: string, id: string) =>
     session,
   );
 
-export function answer(c: Ctx, person: string, session: string, id: string) {
+export function pressed(c: Ctx, person: string, session: string, id: string) {
   return first(
     c,
     `SELECT choice FROM permissions WHERE id=? AND person=? AND session=? AND outcome IS NULL AND due>?`,

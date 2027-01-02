@@ -1058,6 +1058,8 @@ const partOf = (names: Set<string>) => (a: people.Agent) => {
 };
 
 const HOME_LIST = 15;
+/** Slack refuses a view above 250 KB. */
+const HOME_SIZE = 200_000;
 const PER_PAGE = 3;
 const LISTS = { routine: "routines", note: "memories", bot: "bots" };
 /** Which of a list a Home shows, and the buttons to the rest. */
@@ -1441,6 +1443,7 @@ export function homeView(
     // Leave room for the number left out. Keep a question, its buttons and its context together.
     const inside = (all: cards.Block[]) => all.reduce((n, b) => n + 1 + (b.child_blocks?.length ?? 0), 0);
     if (blocks.length + inside(questions) + inside(question) + Number(shown + 1 < waiting.length) > 100) break;
+    if (JSON.stringify([blocks, questions, question]).length > HOME_SIZE) break;
     questions.push(...question);
     shown++;
   }

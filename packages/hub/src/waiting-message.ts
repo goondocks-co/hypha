@@ -11,8 +11,9 @@ export const nextDue = (c: Ctx) => first(c, "SELECT MIN(due) AS at FROM waits")?
 
 /** Folded: who asked, and what was answered or how else it ended. */
 function over(r: Row, open: card.Block, where: string) {
-  const a = waiting.asks(r),
-    // A harness has its answer once its hook says so. Until then what was pressed did not arrive.
+  const a = waiting.asks(r);
+  if (a.exact) return [card.folded(open, `${r.over} · ${a.exact.title}`, a.exact.where)];
+  const // A harness has its answer once its hook says so. Until then what was pressed did not arrive.
     said = r.over !== "Answered" ? "" : card.complete(a) ? card.answers(a) : String(r.said ?? "");
   return [card.folded(open, `${r.agent} · ${said || r.over}`, said ? `${where} · You answered` : where)];
 }
@@ -21,7 +22,7 @@ function over(r: Row, open: card.Block, where: string) {
 export async function settle(c: Ctx, send: Send) {
   const now = c.now();
   for (const r of rows(c, "UPDATE waits SET due=? WHERE due<=? RETURNING *", now + 30_000, now)) {
-    const id = `private:wait:${r.id}`,
+    const id = waiting.receipt(String(r.id)),
       person = String(r.person),
       a = waiting.running(c, person, r.session),
       asks = waiting.asks(r);

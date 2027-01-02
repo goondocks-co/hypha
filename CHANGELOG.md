@@ -7,6 +7,12 @@ release they lead to.
 
 ## Unreleased
 
+## v0.40.2 — 2027-01-01
+
+[Full notes](docs/releases/v0.40.2.md)
+
+- When a session asks for your permission, **Waiting on you** now shows the whole request with **Allow** and **Deny**, on Slack Home and on the hub.
+
 ## v0.40.1 — 2027-01-01
 
 [Full notes](docs/releases/v0.40.1.md)

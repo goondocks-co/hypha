@@ -73,9 +73,10 @@ Run `hypha-host session join off` in a project to opt out. Use
 `hypha-host session join --every off` for projects without an explicit choice.
 
 By default, after 20 seconds a permission question from Claude Code or Codex goes through
-the hub to your Slack DMs. Tool inputs can include private file contents,
-commands, and secrets. Only your own press on that message can answer it.
-The hub keeps no copy of the tool input in its tables.
+the hub to your Slack Home and DMs, and stands on the hub's board for you alone.
+Tool inputs can include private file contents,
+commands, and secrets. Only your own press can answer it.
+The hub keeps the question while it stands and deletes it once it is over. The Slack message keeps its words.
 
 When a session's turn ends with a question to you, its last words go to your list and your DMs too.
 The hub keeps those, and the questions a session asks you, until they are answered.
